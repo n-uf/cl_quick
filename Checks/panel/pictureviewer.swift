@@ -451,6 +451,55 @@ func imageViewerChecks() {
     check("viewer: nothing of it was written (the user defaults are as they were, and no window was made)",
           (UserDefaults.standard.dictionaryRepresentation() as NSDictionary).isEqual(defaultsBefore) && NSApp.windows.count == windowsBefore)
 
+    // the keyboard stays with the lightbox: nothing behind the dim gets it (in the chat, where ⌘F and the rest are live)
+    m.newChat(); m.turns = [oneTurn()]; spin(0.5)
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        check("viewer: the lightbox has the keyboard", panel.firstResponder === o)
+        chat.open(); spin(0.4)
+        check("viewer: the shortcut again (the panel opened while it is up) leaves the keyboard with it", v.overlay === o && panel.firstResponder === o)
+        m.focusTick += 1; spin(0.4)
+        check("viewer: a focus tick (a model choice, a new chat's field) does not move the keyboard", panel.firstResponder === o)
+        _ = panel.makeFirstResponder(nil)
+        check("viewer: …nor does anything that asks for the field itself; it is the lightbox's", panel.firstResponder === o)
+        panel.quietKey = true                 // the panel is the key window for the keys below
+        let turnsBefore = m.turns.count
+        let behind = [key("f", 3, .command), key("j", 38, .command), key("[", 33, .command), key("d", 2, .command), key("n", 45, .command),
+                      key("1", 18, .command), key("g", 5, .command), key("c", 8, [.command, .shift])].compactMap { $0 }
+        check("viewer: ⌘F ⌘J ⌘[ ⌘D ⌘N ⌘1 ⌘G ⇧⌘C are not for what is behind the dim", behind.count == 8 && behind.allSatisfy { !panel.performKeyEquivalent(with: $0) }
+              && !m.find.isOpen && m.turns.count == turnsBefore && panel.firstResponder === o && v.overlay === o)
+        panel.quietKey = false
+        check("viewer: Return closes it, as on ✕ (and the keyboard goes back to the field)", { o.keyDown(with: key("\r", 36, [])!); return v.overlay == nil && !(panel.firstResponder is QCViewerOverlay) }())
+        panel.quietKey = true
+        check("viewer: (with it gone ⌘F is live again)", press(key("f", 3, .command)) && m.find.isOpen)
+        m.find.close()
+        panel.quietKey = false
+    } else { check("viewer: the lightbox opens in the chat", false) }
+    autoreleasepool { v.show(p1, edit: take) }
+    chat.hide()
+    check("viewer: hiding the panel closes the lightbox", v.overlay == nil && !v.isOpen)
+    chat.open(); spin(0.4)
+    check("viewer: …and opened again the keyboard is in the field, not in a lightbox", !(panel.firstResponder is QCViewerOverlay) && panel.firstResponder is QCTextView, "\(String(describing: panel.firstResponder))")
+    autoreleasepool { v.show(p1, edit: take) }
+    v.overlay?.cancelOperation(nil)
+    check("viewer: cancelOperation closes it", v.overlay == nil)
+    autoreleasepool { v.show(p1, edit: take) }
+    v.overlay?.keyDown(with: key("a", 0, [])!)
+    check("viewer: a letter typed is swallowed (it stays open, nothing reaches the field)", v.overlay != nil && m.field.isEmpty)
+    // a view added to the panel's content after it opened goes below it
+    if let o = v.overlay {
+        let before = host.subviews.filter { $0 !== o }
+        let late = NSView(frame: .zero)
+        host.addSubview(late)
+        let order = host.subviews
+        check("viewer: a view added behind its back stays below the lightbox, and the others keep their order",
+              order.last === o && order.filter { $0 !== o && $0 !== late } == before && order.firstIndex(of: late) != nil, "\(order.count)")
+        late.removeFromSuperview()
+    }
+    m.newChat(keepField: true)
+    check("viewer: a new chat that keeps the field closes the lightbox too", v.overlay == nil)
+    m.newChat(); spin(0.4)
+
     // a message sent while the viewer has strokes open: they go into the picture first (send() calls the viewer's flush)
     m.newChat(); m.field = ""
     m.images = [a, b, c]
