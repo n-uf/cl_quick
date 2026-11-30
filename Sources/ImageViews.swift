@@ -53,8 +53,12 @@ struct QCAttachRow: View {
     @State private var hovered: UUID?
     /// How many cards the scrolling row has seen (a card added is scrolled into view).
     @State private var seen = 0
-    /// The window the row is in (its occlusion ends a hover).
-    @State private var window: NSWindow?
+    /// A view behind the row, in its space (top left origin): the window the row is in (its occlusion ends a hover) and, with
+    /// the window's pointer, where the pointer is in the row.
+    @State private var probe: NSView?
+    /// Each card's frame in the row's space (QCAttachCard reports it): where a hover is looked for when the cards move under a
+    /// pointer that did not.
+    @State private var frames: [UUID: CGRect] = [:]
     /// A card's side: a picture's square, a file's card.
     static let tile: CGFloat = 112
     static let corner: CGFloat = 12
@@ -88,23 +92,54 @@ struct QCAttachRow: View {
                 }
             }
             .frame(height: Self.height)
+            .coordinateSpace(name: "qcAttachRow")
+            .background { if !rendering { QCWindowProbe(view: $probe) } }          // (a picture can't draw an AppKit view)
+            // the cards moved (a removal, a scroll, a card added) under a pointer that did not: the card under it is hovered now
+            .onPreferenceChange(QCAttachFramesKey.self) { frames = $0; if hovered != nil { rehover() } }
             // the panel hidden or covered sends no mouse exit: no card stays hovered
-            .background { if !rendering { QCWindowProbe(window: $window) } }          // (a picture can't draw an AppKit view)
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
-                if let w = window, (note.object as? NSWindow) === w { hovered = nil }
+                if let w = probe?.window, (note.object as? NSWindow) === w { hovered = nil }
             }
         }
     }
 
+    /// Where the pointer is in the row's space (top left origin); nil when it can't be told.
+    private func pointerInRow() -> CGPoint? {
+        if let p = QCAttachHover.pointer { return p }
+        guard let p = probe, let w = p.window else { return nil }
+        return p.convert(w.mouseLocationOutsideOfEventStream, from: nil)
+    }
+
+    /// The card under the pointer is the hovered one (none when it is over none), looked for on the next turn of the run
+    /// loop, when the cards have their new places.
+    private func rehover() {
+        DispatchQueue.main.async {
+            guard hovered != nil else { return }
+            let pt = pointerInRow()
+            hovered = pt.flatMap { p in items.first { item in frames[item.id].map { Self.hit(p, $0) } ?? false }?.id }
+        }
+    }
+
+    /// Whether `p` is on the card whose frame (the card and the room of the ✕ above and beside it) is `f`: on the card, or on
+    /// the ✕ on its corner.
+    static func hit(_ p: CGPoint, _ f: CGRect) -> Bool {
+        let o = overhang
+        return CGRect(x: f.minX, y: f.minY + o, width: f.width - o, height: f.height - o).contains(p)
+            || CGRect(x: f.maxX - 2 * o, y: f.minY, width: 2 * o, height: 2 * o).contains(p)
+    }
+
+    /// The hovered card after `id` is removed: the card behind it when the pointer was on it (it slides into its place, and
+    /// rehover checks that), none when it was the last; nobody's hover is given on when the removal came from somewhere else
+    /// (the keyboard, VoiceOver).
+    static func hoverAfterRemoving(_ id: UUID, hovered: UUID?, order: [UUID]) -> UUID? {
+        guard hovered == id else { return hovered }
+        guard let i = order.firstIndex(of: id), i + 1 < order.count else { return nil }
+        return order[i + 1]
+    }
+
     private var scrolling: some View {
         ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                cards.background(GeometryReader { g in
-                    Color.clear.preference(key: QCAttachScrollKey.self, value: g.frame(in: .named("qcAttachScroll")).minX)
-                })
-            }
-            .coordinateSpace(name: "qcAttachScroll")
-            .onPreferenceChange(QCAttachScrollKey.self) { _ in hovered = nil }        // the cards move under a still pointer
+            ScrollView(.horizontal, showsIndicators: false) { cards }
             .onChange(of: items.count) { n in
                 let before = seen; seen = n
                 if n > before, let last = items.last?.id { proxy.scrollTo(last, anchor: .trailing) }
@@ -124,12 +159,12 @@ struct QCAttachRow: View {
                 switch item {
                 case .image(let img):
                     // a press on the card opens it big; the ✕ only removes
-                    QCAttachCard(hovered: hovered == item.id, onHover: { hover(item.id, $0) },
+                    QCAttachCard(id: item.id, hovered: hovered == item.id, onHover: { hover(item.id, $0) },
                                  removeLabel: "Remove image", remove: { remove(item) }) {
                         QCImageTile(image: img, side: Self.tile, corner: Self.corner, card: true, edit: { model.receiveDrawing(img.id, $0) })
                     }
                 case .file(let file):
-                    QCAttachCard(hovered: hovered == item.id, onHover: { hover(item.id, $0) },
+                    QCAttachCard(id: item.id, hovered: hovered == item.id, onHover: { hover(item.id, $0) },
                                  removeLabel: "Remove file", remove: { remove(item) }) {
                         QCFileChip(file: file, card: true)
                     }
@@ -148,11 +183,10 @@ struct QCAttachRow: View {
         if on { hovered = id } else if hovered == id { hovered = nil }
     }
 
-    /// The ✕ pressed: the card behind this one slides into its place under the pointer, so it is the hovered one now (none
-    /// when this was the last).
+    /// The ✕ pressed (or the keyboard's or VoiceOver's "Remove"): when the pointer was on this card the one behind it is
+    /// taken to slide into its place under the pointer (a first guess: the frames that follow say which card is there).
     private func remove(_ item: QCAttachItem) {
-        let all = items
-        if let i = all.firstIndex(where: { $0.id == item.id }) { hovered = i + 1 < all.count ? all[i + 1].id : nil }
+        hovered = Self.hoverAfterRemoving(item.id, hovered: hovered, order: items.map(\.id))
         switch item {
         case .image(let img): model.removeImage(img.id)
         case .file(let file): model.removeFile(file.id)
@@ -160,32 +194,45 @@ struct QCAttachRow: View {
     }
 }
 
-/// Tells the window its view is in (an inert view behind the row: never hit, no tracking).
+/// Hands over a view behind the row (an inert one: never hit, no tracking) whose space is the row's own, top left origin, so
+/// the pointer's place in it, and the window it is in, can be told.
 private struct QCWindowProbe: NSViewRepresentable {
-    @Binding var window: NSWindow?
+    @Binding var view: NSView?
     final class Probe: NSView {
-        var onWindow: ((NSWindow?) -> Void)?
+        var onWindow: ((NSView?) -> Void)?
+        override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); let w = window; DispatchQueue.main.async { [weak self] in self?.onWindow?(w) } }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let me: NSView? = window == nil ? nil : self
+            DispatchQueue.main.async { [weak self] in self?.onWindow?(me) }
+        }
     }
-    func makeNSView(context: Context) -> Probe { let p = Probe(); p.onWindow = { window = $0 }; return p }
-    func updateNSView(_ view: Probe, context: Context) { view.onWindow = { window = $0 } }
+    func makeNSView(context: Context) -> Probe { let p = Probe(); p.onWindow = { view = $0 }; return p }
+    func updateNSView(_ probe: Probe, context: Context) { probe.onWindow = { view = $0 } }
 }
 
-private struct QCAttachScrollKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// Each card's frame in the row's space, by the card's id.
+private struct QCAttachFramesKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { _, new in new } }
 }
 
-/// Set by a check, before it builds its views, to show (true) or hide (false) every card's ✕ with no pointer; nil (always,
-/// in the app): the pointer decides.
-enum QCAttachHover { static var forced: Bool? }
+/// What a check sets, before it builds its views, to drive the row with no pointer: `forced` shows (true) or hides (false)
+/// every card's ✕; `pointer` is where the pointer is, in the row's space (top left origin). nil (always, in the app): the
+/// pointer decides.
+enum QCAttachHover {
+    static var forced: Bool?
+    static var pointer: CGPoint?
+}
 
 /// One attachment's card with the ✕ on its top-right corner, which is there only while the row says the pointer is over the
 /// card (`hovered`, or over the ✕ itself, which sticks out of it) or the card has the keyboard, and takes no animation. The
 /// card's own press is its own (the viewer); the ✕'s only removes. Without the pointer, "Remove" is an accessibility action of
 /// the card, so VoiceOver can remove it.
 struct QCAttachCard<Content: View>: View {
+    /// The attachment's id: the card reports its frame in the row's space under it.
+    let id: UUID
     let hovered: Bool
     let onHover: (Bool) -> Void
     let removeLabel: String
@@ -202,6 +249,9 @@ struct QCAttachCard<Content: View>: View {
             .focused($focus, equals: .card)
             .accessibilityAction(named: "Remove") { remove() }
             .padding(.top, QCAttachRow.overhang).padding(.trailing, QCAttachRow.overhang)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: QCAttachFramesKey.self, value: [id: g.frame(in: .named("qcAttachRow"))])
+            })
             .overlay(alignment: .topTrailing) {
                 if shown { QCRemoveImageButton(label: removeLabel, action: remove).focused($focus, equals: .close) }
             }
