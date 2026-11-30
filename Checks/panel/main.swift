@@ -5688,6 +5688,7 @@ func screenshotChecks() {
     check("shot: the panel is back after, and it attaches like a paste: after the first picture, scaled to the same rules",
           events == ["hide", "capture", "show"] && !m.shooting && m.images.count == 2 && m.images[1].pixels == CGSize(width: 40, height: 30)
           && m.images[0].order < m.images[1].order, "\(events) \(m.images.map { $0.order })")
+    check("shot: it lands in the field (its own reading batch is done), not in a queued message", m.queued.isEmpty && m.preparing == 0, "\(m.queued.count) \(m.preparing)")
     m.takeScreenshot(); pending.removeFirst()(nil); spin(0.2)
     check("shot: Esc (nothing came back) attaches nothing, says nothing, and the panel is back",
           m.images.count == 2 && m.imageNote == nil && !m.shooting && events.suffix(1) == ["show"], "\(m.images.count) \(String(describing: m.imageNote))")
