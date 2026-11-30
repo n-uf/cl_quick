@@ -5656,6 +5656,15 @@ func quickActionChecks() {
     m.field = ""
     m.quoteIntoField("quoted text")
     check("quick: Ask about this puts the quote into the field and takes the keyboard there", m.field == "> quoted text\n\n", m.field)
+    // cl-quick://ask: the text is a draft after what is there; nothing is sent, no attachment or turn is touched
+    m.field = "my draft"
+    let turnsBefore = m.turns.count, imagesBefore = m.images.count, filesBefore = m.files.count
+    chat.handle(openURL: URL(string: "cl-quick://ask?text=asked%20from+outside")!)
+    check("ask url: the text goes into the field after the draft, and nothing is sent", m.field == "my draft\n\nasked from+outside" && m.turns.count == turnsBefore
+          && m.images.count == imagesBefore && m.files.count == filesBefore && !m.busy, "\(m.field) \(m.turns.count)")
+    m.field = ""
+    chat.handle(openURL: URL(string: "cl-quick://ask?text=")!)
+    check("ask url: an empty text acts as chat: the field stays empty", m.field.isEmpty && m.turns.count == turnsBefore)
     m.newChat()
     check("quick: no follow-up without a message to follow", !m.followUp("> x\n\nExplain this."))
     chat.hide(); spin(0.2)

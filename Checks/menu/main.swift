@@ -1075,6 +1075,23 @@ do {
     check("url: another host or path does nothing", pick("cl-quick://settings") == nil && pick("cl-quick://chat/send?folder=%2FUsers%2Fsample%2F.claude") == nil
           && pick("cl-quick://other?folder=%2FUsers%2Fsample%2F.claude") == nil)
     check("url: another scheme does nothing", pick("https://chat?folder=%2FUsers%2Fsample%2F.claude") == nil)
+    // cl-quick://ask?text=…[&folder=…]: the same profile rules as chat, plus a draft
+    func text(_ s: String) -> String? { QCOpenURL.draftText(for: URL(string: s)!) }
+    check("ask: picks its profile by folder like chat", is_(pick("cl-quick://ask?text=hi&folder=%2FUsers%2Fsample%2F.claude-sample-main"), "main", false)
+          && is_(pick("cl-quick://ask?text=hi&folder=%2FUsers%2Fsample%2Felsewhere"), nil, true) && is_(pick("cl-quick://ask?text=hi"), nil, false))
+    check("ask: the text is percent-decoded, a + stays a plus", text("cl-quick://ask?text=a%20b+c%0Aline%202&folder=%2FUsers%2Fsample%2F.claude") == "a b+c\nline 2",
+          "\(String(describing: text("cl-quick://ask?text=a%20b+c%0Aline%202")))")
+    check("ask: no text, an empty text or only control characters is chat (no draft)", text("cl-quick://ask") == nil && text("cl-quick://ask?text=") == nil
+          && text("cl-quick://ask?text=%00%07%0D") == nil && text("cl-quick://ask?folder=%2FUsers%2Fsample%2F.claude") == nil)
+    check("ask: control characters are dropped, newline and tab stay", text("cl-quick://ask?text=a%00b%07c%0D%0Ad%09e%1Bf") == "abc\nd\tef",
+          "\(String(describing: text("cl-quick://ask?text=a%00b%07c%0D%0Ad%09e%1Bf")))")
+    let long = String(repeating: "é", count: QCOpenURL.maxDraft + 50)
+    check("ask: the text is cut at 10 000 characters, whole characters", text("cl-quick://ask?text=" + long.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+          == String(repeating: "é", count: 10_000))
+    check("ask: only an ask URL has a draft", text("cl-quick://chat?text=hello") == nil && text("cl-quick://other?text=hello") == nil && text("https://ask?text=hello") == nil
+          && text("cl-quick://ask/x?text=hello") == nil)
+    check("ask: the text goes after what is in the field, after a blank line", QCOpenURL.draft("new", after: "") == "new" && QCOpenURL.draft("new", after: " \n") == "new"
+          && QCOpenURL.draft("new", after: "old") == "old\n\nnew" && QCOpenURL.draft("new", after: "old\n") == "old\n\nnew" && QCOpenURL.draft("new", after: "old\n\n") == "old\n\nnew")
     // what is done with the match: a chat under way is never ended or replaced
     typealias A = QCOpenURL.Action
     check("url action: idle, another profile: switches to it", QCOpenURL.action(("work", false), current: "main", underway: false) == A.open(profile: "work"))
