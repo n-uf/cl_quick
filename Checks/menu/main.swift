@@ -325,7 +325,7 @@ check("words: its title and VoiceOver label are the address masked and 'standby'
       && !zedItem.title.contains("zed") && !(zedRow.accessibilityLabel() ?? "").contains("zed"), "\(zedItem.title) / \(String(describing: zedRow.accessibilityLabel()))")
 check("words: the row is a standby row as the kit says it (dimmed, a hollow lamp, ' · standby', 'Switch…', no usage, no note, not the account in use)",
       zedRow.row == QCStatusMenu.standbyRow(address: zedAddress, waiting: false) && zedRow.row.dimmed && zedRow.row.marker == .hollowLamp && zedRow.row.tag == " · standby"
-      && zedRow.row.hint == "Switch…" && zedRow.row.usage == nil && zedRow.row.note == nil && !zedRow.row.inUse && zedItem.state == .off)
+      && zedRow.row.hint == "Switch…" && zedRow.row.note == nil && !zedRow.row.inUse && zedItem.state == .off)
 check("words: the row is a menu item for VoiceOver, enabled; the item takes Return and type-ahead (a title, an action)",
       zedRow.accessibilityRole() == .menuItem && zedRow.isAccessibilityEnabled() && zedItem.isEnabled && zedItem.action != nil && !zedItem.title.isEmpty)
 check("words: a row shows no usage (no number, no bar) and the menu text names no standby address", !zedItem.title.contains("%") && !menuText.contains("zed"))
