@@ -9,7 +9,7 @@ import AppKit
 func sendQueueChecks() {
     let before = passed, failedBefore = failed
     let supportBefore = Set((try? FileManager.default.contentsOfDirectory(atPath: Files.folder.path)) ?? [])
-    func lineIndex(_ c: ImageFixChat, _ text: String) -> Int? { c.lines.firstIndex { $0.contains("\(text)\"") } }
+    func lineIndex(_ c: ImageFixChat, _ text: String) -> Int? { c.lines.lastIndex { $0.contains("\(text)\"") } }
     func finished(_ m: QuickChatModel, _ n: Int) -> Bool { m.turns.count == n && m.turns.allSatisfy { !$0.busy } && m.queued.isEmpty }
 
     // ── send while an answer runs: the field is taken at once, the message is queued, FIFO after the answer ends ─────────
@@ -89,15 +89,32 @@ func sendQueueChecks() {
         m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 
-    // ── a failed answer: the next queued message goes all the same (a new chat), it is not held ──────────────────────────
+    // ── a crash: the crashed turn stays on screen and the queue waits behind the end note; only the user lets it go ────────
     do {
         let c = imageFixChat("sq-fail", mode: "crash"), m = c.m
-        m.field = "one"; m.send()
-        m.field = "two"; m.send()
-        spinUntil(40) { m.queued.isEmpty && m.turns.count == 1 && m.turns[0].phase == .failed && m.turns[0].question == "two" }
-        check("failed: the queued message started a new chat after the failure, with nothing from the old one",
-              m.queued.isEmpty && m.turns.map(\.question) == ["two"] && m.turns[0].phase == .failed, "\(m.turns.map(\.question)) \(m.turns.map(\.phase)) \(m.queued.count)")
-        check("failed: claude got both messages", c.lines.count == 2, "\(c.lines.count)")
+        m.field = "A"; m.send()
+        m.field = "B"; m.send()
+        m.field = "C"; m.send()
+        spinUntil(40) { m.ended != nil }
+        spin(0.6)
+        check("crash: the crashed turn is kept (not wiped), the end note is up, the queue waits behind it, nothing was drained",
+              m.turns.map(\.question) == ["A"] && m.turns[0].phase == .failed && m.ended == .failed && m.queued.map(\.question) == ["B", "C"] && m.queueHeld && c.lines.count == 1,
+              "\(m.turns.map(\.question)) \(String(describing: m.ended)) \(m.queued.count) \(m.queueHeld) \(c.lines.count)")
+        // typing in the field leaves the dead chat (the turns go) but does not let the queue go; nor does reopening
+        m.field = "x"
+        check("crash: typing clears the dead chat but not the hold", m.ended == nil && m.turns.isEmpty && m.queued.count == 2 && m.queueHeld, "\(m.queued.count) \(m.queueHeld)")
+        m.leaveEnded(); m.update(target: m.target, level: nil, offer: nil)
+        spin(0.4)
+        check("crash: a reopen and a refresh don't release it either", m.queued.count == 2 && m.queueHeld && c.lines.count == 1 && m.turns.isEmpty, "\(m.queued.count) \(c.lines.count)")
+        // Return on an empty field lets it go: B is asked in a new chat; it crashes too, and C is held again (no drain)
+        m.field = ""
+        m.send()
+        check("crash: Return on an empty field releases it: the next message is asked (a turn)", m.turns.map(\.question) == ["B"] && m.queued.map(\.question) == ["C"], "\(m.turns.map(\.question)) \(m.queued.count)")
+        spinUntil(40) { m.ended != nil }
+        spin(0.6)
+        check("crash loop: B crashed as well, C waits again, the loop does not drain the queue",
+              m.turns.map(\.question) == ["B"] && m.turns[0].phase == .failed && m.queued.map(\.question) == ["C"] && m.queueHeld && c.lines.count == 2,
+              "\(m.turns.map(\.question)) \(m.queued.count) \(m.queueHeld) \(c.lines.count)")
         m.newChat(); m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 
@@ -109,7 +126,99 @@ func sendQueueChecks() {
         spinUntil(40) { m.turns.first?.phase == .failed }
         spin(0.5)
         check("held: after a not-signed-in failure the queued message waits, it is not thrown at the same wall",
-              m.turns.map(\.question) == ["one"] && m.queued.map(\.question) == ["two"] && c.lines.count == 1, "\(m.turns.map(\.question)) \(m.queued.count) \(c.lines.count)")
+              m.turns.map(\.question) == ["one"] && m.queued.map(\.question) == ["two"] && c.lines.count == 1 && m.queueHeld, "\(m.turns.map(\.question)) \(m.queued.count) \(c.lines.count)")
+        m.newChat(); m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
+    }
+
+    // ── the chat moves with messages queued: they wait for a Return, nothing is asked and then dropped ────────────────────
+    do {
+        let c = imageFixChat("sq-move"), m = c.m
+        let tg = m.target!
+        let now = Date()
+        var full = QuickChatLevel(); full.fiveHour = 100; full.fiveHourResets = now.addingTimeInterval(3600); full.week = 40
+        // switch to a standby account (QuickChat.switched): the queue is held while the account lands, then
+        // continueSwitched starts the new chat and lets A, B go, in order, each asked once
+        m.level = full
+        m.field = "A"; m.send()
+        m.field = "B"; m.send()
+        m.holdQueue()
+        m.forgetAccount()
+        m.target = tg
+        m.update(target: tg, level: nil, offer: nil)          // refresh() on the new account: the limit is gone, nothing may go by itself
+        spin(0.3)
+        check("switch: with the account landed and the limit gone, A and B still wait (nothing asked, nothing dropped)", m.turns.isEmpty && m.queued.map(\.question) == ["A", "B"] && c.lines.isEmpty && m.queueHeld, "\(m.turns.count) \(m.queued.count) \(c.lines.count)")
+        m.continueSwitched(note: QCWords("Main is on b@example.com now."))
+        check("switch: continueSwitched lets them go: A is asked on the new chat, B waits its turn", m.turns.map(\.question) == ["A"] && m.queued.map(\.question) == ["B"] && !m.queueHeld && m.accountNote != nil, "\(m.turns.map(\.question)) \(m.queued.count)")
+        spinUntil(40) { finished(m, 2) }
+        check("switch: A, then B, one line each, in order", m.turns.map(\.question) == ["A", "B"] && c.lines.count == 2 && lineIndex(c, "A") == 0 && lineIndex(c, "B") == 1, "\(m.turns.map(\.question)) \(c.lines.count)")
+        m.newChat()
+
+        // Ask on …: the refused question Q goes first, then A, B (Q, A, B); the move to the other profile asks nothing itself
+        m.level = full
+        var refused = QuickChatTurn(question: "Q"); refused.phase = .failed; refused.problem = .limitFull
+        m.turns = [refused]
+        m.field = "A"; m.send()
+        m.field = "B"; m.send()
+        m.offer = QuickChatOffer(profileID: "other", name: "Other", used: nil)
+        // the controller's move(to:): a new chat that keeps what was typed, the other profile's target, a refresh
+        m.pickProfile = { [unowned m] _ in
+            m.newChat(keepField: true); m.forgetAccount(); m.target = tg
+            m.update(target: tg, level: nil, offer: nil)
+        }
+        m.askOnOffer()
+        check("ask on: Q is asked first, A and B queued behind it", m.turns.map(\.question) == ["Q"] && m.queued.map(\.question) == ["A", "B"], "\(m.turns.map(\.question)) \(m.queued.map(\.question))")
+        spinUntil(40) { finished(m, 3) }
+        check("ask on: order Q, A, B, once each", m.turns.map(\.question) == ["Q", "A", "B"] && c.lines.count == 5 && lineIndex(c, "Q") == 2 && lineIndex(c, "A") == 3 && lineIndex(c, "B") == 4, "\(m.turns.map(\.question)) \(c.lines.count)")
+        m.pickProfile = { _ in }
+        m.newChat()
+
+        // the profile removed: the queue waits, a refresh on the default profile sends nothing, a Return does
+        let before = c.lines.count
+        m.level = full
+        m.field = "R"; m.send()
+        m.profileRemoved()
+        check("profile removed: the queued message is kept, held, with no target", m.target == nil && m.queued.map(\.question) == ["R"] && m.queueHeld)
+        m.target = tg
+        m.update(target: tg, level: nil, offer: nil)
+        spin(0.3)
+        check("profile removed: the default profile coming back sends nothing on its own", m.turns.isEmpty && m.queued.count == 1 && c.lines.count == before, "\(m.turns.count) \(c.lines.count - before)")
+        m.send()
+        check("profile removed: a Return asks it", m.turns.map(\.question) == ["R"] && m.queued.isEmpty)
+        spinUntil(40) { finished(m, 1) }
+        m.newChat()
+
+        // the folder or account changed under a queue: the note first, the queue held until a Return
+        m.level = full
+        m.field = "S"; m.send()
+        m.accountChanged(to: tg)
+        m.update(target: tg, level: nil, offer: nil)
+        spin(0.3)
+        check("account changed: the note is there, the queue is held, nothing was sent", m.accountNote != nil && m.queued.map(\.question) == ["S"] && m.queueHeld && m.turns.isEmpty && c.lines.count == before + 1, "\(m.queued.count) \(c.lines.count - before)")
+        m.send()
+        check("account changed: a Return lets it go", m.turns.map(\.question) == ["S"], "\(m.turns.map(\.question))")
+        spinUntil(40) { finished(m, 1) }
+
+        // a new chat on another profile (the picker) holds it too, and a dispatched turn that never reached claude returns to the queue
+        m.newChat()
+        let resolve = m.resolveClaude
+        m.resolveClaude = { _ in }          // claude is still being looked for: the message is a turn but was never written
+        m.field = "T"; m.send()
+        check("move: T was asked (a turn, not yet written to claude)", m.turns.map(\.question) == ["T"] && m.busy && m.queued.isEmpty)
+        m.newChat(keepField: true)
+        check("move: a message dispatched but not yet written goes back to the front of the queue, held", m.turns.isEmpty && m.queued.map(\.question) == ["T"] && m.queueHeld, "\(m.turns.count) \(m.queued.count)")
+        m.resolveClaude = resolve
+        m.newChat()
+        m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
+    }
+
+    // ── a follow-up with a full limit queues as Return does ────────────────────────────────────────────────────────────
+    do {
+        let c = imageFixChat("sq-follow-limit"), m = c.m
+        var done = QuickChatTurn(question: "q", answer: "a", model: "Haiku 5.5"); done.phase = .done
+        m.turns = [done]
+        var full = QuickChatLevel(); full.fiveHour = 100; full.fiveHourResets = Date().addingTimeInterval(3600); full.week = 40
+        m.level = full
+        check("follow-up: with a full limit it is queued, as Return queues (not refused)", m.followUp("> x\n\nShorter.") && m.queued.count == 1 && c.lines.isEmpty, "\(m.queued.count)")
         m.newChat(); m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 
@@ -183,10 +292,13 @@ func sendQueueChecks() {
         n.field = "four"; n.send()
         let reading = n.queued.first { !$0.isReady }
         if let r = reading { n.removeQueued(r.id) }
-        spinUntil(60) { finished(n, 3) }
-        spin(0.5)
-        check("pictures: a message taken back out while its picture is read is not asked, the picture is dropped", reading != nil && n.images.isEmpty && n.preparing == 0 && n.turns.map(\.question).last == "four" && n.turns.count == 3,
-              "\(n.turns.map(\.question)) \(n.images.count)")
+        check("pictures: ✕ on a message still reading puts its text back and its read with it (the tile is the field's again)",
+              reading != nil && n.field == "three" && n.preparing == 1 && n.queued.isEmpty && n.turns.last?.question == "four", "\(String(describing: reading != nil)) '\(n.field)' \(n.preparing) \(n.queued.count)")
+        spinUntil(60) { finished(n, 3) && n.images.count == 1 && n.preparing == 0 }
+        spin(0.3)
+        check("pictures: …the one behind it went on, and the picture lands in the field, not in a message",
+              n.turns.map(\.question) == ["one", "two", "four"] && n.images.count == 1 && n.preparing == 0 && n.queued.isEmpty && n.field == "three",
+              "\(n.turns.map(\.question)) \(n.images.count) \(n.preparing)")
         n.newChat(); n.shutdown(); try? FileManager.default.removeItem(at: d.dir)
     }
 
