@@ -591,6 +591,8 @@ final class QuickChatModel: ObservableObject {
     /// Set when a Return ended Dictation without sending (the transcript is in the field to read): the next Return sends,
     /// whatever marked text Dictation's last words may still have for a moment. Cleared by a send, a new chat, or the mic.
     var returnHeld = false
+    /// When a cl-quick://ask draft went into the field (QCOpenURL): a Return within a second of it is ignored.
+    var linkDraftAt: Date?
 
     /// Whether the field's text input context has Dictation's input source selected (set by QuickChat; a check replaces it).
     var inputSourceIsDictation: () -> Bool = { false }
@@ -612,6 +614,7 @@ final class QuickChatModel: ObservableObject {
     /// sends). Marked text with no Dictation running is an input method's: the Return only commits it, nothing is sent,
     /// nothing stopped, nothing held. Otherwise, and always when typing, it sends at once.
     func submit(marked: Bool) {
+        if linkDraftHoldsReturn { return }
         if returnHeld { returnHeld = false; send(); return }
         if marked, !isDictationActive { commitComposition(); return }
         if isDictationActive, defaults().dictationReturn == .showFirst {

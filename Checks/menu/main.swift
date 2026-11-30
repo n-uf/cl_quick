@@ -1085,13 +1085,28 @@ do {
           && text("cl-quick://ask?text=%00%07%0D") == nil && text("cl-quick://ask?folder=%2FUsers%2Fsample%2F.claude") == nil)
     check("ask: control characters are dropped, newline and tab stay", text("cl-quick://ask?text=a%00b%07c%0D%0Ad%09e%1Bf") == "abc\nd\tef",
           "\(String(describing: text("cl-quick://ask?text=a%00b%07c%0D%0Ad%09e%1Bf")))")
+    func enc(_ s: String) -> String { "cl-quick://ask?text=" + s.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! }
+    check("ask: invisible characters go: bidi override, tag, zero width space, variation selector supplement",
+          text(enc("a\u{202E}b\u{E0041}c\u{200B}d\u{E0100}e\u{FEFF}f\u{2060}g")) == "abcdefg", "\(String(describing: text(enc("a\u{202E}b\u{E0041}c\u{200B}d\u{E0100}e"))))")
+    check("ask: private use and unassigned scalars go", text(enc("a\u{E000}b\u{0378}c\u{F0000}d")) == "abcd")
+    check("ask: an emoji family (zero width joiners) and the joiner/non-joiner survive", text(enc("👨‍👩‍👧")) == "👨‍👩‍👧" && text(enc("a\u{200C}b\u{200D}c")) == "a\u{200C}b\u{200D}c")
+    check("ask: U+2028/2029 and a lone return become a newline, a CRLF one", text(enc("a\u{2028}b\u{2029}c\rd\r\ne")) == "a\nb\nc\nd\ne",
+          "\(String(describing: text(enc("a\u{2028}b\u{2029}c\rd\r\ne"))))")
+    check("ask: a variation selector stays after a base scalar, once; alone or after a newline it goes",
+          text(enc("❤\u{FE0F}")) == "❤\u{FE0F}" && text(enc("a\u{FE0F}\u{FE0F}")) == "a\u{FE0F}" && text(enc("\u{FE0F}b")) == "b" && text(enc("x\n\u{FE0F}y")) == "x\ny")
+    check("ask: at most 8 combining marks stay on a character", text(enc("a" + String(repeating: "\u{0301}", count: 20))) == "a" + String(repeating: "\u{0301}", count: 8))
+    check("ask: at most 4 × 10 000 scalars are read", text(enc(String(repeating: "a", count: 4 * QCOpenURL.maxDraft + 100)))?.unicodeScalars.count == 4 * QCOpenURL.maxDraft)
     let long = String(repeating: "é", count: QCOpenURL.maxDraft + 50)
-    check("ask: the text is cut at 10 000 characters, whole characters", text("cl-quick://ask?text=" + long.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
-          == String(repeating: "é", count: 10_000))
+    let cutLong = QCOpenURL.draft(long, after: "")
+    check("ask: a text of more than 10 000 characters is cut there, whole characters, and says so", cutLong.field == String(repeating: "é", count: 10_000) && cutLong.cut)
+    let grown = QCOpenURL.draft(String(repeating: "b", count: 500), after: String(repeating: "a", count: 9_700))
+    check("ask: a link never takes the field past 10 000 characters in all", grown.field.count == 10_000 && grown.cut && grown.field.hasPrefix(String(repeating: "a", count: 9_700) + "\n\n")
+          && QCOpenURL.draft("x", after: String(repeating: "a", count: 10_000)) == (String(repeating: "a", count: 10_000), true)
+          && QCOpenURL.draft("x", after: String(repeating: "a", count: 9_999)) == (String(repeating: "a", count: 9_999), true) && !QCOpenURL.draft("x", after: "old").cut)
     check("ask: only an ask URL has a draft", text("cl-quick://chat?text=hello") == nil && text("cl-quick://other?text=hello") == nil && text("https://ask?text=hello") == nil
           && text("cl-quick://ask/x?text=hello") == nil)
-    check("ask: the text goes after what is in the field, after a blank line", QCOpenURL.draft("new", after: "") == "new" && QCOpenURL.draft("new", after: " \n") == "new"
-          && QCOpenURL.draft("new", after: "old") == "old\n\nnew" && QCOpenURL.draft("new", after: "old\n") == "old\n\nnew" && QCOpenURL.draft("new", after: "old\n\n") == "old\n\nnew")
+    check("ask: the text goes after what is in the field, after a blank line", QCOpenURL.draft("new", after: "").field == "new" && QCOpenURL.draft("new", after: " \n").field == "new"
+          && QCOpenURL.draft("new", after: "old").field == "old\n\nnew" && QCOpenURL.draft("new", after: "old\n").field == "old\n\nnew" && QCOpenURL.draft("new", after: "old\n\n").field == "old\n\nnew")
     // what is done with the match: a chat under way is never ended or replaced
     typealias A = QCOpenURL.Action
     check("url action: idle, another profile: switches to it", QCOpenURL.action(("work", false), current: "main", underway: false) == A.open(profile: "work"))

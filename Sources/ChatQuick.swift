@@ -43,10 +43,13 @@ enum QCQuickText {
 
     /// The field after Ask about this: what was there, a blank line, the quote, a blank line for the caret to stand on.
     static func draft(_ selection: String, after field: String) -> String {
-        let q = quote(selection) + "\n\n"
-        if field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return q }
-        let gap = field.hasSuffix("\n\n") ? "" : field.hasSuffix("\n") ? "\n" : "\n\n"
-        return field + gap + q
+        joined(field, quote(selection) + "\n\n")
+    }
+
+    /// What was in the field, a blank line, then `block` (a blank field is replaced by it, with no gap).
+    static func joined(_ field: String, _ block: String) -> String {
+        if field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return block }
+        return field + (field.hasSuffix("\n\n") ? "" : field.hasSuffix("\n") ? "\n" : "\n\n") + block
     }
 }
 

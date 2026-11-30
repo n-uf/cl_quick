@@ -5665,6 +5665,28 @@ func quickActionChecks() {
     m.field = ""
     chat.handle(openURL: URL(string: "cl-quick://ask?text=")!)
     check("ask url: an empty text acts as chat: the field stays empty", m.field.isEmpty && m.turns.count == turnsBefore)
+    // a Return within a second of a link's draft is ignored (nothing is sent), later ones are the user's
+    m.field = ""
+    chat.handle(openURL: URL(string: "cl-quick://ask?text=draft")!)
+    m.submit(marked: false)
+    check("ask url: a Return just after the draft sends nothing", m.field == "draft" && m.turns.count == turnsBefore && m.linkDraftHoldsReturn, "\(m.field) \(m.turns.count)")
+    m.linkDraftAt = Date(timeIntervalSinceNow: -2)
+    check("ask url: the hold ends after a second", !m.linkDraftHoldsReturn)
+    // while a send waits (attachments being read, a switch of account) the draft isn't added: nothing would send it by Return
+    m.field = "typed"; m.linkDraftAt = nil
+    m.preparing = 1
+    m.send()
+    chat.handle(openURL: URL(string: "cl-quick://ask?text=sneaky")!)
+    check("ask url: a send waiting for attachments takes no draft", m.sendWhenReady && !m.takesLinkDraft && m.field == "typed" && m.turns.count == turnsBefore
+          && m.dictationNote == QCOpenURL.waitingLine && !m.turns.contains { $0.question.contains("sneaky") }, "\(m.field) \(m.turns.count) \(String(describing: m.dictationNote))")
+    m.cancelSendWhenReady(); m.preparing = 0; m.dictationNote = nil
+    // (the model's own call: opening the bar draws the notice from the real switcher, which has no switch waiting here)
+    m.switchNotice = .waiting(wanted: "other@example.com")
+    m.addDraft("sneaky")
+    check("ask url: a switch of account waiting takes no draft", !m.takesLinkDraft && m.field == "typed" && m.turns.count == turnsBefore
+          && m.dictationNote == QCOpenURL.waitingLine && !m.turns.contains { $0.question.contains("sneaky") }, "\(m.field) \(m.turns.count) \(String(describing: m.dictationNote))")
+    m.switchNotice = nil; m.dictationNote = nil; m.field = ""
+    check("ask url: with nothing waiting it takes it again", m.takesLinkDraft)
     m.newChat()
     check("quick: no follow-up without a message to follow", !m.followUp("> x\n\nExplain this."))
     chat.hide(); spin(0.2)
