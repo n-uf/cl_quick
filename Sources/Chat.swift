@@ -2395,6 +2395,8 @@ final class QuickChatPanel: NSPanel {
     /// cl_quick has no menu bar of its own, so the Edit keys are handled here: cut, copy, paste, select all, undo and
     /// redo go to whatever has the keyboard (the field, or a selected answer); ⌘N starts a new chat, ⌘W hides.
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        // the picture viewer's lightbox, while it is up in this panel: Esc, ⌘W, ⌘Z, ⌘+ ⌘− ⌘0 are its (ImageViewer.swift)
+        if QCImageViewer.shared.handle(e, in: self) { return true }
         // the digit keys (QCDigitKeys), by key code: no ⌘ digit is a text edit, and the key is taken at any step. Only while the
         // panel is the key window: ⌘1 typed in Settings is Settings', never the chat's size.
         if isKeyWindow, let action = QCDigitKeys.action(for: e) {

@@ -1,0 +1,442 @@
+// ImageOverlay: the picture viewer's lightbox (ImageViewer.swift holds its state). A view over the whole content of the chat
+// panel, inside QuickChatPanel and never a window of its own: it dims what is behind it (near-black at 85 %), shows the
+// picture centred, fitted and rounded, and puts a slim column of borderless buttons just outside the picture's top right
+// corner. A click on the dimmed area closes it. No motion: everything is there or not.
+//
+// Layout (QCViewerLayout, ImageEdit.swift) is a pure function of the panel's size, the picture's size and the zoom.
+
+import AppKit
+import SwiftUI
+
+/// The lightbox: dim, picture, the column of buttons and (while the pen's settings are out) their card.
+final class QCViewerOverlay: NSView {
+    unowned let viewer: QCImageViewer
+    let canvas = QCCanvasView(frame: .zero)
+    let column: QCViewerHost<QCViewerColumn>
+    let card: QCViewerHost<QCPenCard>
+    /// Who had the keyboard before the lightbox took it (the field, mostly), given back when it goes.
+    private weak var previous: NSResponder?
+    private var keyObserver: NSObjectProtocol?
+
+    /// The chat panel the lightbox lies in (the one on screen, else the one there is).
+    static func panel() -> QuickChatPanel? {
+        let panels = NSApp.windows.compactMap { $0 as? QuickChatPanel }
+        return panels.first { $0.isVisible } ?? panels.first
+    }
+
+    init(viewer: QCImageViewer, frame: NSRect) {
+        self.viewer = viewer
+        column = QCViewerHost(rootView: QCViewerColumn(viewer: viewer))
+        card = QCViewerHost(rootView: QCPenCard(viewer: viewer))
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+        wantsLayer = true
+        // the dim: the bubble's near-black at 85 %, with the panel's own corners so it never spills past the card
+        layer?.backgroundColor = NSColor(QCColor.bubble).withAlphaComponent(0.85).cgColor
+        layer?.cornerRadius = QCSpace.corner
+        layer?.masksToBounds = true
+        if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
+        canvas.viewer = viewer
+        addSubview(canvas)
+        addSubview(column)
+        addSubview(card)
+        card.isHidden = true
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Image")
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // a press here never starts a move of the panel
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// A click on the dimmed area (the picture, the column and the card take their own).
+    override func mouseDown(with event: NSEvent) { viewer.close() }
+    /// Nothing typed goes to the field behind the dim.
+    override func keyDown(with event: NSEvent) {}
+    override func accessibilityPerformCancel() -> Bool { viewer.close(); return true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard viewer.overlay === self else { return }
+        if viewer.fitting { viewer.fit() } else { relayout() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        viewer.backingChanged()
+    }
+
+    /// Everything where it belongs: the picture in the middle, the column at its top right corner, the card beside the
+    /// column's colour button.
+    func relayout() {
+        let size = bounds.size
+        let rect = QCViewerLayout.picture(displayed: canvas.display, in: size)
+        canvas.frame = rect
+        canvas.clampCentre()
+        canvas.needsDisplay = true
+        let items = QCViewerColumn.items(fitting: viewer.fitting, editable: viewer.editable, pencil: viewer.pencil)
+        let placed = QCViewerLayout.column(picture: rect, height: QCViewerColumn.height(of: items), in: size)
+        column.frame = placed.frame
+        if viewer.columnInside != placed.inside { viewer.columnInside = placed.inside }
+        let showCard = viewer.settingsOpen && viewer.pencil && viewer.editable
+        card.isHidden = !showCard
+        if showCard {
+            let cs = QCPenCard.size
+            let x = max(placed.frame.minX - QCViewerLayout.gap - cs.width, QCViewerLayout.edge)
+            let top = placed.frame.minY + (QCViewerColumn.offset(of: .colour, in: items) ?? 0)
+            let y = max(min(top, size.height - QCViewerLayout.edge - cs.height), QCViewerLayout.edge)
+            card.frame = CGRect(x: x, y: y, width: cs.width, height: cs.height)
+        }
+    }
+
+    /// The lightbox takes the keyboard from the field while it is up (nothing typed lands behind the dim), and takes it
+    /// back if the panel was away and the field was handed the keyboard on its return.
+    func takeKeyboard() {
+        guard let w = window else { return }
+        previous = w.firstResponder
+        w.makeFirstResponder(self)
+        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, let w = self.window, w.firstResponder !== self else { return }
+                w.makeFirstResponder(self)
+            }
+        }
+    }
+
+    /// Gone: out of the panel, the keyboard back where it was.
+    func tearDown() {
+        if let o = keyObserver { NotificationCenter.default.removeObserver(o) }
+        keyObserver = nil
+        if let w = window, w.firstResponder === self {
+            if let p = previous as? NSView, p.window === w { w.makeFirstResponder(p) }
+            else { (w as? QuickChatPanel)?.focusField() }
+        }
+        removeFromSuperview()
+    }
+}
+
+/// A hosting view for the lightbox's buttons: the first press counts, and never moves the panel.
+final class QCViewerHost<V: View>: NSHostingView<V> {
+    required init(rootView: V) {
+        super.init(rootView: rootView)
+        if #available(macOS 13.3, *) { safeAreaRegions = [] }          // the panel's transparent title bar is no safe area
+    }
+    @MainActor required dynamic init?(coder: NSCoder) { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+}
+
+/// The picture drawn at the zoom (`scale`: points per picture pixel), panned by its `centre`, with the marks over it. Its
+/// frame is the picture's, or the box it is in when it is zoomed past that. Flipped: marks are from the top left, as
+/// QCImageEdit.flatten takes them.
+final class QCCanvasView: NSView {
+    weak var viewer: QCImageViewer?
+    private var picture: CGImage?
+    private(set) var pixels: CGSize = .zero
+    var strokes: [QCStroke] = []
+    private var drawing: QCStroke?
+    var onChange: () -> Void = {}
+    var pencil = false { didSet { window?.invalidateCursorRects(for: self); drawing = nil } }
+    /// Points per picture pixel (the percent over the screen's pixels per point).
+    var scale: CGFloat = 0.5 { didSet { needsDisplay = true } }
+    /// The picture pixel at the middle of the view.
+    private(set) var centre = CGPoint.zero
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// The size the whole picture is shown at.
+    var display: CGSize { CGSize(width: pixels.width * scale, height: pixels.height * scale) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = QCViewerLayout.corner
+        layer?.masksToBounds = true
+        if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// A picture (the zoom is the viewer's to set; the pan stays when the picture is the same size, as after a flatten).
+    func load(_ image: QCImage) {
+        strokes = []
+        drawing = nil
+        picture = QCImageEdit.decode(image)
+        let size = picture.map { CGSize(width: $0.width, height: $0.height) } ?? image.pixels
+        if size != pixels { pixels = size; centreOnPicture() }
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Attached image")
+        needsDisplay = true
+    }
+
+    func centreOnPicture() { centre = CGPoint(x: pixels.width / 2, y: pixels.height / 2) }
+
+    /// Where the picture's top left corner lies in the view: in the middle when it is smaller, else panned by `centre`
+    /// and never past an edge.
+    var offset: CGPoint {
+        func axis(_ view: CGFloat, _ shown: CGFloat, _ c: CGFloat) -> CGFloat {
+            shown <= view ? (view - shown) / 2 : min(0, max(view - shown, view / 2 - c * scale))
+        }
+        return CGPoint(x: axis(bounds.width, display.width, centre.x), y: axis(bounds.height, display.height, centre.y))
+    }
+
+    /// The centre kept where the picture really is (after the zoom or the frame changed).
+    func clampCentre() {
+        guard scale > 0 else { return }
+        let o = offset
+        centre = CGPoint(x: (bounds.width / 2 - o.x) / scale, y: (bounds.height / 2 - o.y) / scale)
+    }
+
+    func pan(byPoints d: CGPoint) {
+        guard scale > 0 else { return }
+        centre = CGPoint(x: centre.x - d.x / scale, y: centre.y - d.y / scale)
+        clampCentre()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirty: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let o = offset
+        ctx.saveGState()
+        ctx.translateBy(x: o.x, y: o.y)
+        ctx.scaleBy(x: scale, y: scale)
+        if let picture {
+            ctx.saveGState()
+            ctx.interpolationQuality = .high
+            ctx.translateBy(x: 0, y: pixels.height)          // an image is drawn upright in a context that grows upward
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(picture, in: CGRect(origin: .zero, size: pixels))
+            ctx.restoreGState()
+        }
+        QCImageEdit.draw(strokes + (drawing.map { [$0] } ?? []), in: ctx, pixels: pixels)
+        ctx.restoreGState()
+    }
+
+    /// A point of the event in the picture's own pixels, held to the picture.
+    private func point(_ e: NSEvent) -> CGPoint {
+        let p = convert(e.locationInWindow, from: nil), o = offset
+        guard scale > 0 else { return .zero }
+        return CGPoint(x: min(max((p.x - o.x) / scale, 0), pixels.width), y: min(max((p.y - o.y) / scale, 0), pixels.height))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard pencil, let viewer else { return }
+        viewer.closeSettings()
+        let pen = viewer.pen
+        drawing = QCStroke(points: [point(event)], tool: pen.tool, ink: pen.ink, thickness: pen.thickness)
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard pencil else { return pan(byPoints: CGPoint(x: event.deltaX, y: event.deltaY)) }
+        guard var s = drawing else { return }
+        let p = point(event)
+        switch s.tool {
+        case .pen, .highlighter: s.points.append(p)
+        case .box, .arrow: s.points = [s.points[0], p]
+        }
+        drawing = s
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard pencil, let s = drawing else { return }
+        drawing = nil
+        if s.isMark { strokes.append(s); onChange() }
+        needsDisplay = true
+    }
+
+    /// The trackpad's (or a wheel's) scroll pans a picture zoomed past the box.
+    override func scrollWheel(with event: NSEvent) {
+        let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        pan(byPoints: CGPoint(x: event.scrollingDeltaX * k, y: event.scrollingDeltaY * k))
+    }
+
+    override func magnify(with event: NSEvent) {
+        viewer?.pinch(by: event.magnification, ended: event.phase == .ended || event.phase == .cancelled)
+    }
+
+    override func resetCursorRects() {
+        if pencil { addCursorRect(bounds, cursor: .crosshair) }
+    }
+}
+
+// MARK: - The column
+
+/// The column of borderless buttons: ✕, zoom, the pencil and, while drawing, its tools. The same list gives the SwiftUI
+/// view its rows and the overlay the column's height, so the two always agree.
+struct QCViewerColumn: View {
+    @ObservedObject var viewer: QCImageViewer
+
+    enum Item: Hashable {
+        case close, zoomOut, zoomIn, fit, percent, pencil
+        case tool(QCTool), colour, undo, clear
+        case gap(Int)
+    }
+    static let spacing: CGFloat = 2
+    static let gapHeight: CGFloat = 6
+    static let labelHeight: CGFloat = 14
+
+    /// What the column holds, top to bottom: ✕; − + and, while not fitted, Fit and the percent; the pencil (a picture not
+    /// sent yet) and, while drawing, the tools, the colour button, undo and clear.
+    static func items(fitting: Bool, editable: Bool, pencil: Bool) -> [Item] {
+        var list: [Item] = [.close, .gap(0), .zoomIn, .zoomOut]
+        if !fitting { list += [.fit, .percent] }
+        if editable {
+            list += [.gap(1), .pencil]
+            if pencil { list += QCTool.allCases.map { Item.tool($0) } + [.colour, .undo, .clear] }
+        }
+        return list
+    }
+
+    static func height(of item: Item) -> CGFloat {
+        switch item {
+        case .gap: return gapHeight
+        case .percent: return labelHeight
+        default: return QCViewerLayout.columnWidth
+        }
+    }
+
+    static func height(of items: [Item]) -> CGFloat {
+        items.reduce(0) { $0 + height(of: $1) } + spacing * CGFloat(max(items.count - 1, 0))
+    }
+
+    /// Where an item's top lies in the column.
+    static func offset(of item: Item, in items: [Item]) -> CGFloat? {
+        guard let i = items.firstIndex(of: item) else { return nil }
+        return items[..<i].reduce(0) { $0 + height(of: $1) + spacing }
+    }
+
+    var body: some View {
+        let items = Self.items(fitting: viewer.fitting, editable: viewer.editable, pencil: viewer.pencil)
+        VStack(spacing: Self.spacing) {
+            ForEach(items, id: \.self) { row($0) }
+        }
+        .frame(width: QCViewerLayout.columnWidth, height: Self.height(of: items), alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(QCColor.bubble.opacity(viewer.columnInside ? 0.8 : 0)))
+        .environment(\.colorScheme, .dark)
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder private func row(_ item: Item) -> some View {
+        switch item {
+        case .close:
+            QCIconButton(symbol: "xmark", help: "Close (Esc)", small: true, label: "Close") { viewer.close() }
+                .qcPointingHand()
+                // the button with the keyboard's focus ring: it is the one Return would press
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(QCColor.soft.opacity(0.7), lineWidth: 1.5))
+        case .zoomIn:
+            QCIconButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)", small: true, label: "Zoom in",
+                         enabled: viewer.percent < QCZoom.most - 0.5) { viewer.zoomIn() }.qcPointingHand()
+        case .zoomOut:
+            QCIconButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", small: true, label: "Zoom out",
+                         enabled: viewer.percent > QCZoom.least + 0.5) { viewer.zoomOut() }.qcPointingHand()
+        case .fit:
+            QCIconButton(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", small: true, label: "Fit") { viewer.fit() }
+                .qcPointingHand()
+        case .percent:
+            Text(QCZoom.label(viewer.percent))
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit()).foregroundColor(QCColor.soft)
+                .frame(height: Self.labelHeight).accessibilityLabel("Zoom \(QCZoom.label(viewer.percent))")
+        case .pencil:
+            QCIconButton(symbol: "pencil", help: viewer.pencil ? "Stop drawing" : "Draw", small: true, label: "Pencil", on: viewer.pencil) { viewer.togglePencil() }
+                .qcPointingHand()
+        case .tool(let tool):
+            QCIconButton(symbol: tool.symbol, help: tool.name, small: true, label: tool.name, on: viewer.pen.tool == tool) { viewer.pen.tool = tool }
+                .qcPointingHand()
+        case .colour:
+            QCPenDot(viewer: viewer)
+        case .undo:
+            QCIconButton(symbol: "arrow.uturn.backward", help: "Undo the last mark (⌘Z)", small: true, label: "Undo the last mark",
+                         enabled: viewer.strokeCount > 0) { viewer.undo() }.qcPointingHand()
+        case .clear:
+            QCIconButton(symbol: "trash", help: "Clear the marks", small: true, label: "Clear the marks",
+                         enabled: viewer.strokeCount > 0) { viewer.clear() }.qcPointingHand()
+        case .gap:
+            Color.clear.frame(height: Self.gapHeight)
+        }
+    }
+}
+
+extension QCInk {
+    var color: Color { Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b, opacity: 1) }
+}
+
+/// The pen's colour as a dot: it shows the colour in use, and a press puts the card with the colours and thicknesses out
+/// beside the column (or away again).
+struct QCPenDot: View {
+    @ObservedObject var viewer: QCImageViewer
+    @State private var hover = false
+    var body: some View {
+        Button { viewer.toggleSettings() } label: {
+            Circle().fill(viewer.pen.ink.color).frame(width: 14, height: 14)
+                .overlay(Circle().strokeBorder(viewer.settingsOpen ? QCColor.accent : QCColor.text.opacity(hover ? 0.9 : 0.55), lineWidth: 1.5))
+                .frame(width: QCViewerLayout.columnWidth, height: QCViewerLayout.columnWidth)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover ? QCColor.hover : .clear))
+                .qcControl()
+        }
+        .buttonStyle(.plain).qcPointingHand().onHover { hover = $0 }
+        .help("Colour and thickness")
+        .accessibilityLabel("Pen colour and thickness")
+    }
+}
+
+// MARK: - The pen's settings
+
+/// The card beside the column: the pen's thickness (thin, medium, thick) and colour (six swatches). The tools are in the
+/// column. A press on a choice takes it; the card stays until the dot is pressed again or a mark is started.
+struct QCPenCard: View {
+    @ObservedObject var viewer: QCImageViewer
+    static let size = CGSize(width: 184, height: 112)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            label("Thickness")
+            HStack(spacing: 4) {
+                ForEach(QCThickness.allCases, id: \.self) { t in
+                    let on = viewer.pen.thickness == t
+                    Button { viewer.pen.thickness = t } label: {
+                        Capsule().fill(on ? QCColor.accent : QCColor.soft)
+                            .frame(width: 24, height: max(t.pixels * 0.9, 2))
+                            .frame(width: 52, height: 26)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? QCColor.accent.opacity(0.18) : QCColor.hover))
+                            .qcControl()
+                    }
+                    .buttonStyle(.plain).qcPointingHand().help(t.name)
+                    .accessibilityLabel(t.name).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            label("Colour")
+            HStack(spacing: 6) {
+                ForEach(QCInk.allCases, id: \.self) { ink in
+                    let on = viewer.pen.ink == ink
+                    Button { viewer.pen.ink = ink } label: {
+                        Circle().fill(ink.color).frame(width: 16, height: 16)
+                            .overlay(Circle().strokeBorder(QCColor.line))
+                            .padding(2)
+                            .overlay(Circle().strokeBorder(on ? QCColor.text : .clear, lineWidth: 1.5))
+                            .frame(width: 22, height: 22)
+                            .qcControl()
+                    }
+                    .buttonStyle(.plain).qcPointingHand().help(ink.name)
+                    .accessibilityLabel(ink.name).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.surface))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.line))
+        .environment(\.colorScheme, .dark)
+        .ignoresSafeArea()
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 10.5, weight: .medium)).foregroundColor(QCColor.muted).frame(height: 13)
+    }
+}
