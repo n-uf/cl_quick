@@ -47,8 +47,13 @@ enum QCOpenURL {
     static let waitingLine = "A message is about to go; the link's text wasn't added."
     /// The lines the field shows (ChatViews: its height stops at six).
     static let fieldLines = 6
-    static let scrollPrefix = "The link's text is "
-    static func scrollLine(_ lines: Int) -> String { "\(scrollPrefix)\(lines) lines; scroll to read it all." }
+    /// About what six lines of the field hold (a few characters over 60 a line), for one long line that wraps.
+    static let fieldChars = 360
+    static let scrollLine = "The link's text is long; scroll to read it all."
+    /// The draft is taller than the field: more than six lines, or one that wraps past them (about 360 characters).
+    static func tallerThanField(_ text: String) -> Bool {
+        text.count > fieldChars || text.split(separator: "\n", omittingEmptySubsequences: false).count > fieldLines
+    }
 
     /// A text the field can show as it is (the field is six lines tall with no scroller, so nothing hides in it). Kept:
     /// newline and tab; U+200D only after an emoji scalar or modifier and never twice in a row; U+200C only between two
@@ -197,10 +202,9 @@ extension QuickChatModel {
         guard takesLinkDraft else { dictationNote = QCOpenURL.waitingLine; return }
         let r = QCOpenURL.draft(text, after: field)
         // the field is six lines tall with no scroller and the caret ends the draft, so a longer one's start is out of sight
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
         if r.cut { dictationNote = QCOpenURL.capNote }
-        else if lines > QCOpenURL.fieldLines { dictationNote = QCOpenURL.scrollLine(lines) }
-        else if let note = dictationNote, note == QCOpenURL.capNote || note == QCOpenURL.waitingLine || note.hasPrefix(QCOpenURL.scrollPrefix) { dictationNote = nil }
+        else if QCOpenURL.tallerThanField(text) { dictationNote = QCOpenURL.scrollLine }
+        else if let note = dictationNote, note == QCOpenURL.capNote || note == QCOpenURL.waitingLine || note == QCOpenURL.scrollLine { dictationNote = nil }
         guard r.field != field else { return }
         field = r.field
         linkDraftAt = ProcessInfo.processInfo.systemUptime

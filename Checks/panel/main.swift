@@ -5678,9 +5678,15 @@ func quickActionChecks() {
     // a draft taller than the field says so (six lines, no scroller)
     m.field = ""; m.dictationNote = nil
     m.addDraft((1...9).map { "line \($0)" }.joined(separator: "\n"))
-    check("ask url: a draft of 9 lines gets the scroll line", m.dictationNote == QCOpenURL.scrollLine(9) && m.dictationNote == "The link's text is 9 lines; scroll to read it all.", "\(String(describing: m.dictationNote))")
+    check("ask url: a draft of 9 lines gets the scroll line", m.dictationNote == QCOpenURL.scrollLine && m.dictationNote == "The link's text is long; scroll to read it all.", "\(String(describing: m.dictationNote))")
     m.field = ""; m.addDraft("one\ntwo")
     check("ask url: a short one clears that line", m.dictationNote == nil && m.field == "one\ntwo")
+    // one long line wraps past the six lines too (about 360 characters)
+    m.field = ""; m.addDraft(String(repeating: "word ", count: 80))
+    check("ask url: one long line of 400 characters gets the scroll line", m.dictationNote == QCOpenURL.scrollLine, "\(String(describing: m.dictationNote))")
+    m.field = ""; m.addDraft(String(repeating: "w", count: 360))
+    check("ask url: 360 characters on one line is the most with no scroll line", m.dictationNote == nil && !QCOpenURL.tallerThanField(String(repeating: "w", count: 360))
+          && QCOpenURL.tallerThanField(String(repeating: "w", count: 361)) && !QCOpenURL.tallerThanField("1\n2\n3\n4\n5\n6") && QCOpenURL.tallerThanField("1\n2\n3\n4\n5\n6\n7"))
     m.field = ""; m.dictationNote = nil
     // a Return took the field into the queue behind a running answer: the draft goes into the fresh field, never into the
     // queued message (which keeps its words and goes in its turn)
