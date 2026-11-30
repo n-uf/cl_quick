@@ -1,8 +1,8 @@
 # Sourced by build.sh and Checks/*.sh (needs $repo): the shared modules cl_quick compiles from source, ProfileCore <- Runs
 # <- ClaudeAuth (with ClaudeSignIn), from the tagged release of n-uf/cl_kit vendored in Vendor/cl_kit-<tag>/ (Vendor/CL_KIT
 # names it; scripts/vendor.sh copies a tag). The build recipe is cl_kit's own (its scripts/modules.sh); this file only
-# points it at the vendored copy and always builds without the Keychain: cl_quick never reads it, so the kit's no-keychain
-# build leaves out Auth/Keychain.swift and Auth/DiscoveryApp.swift (its chat and session readers, which cl_quick never calls).
+# points it at the vendored copy. cl_quick never reads the Keychain, and since cl_kit 26.11.10 the kit has no Keychain
+# file at all (the Keychain reader and the desktop app's session readers went to cl_audit): there is no build mode to pick.
 #
 # and AddressPrivacy, a fourth, standalone one (cl_kit's Privacy/, vendored: Apple's UI frameworks, no other module of ours;
 # cl_audit uses it too): the blurred stand-in of an address, its views and the plain text API. Built by the copy's own
@@ -11,7 +11,7 @@
 # and MenuRows, a fifth, on top of ProfileCore and AddressPrivacy (cl_kit's MenuRows/, vendored): the menu bar menu's account
 # rows. Built by the copy's own kit_build_menurows, after the two it imports, into the same OUT.
 #
-#   build_modules OUT no-keychain [swiftc flags...]   builds the five into OUT
+#   build_modules OUT [swiftc flags...]               builds the five into OUT
 #   build_address_privacy OUT [swiftc flags...]       builds AddressPrivacy alone into OUT (its own suite)
 #   modules_link OUT                                  prints the flags that link them
 #   module_sources Core|Run|Auth [left-out names...]  a module's vendored sources, one path per line
@@ -31,12 +31,12 @@ module_sources() { kit_sources "$@"; }
 build_address_privacy() { kit_build_privacy "$@"; }
 
 build_modules() {
-  local out="$1" keychain="$2"; shift 2
-  [ "$keychain" = no-keychain ] || { echo "build_modules: cl_quick builds the modules without the Keychain only" >&2; return 64; }
-  kit_build "$out" no-keychain "$@" || return 1
+  local out="$1"; shift
+  kit_build "$out" "$@" || return 1
   build_address_privacy "$out" "$@" || return 1
   kit_build_menurows "$out" "$@"
 }
 
-# MenuRows' flags come BEFORE ProfileCore's and AddressPrivacy's (a static library comes before the ones it needs)
+# MenuRows' flags come BEFORE ProfileCore's and AddressPrivacy's (a static library comes before the ones it needs); MenuRows
+# needs AddressPrivacy only
 modules_link() { kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; }
