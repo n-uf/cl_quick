@@ -2227,7 +2227,7 @@ final class QuickChat {
     /// user's size (chatHeight, barExtra) is touched. The bar keeps growing as it does wherever it was put (fit() holds
     /// its top edge, and the visible frame's bottom stops it), and a chat that is not showing is not moved.
     func move(to spot: QCSpot) {
-        guard let p = panel, p.isVisible, p.isIdle, let vis = visibleFrame(of: p) else { return }
+        guard let p = panel, p.isVisible, p.isIdle, !QCImageViewer.shared.isOpen, let vis = visibleFrame(of: p) else { return }
         var f = p.frame
         f.size = NSSize(width: min(f.width, vis.width), height: min(f.height, vis.height))
         f.origin = QCGeometry.origin(for: spot, size: f.size, in: vis)
@@ -2560,6 +2560,9 @@ final class QuickChatPanel: NSPanel {
     /// field would take them as text: they are read here, before the event goes anywhere, and handled as the ⌘ digits are
     /// (QCDigitKeys). Caps Lock off again: a text-input window kept invisible for it is back to normal (macOS may reuse it).
     override func sendEvent(_ event: NSEvent) {
+        // the picture viewer's lightbox is up in this panel: no key is read for the chat behind the dim (⌃ digits, fn arrows,
+        // ⇧fn, Esc's bars); it goes on as it is, to the lightbox (QCViewerOverlay, QuickChatPanel.performKeyEquivalent)
+        if event.type == .keyDown, let o = QCImageViewer.shared.overlay, o.window === self { super.sendEvent(event); return }
         if event.type == .keyDown, !event.modifierFlags.contains(.command), let action = QCDigitKeys.action(for: event) {
             takeDigit(action, event)
             return

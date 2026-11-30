@@ -119,7 +119,8 @@ final class QCViewerOverlay: NSView {
     func tearDown() {
         if let o = keyObserver { NotificationCenter.default.removeObserver(o) }
         keyObserver = nil
-        if let w = window, w.firstResponder === self {
+        // (the keyboard may be in the lightbox's own buttons: a press on one, the focus ring's Tab)
+        if let w = window, let r = w.firstResponder as? NSView, r === self || r.isDescendant(of: self) {
             if let p = previous as? NSView, p.window === w { w.makeFirstResponder(p) }
             else { (w as? QuickChatPanel)?.focusField() }
         }

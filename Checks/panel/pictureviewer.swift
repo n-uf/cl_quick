@@ -468,6 +468,14 @@ func imageViewerChecks() {
                       key("1", 18, .command), key("g", 5, .command), key("c", 8, [.command, .shift])].compactMap { $0 }
         check("viewer: ⌘F ⌘J ⌘[ ⌘D ⌘N ⌘1 ⌘G ⇧⌘C are not for what is behind the dim", behind.count == 8 && behind.allSatisfy { !panel.performKeyEquivalent(with: $0) }
               && !m.find.isOpen && m.turns.count == turnsBefore && panel.firstResponder === o && v.overlay === o)
+        let thinkingBefore = "\(m.thinking)", choiceBefore = "\(m.choice)", frameBefore = panel.frame
+        for e in [key("\u{F72C}", 116, [.function]), key("\u{F72D}", 121, [.function]), key("\u{F72C}", 116, [.function, .shift]), key("\u{F703}", 124, [.function]),
+                  key("1", 18, .control), key("2", 19, .control)].compactMap({ $0 }) { panel.sendEvent(e) }
+        spin(0.2)
+        check("viewer: fn↑ fn↓ ⇧fn↑ fn→ and ⌃1 ⌃2 do nothing while it is up (no step, no move)",
+              "\(m.thinking)" == thinkingBefore && "\(m.choice)" == choiceBefore && panel.frame == frameBefore && v.overlay === o && panel.firstResponder === o)
+        chat.move(to: QCSpot(across: .centre, down: .top))
+        check("viewer: …nor the move itself", panel.frame == frameBefore)
         panel.quietKey = false
         check("viewer: Return closes it, as on ✕ (and the keyboard goes back to the field)", { o.keyDown(with: key("\r", 36, [])!); return v.overlay == nil && !(panel.firstResponder is QCViewerOverlay) }())
         panel.quietKey = true
@@ -475,6 +483,15 @@ func imageViewerChecks() {
         m.find.close()
         panel.quietKey = false
     } else { check("viewer: the lightbox opens in the chat", false) }
+    // the keyboard in one of the lightbox's own views (a column button): closing gives it back to the field
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        let button = ViewerKeyView(frame: .zero)
+        o.column.addSubview(button)
+        check("viewer: a view inside the lightbox can hold the keyboard", panel.makeFirstResponder(button) && panel.firstResponder === button)
+        v.close()
+        check("viewer: …and closing then gives the keyboard to the field", !(panel.firstResponder is ViewerKeyView) && panel.firstResponder is QCTextView, "\(String(describing: panel.firstResponder))")
+    }
     autoreleasepool { v.show(p1, edit: take) }
     chat.hide()
     check("viewer: hiding the panel closes the lightbox", v.overlay == nil && !v.isOpen)
@@ -696,4 +713,9 @@ private func overlayPictures(into dir: String, take: @escaping (QCImage?) -> QCE
     png("overlay-marks.png")
     v.close(keepStrokes: false)
     win.contentView = nil
+}
+
+/// A view that takes the keyboard, standing for a button of the lightbox that holds it.
+private final class ViewerKeyView: NSView {
+    override var acceptsFirstResponder: Bool { true }
 }
