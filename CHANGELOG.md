@@ -9,11 +9,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 - **`cl-quick://ask?text=…` for launchers.** Raycast and other apps can open the bar with their text already in the
   field as a draft (after what is there, up to 10 000 characters); it never sends, and `folder` works as in `chat`.
 - **Click a picture to see it big, zoom it and draw on it.** A thumbnail, over the field or above a sent message, opens
-  the picture in a window beside the chat (floating only when there is no room), at the size that is sent; Esc or ⌘W closes it
-  and another thumbnail swaps the picture in the same window. Its toolbar has − and + (25 to 400 %, also ⌘− ⌘+, and a pinch),
-  Fit (⌘0), and, for a picture not sent yet, a pencil: drag to draw in Claude's clay, ⌘Z or the undo button takes the last
-  stroke back, Clear takes them all. When the window closes the strokes are drawn into the picture, which takes its place
-  among the attachments. A sent picture is for looking only. Nothing of it is written to disk.
+  the picture over the chat panel itself: the panel is dimmed behind it and the picture sits in the middle, fitted and
+  rounded, at the size that is sent. A click on the dimmed area, Esc or ⌘W closes it. A slim column of icons just outside the
+  picture's top right corner has ✕, − and + (25 to 400 %, also ⌘− ⌘+, a pinch; a zoomed picture pans by dragging or
+  scrolling), Fit (⌘0) and the percent while it is not fitted, and, for a picture not sent yet, a pencil. While drawing the
+  column adds pen, highlighter, box and arrow, a colour dot that opens thickness (thin, medium, thick) and colour (red,
+  orange, yellow, green, blue, white), undo (⌘Z) and Clear. The last tool, colour and thickness are kept until cl_quick quits,
+  never written down. When it closes the marks are drawn into the picture, which takes its place among the attachments.
+  A sent picture is for looking only. Nothing of it is written to disk.
 - **Send the next message right away.** Return no longer waits for the answer: the message is in the chat as your bubble at
   once, tagged "Queued" (with a ✕ to take it back out) while an answer runs, and is asked as soon as the answer before it
   ends, finished, stopped or failed. The same for a message whose pictures are still being read, for Explain and Shorter,
