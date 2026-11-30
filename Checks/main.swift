@@ -1436,6 +1436,9 @@ do {
     try? FileManager.default.removeItem(at: kept.deletingLastPathComponent())
 }
 
+// what cl_kit 26.11.10 handed to cl_quick: the finder, get_usage's reading, the account key, the trail, the key label
+kitMovedChecks()
+
 try? FileManager.default.removeItem(atPath: argsFile)
 print("quick chat checks: \(passed)/\(passed + failed) passed")
 exit(failed == 0 ? 0 : 1)
