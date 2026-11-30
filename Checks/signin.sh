@@ -3,9 +3,9 @@
 # it, against a stand-in Terminal and a stand-in `claude auth login` (Checks/signin/bin/claude): each outcome, a wrong account
 # by id and by address and organisation, stop and a second start ending the login, the lock and the process guard, a folder
 # that isn't ready, cl_quick's own word (a short claude's `initialize`). First, the Keychain lint: nothing cl_quick compiles
-# can read the Keychain (no Auth/Keychain.swift, no `security`, no Security framework), in the sources (what the app ships:
-# the kit's no-keychain build leaves out Auth/Keychain.swift and Auth/DiscoveryApp.swift, the chat and session readers) and in
-# the app built (./build.sh --no-install first, for the app's part). The whole app but its main.swift, and Checks/signin/main.swift in its
+# can read the Keychain (no Keychain reader, no `security`, no Security framework), in the sources (what the app ships: cl_quick's
+# own Sources, including what moved in from the kit, and every file of the vendored kit's modules, which since 26.11.10 holds
+# no Keychain reader at all; the lint is proved on probe files too) and in the app built (./build.sh --no-install first, for the app's part). The whole app but its main.swift, and Checks/signin/main.swift in its
 # place. No window, no real Terminal or claude, nothing outside build/ written; only its own processes are signalled.
 #   Checks/signin.sh
 set -euo pipefail
@@ -18,11 +18,16 @@ mkdir -p "$out"
 # ── the Keychain lint ──
 lint=0; lintn=0
 fail() { echo "FAIL keychain lint: $*"; lint=1; }
-# the leave-out list of the kit's no-keychain build (kit_build: Auth/Keychain.swift and Auth/DiscoveryApp.swift); the lint
-# reads what the app ships, so it leaves out the same two, and checks the vendored recipe still leaves out exactly them
+# since cl_kit 26.11.10 the kit has no Keychain reader and no desktop-session reader left to leave out (Auth/Keychain.swift
+# and Auth/DiscoveryApp.swift went to cl_audit), so nothing is excluded: the lint reads every file of every module. The
+# kit's own seam stays closed: its real tools carry no stored sign-in reader (`stored: nil`), and the kit builds with no mode
 lintn=$((lintn + 1))
-grep -qF 'kit_sources Auth Keychain.swift DiscoveryApp.swift)' "$modules_kit/scripts/modules.sh" \
-  || fail "the vendored recipe's no-keychain build leaves out other than Auth/Keychain.swift and Auth/DiscoveryApp.swift"
+grep -qF 'AuthTools(stored: nil' "$modules_kit/Auth/Authenticator.swift" \
+  || fail "the vendored kit's real tools (AuthTools.system) may carry a stored sign-in reader"
+lintn=$((lintn + 1))
+for gone in Auth/Keychain.swift Auth/DiscoveryApp.swift; do
+  [ -e "$modules_kit/$gone" ] && fail "the vendored kit holds $gone (it went to cl_audit in 26.11.10)"
+done
 # one file's part of the lint (a function, so the self-check below can run it on Keychain.swift itself)
 lint_file() {
   local f="$1"
@@ -34,20 +39,26 @@ lint_file() {
   return 0
 }
 compiled=("$repo"/Sources/*.swift)
-while IFS= read -r f; do compiled+=("$f"); done < <(module_sources Core; module_sources Run; module_sources Auth Keychain.swift DiscoveryApp.swift; module_sources Privacy; module_sources MenuRows)
+while IFS= read -r f; do compiled+=("$f"); done < <(module_sources Core; module_sources Run; module_sources Auth; module_sources Privacy; module_sources MenuRows)
 for f in "${compiled[@]}"; do
   lintn=$((lintn + 1))
   lint_file "$f"
 done
-# the lint still fails when Keychain.swift is compiled in: run it on the kit's own file, it must say so
-lintn=$((lintn + 1))
-if [ -z "$(lint_file "$modules_kit/Auth/Keychain.swift" 2>&1)" ]; then fail "the lint would not catch Auth/Keychain.swift compiled in"; fi
-lintn=$((lintn + 1))
-if [ -z "$(lint_file "$modules_kit/Auth/DiscoveryApp.swift" 2>&1)" ]; then fail "the lint would not catch Auth/DiscoveryApp.swift compiled in"; fi
+# the lint still fails when a Keychain reader is compiled in: the kit no longer has Keychain.swift or DiscoveryApp.swift,
+# so run it on probe files of those names (and of the old reader's names and calls); it must say so for each
+probe="$out/lint-probe"; rm -rf "$probe"; mkdir -p "$probe"
+printf 'import Foundation\nstruct KeychainSignInReader {}\n' > "$probe/Keychain.swift"
+printf 'import Foundation\n' > "$probe/DiscoveryApp.swift"
+printf 'import Security\nlet q = [kSecClass: 1]\nlet s = "/usr/bin/security"\n' > "$probe/Reader.swift"
+for p in Keychain.swift DiscoveryApp.swift Reader.swift; do
+  lintn=$((lintn + 1))
+  if [ -z "$(lint_file "$probe/$p" 2>&1)" ]; then fail "the lint would not catch a $p compiled in"; fi
+done
+rm -rf "$probe"
 lintn=$((lintn + 1))
 grep -q -- '-framework Security' "$repo/build.sh" && fail "build.sh links the Security framework"
 lintn=$((lintn + 1))
-grep -q 'build_modules "$out/modules" no-keychain' "$repo/build.sh" || fail "build.sh doesn't build the modules without the Keychain"
+grep -q 'build_modules "$out/modules" -O' "$repo/build.sh" || fail "build.sh doesn't build the modules through scripts/modules.sh (the vendored kit's own recipe)"
 lintn=$((lintn + 1))
 grep -n -E 'stored: *[A-Za-z]|\.stored *=|systemWithKeychain|KeychainSignInReader' "$repo"/Sources/*.swift >/dev/null && fail "cl_quick passes a stored sign-in reader"
 app="$repo/build/cl_quick.app/Contents/MacOS/cl_quick"
@@ -77,7 +88,7 @@ else
 fi
 
 # ── the suite ──
-build_modules "$out/modules-signin" no-keychain -Onone
+build_modules "$out/modules-signin" -Onone
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-signin")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
