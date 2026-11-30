@@ -1065,6 +1065,10 @@ do {
 
 // ── Use a week reset…: a plain item under a profile's bars, from 80% of the week ─────────────────────────
 do {
+    // the real gate (QCResetGate reads a profile's config file) is checked below against stand-in files; the checks of the
+    // item itself give it as on
+    let realGate = QCResetGate.isOn
+    QCResetGate.isOn = { _ in true }
     // when the block offers it: the week as shown (last known too) at 80% or more, or a limit holding the account back
     func offers(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil) -> Bool { make(l, address: address, problem: problem).offersReset }
     check("reset offered: the week at 80%", offers(level(five: 13, week: 80)))
@@ -1121,6 +1125,81 @@ do {
     check("reset menu: the block ends close to the item, as it does before standby rows", hotBlock.frame.height == QCMenuUsageBlock.height(hotBlock.model, joined: true))
     check("reset menu: the block that offers nothing keeps its plain bottom, with no rows or items after it",
           (resetMenu([cool], rows: false)[0].view as! QCMenuUsageBlock).frame.height == QCMenuUsageBlock.height((resetMenu([cool], rows: false)[0].view as! QCMenuUsageBlock).model))
+
+    // the gate (QCResetGate): the item only where the profile's Claude Code has the resets on, read from its config file
+    do {
+        let injected = QCResetGate.isOn
+        defer { QCResetGate.isOn = injected }
+        QCResetGate.isOn = realGate
+        let on = #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":true,"version":1}}}"#
+        let cases: [(String, String?, Bool)] = [
+            ("enabled in cachedGrowthBookFeatures", on, true),
+            ("enabled in cachedFeatureFlags, a file with no cachedGrowthBookFeatures", #"{"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}}}"#, true),
+            ("enabled in cachedFeatureFlags, cachedGrowthBookFeatures null", #"{"cachedGrowthBookFeatures":null,"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}}}"#, true),
+            ("other keys beside it", #"{"oauthAccount":{"emailAddress":"x@example.com"},"cachedGrowthBookFeatures":{"a":1,"tengu_cedar_ember":{"enabled":true,"autoContinue":false}}}"#, true),
+            ("enabled in cachedFeatureFlags but cachedGrowthBookFeatures there without it (Claude Code reads one object whole)",
+             #"{"cachedGrowthBookFeatures":{"a":1},"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}}}"#, false),
+            ("feature absent", #"{"cachedGrowthBookFeatures":{"tengu_cedar_halo":false}}"#, false),
+            ("no feature object at all", #"{"oauthAccount":{}}"#, false),
+            ("feature false", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":false}}"#, false),
+            ("feature an empty object", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{}}}"#, false),
+            ("enabled false", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":false}}}"#, false),
+            ("enabled 1 (not the boolean true)", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":1}}}"#, false),
+            ("enabled \"true\" (a string)", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":"true"}}}"#, false),
+            ("the feature's value true itself (not an object)", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":true}}"#, false),
+            ("features not an object", #"{"cachedGrowthBookFeatures":"tengu_cedar_ember"}"#, false),
+            ("tengu_nifty_lemur enabled, cedar_ember absent (the old 5-hour path claims with no question)",
+             #"{"cachedGrowthBookFeatures":{"tengu_nifty_lemur":{"enabled":true,"version":1}}}"#, false),
+            ("tengu_nifty_lemur enabled, cedar_ember off", #"{"cachedGrowthBookFeatures":{"tengu_nifty_lemur":{"enabled":true},"tengu_cedar_ember":{"enabled":false}}}"#, false),
+            ("tengu_nifty_lemur enabled in cachedFeatureFlags only", #"{"cachedFeatureFlags":{"tengu_nifty_lemur":{"enabled":true}}}"#, false),
+            ("malformed JSON", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":true"#, false),
+            ("not an object", "[true]", false),
+            ("an empty file", "", false),
+            ("no file", nil, false),
+        ]
+        var profiles: [String: Profile] = [:]
+        for (n, (name, json, want)) in cases.enumerated() {
+            let dir = home + "/.claude-gate\(n)"
+            try? FileManager.default.removeItem(atPath: dir)
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            if let json { try? json.write(toFile: dir + "/.claude.json", atomically: true, encoding: .utf8) }
+            let p = Profile(id: "gate\(n)", name: "Gate\(n)", folder: dir)
+            profiles[name] = p
+            check("gate: \(name): \(want ? "the item" : "no item")", QCResetGate.isOn(p) == want)
+        }
+        let folderAsFile = home + "/.claude-gatedir"
+        try? FileManager.default.createDirectory(atPath: folderAsFile + "/.claude.json", withIntermediateDirectories: true)
+        check("gate: a folder where the file should be: no item", !QCResetGate.isOn(Profile(id: "gatedir", name: "Dir", folder: folderAsFile)))
+        check("gate: the file is the profile's own (the folder's .claude.json; the home folder's for the default folder)",
+              ClaudeFolder.json("~/.claude") == expand("~/.claude.json") && ClaudeFolder.json(home + "/.claude-gate0") == home + "/.claude-gate0/.claude.json")
+
+        // the answer follows the file (read again when it changed, kept while it didn't)
+        let live = home + "/.claude-gatelive"
+        try? FileManager.default.createDirectory(atPath: live, withIntermediateDirectories: true)
+        let liveP = Profile(id: "gatelive", name: "Live", folder: live)
+        try? on.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: a file that turns it on is seen", QCResetGate.isOn(liveP) && QCResetGate.isOn(liveP))
+        try? #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":false,"version":2}}}"#.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: …and one that turns it off", !QCResetGate.isOn(liveP))
+        try? FileManager.default.removeItem(atPath: live + "/.claude.json")
+        try? on.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: …and on again", QCResetGate.isOn(liveP))
+        try? FileManager.default.removeItem(atPath: live + "/.claude.json")
+        check("gate: …and the file gone", !QCResetGate.isOn(liveP))
+
+        // in the menu: the real gate on top of the 80% rule
+        func gated(_ p: Profile, _ l: QuickChatLevel?) -> String { rshape(resetMenu([info(p, l)], rows: false)) }
+        let gateOn = profiles["enabled in cachedGrowthBookFeatures"]!, nifty = profiles["tengu_nifty_lemur enabled, cedar_ember absent (the old 5-hour path claims with no question)"]!
+        let gateOff = profiles["feature false"]!, gateNone = profiles["no file"]!
+        check("gate menu: enabled and the week at 88%: the item", gated(gateOn, level(five: 13, week: 88)) == "BU")
+        check("gate menu: enabled but the week at 79%: none (the 80% rule stays)", gated(gateOn, level(five: 13, week: 79)) == "B")
+        check("gate menu: enabled, no numbers or a full 5-hour limit: none, then the item", gated(gateOn, nil) == "B" && gated(gateOn, level(five: 100, week: 40)) == "BU")
+        check("gate menu: not enabled, the week at 88% or full: none", gated(gateOff, level(five: 13, week: 88)) == "B" && gated(gateOff, level(five: 13, week: 100)) == "B")
+        check("gate menu: tengu_nifty_lemur alone, the week at 88%: none", gated(nifty, level(five: 13, week: 88)) == "B")
+        check("gate menu: no config file: none", gated(gateNone, level(five: 13, week: 88)) == "B")
+        let mixed = resetMenu([info(gateOn, level(five: 13, week: 88)), info(gateOff, level(five: 13, week: 88)), info(nifty, level(five: 13, week: 95))], rows: false)
+        check("gate menu: per profile: only the one whose Claude Code has the resets on", rshape(mixed) == "BU-B-B", rshape(mixed))
+    }
 
     // the click: the opener gets that profile, and the next open reads it again
     let realAllowReset = QCStatusMenu.allowReset
