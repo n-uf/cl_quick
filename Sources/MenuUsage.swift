@@ -692,14 +692,19 @@ final class QCMenuUsageRefresher {
         // the ask blocks until every answer came, `claude` ended or the time ran out (then it is stopped): off the main
         // thread; the answer is taken on the main queue, which an open menu's run loop serves too
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: folder, usage: true, timeout: giveUp)
+            let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: folder, also: ["get_usage"], timeout: giveUp)
+            let limits: ClaudeAsk.Limits?
+            switch answer.replies["get_usage"] {
+            case .response(let d)?: limits = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]).map(ClaudeAsk.limits)
+            case .error?, nil: limits = nil
+            }
             DispatchQueue.main.async {
                 guard let self, self.running == p.id else { return }
                 trail.said(SignedInAccount.process(answer.account.map { $0 as [String: Any] }))
                 // kept for the account the numbers belong to (the kit's numbersBelongTo with the process's trail): an
                 // answer that comes after the folder moved to another account stays that account's, never the new one's.
                 // An error answer, or none, keeps nothing.
-                if let u = answer.limits, let owner = AccountBook.numbersOwner(record: ClaudeFolder.account(p.path), trail: trail) {
+                if let u = limits, let owner = AccountBook.numbersOwner(record: ClaudeFolder.account(p.path), trail: trail) {
                     var l = store.base(p.id, for: owner) ?? QuickChatLevel()
                     if l.apply(usage: u) { store.record(p.id, account: owner, l) }
                 }

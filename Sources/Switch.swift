@@ -426,7 +426,7 @@ enum SignInWord {
             guard (try? FileManager.default.createDirectory(atPath: workFolder, withIntermediateDirectories: true)) != nil else { return nil }
             let env = ClaudeEnvironment.make(ProcessInfo.processInfo.environment, claude: claude,
                                              configDir: folder.isDefault ? nil : folder.path, traceless: true)
-            let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: workFolder, usage: false, timeout: wait)
+            let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: workFolder, timeout: wait)
             return SignedInAccount.process(answer.account.map { $0 as [String: Any] })
         }
     }

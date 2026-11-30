@@ -73,7 +73,7 @@ func run(_ name: String, config: String?, wantAccount: Bool) {
     var answer: ClaudeAsk.Answer?
     var returned: Date?
     DispatchQueue.global().async {
-        let a = ClaudeAsk.ask(claude: claude, environment: e, folder: folder, usage: true)
+        let a = ClaudeAsk.ask(claude: claude, environment: e, folder: folder, also: ["get_usage"])
         returned = Date()
         DispatchQueue.main.async { answer = a }
     }
@@ -89,8 +89,14 @@ func run(_ name: String, config: String?, wantAccount: Bool) {
     while watch?.ended == nil, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
     let named = a.account?["email"] != nil
     let account = a.account == nil ? "no initialize answer" : named ? "<address>" + (a.account?["organization"] != nil ? " with an organisation" : "") : "names nobody"
-    let limits = a.limits.map { l in !l.available ? "not available" : [l.fiveHour != nil ? "5-hour" : nil, l.week != nil ? "week" : nil].compactMap { $0 }.joined(separator: " and ") + " given" }
-        ?? (a.usageError != nil ? "refused" : "none")
+    let limits: String
+    switch a.replies["get_usage"] {
+    case .response(let d)?:
+        let l = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]).map(ClaudeAsk.limits)
+        limits = l.map { l in !l.available ? "not available" : [l.fiveHour != nil ? "5-hour" : nil, l.week != nil ? "week" : nil].compactMap { $0 }.joined(separator: " and ") + " given" } ?? "none"
+    case .error?: limits = "refused"
+    case nil: limits = "none"
+    }
     var ok = true
     var step = "not seen"
     if let w = watch, w.registered, let x = w.ended {
