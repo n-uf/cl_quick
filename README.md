@@ -342,7 +342,7 @@ too, and reads nothing of its own.
   digit keys (⌘ with 1 to 5, ⌃ with 1 to 6) follow the key too, on the number row and the keypad, on any layout.
 - **Images.** ⌘V with a screenshot or picture on the clipboard (⌃⇧⌘4 copies one), or with image files copied in Finder,
   attaches it; so does dropping image files or a picture from a page on the bar or the chat window. Each shows as a
-  small thumbnail over the field with a ✕ (Delete in an empty field removes the last one); up to 5 go with a message,
+  large card over the field (a ✕ shows on its corner while the pointer is over it; Delete in an empty field removes the last one); up to 5 go with a message,
   and a sixth is left out with a line saying so. Text on the clipboard always pastes as text. An image alone is a
   message too. Each is scaled down in memory to 1568 px on its long side and sent as PNG (JPEG for a large photo) in
   the same connection as the text, so it stays incognito: no file is made for it, and the chat shows it only as a
@@ -359,8 +359,8 @@ too, and reads nothing of its own.
 - **Files.** The same two ways take a PDF or a text file: drop files from Finder on the bar or the chat window, or copy
   them in Finder and press ⌘V. A PDF (up to 15 MB and 100 pages) and any text or code file (txt, Markdown, CSV, JSON,
   YAML, XML, HTML, logs, Swift, Python, JavaScript/TypeScript, Go, Rust, Java, C, Ruby, shell, SQL, TOML, CSS and the
-  like; up to 400 KB, UTF-8) show as chips next to the thumbnails: a symbol, the name and the page count or size, each
-  with a ✕. They count toward the 5 attachments of a message with the pictures. The whole conversation goes to the
+  like; up to 400 KB, UTF-8) show as cards next to the pictures: a symbol, the name and the page count or size, each
+  with the same ✕ on hover. They count toward the 5 attachments of a message with the pictures. The whole conversation goes to the
   model with every message, so a chat also holds at most about 20 MB of attachments, 100 PDF pages and 400 KB of text
   files in all, counting what was sent earlier in it and what waits in the field (✕ gives the room back, a new chat
   starts from nothing); past that a muted line says so. Claude reads what you attached, with that message; it gets no

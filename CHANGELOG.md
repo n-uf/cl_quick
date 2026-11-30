@@ -8,6 +8,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   the picture like a paste; the file macOS writes sits in a private folder only until it is read into memory.
 - **`cl-quick://ask?text=…` for launchers.** Raycast and other apps can open the bar with their text already in the
   field as a draft (after what is there, up to 10 000 characters); it never sends, and `folder` works as in `chat`.
+- **Attachments over the field are large cards.** A picture or a file is a 112 pt rounded card (more than fit the width scroll
+  sideways), and its ✕ is a round 28 pt button on the card's corner that shows only while the pointer is over the card;
+  VoiceOver has "Remove" on each card. A sent message's attachments stay small.
 - **Click a picture to see it big, zoom it and draw on it.** A thumbnail, over the field or above a sent message, opens
   the picture over the chat panel itself: the panel is dimmed behind it and the picture sits in the middle, fitted and
   rounded, at the size that is sent. A click on the dimmed area, Esc or ⌘W closes it. A slim column of icons just outside the
