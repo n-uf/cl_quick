@@ -136,16 +136,19 @@ account in use and its bars: dimmed, with a hollow lamp, the address (blurred un
 "· standby", and no usage. Point at one and it is highlighted, the address turns sharp and a quiet **Switch…** shows at
 the right; a click anywhere on the row asks the same question as Switch… in Settings. While a sign-in for the profile is
 waited for, its standby rows are dimmed further and do nothing. Under the bars, before the standby rows, a profile whose
-account in use is signed in and whose week shows 80% or more (last known numbers too), or that a limit holds back, has
-one more item, **Use a week reset…** (nothing under 80%, with no numbers, signed out or with a sign-in problem). A click
+account in use is signed in and whose week shows 80% or more (last known numbers too), or that a limit on the week holds
+back, has one more item, **Use a week reset…** (nothing under 80%, with no numbers, signed out or with a sign-in
+problem; a full 5-hour limit alone doesn't count, as a weekly reset doesn't clear it). A click
 opens Terminal on that profile's folder with Claude Code's own `/limit-reset weekly` (the way Add an account… and Switch…
 open Claude Code's sign-in: Terminal, the folder as `CLAUDE_CONFIG_DIR`; nothing is typed for you); Claude Code shows
-what is left and asks before it uses one. cl_quick shows no count, claims nothing itself and never retries; the next time
-the menu opens it reads that profile's numbers again, whatever their age, and that is all it does afterwards. The
-item appears only where Claude Code offers resets: cl_quick looks in that profile's own Claude Code config file
-(`.claude.json`, only for the reset feature's flag `tengu_cedar_ember`, as Claude Code last cached it) and shows nothing
-when the file is missing, unreadable or the feature isn't on. The older 5-hour reset's flag never counts: its
-`/limit-reset` uses a reset without asking. After the standby rows (or straight after the block when
+what is left and asks before it uses one (if only a "full" reset is held, it says so, and `/limit-reset full` can be
+typed there). cl_quick shows no count, claims nothing itself and never retries; each time the menu opens in the next 10
+minutes it reads that profile's numbers again, whatever their age (the Yes may come minutes after the click), and that is
+all it does afterwards. The item appears only where Claude Code offers resets: cl_quick looks in that profile's own
+Claude Code config file (`.claude.json`, only for the reset feature's flag `tengu_cedar_ember` and its stamp, as Claude
+Code last cached them) and shows nothing when the file is missing, unreadable, the cache is over 24 hours old or the
+feature isn't on. The older 5-hour reset's flag (`tengu_nifty_lemur`) never counts, and while it is on in the same cache
+the item is hidden: its `/limit-reset` uses a reset without asking. After the standby rows (or straight after the block when
 there are none) comes **Add an account…**: a plus and the words, in the same dimmed look; it opens Settings on that profile
 with its Add an account… form open, and is dimmed while a sign-in for the profile is waited for. Lines separate profiles
 only, not a profile's block from its rows.

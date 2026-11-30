@@ -4,10 +4,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
-- **Use a week reset… in the menu.** From 80% of the week (or while a limit holds the account back), and only where
+- **Use a week reset… in the menu.** From 80% of the week (or while a limit on the week holds the account back), and only where
   that profile's Claude Code offers resets, its block gets one more item under its bars; a click opens Claude Code's own `/limit-reset weekly` in Terminal on the
   profile's folder, where it shows what is left and asks before it uses one. cl_quick shows no count and reads that
-  profile's numbers again the next time the menu opens.
+  profile's numbers again each time the menu opens in the next 10 minutes.
 - **The menu bar icon shows the usage.** The bubble fills with the default profile's fuller limit, in the menu bar's
   own colour; amber from 80%, crimson and full with the time to the reset beside it while a limit holds the account
   back, and a dashed outline with no numbers.
