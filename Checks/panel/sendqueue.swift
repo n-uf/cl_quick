@@ -178,10 +178,12 @@ func sendQueueChecks() {
         m.field = "R"; m.send()
         m.profileRemoved()
         check("profile removed: the queued message is kept, held, with no target", m.target == nil && m.queued.map(\.question) == ["R"] && m.queueHeld)
+        m.send()          // Return on an empty field with no profile: the hold is not lifted, the bar says why
+        check("profile removed: a Return on an empty field with no profile keeps the hold and says no profile", m.queueHeld && m.queued.count == 1 && m.barProblem == .noProfile && m.turns.isEmpty, "\(m.queueHeld) \(String(describing: m.barProblem))")
         m.target = tg
-        m.update(target: tg, level: nil, offer: nil)
+        m.update(target: tg, level: nil, offer: nil)          // open() on the default profile
         spin(0.3)
-        check("profile removed: the default profile coming back sends nothing on its own", m.turns.isEmpty && m.queued.count == 1 && c.lines.count == before, "\(m.turns.count) \(c.lines.count - before)")
+        check("profile removed: the default profile coming back sends nothing on its own, also after that Return", m.turns.isEmpty && m.queued.count == 1 && c.lines.count == before, "\(m.turns.count) \(c.lines.count - before)")
         m.send()
         check("profile removed: a Return asks it", m.turns.map(\.question) == ["R"] && m.queued.isEmpty)
         spinUntil(40) { finished(m, 1) }

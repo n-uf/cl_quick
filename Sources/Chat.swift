@@ -695,7 +695,9 @@ final class QuickChatModel: ObservableObject {
     /// (`queueHeld`) nothing goes by itself; `userAsked` (a Return, a follow-up) lifts the hold, and is asked even if the
     /// message can't go yet (a full limit, no profile): the user's word stays.
     private func pumpQueue(userAsked: Bool = false) {
-        if userAsked { queueHeld = false }
+        // a Return can't lift the hold while there is no profile to ask on: the bar says so, the queue stays held
+        if userAsked, target != nil { queueHeld = false }
+        if userAsked, target == nil, !queued.isEmpty { barProblem = .noProfile; return }
         guard !queueHeld, let next = queued.first, next.isReady, !busy, !blocked, target != nil else { return }
         barProblem = nil
         // the chat on screen ended: this message starts a new one, with nothing from the old one
