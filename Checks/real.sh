@@ -22,7 +22,7 @@ mkdir -p "$config" "$work"
 build_modules "$out/modules-real" -Onone
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-real")
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/real" \
-  "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$repo/Sources/ClaudeFinder.swift" "$here/real/main.swift" "${link[@]}"
+  "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$here/real/main.swift" "${link[@]}"
 marker="$out/real-marker"
 touch "$marker"; sleep 1
 status=0

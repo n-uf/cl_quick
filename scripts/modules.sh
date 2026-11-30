@@ -14,7 +14,7 @@
 #   build_modules OUT [swiftc flags...]               builds the five into OUT
 #   build_address_privacy OUT [swiftc flags...]       builds AddressPrivacy alone into OUT (its own suite)
 #   modules_link OUT                                  prints the flags that link them
-#   module_sources Core|Run|Auth [left-out names...]  a module's vendored sources, one path per line
+#   module_sources Core|Run|Auth|Privacy|MenuRows [left-out names...]  a module's vendored sources, one path per line
 #   modules_kit, modules_tag                          the vendored copy's folder and its tag
 
 [ -f "$repo/Vendor/CL_KIT" ] || { echo "no Vendor/CL_KIT: run scripts/vendor.sh <tag>" >&2; return 1; }
