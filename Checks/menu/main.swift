@@ -833,15 +833,37 @@ do {
     check("again: and only that profile", !again.readsAgain("beta") && !again.needs(pb, store: store))
     check("again: nothing is read at the click itself (nothing on a timer)", readStarted.isEmpty && !again.reading("alpha"))
     again.refresh(store: store)
-    check("again: the next open asks for it, and the mark is spent", again.reading("alpha") && !again.readsAgain("alpha"))
+    check("again: the next open asks for it", again.reading("alpha"))
+    again.refresh(store: store)         // opened again while it is read: once per open, nothing more is started
     spin(until: { !again.reading("alpha") })
     check("again: it was read, once, and the other profile not at all", readStarted == ["alpha"] && readEnded == ["alpha"], "\(readStarted) \(readEnded)")
-    check("again: tried a moment ago with fresh numbers: nothing needs reading until it is marked again", !again.needs(pa, store: store))
-    again.readAgain("alpha")
-    check("again: marked once more, it needs reading though it was tried a moment ago", again.needs(pa, store: store))
+    // the Yes / No in Claude Code may stay open for minutes: the mark stays for 10 minutes, bypassing freshness and the throttle
+    check("again: the mark stays after the read (the reset may be used later), and the numbers just read are fresh and just tried",
+          again.readsAgain("alpha") && store.level(of: pa)?.age(Date()) == .fresh && again.needs(pa, store: store))
+    again.refresh(store: store)
+    spin(until: { !again.reading("alpha") })
+    check("again: so the next open reads it once more, once", readStarted == ["alpha", "alpha"] && readEnded == ["alpha", "alpha"], "\(readStarted)")
+    check("again: …and the one after", again.needs(pa, store: store))
+    let t0 = Date()
+    again.readAgain("alpha", now: t0)
+    check("again: within the 10 minutes it holds, after them it doesn't",
+          again.readsAgain("alpha", now: t0.addingTimeInterval(QCMenuUsageRefresher.againFor - 1)) && !again.readsAgain("alpha", now: t0.addingTimeInterval(QCMenuUsageRefresher.againFor + 1))
+          && QCMenuUsageRefresher.againFor == 10 * 60)
+    // marks of profiles no longer in the store are dropped at the next open
+    again.readAgain("removed")
+    check("again: a mark for a profile (not in the store) holds until the next open …", again.readsAgain("removed"))
+    again.refresh(store: store); spin(until: { !again.reading("alpha") })
+    check("again: … which drops it", !again.readsAgain("removed"))
     again.readAgain("gone")
     check("again: a profile with no account signed in stays left alone even when marked",
           !again.needs(Profile(id: "gone", name: "Gone", folder: home + "/.claude-nowhere"), store: store))
+    // a mark past its 10 minutes is dropped by the open too
+    let expired = QCMenuUsageRefresher()
+    expired.findClaude = refresher.findClaude; expired.workFolder = refresher.workFolder
+    expired.readAgain("beta", now: Date().addingTimeInterval(-11 * 60))
+    check("again: a mark of 11 minutes ago no longer holds, and its profile with fresh numbers needs nothing", !expired.readsAgain("beta") && !expired.needs(pb, store: store))
+    expired.refresh(store: store)
+    check("again: (its open starts no read)", !expired.reading("beta"))
 }
 // old numbers are asked for again, once the retry time has passed
 var old = got!; old.at = Date().addingTimeInterval(-10 * 60)
@@ -1077,7 +1099,8 @@ do {
     check("reset not offered: the week at 79%", !offers(level(five: 13, week: 79)))
     check("reset not offered: the week at 50%, the 5-hour window at 90% (only the week counts)", !offers(level(five: 90, week: 50)))
     check("reset: the shown number counts (79.6 shows as 80%, 79.4 as 79%)", offers(level(five: 13, week: 79.6)) && !offers(level(five: 13, week: 79.4)))
-    check("reset offered: the 5-hour limit full holds the account back, whatever the week", offers(level(five: 100, week: 40)))
+    check("reset not offered: the 5-hour limit full and the week at 40% (a weekly reset doesn't clear the 5-hour window)", !offers(level(five: 100, week: 40)))
+    check("reset offered: the 5-hour limit full with the week full too", offers(level(five: 100, week: 100)))
     check("reset offered: last known numbers count (the week at 88% read 3 h ago)", offers(level(five: 13, week: 88, ago: 3 * 3600)))
     check("reset offered: a saved full week whose reset is ahead, however old", offers(level(five: 13, week: 100, ago: 26 * 3600)))
     check("reset not offered: last known numbers under 80% don't make it", !offers(level(five: 13, week: 60, ago: 3 * 3600)))
@@ -1115,7 +1138,7 @@ do {
     check("reset menu: no numbers, signed out and a stopped sign-in: not there",
           [info(main, nil), info(main, level(five: 13, week: 88), address: nil), info(main, level(five: 13, week: 88), problem: .stopped),
            info(main, level(five: 13, week: 88), problem: .signedOut)].allSatisfy { rshape(resetMenu([$0])) == "BA" })
-    let two = resetMenu([hot, cool, info(main2, level(five: 100, week: 30), address: "ultra-3@example.com")])
+    let two = resetMenu([hot, cool, info(main2, level(five: 20, week: 100), address: "ultra-3@example.com")])
     check("reset menu: per profile (two offer it, one doesn't), each under its own bars", rshape(two) == "BURA-BA-BUA", rshape(two))
     check("reset menu: the item is a plain one: a title, an action, enabled, no submenu and no view (VoiceOver reads the title)",
           two[1].title == "Use a week reset…" && two[1].action != nil && two[1].target != nil && two[1].isEnabled && two[1].submenu == nil && two[1].view == nil
@@ -1131,27 +1154,47 @@ do {
         let injected = QCResetGate.isOn
         defer { QCResetGate.isOn = injected }
         QCResetGate.isOn = realGate
-        let on = #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":true,"version":1}}}"#
+        // the cache as Claude Code writes it: the features and, beside them, the time of the fetch in milliseconds
+        let ms = Int(Date().timeIntervalSince1970 * 1000), hour = 3600 * 1000
+        func gb(_ features: String, at: Int? = ms) -> String {
+            #"{"cachedGrowthBookFeatures":\#(features)"# + (at.map { #","cachedGrowthBookFeaturesAt":\#($0)"# } ?? "") + "}"
+        }
+        func flags(_ features: String, at: Int? = ms) -> String {
+            #"{"cachedFeatureFlags":\#(features)"# + (at.map { #","cachedFeatureFlagsAt":\#($0)"# } ?? "") + "}"
+        }
+        let cedarOn = #"{"tengu_cedar_ember":{"enabled":true,"version":1}}"#
+        let on = gb(cedarOn)
         let cases: [(String, String?, Bool)] = [
             ("enabled in cachedGrowthBookFeatures", on, true),
-            ("enabled in cachedFeatureFlags, a file with no cachedGrowthBookFeatures", #"{"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}}}"#, true),
-            ("enabled in cachedFeatureFlags, cachedGrowthBookFeatures null", #"{"cachedGrowthBookFeatures":null,"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}}}"#, true),
-            ("other keys beside it", #"{"oauthAccount":{"emailAddress":"x@example.com"},"cachedGrowthBookFeatures":{"a":1,"tengu_cedar_ember":{"enabled":true,"autoContinue":false}}}"#, true),
+            ("enabled in cachedFeatureFlags, a file with no cachedGrowthBookFeatures", flags(#"{"tengu_cedar_ember":{"enabled":true}}"#), true),
+            ("enabled in cachedFeatureFlags, cachedGrowthBookFeatures null",
+             #"{"cachedGrowthBookFeatures":null,"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}},"cachedFeatureFlagsAt":\#(ms)}"#, true),
+            ("other keys beside it", #"{"oauthAccount":{"emailAddress":"x@example.com"},"cachedGrowthBookFeatures":{"a":1,"tengu_cedar_ember":{"enabled":true,"autoContinue":false}},"cachedGrowthBookFeaturesAt":\#(ms)}"#, true),
             ("enabled in cachedFeatureFlags but cachedGrowthBookFeatures there without it (Claude Code reads one object whole)",
-             #"{"cachedGrowthBookFeatures":{"a":1},"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}}}"#, false),
-            ("feature absent", #"{"cachedGrowthBookFeatures":{"tengu_cedar_halo":false}}"#, false),
+             #"{"cachedGrowthBookFeatures":{"a":1},"cachedGrowthBookFeaturesAt":\#(ms),"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}},"cachedFeatureFlagsAt":\#(ms)}"#, false),
+            ("feature absent", gb(#"{"tengu_cedar_halo":false}"#), false),
             ("no feature object at all", #"{"oauthAccount":{}}"#, false),
-            ("feature false", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":false}}"#, false),
-            ("feature an empty object", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{}}}"#, false),
-            ("enabled false", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":false}}}"#, false),
-            ("enabled 1 (not the boolean true)", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":1}}}"#, false),
-            ("enabled \"true\" (a string)", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":"true"}}}"#, false),
-            ("the feature's value true itself (not an object)", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":true}}"#, false),
-            ("features not an object", #"{"cachedGrowthBookFeatures":"tengu_cedar_ember"}"#, false),
+            ("feature false", gb(#"{"tengu_cedar_ember":false}"#), false),
+            ("feature an empty object", gb(#"{"tengu_cedar_ember":{}}"#), false),
+            ("enabled false", gb(#"{"tengu_cedar_ember":{"enabled":false}}"#), false),
+            ("enabled 1 (not the boolean true)", gb(#"{"tengu_cedar_ember":{"enabled":1}}"#), false),
+            ("enabled \"true\" (a string)", gb(#"{"tengu_cedar_ember":{"enabled":"true"}}"#), false),
+            ("the feature's value true itself (not an object)", gb(#"{"tengu_cedar_ember":true}"#), false),
+            ("features not an object", gb(#""tengu_cedar_ember""#), false),
             ("tengu_nifty_lemur enabled, cedar_ember absent (the old 5-hour path claims with no question)",
-             #"{"cachedGrowthBookFeatures":{"tengu_nifty_lemur":{"enabled":true,"version":1}}}"#, false),
-            ("tengu_nifty_lemur enabled, cedar_ember off", #"{"cachedGrowthBookFeatures":{"tengu_nifty_lemur":{"enabled":true},"tengu_cedar_ember":{"enabled":false}}}"#, false),
-            ("tengu_nifty_lemur enabled in cachedFeatureFlags only", #"{"cachedFeatureFlags":{"tengu_nifty_lemur":{"enabled":true}}}"#, false),
+             gb(#"{"tengu_nifty_lemur":{"enabled":true,"version":1}}"#), false),
+            ("tengu_nifty_lemur enabled, cedar_ember off", gb(#"{"tengu_nifty_lemur":{"enabled":true},"tengu_cedar_ember":{"enabled":false}}"#), false),
+            ("tengu_nifty_lemur enabled in cachedFeatureFlags only", flags(#"{"tengu_nifty_lemur":{"enabled":true}}"#), false),
+            ("tengu_nifty_lemur enabled beside cedar_ember enabled (a flipped cache would claim the 5-hour reset with no question)",
+             gb(#"{"tengu_cedar_ember":{"enabled":true},"tengu_nifty_lemur":{"enabled":true}}"#), false),
+            ("tengu_nifty_lemur present and off beside cedar_ember enabled", gb(#"{"tengu_cedar_ember":{"enabled":true},"tengu_nifty_lemur":{"enabled":false,"version":0}}"#), true),
+            ("the cache fetched 23 hours ago", gb(cedarOn, at: ms - 23 * hour), true),
+            ("the cache fetched 25 hours ago (Claude Code stopped refreshing it)", gb(cedarOn, at: ms - 25 * hour), false),
+            ("no stamp beside the features", gb(cedarOn, at: nil), false),
+            ("the stamp of the other object (cachedFeatureFlagsAt beside cachedGrowthBookFeatures)",
+             #"{"cachedGrowthBookFeatures":\#(cedarOn),"cachedFeatureFlagsAt":\#(ms)}"#, false),
+            ("a stamp that is not a number", #"{"cachedGrowthBookFeatures":\#(cedarOn),"cachedGrowthBookFeaturesAt":"now"}"#, false),
+            ("a stamp that is a boolean", #"{"cachedGrowthBookFeatures":\#(cedarOn),"cachedGrowthBookFeaturesAt":true}"#, false),
             ("malformed JSON", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":true"#, false),
             ("not an object", "[true]", false),
             ("an empty file", "", false),
@@ -1173,12 +1216,23 @@ do {
         check("gate: the file is the profile's own (the folder's .claude.json; the home folder's for the default folder)",
               ClaudeFolder.json("~/.claude") == expand("~/.claude.json") && ClaudeFolder.json(home + "/.claude-gate0") == home + "/.claude-gate0/.claude.json")
 
+        // the file is opened without blocking, and only a plain file is taken (a link to one is followed on the way)
+        let fifoDir = home + "/.claude-gatefifo", linkDir = home + "/.claude-gatelink"
+        for d in [fifoDir, linkDir] { try? FileManager.default.removeItem(atPath: d); try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+        check("gate: a FIFO where the file should be is not waited for: no item", mkfifo(fifoDir + "/.claude.json", 0o600) == 0
+              && !QCResetGate.isOn(Profile(id: "gatefifo", name: "Fifo", folder: fifoDir)))
+        try? on.write(toFile: home + "/gate-target.json", atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(atPath: linkDir + "/.claude.json", withDestinationPath: home + "/gate-target.json")
+        check("gate: a link to a plain file (a dotfiles setup) is followed", QCResetGate.isOn(Profile(id: "gatelink", name: "Link", folder: linkDir)))
+
         // the answer follows the file (read again when it changed, kept while it didn't)
         let live = home + "/.claude-gatelive"
         try? FileManager.default.createDirectory(atPath: live, withIntermediateDirectories: true)
         let liveP = Profile(id: "gatelive", name: "Live", folder: live)
         try? on.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
         check("gate: a file that turns it on is seen", QCResetGate.isOn(liveP) && QCResetGate.isOn(liveP))
+        check("gate: …and the same file a day and an hour later says nothing (the age is judged at each look, not kept)",
+              QCResetGate.enabled(inFile: live + "/.claude.json", now: Date().addingTimeInterval(25 * 3600)) == false && QCResetGate.isOn(liveP))
         try? #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":false,"version":2}}}"#.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
         check("gate: …and one that turns it off", !QCResetGate.isOn(liveP))
         try? FileManager.default.removeItem(atPath: live + "/.claude.json")
@@ -1193,7 +1247,9 @@ do {
         let gateOff = profiles["feature false"]!, gateNone = profiles["no file"]!
         check("gate menu: enabled and the week at 88%: the item", gated(gateOn, level(five: 13, week: 88)) == "BU")
         check("gate menu: enabled but the week at 79%: none (the 80% rule stays)", gated(gateOn, level(five: 13, week: 79)) == "B")
-        check("gate menu: enabled, no numbers or a full 5-hour limit: none, then the item", gated(gateOn, nil) == "B" && gated(gateOn, level(five: 100, week: 40)) == "BU")
+        check("gate menu: enabled, no numbers: none", gated(gateOn, nil) == "B")
+        check("gate menu: enabled, a full 5-hour limit and the week at 40%: none (a weekly reset doesn't clear the 5-hour window)", gated(gateOn, level(five: 100, week: 40)) == "B")
+        check("gate menu: enabled, a full 5-hour limit and the week full: the item", gated(gateOn, level(five: 100, week: 100)) == "BU")
         check("gate menu: not enabled, the week at 88% or full: none", gated(gateOff, level(five: 13, week: 88)) == "B" && gated(gateOff, level(five: 13, week: 100)) == "B")
         check("gate menu: tengu_nifty_lemur alone, the week at 88%: none", gated(nifty, level(five: 13, week: 88)) == "B")
         check("gate menu: no config file: none", gated(gateNone, level(five: 13, week: 88)) == "B")
@@ -1202,8 +1258,8 @@ do {
     }
 
     // the click: the opener gets that profile, and the next open reads it again
-    let realAllowReset = QCStatusMenu.allowReset
-    QCStatusMenu.allowReset = { _ in true }
+    let realCurrent = QCStatusMenu.currentProfile
+    QCStatusMenu.currentProfile = { $0 }
     let shared = QCMenuUsageRefresher.shared
     func click(_ item: NSMenuItem) { _ = item.target?.perform(item.action!) }
     check("click: nothing is marked before it", !shared.readsAgain("main") && !shared.readsAgain("work") && opened.isEmpty)
@@ -1213,13 +1269,23 @@ do {
     click(two[9])
     check("click: the second profile's item calls the opener with the second", opened == ["main", "main2"], "\(opened)")
     check("click: and marks that one", shared.readsAgain("main2"))
-    QCStatusMenu.allowReset = { _ in false }
+    // the profile as the store has it at the click (its folder may have changed since the menu was built)
+    var openedFolders: [String] = []
+    let moved = Profile(id: "main", name: "Main", folder: "~/.claude-sample-moved")
+    QCStatusMenu.currentProfile = { _ in moved }
+    let movedItem = QCStatusMenu.resetItem(main, refresher: QCMenuUsageRefresher()) { openedFolders.append($0.folder) }
+    click(movedItem)
+    check("click: the opener gets the profile as the store has it now, not the one the menu was built with", openedFolders == ["~/.claude-sample-moved"], "\(openedFolders)")
+    QCStatusMenu.currentProfile = { _ in nil }
+    let gone = QCMenuUsageRefresher()
     opened = []
-    click(two[1])
-    check("click: a profile removed since the menu was built does nothing (no opener, no mark)", opened.isEmpty)
-    QCStatusMenu.allowReset = realAllowReset
-    check("click: the real rule lets a profile that is still there through, and no other",
-          QCStatusMenu.mayUseReset(main, exists: { _ in true }) && !QCStatusMenu.mayUseReset(main, exists: { _ in false }))
+    click(QCStatusMenu.resetItem(main, refresher: gone) { opened.append($0.id) })
+    check("click: a profile removed since the menu was built does nothing (no opener, no mark)", opened.isEmpty && !gone.readsAgain("main"))
+    QCStatusMenu.currentProfile = realCurrent
+    store.save([pa, pb])        // (earlier sections of this suite put other profiles in the store)
+    let storeHas = QCStatusMenu.currentProfile(Profile(id: "alpha", name: "Old name", folder: "~/.claude-old"))
+    check("click: the real lookup is the store's (a stored profile, with its own folder; none for an unknown id)",
+          storeHas?.id == "alpha" && storeHas?.folder == pa.folder && QCStatusMenu.currentProfile(Profile(id: "nobody", name: "N", folder: "~/.claude-n")) == nil, "\(String(describing: storeHas))")
 
     // the script Claude Code is started from, and the way it is opened (stand-ins: no Terminal, no real claude, nothing outside build/)
     let customFolder = AuthFolder(path: home + "/.claude-sample-main", isDefault: false, home: home)
@@ -1270,7 +1336,18 @@ do {
     QCLimitReset.open(rp)
     spin(until: { !told.isEmpty })
     let leftover = ((try? FileManager.default.contentsOfDirectory(atPath: resetWork)) ?? []).filter { $0.hasSuffix(".command") }
-    check("open: Terminal wouldn't open it: said plainly, and the script is not left behind", told.count == 1 && told[0].contains("Terminal didn't open") && leftover.count == 1, "\(told) \(leftover)")
+    check("open: Terminal wouldn't open it: said plainly, and the failed script's own file is not left behind",
+          told.count == 1 && told[0].contains("Terminal didn't open") && terminals.count == 1 && !leftover.contains(terminals[0]), "\(told) \(terminals) \(leftover)")
+    // scripts a click left (Terminal never ran them) go once they are over 10 minutes old; nothing else in the folder does
+    let fm = FileManager.default
+    let oldScript = resetWork + "/limit-reset-OLD.command", newScript = resetWork + "/limit-reset-NEW.command", otherFile = resetWork + "/keep.txt", otherCommand = resetWork + "/sign-in-x.command"
+    for f in [oldScript, newScript, otherFile, otherCommand] { fm.createFile(atPath: f, contents: Data("x".utf8)) }
+    for f in [oldScript, otherFile, otherCommand] { try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(-11 * 60)], ofItemAtPath: f) }
+    told = []; terminals = []; terminalOK = true
+    QCLimitReset.open(rp)
+    spin(until: { !terminals.isEmpty })
+    check("open: its start sweeps limit-reset-*.command files over 10 minutes old, and leaves a newer one and every other file",
+          !fm.fileExists(atPath: oldScript) && fm.fileExists(atPath: newScript) && fm.fileExists(atPath: otherFile) && fm.fileExists(atPath: otherCommand))
     told = []; terminalOK = true; terminals = []
     QCLimitReset.open(Profile(id: "nowhere", name: "Nowhere", folder: home + "/.claude-not-there"))
     spin(until: { !told.isEmpty })
