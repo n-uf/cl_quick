@@ -5740,15 +5740,18 @@ func screenshotChecks() {
     QCScreenshot.stop(in: parent)
     check("shot file: stop() ends a picker still up, and the folder is gone", finished.wait(timeout: .now() + 5) == .success && ended == nil && left().isEmpty,
           "\(String(describing: ended)) \(left())")
-    // a new chat (or a profile switch, which is one that keeps the field) during the pick: the picture is dropped
+    // the same rule as a paste still being read: a new chat that clears the field drops the picture, one that keeps it
+    // (a background account or folder change, a profile pick) keeps it
     m.newChat(); settle(m, 0)
     for keep in [false, true] {
         m.takeScreenshot()
         m.newChat(keepField: keep)
         pending.removeFirst()(png(40, 30)); spin(0.3)
-        check("shot: a new chat during the pick (keepField \(keep)) drops the picture, and the key is free again", m.images.isEmpty && m.preparing == 0 && !m.shooting && m.canShoot,
-              "\(m.images.count) \(m.preparing)")
+        if keep { settle(m, 1) }
+        check("shot: a new chat during the pick (keepField \(keep)) \(keep ? "keeps" : "drops") the picture, and the key is free again",
+              m.images.count == (keep ? 1 : 0) && m.preparing == 0 && !m.shooting && m.canShoot, "\(m.images.count) \(m.preparing)")
     }
+    m.newChat(); settle(m, 0)
     // the panel through QuickChat: back after a pick, but not when it was hidden by hand meanwhile
     chat.open(); spin(0.3)
     chat.shotWindow(false)

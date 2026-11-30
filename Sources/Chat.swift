@@ -354,8 +354,9 @@ final class QuickChatModel: ObservableObject {
     /// for it, `(true)` brings it back if it was up.
     @Published var shooting = false
     var shotWindow: (Bool) -> Void = { _ in }
-    /// Changes with each new chat (a profile switch is one): a picture taken for the chat before it is dropped.
-    var chatGeneration: Int { generation }
+    /// Changes when the field's attachments are cleared (a new chat that doesn't keep the field): a picture taken
+    /// before it is dropped, as a paste still being read is. A new chat that keeps the field keeps the picture.
+    var chatGeneration: Int { attachGeneration }
     /// Counts the attachments landed, so images and files keep the order they came in.
     private var attachOrder = 0
     /// Counts the times the attachments were cleared (a new chat): images still being read for an earlier count are dropped.
