@@ -146,8 +146,9 @@ typed there). cl_quick shows no count, claims nothing itself and never retries; 
 minutes it reads that profile's numbers again, whatever their age (the Yes may come minutes after the click), and that is
 all it does afterwards. The item appears only where Claude Code offers resets: cl_quick looks in that profile's own
 Claude Code config file (`.claude.json`, only for the reset feature's flag `tengu_cedar_ember` and its stamp, as Claude
-Code last cached them) and shows nothing when the file is missing, unreadable, the cache is over 24 hours old or the
-feature isn't on. The older 5-hour reset's flag (`tengu_nifty_lemur`) never counts, and while it is on in the same cache
+Code last cached them) and shows nothing when the file is missing, unreadable, the cache is over 24 hours old, stamped
+more than 5 minutes ahead of the clock, older than cl_quick's last sign-in on that folder (the earlier account's, until
+Claude Code fetches again; remembered until cl_quick quits) or the feature isn't on. The older 5-hour reset's flag (`tengu_nifty_lemur`) never counts, and while it is on in the same cache
 the item is hidden: its `/limit-reset` uses a reset without asking. After the standby rows (or straight after the block when
 there are none) comes **Add an account…**: a plus and the words, in the same dimmed look; it opens Settings on that profile
 with its Add an account… form open, and is dimmed while a sign-in for the profile is waited for. Lines separate profiles
