@@ -43,7 +43,8 @@
 //                                       address (the pointer on the first profile's address), full, one, signedout,
 //                                       reading, lastknown (3 h old numbers, grey, while read again / after);
 //                                       with standby rows: standby, standby-lit, standby-waiting, standby2; with Add an
-//                                       account… after them: add, add-lit, add-waiting, add2)
+//                                       account… after them: add, add-lit, add-waiting, add2; reset: the week at 88% with
+//                                       Use a week reset… under the bars)
 //   --render-icon OUT.png               the menu bar icon at each fill (none, 12%, 46%, 68%, 88%, full with its
 //                                       countdown) on a dark and a light menu bar, twice the size
 //   --version
@@ -166,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                            switching: { AccountSwitcher.shared.waiting[$0.id] != nil },
                            switchTo: { p, a in AccountSwitcher.shared.confirmAndSwitch(p, key: a.key, email: a.email, origin: .settings) },
                            addAccount: { p in SettingsWindow.shared.show(profile: p.id, addAccount: true) },
+                           useReset: { p in QCLimitReset.open(p) },
                            pick: { [chat = self.chat] id in chat.open(profile: id) })
             .forEach(menu.addItem)
         if !store.profiles.isEmpty { menu.addItem(.separator()) }

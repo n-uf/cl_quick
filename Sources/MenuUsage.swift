@@ -74,7 +74,13 @@ struct QCMenuProfile: Equatable {
     var noUsageText = Self.noUsageWords
     /// `fullNote` is a saved full limit, last known and not now: drawn grey, not crimson.
     var fullNoteStale = false
+    /// The menu gives this profile "Use a week reset…" under its bars: the account in use is signed in and the numbers
+    /// shown (last known ones too) say the week is at 80% or more, or that a limit holds the account back. Never with no
+    /// numbers, signed out or a sign-in problem. cl_quick knows no count of resets: Claude Code does (QCLimitReset).
+    var offersReset = false
 
+    /// From this share of the week (as shown, rounded) the reset item is there.
+    static let resetFrom: Double = 80
     static let noUsageWords = "No usage yet"
     /// Said while QCMenuUsageRefresher asks Claude Code for this profile's numbers (it starts as the menu opens).
     static let readingWords = "Reading now…"
@@ -174,9 +180,13 @@ struct QCMenuProfile: Equatable {
         let ago = agoWords.map { " " + $0 } ?? ""
         let updated: String? = rows.isEmpty ? nil : fresh ? agoWords.map { "Updated " + $0 } : (reading ? readingLead : "Last known") + ago
         let noUsageText = reading ? readingWords : noUsageWords
+        // the reset item: from the week's shown share (the Week row, a full limit's 100 included) or while a limit holds
+        // the account back; fresh or last known alike, never with nothing to show
+        let weekShown = rows.first { $0.id == "wk" }?.p.map { $0.rounded() >= resetFrom } ?? false
+        let offersReset = !rows.isEmpty && (weekShown || full != nil)
         return QCMenuProfile(id: p.id, title: title(p.name), dotP: fresh ? d?.binding?.p : nil, fullNote: note,
                              account: .inUse(address: address), rows: rows, noUsage: rows.isEmpty, updated: updated,
-                             noUsageText: noUsageText, fullNoteStale: !fresh && note != nil)
+                             noUsageText: noUsageText, fullNoteStale: !fresh && note != nil, offersReset: offersReset)
     }
 }
 
@@ -490,6 +500,28 @@ enum QCStatusMenu {
         return (item, item.view as! MenuAccountRowView)
     }
 
+    /// The words of the reset item.
+    static let resetTitle = "Use a week reset…"
+
+    /// Whether a click on Use a week reset… may open it now: the profile is still there (it may have been removed since the
+    /// menu was built).
+    static func mayUseReset(_ p: Profile, exists: (Profile) -> Bool = { ProfileStore.shared.profile($0.id) != nil }) -> Bool { exists(p) }
+    /// The rule a click on Use a week reset… is held to (a seam: the checks replace it).
+    static var allowReset: (Profile) -> Bool = { mayUseReset($0) }
+
+    /// Use a week reset…, a plain menu item under a profile's bars: it hands the profile to `open` (Claude Code's own
+    /// `/limit-reset`, in Terminal on the profile's folder: QCLimitReset) and has the next menu read that profile's numbers
+    /// again, whatever their age (`refresher`). Nothing else happens here: no count, no claim, no retry.
+    static func resetItem(_ p: Profile, refresher: QCMenuUsageRefresher = .shared, open: @escaping (Profile) -> Void) -> NSMenuItem {
+        let item = QCMenuAction.item(resetTitle) {
+            guard allowReset(p) else { return }
+            open(p)
+            refresher.readAgain(p.id)
+        }
+        item.toolTip = "Opens Claude Code's /limit-reset in Terminal. It shows what is left and asks before it uses one."
+        return item
+    }
+
     /// Every block and row as wide as the widest (the menu then widens them with itself).
     static func fit(blocks: [QCMenuUsageBlock], rows: [NSView]) {
         let w = max(blocks.map(\.frame.width).max() ?? 0, rows.map(\.frame.width).max() ?? 0)
@@ -498,13 +530,14 @@ enum QCStatusMenu {
     }
 
     /// The menu's items for the profiles: a block each (its numbers follow the store while the menu is open when `live`),
-    /// under it a row for each standby account (when `switchTo` is given) and Add an account… (when `addAccount` is given),
-    /// a line between profiles and none inside a profile's group. `pick` opens the quick chat on a profile. The rows stay
-    /// as built when the menu opened (it is built again on every open).
+    /// under it Use a week reset… (when `useReset` is given and the block offers it: QCMenuProfile.offersReset), a row for
+    /// each standby account (when `switchTo` is given) and Add an account… (when `addAccount` is given), a line between
+    /// profiles and none inside a profile's group. `pick` opens the quick chat on a profile. The rows stay as built when
+    /// the menu opened (it is built again on every open).
     static func items(_ infos: [Info], now: Date = Date(), live: ((Profile) -> Info)? = nil,
                       reading: @escaping (Profile) -> Bool = { _ in false },
                       switching: (Profile) -> Bool = { _ in false }, switchTo: ((Profile, KnownAccount) -> Void)? = nil,
-                      addAccount: ((Profile) -> Void)? = nil,
+                      addAccount: ((Profile) -> Void)? = nil, useReset: ((Profile) -> Void)? = nil,
                       pick: @escaping (String) -> Void) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         var blocks: [QCMenuUsageBlock] = []
@@ -512,9 +545,9 @@ enum QCStatusMenu {
         for (n, i) in infos.enumerated() {
             if n > 0 { items.append(.separator()) }
             let p = i.profile
-            let block = QCMenuUsageBlock(QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem,
-                                                            reading: reading(p), now: now),
-                                         joined: (switchTo != nil && !i.standby.isEmpty) || addAccount != nil) { pick(p.id) }
+            let model = QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem, reading: reading(p), now: now)
+            let resets = useReset != nil && model.offersReset
+            let block = QCMenuUsageBlock(model, joined: resets || (switchTo != nil && !i.standby.isEmpty) || addAccount != nil) { pick(p.id) }
             if let live {
                 block.provider = {
                     let j = live(p)
@@ -526,6 +559,7 @@ enum QCStatusMenu {
             item.view = block
             item.representedObject = p.id
             items.append(item)
+            if resets, let useReset { items.append(resetItem(p, open: useReset)) }
             let waiting = switching(p)
             if let switchTo {
                 for a in i.standby {
@@ -574,9 +608,22 @@ final class QCMenuUsageRefresher {
     private var running: String?
     private var claudePath: String?
     private var lastTried: [String: Date] = [:]
+    /// Profiles whose numbers are read at the next menu open whatever their age (Use a week reset… was clicked).
+    private var again: Set<String> = []
 
     /// Told when a profile starts or stops being read (an open menu's blocks say "Reading now…" meanwhile).
     let changed = PassthroughSubject<Void, Never>()
+
+    /// The next menu open reads this profile's numbers again, even if they are under 5 minutes old and it was tried a
+    /// minute ago: what a reset used in Claude Code's window changed is only known by asking. Nothing is read now and
+    /// nothing on a timer; a profile with no account signed in, or a broken sign-in, is still left alone.
+    func readAgain(_ id: String) {
+        again.insert(id)
+        lastTried[id] = nil
+    }
+
+    /// Whether this profile's next menu open will read it again whatever its numbers' age (`readAgain`).
+    func readsAgain(_ id: String) -> Bool { again.contains(id) }
 
     /// Whether a profile's numbers are being asked for now, or waiting their turn.
     func reading(_ id: String) -> Bool { running == id || queue.contains(id) }
@@ -585,6 +632,7 @@ final class QCMenuUsageRefresher {
     func needs(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
         guard ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { return false }
         guard running != p.id, !queue.contains(p.id) else { return false }
+        if again.contains(p.id) { return true }      // a reset was used meanwhile: asked for whatever the numbers' age
         if let t = lastTried[p.id], now.timeIntervalSince(t) < Self.retryAfter { return false }
         // none yet, or no longer fresh (QuickChatLevel.ages): asked for again
         return store.level(of: p)?.age(now) != .fresh
@@ -593,7 +641,7 @@ final class QCMenuUsageRefresher {
     /// The menu opened: ask for the numbers that are old, in the background, one profile at a time.
     func refresh(store: ProfileStore = .shared, now: Date = Date()) {
         // (the menu's blocks are built after this and read `reading` then: nothing to tell them yet)
-        for p in store.profiles where needs(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now }
+        for p in store.profiles where needs(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now; again.remove(p.id) }
         pump(store)
     }
 
@@ -659,7 +707,8 @@ final class QCMenuUsageRefresher {
 /// "Switch…"), standby-waiting (a sign-in waited for: the row dimmed further), standby2 (two profiles: Main with two
 /// standby rows, the first highlighted, and Work with none and no numbers). With Add an account… after the
 /// standby rows: add (one profile, one standby row), add-lit (Add an account… highlighted), add-waiting (a sign-in waited
-/// for: both rows dimmed), add2 (Main with two standby rows, Work with none: Add an account… alone).
+/// for: both rows dimmed), add2 (Main with two standby rows, Work with none: Add an account… alone). reset: the week at 88%,
+/// with Use a week reset… under the bars.
 enum QCMenuRender {
     static func write(to path: String, state: String, dark: Bool) {
         _ = NSApplication.shared
@@ -691,7 +740,13 @@ enum QCMenuRender {
         }
         var blocks: [QCMenuUsageBlock]
         var standbyRows: [[NSView]] = []
+        /// The blocks (by place) that have "Use a week reset…" under their bars.
+        var resetAfter: Set<Int> = []
         switch state {
+        case "reset":
+            // the week at 88%: the item under the bars (the block ends closer to it, as it does before standby rows)
+            blocks = [block("main", "Main", level(41, 88), "alex@example.com", joined: true)]
+            resetAfter = [0]
         case "add", "add-lit", "add-waiting":
             // Add an account… after the standby row (-lit: highlighted; -waiting: a sign-in waited for, both dimmed further)
             blocks = [block("main", "Main", level(42, 68), "alex@example.com", joined: true)]
@@ -740,6 +795,7 @@ enum QCMenuRender {
         for (n, b) in blocks.enumerated() {
             if n > 0 { parts.append(rule()) }
             parts.append(b)
+            if resetAfter.contains(n) { parts.append(line(QCStatusMenu.resetTitle, "")) }
             if n < standbyRows.count { parts += standbyRows[n] }
         }
         parts += [rule(), line("Settings…", "⌘,"), line("Quit cl_quick", "⌘Q")]
