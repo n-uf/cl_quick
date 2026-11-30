@@ -10,6 +10,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   Fit (⌘0), and, for a picture not sent yet, a pencil: drag to draw in Claude's clay, ⌘Z or the undo button takes the last
   stroke back, Clear takes them all. When the window closes the strokes are drawn into the picture, which takes its place
   among the attachments. A sent picture is for looking only. Nothing of it is written to disk.
+- **Send the next message right away.** Return no longer waits for the answer: the message is in the chat as your bubble at
+  once, tagged "Queued" (with a ✕ to take it back out) while an answer runs, and is asked as soon as the answer before it
+  ends, finished, stopped or failed. The same for a message whose pictures are still being read, for Explain and Shorter,
+  and for a full limit (it goes when the limit lets it). ⌘N drops the queue; Stop stays beside Send.
 - **Use a week reset… in the menu.** From 95 % of the week (shared with cl_audit through cl_kit 26.11.11), or while a limit on the week holds the account back, and only where
   that profile's Claude Code offers resets, its block gets one more item under its bars; a click opens Claude Code's own `/limit-reset weekly` in Terminal on the
   profile's folder, where it shows what is left and asks before it uses one. cl_quick shows no count and reads that

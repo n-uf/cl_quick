@@ -175,6 +175,14 @@ too, and reads nothing of its own.
 ## The chat
 
 - Return sends, Shift-Return adds a line, Esc or ⌘W hides it, ⌘N starts a new chat.
+- **Send at any time.** Return always takes the field at once, and the message is in the chat as your bubble. While an
+  answer runs, it is queued: a small muted "Queued" under the bubble, with a ✕ that takes it back out (its text returns
+  to the field when the field is empty). The queued messages are asked one by one, oldest first, each as soon as the answer
+  before it has ended, whether it finished, you stopped it or it failed. The same holds for a message whose pictures or
+  files are still being read (it goes when they are in and it is its turn), for Explain and Shorter on a selection, and for
+  a full limit (the queue waits and goes when the limit lets it). After a failure the next message would meet again
+  (Claude Code missing, not signed in) the queue holds until Retry or a new message. ⌘N throws the queue away with the
+  chat; hiding the panel keeps it. Stop stays beside Send while an answer runs. Nothing of it is written to disk.
 - **Find in chat (⌘F).** ⌘F opens a find bar over the top of the answers, under the header (it never changes the window's
   size): a search field, "n of m", ▲ ▼ and ✕. It works wherever the keyboard is in the panel (the field, an answer, a page
   in an answer), once the chat has a message. Typing searches all of the open chat's messages and answers, live, ignoring
@@ -193,8 +201,8 @@ too, and reads nothing of its own.
   It goes when the selection is cleared, on a scroll, a click, a resize, Esc (first Esc: the bar; then the panel) or when the
   panel loses the keyboard. The same three follow the text's own items in an answer's right-click menu, with **Copy chat as Markdown** (⌥⇧⌘C) in a
   group of its own below them. Only selections in an answer count (not your
-  own messages, the thinking text or the field), and none is offered while an answer streams, after the chat ended, with a
-  full limit or without a profile. Nothing is written to disk.
+  own messages, the thinking text or the field), and none is offered after the chat ended, with a
+  full limit or without a profile (while an answer streams, Explain and Shorter are queued behind it). Nothing is written to disk.
 - **Moving in a chat.** The chat follows the end of an answer as it streams only while you are at the bottom (within a few
   points) when new text arrives. Scroll up by any means (wheel, trackpad, scroller, ⇧fn↑, selecting text) and new text
   never moves the view; get back to the bottom (by hand, ⌘J or a click on the right pill) or send a message and it follows again.
