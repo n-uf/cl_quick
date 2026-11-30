@@ -209,6 +209,10 @@ struct QCWindow: View {
                        above: scroll.answersAbove.contains(t.id),
                        marks: find.marks[t.id] ?? QCFindMarks())
         }
+        // messages sent while an answer runs (or a limit holds the account): in the chat at once, tagged Queued (ChatQueue.swift)
+        ForEach(model.queued) { m in
+            QCQueuedView(message: m, first: model.turns.isEmpty && m.id == model.queued.first?.id && model.accountNote == nil, model: model)
+        }
         // the chat ended (idle, a crash, Stop that didn't stop): said once, under the turns that are left to read
         if let e = model.ended { QCEndNote(text: e.line).padding(.top, 12) }
         // a switch of account under way (or gone wrong) is said under the chat, in place of the full limit's own notice
@@ -882,7 +886,7 @@ struct QCProblemView: View {
         }
     }
 
-    private func retry() { if model.isWindow { model.again() } else { model.barProblem = nil; model.send() } }
+    private func retry() { if !model.turns.isEmpty { model.again() } else { model.barProblem = nil; model.send() } }
 }
 
 /// The × at a note's top right: a small, soft key that only hides the note.
@@ -1053,18 +1057,13 @@ struct QCControls: View {
                 }
             }
             QCMicButton(model: model).padding(.trailing, 4)
-            if model.busy {
-                Button(action: model.stop) {
-                    Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
-                        .frame(width: QCSpace.row, height: QCSpace.row).foregroundColor(QCColor.bubble)
-                        .background(Circle().fill(QCColor.text))
-                        .qcControl()
-                }
-                .buttonStyle(.plain).help("Stop")
-            } else {
-                // images or files alone are a message; ones still being read make it wait
-                let empty = (model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty)
-                    || model.preparing > 0 || model.blocked
+            // images or files alone are a message; so are ones still being read (they go with it)
+            let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty
+                && model.preparing == 0
+            // Send is always there to press (a message is queued while an answer runs or a limit holds the account); while an
+            // answer runs and nothing is typed, Stop is alone, and once something is typed Send sits beside it, Stop
+            // staying where it was
+            if !model.busy || !empty {
                 Button(action: model.send) {
                     Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
                         .frame(width: QCSpace.row, height: QCSpace.row)
@@ -1074,6 +1073,15 @@ struct QCControls: View {
                 }
                 .buttonStyle(.plain).disabled(empty).help("Send (Return)")
                 .qcMark("send")
+            }
+            if model.busy {
+                Button(action: model.stop) {
+                    Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
+                        .frame(width: QCSpace.row, height: QCSpace.row).foregroundColor(QCColor.bubble)
+                        .background(Circle().fill(QCColor.text))
+                        .qcControl()
+                }
+                .buttonStyle(.plain).help("Stop")
             }
         }
         // the first control's text sits on the box's padding, its hover fill reaching past it

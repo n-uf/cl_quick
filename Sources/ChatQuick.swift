@@ -194,7 +194,7 @@ final class QCQuick: ObservableObject {
 
     /// The selection in an answer, if the actions may work on it now.
     private func selection() -> (view: NSView, range: NSRange, text: String)? {
-        guard let panel, let model, panel.isVisible, panel.isKeyWindow, model.isWindow, !model.busy, !model.blocked,
+        guard let panel, let model, panel.isVisible, panel.isKeyWindow, model.isWindow, !model.blocked,
               model.ended == nil, model.target != nil else { return nil }
         if panel.firstResponder is NSText { return nil }                  // the keyboard is in a field
         var view = (panel.firstResponder as? NSView).flatMap { QCTextLines.isInteraction($0) ? $0 : nil }
