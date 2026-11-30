@@ -23,8 +23,18 @@ enum QCScreenshot {
             .appendingPathComponent("shot", isDirectory: true)
     }
 
-    /// At launch: what a crash left (an interactive picture can take a while, hence the age).
-    static func sweepStale() { QCHTMLPreview.sweepStaleFolders(in: parent, olderThan: 600) }
+    /// At launch: whatever is there is a crash's leftover (nothing of ours is in flight yet), so all of it goes.
+    static func sweepStale(in dir: URL = parent) { QCHTMLPreview.sweepStaleFolders(in: dir, olderThan: 0) }
+
+    private static let lock = NSLock()
+    private static var running: Process?
+
+    /// At quit: a picker still up is ended, and the folder goes with whatever is in it.
+    static func stop(in dir: URL = parent) {
+        lock.lock(); let p = running; lock.unlock()
+        if let p, p.isRunning { p.terminate() }
+        try? FileManager.default.removeItem(at: dir)
+    }
 
     private static func system(_ done: @escaping (Data?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -38,6 +48,8 @@ enum QCScreenshot {
     /// folder is gone when this returns.
     static func shoot(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Data? {
         let fm = FileManager.default
+        // one picture at a time: a folder already here is an earlier run's leftover
+        for n in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] { try? fm.removeItem(at: parent.appendingPathComponent(n)) }
         let folder = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: folder) }
         do { try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
@@ -45,11 +57,13 @@ enum QCScreenshot {
         let file = folder.appendingPathComponent(UUID().uuidString + ".png")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = ["-i", "-t", "png", file.path]
+        p.arguments = ["-i", "-x", "-t", "png", file.path]       // -x: no shutter sound
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
+        lock.lock(); running = p; lock.unlock()
         p.waitUntilExit()
+        lock.lock(); running = nil; lock.unlock()
         guard p.terminationStatus == 0, let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
         return data
     }
@@ -63,12 +77,14 @@ extension QuickChatModel {
     func takeScreenshot() {
         guard canShoot else { return }
         shooting = true
+        let chat = chatGeneration
         shotWindow(false)
         QCScreenshot.capture { [weak self] data in
             guard let self else { return }
             self.shotWindow(true)
             self.shooting = false
-            if let data { self.attach(QCImages.Found(sources: [.data(data)])) }
+            // a new chat or a profile switch during the pick: the picture was for the one before
+            if let data, chat == self.chatGeneration { self.attach(QCImages.Found(sources: [.data(data)])) }
         }
     }
 }

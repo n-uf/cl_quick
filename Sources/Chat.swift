@@ -354,6 +354,8 @@ final class QuickChatModel: ObservableObject {
     /// for it, `(true)` brings it back if it was up.
     @Published var shooting = false
     var shotWindow: (Bool) -> Void = { _ in }
+    /// Changes with each new chat (a profile switch is one): a picture taken for the chat before it is dropped.
+    var chatGeneration: Int { generation }
     /// Counts the attachments landed, so images and files keep the order they came in.
     private var attachOrder = 0
     /// Counts the times the attachments were cleared (a new chat): images still being read for an earlier count are dropped.
@@ -1854,6 +1856,7 @@ final class QuickChat {
         if model.target?.profileID != pick?.id { model.target = pick.map(QuickChatTarget.init) }
         refresh()
         if pick != nil, model.barProblem == .noProfile { model.barProblem = nil }
+        shotHid = false         // opened by hand during a screenshot: nothing is left to bring back
         let p = panel ?? makePanel()
         // where the user left it stays (for this run); the first time, or when that place is on no screen now: centred
         if !placed || !isOnScreen(p) { place(p); placed = true }
@@ -1897,6 +1900,7 @@ final class QuickChat {
     }
 
     func hide() {
+        shotHid = false         // hidden by hand during a screenshot: it stays hidden
         model.find.close()                      // the find bar and its text go with the panel (memory only)
         model.quick.hideBar()
         if model.dictation != .off { dictate(false) }     // Dictation doesn't go on into a hidden field
@@ -1906,15 +1910,25 @@ final class QuickChat {
 
     private var shotHid = false
     /// The camera key: the panel off the screen while the picture is taken (not `hide()`: the chat stays as it is), and
-    /// back after it, if it was up and nobody has opened it since.
-    private func shotWindow(_ show: Bool) {
+    /// back after it, if it was up and nobody has hidden or opened it since (`open()` and `hide()` clear `shotHid`).
+    func shotWindow(_ show: Bool) {
         guard let p = panel else { return }
-        if !show { shotHid = p.isVisible; if shotHid { p.orderOut(nil) }; return }
+        if !show {
+            shotHid = p.isVisible
+            if model.dictation != .off { dictate(false) }       // Dictation doesn't go on into a hidden field
+            if shotHid { p.orderOut(nil) }
+            return
+        }
         guard shotHid else { return }
         shotHid = false
         p.orderFrontRegardless()
         p.makeKey()
         p.focusField()
+        DispatchQueue.main.async { [weak p] in          // once more after SwiftUI's layout pass, as open() does
+            guard let p, p.isVisible else { return }
+            if !p.isKeyWindow { p.makeKey() }
+            p.focusField()
+        }
     }
 
     /// Whether the mic button has told this run that Dictation is off (it says so once).
@@ -2030,7 +2044,7 @@ final class QuickChat {
         return model.quick.dismiss()
     }
 
-    func shutdown() { hotKey.unregister(); model.shutdown() }
+    func shutdown() { hotKey.unregister(); model.shutdown(); QCScreenshot.stop() }
 
     /// Its data is about to go (Remove cl_quick data…): the chat closes and its claude with it.
     func closeForRemoval() { clearInstructions(); hide(); model.newChat(); model.forgetAccount() }
