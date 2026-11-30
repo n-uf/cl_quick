@@ -504,7 +504,9 @@ send. While a send is waiting (for attachments still being read, or for an accou
 line says so. It never touches attachments or settings and never changes a profile's settings; with a `folder` it may move
 a chat that isn't under way to that profile, as `chat` does, and a chat under way is kept as it is. Invisible characters
 (control and format characters such as text-direction overrides and zero-width spaces, tag characters, private-use and
-unassigned ones) are dropped, newline and tab stay, and the link's text never takes the field past 10 000 characters in
+unassigned ones, and joiners and variation selectors where no emoji or script needs them) are dropped, newline and tab
+stay, runs of blank lines become one and runs of spaces or tabs are cut at 8, so a draft can't hide behind a flood of
+blank lines (the field shows six lines; a longer draft gets a quiet line with its length, so you know to scroll). The link's text never takes the field past 10 000 characters in
 all: what doesn't fit is cut, with a quiet line. Without `text` it is `chat`. Percent-encode only: spaces in `text` are
 `%20`, and a `+` stays a plus. If `text` appears twice, the first one counts.
 
