@@ -214,15 +214,18 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
 
     /// A message is about to be sent (QuickChatModel.send calls this first): strokes not flattened yet go into their
     /// picture now, so the message carries the drawn one. Synchronous on purpose: a send is rare with strokes open, a
-    /// flatten is a few tens of ms, and the send must read the drawn picture right after. With no room for the drawing
-    /// (or no flattened picture) the strokes stay on the canvas and the message goes with the picture as it was.
-    func flush() {
+    /// flatten of a photo takes about 100 to 300 ms (the PNG try, then the JPEG), and the send must read the drawn picture
+    /// right after. Returns nil when there were no strokes to flatten, else what became of them. `noRoom` (no room for
+    /// the drawing in the chat, or the strokes couldn't be flattened: the attachment has said why) leaves the strokes on
+    /// the canvas and the caller sends nothing.
+    @discardableResult func flush() -> QCEditResult? {
         settle()
-        guard let image = current, let onEdit, let canvas, !canvas.strokes.isEmpty else { return }
+        guard let image = current, let onEdit, let canvas, !canvas.strokes.isEmpty else { return nil }
         let new = QCImageEdit.flatten(image, strokes: canvas.strokes)
-        switch onEdit(new) {
+        let result = onEdit(new)
+        switch result {
         case .replaced:
-            guard let new else { return }
+            guard let new else { return result }
             drawn[new.id] = new
             canvas.strokes = []
             strokeCount = 0
@@ -236,6 +239,7 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
         case .noRoom:
             break
         }
+        return result
     }
 
     private func endDrawing() {

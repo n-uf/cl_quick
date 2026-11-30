@@ -275,21 +275,26 @@ func imageViewerChecks() {
     m.imageCap = 1
     autoreleasepool { v.show(b, edit: recv) }
     v.togglePencil(); v.strokes = [line]
+    m.barProblem = nil
     m.send()
     check("viewer: no room for the drawing: the strokes stay on the picture, the pencil stays, the old picture is kept, a note says why",
           v.strokeCount == 1 && v.editable && v.pencil && m.images[1] === b && m.imageNote != nil)
+    // (with no profile, a send that gets past the flush says so in barProblem: here it stopped at the flush, so nothing was sent)
+    check("viewer: …and nothing is sent: send() stopped at the flush", m.barProblem == nil)
     m.imageCap = QCImages.chatCap
     m.send()
-    check("viewer: …and with room again the same strokes go in", v.strokeCount == 0 && m.images[1] !== b && near(pixel(m.images[1], 100, 50), clay))
+    check("viewer: …and with room again the same strokes go in, and the send goes on", v.strokeCount == 0 && m.images[1] !== b && near(pixel(m.images[1], 100, 50), clay)
+          && m.barProblem != nil)
     v.close(); spinUntil(10) { v.window == nil }
     let broken = QCImage(payload: QuickChatImageData(mediaType: "image/png", data: Data("not a picture".utf8)), thumbnail: NSImage(),
                          pixels: CGSize(width: 50, height: 50))
     m.images = [broken]; m.imageNote = nil
     autoreleasepool { v.show(broken, edit: { m.receiveDrawing(broken.id, $0) }) }
     v.togglePencil(); v.strokes = [line]
+    m.barProblem = nil
     m.send()
-    check("viewer: strokes that can't be flattened stay, with a quiet note, and the picture is kept",
-          v.strokeCount == 1 && v.editable && m.images.first === broken && m.imageNote != nil)
+    check("viewer: strokes that can't be flattened stay, with a quiet note, and the picture is kept; nothing is sent",
+          v.strokeCount == 1 && v.editable && m.images.first === broken && m.imageNote != nil && m.barProblem == nil)
     v.close(); spinUntil(10) { v.window == nil }
 
     // ⌘W and ⌘Z by the key's place on a Cyrillic layout; a key not meant for this window is left alone
