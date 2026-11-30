@@ -19,7 +19,8 @@
 //
 // Under the bars a profile whose week shows 80% or more (or that a limit holds back) gets "Use a week reset…", a plain
 // menu item (QCMenuProfile.offersReset, QCStatusMenu.resetItem): it opens Claude Code's own `/limit-reset weekly` in
-// Terminal (LimitReset.swift) and marks the profile so the next menu open reads its numbers again (readAgain).
+// Terminal (LimitReset.swift) and marks the profile so each menu open in the next 10 minutes reads its numbers again
+// (readAgain).
 
 import AddressPrivacy
 import AppKit
@@ -79,7 +80,8 @@ struct QCMenuProfile: Equatable {
     /// `fullNote` is a saved full limit, last known and not now: drawn grey, not crimson.
     var fullNoteStale = false
     /// The menu gives this profile "Use a week reset…" under its bars: the account in use is signed in and the numbers
-    /// shown (last known ones too) say the week is at 80% or more, or that a limit holds the account back. Never with no
+    /// shown (last known ones too) say the week is at 80% or more, or that a limit on the week (or one that names no
+    /// window) holds the account back; a 5-hour limit alone doesn't count (a weekly reset doesn't clear it). Never with no
     /// numbers, signed out or a sign-in problem. cl_quick knows no count of resets: Claude Code does (QCLimitReset).
     var offersReset = false
 
@@ -187,7 +189,10 @@ struct QCMenuProfile: Equatable {
         // the reset item: from the week's shown share (the Week row, a full limit's 100 included) or while a limit holds
         // the account back; fresh or last known alike, never with nothing to show
         let weekShown = rows.first { $0.id == "wk" }?.p.map { $0.rounded() >= resetFrom } ?? false
-        let offersReset = !rows.isEmpty && (weekShown || full != nil)
+        // (a 5-hour limit alone doesn't count: a weekly reset doesn't clear the 5-hour window; one holding the week, or one
+        // that names no window, does)
+        let weekHeld = full.map { $0.window == .week || $0.window == .any } ?? false
+        let offersReset = !rows.isEmpty && (weekShown || weekHeld)
         return QCMenuProfile(id: p.id, title: title(p.name), dotP: fresh ? d?.binding?.p : nil, fullNote: note,
                              account: .inUse(address: address), rows: rows, noUsage: rows.isEmpty, updated: updated,
                              noUsageText: noUsageText, fullNoteStale: !fresh && note != nil, offersReset: offersReset)
@@ -507,20 +512,19 @@ enum QCStatusMenu {
     /// The words of the reset item.
     static let resetTitle = "Use a week reset…"
 
-    /// Whether a click on Use a week reset… may open it now: the profile is still there (it may have been removed since the
-    /// menu was built).
-    static func mayUseReset(_ p: Profile, exists: (Profile) -> Bool = { ProfileStore.shared.profile($0.id) != nil }) -> Bool { exists(p) }
-    /// The rule a click on Use a week reset… is held to (a seam: the checks replace it).
-    static var allowReset: (Profile) -> Bool = { mayUseReset($0) }
+    /// The profile as the store has it when the item is clicked (nil: it was removed since the menu was built; its folder
+    /// may have changed too). A seam: the checks replace it.
+    static var currentProfile: (Profile) -> Profile? = { ProfileStore.shared.profile($0.id) }
 
-    /// Use a week reset…, a plain menu item under a profile's bars: it hands the profile to `open` (Claude Code's own
-    /// `/limit-reset`, in Terminal on the profile's folder: QCLimitReset) and has the next menu read that profile's numbers
-    /// again, whatever their age (`refresher`). Nothing else happens here: no count, no claim, no retry.
+    /// Use a week reset…, a plain menu item under a profile's bars: it hands the profile, as the store has it at the click, to
+    /// `open` (Claude Code's own `/limit-reset`, in Terminal on the profile's folder: QCLimitReset) and has the next menu
+    /// opens read that profile's numbers again, whatever their age (`refresher`). Nothing else happens here: no count, no
+    /// claim, no retry. A profile removed since the menu was built does nothing.
     static func resetItem(_ p: Profile, refresher: QCMenuUsageRefresher = .shared, open: @escaping (Profile) -> Void) -> NSMenuItem {
         let item = QCMenuAction.item(resetTitle) {
-            guard allowReset(p) else { return }
-            open(p)
-            refresher.readAgain(p.id)
+            guard let now = currentProfile(p) else { return }
+            open(now)
+            refresher.readAgain(now.id)
         }
         item.toolTip = "Opens Claude Code's /limit-reset in Terminal. It shows what is left and asks before it uses one."
         return item
@@ -613,22 +617,28 @@ final class QCMenuUsageRefresher {
     private var running: String?
     private var claudePath: String?
     private var lastTried: [String: Date] = [:]
-    /// Profiles whose numbers are read at the next menu open whatever their age (Use a week reset… was clicked).
-    private var again: Set<String> = []
+    /// Profiles to read at every menu open for a while whatever their numbers' age, by the time Use a week reset… was clicked.
+    private var again: [String: Date] = [:]
+    /// How long after the click every menu open reads the profile again (Claude Code's Yes / No may stay open that long).
+    static let againFor: TimeInterval = 10 * 60
 
     /// Told when a profile starts or stops being read (an open menu's blocks say "Reading now…" meanwhile).
     let changed = PassthroughSubject<Void, Never>()
 
-    /// The next menu open reads this profile's numbers again, even if they are under 5 minutes old and it was tried a
-    /// minute ago: what a reset used in Claude Code's window changed is only known by asking. Nothing is read now and
-    /// nothing on a timer; a profile with no account signed in, or a broken sign-in, is still left alone.
-    func readAgain(_ id: String) {
-        again.insert(id)
+    /// Each menu open in the next 10 minutes reads this profile's numbers again (once per open), even if they are under 5
+    /// minutes old and it was tried a minute ago: a reset used in Claude Code's window changes them, and when it is used (the
+    /// Yes may come minutes after the click) is only known by asking. Nothing is read now and nothing on a timer; a profile
+    /// with no account signed in, or a broken sign-in, is still left alone. After the 10 minutes the mark is dropped.
+    func readAgain(_ id: String, now: Date = Date()) {
+        again[id] = now
         lastTried[id] = nil
     }
 
-    /// Whether this profile's next menu open will read it again whatever its numbers' age (`readAgain`).
-    func readsAgain(_ id: String) -> Bool { again.contains(id) }
+    /// Whether a menu open now reads this profile again whatever its numbers' age (`readAgain`, within 10 minutes).
+    func readsAgain(_ id: String, now: Date = Date()) -> Bool {
+        guard let t = again[id] else { return false }
+        return now.timeIntervalSince(t) <= Self.againFor
+    }
 
     /// Whether a profile's numbers are being asked for now, or waiting their turn.
     func reading(_ id: String) -> Bool { running == id || queue.contains(id) }
@@ -637,7 +647,7 @@ final class QCMenuUsageRefresher {
     func needs(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
         guard ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { return false }
         guard running != p.id, !queue.contains(p.id) else { return false }
-        if again.contains(p.id) { return true }      // a reset was used meanwhile: asked for whatever the numbers' age
+        if readsAgain(p.id, now: now) { return true }      // a reset may have been used meanwhile: asked for whatever the numbers' age
         if let t = lastTried[p.id], now.timeIntervalSince(t) < Self.retryAfter { return false }
         // none yet, or no longer fresh (QuickChatLevel.ages): asked for again
         return store.level(of: p)?.age(now) != .fresh
@@ -646,7 +656,10 @@ final class QCMenuUsageRefresher {
     /// The menu opened: ask for the numbers that are old, in the background, one profile at a time.
     func refresh(store: ProfileStore = .shared, now: Date = Date()) {
         // (the menu's blocks are built after this and read `reading` then: nothing to tell them yet)
-        for p in store.profiles where needs(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now; again.remove(p.id) }
+        // marks past their 10 minutes, and those of profiles no longer in the store, are dropped
+        let ids = Set(store.profiles.map(\.id))
+        again = again.filter { ids.contains($0.key) && now.timeIntervalSince($0.value) <= Self.againFor }
+        for p in store.profiles where needs(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now }
         pump(store)
     }
 
