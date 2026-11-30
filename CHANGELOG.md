@@ -4,6 +4,12 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Click a picture to see it big, zoom it and draw on it.** A thumbnail, over the field or above a sent message, opens
+  the picture in a window beside the chat (floating only when there is no room), at the size that is sent; Esc or ⌘W closes it
+  and another thumbnail swaps the picture in the same window. Its toolbar has − and + (25 to 400 %, also ⌘− ⌘+, and a pinch),
+  Fit (⌘0), and, for a picture not sent yet, a pencil: drag to draw in Claude's clay, ⌘Z or the undo button takes the last
+  stroke back, Clear takes them all. When the window closes the strokes are drawn into the picture, which takes its place
+  among the attachments. A sent picture is for looking only. Nothing of it is written to disk.
 - **Use a week reset… in the menu.** From 80% of the week (or while a limit on the week holds the account back), and only where
   that profile's Claude Code offers resets, its block gets one more item under its bars; a click opens Claude Code's own `/limit-reset weekly` in Terminal on the
   profile's folder, where it shows what is left and asks before it uses one. cl_quick shows no count and reads that

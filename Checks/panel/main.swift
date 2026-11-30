@@ -5512,6 +5512,9 @@ chatBehaviourChecks()
 // ── an html block's page in place (Checks/panel/inline.swift) ───────────────────────────────────────────────────────────
 inlinePageChecks()
 
+// ── the image viewer: zoom, fit, the window's size, the pencil flattened into the picture (Checks/panel/pictureviewer.swift) ─────
+imageViewerChecks()
+
 // ── the chat tools: ↑ recalls your last message (Checks/panel/toolsa.swift) ─────────────────────────────────────────────────────
 recallChecks()
 chatCopyChecks()
