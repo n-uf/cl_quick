@@ -1,6 +1,6 @@
 // Attachments: files attached to a quick chat message besides pictures (Images.swift). A PDF and a text-like file
-// (plain text, Markdown, CSV, JSON, code…) dropped on the panel, or copied in Finder and pasted, sit as chips next to the
-// thumbnails until the message is sent, go to Claude Code as `document` blocks in the same stream-json line as the text,
+// (plain text, Markdown, CSV, JSON, code…) dropped on the panel, or copied in Finder and pasted, sit as cards next to the
+// pictures' cards until the message is sent, go to Claude Code as `document` blocks in the same stream-json line as the text,
 // and show in the chat as chips of the message (never their content). Claude gets no file-system tools for them: it
 // reads what was sent with the message, nothing else on the Mac.
 //

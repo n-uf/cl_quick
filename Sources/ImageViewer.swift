@@ -1,7 +1,7 @@
 // ImageViewer: an attached picture, big. A press on a thumbnail (over the field, or above a sent message) opens a lightbox
 // over the whole chat panel (ImageOverlay.swift: a view inside QuickChatPanel, never a window of its own): the panel's
 // content is dimmed behind it, near-black at 85 %, and the picture is shown centred and fitted, never past 100 %, with
-// rounded corners, drawn from the bytes that are sent (up to 1568 px, already in memory), never from the 44 pt thumbnail.
+// rounded corners, drawn from the bytes that are sent (up to 1568 px, already in memory), never from a thumbnail.
 // A click on the dimmed area, Esc or ⌘W closes it. A slim column of borderless buttons stands just outside the picture's
 // top right corner: ✕, − + (steps 25 to 400 %; ⌘− ⌘+ ⌘0; a pinch, and a drag or the trackpad's scroll pan a zoomed picture),
 // Fit and the percent while it is not fitted, and, for a picture not sent yet, a pencil: then pen, highlighter, box and
