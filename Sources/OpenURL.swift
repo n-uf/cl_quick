@@ -176,9 +176,11 @@ extension QCOpenURL {
 }
 
 extension QuickChatModel {
-    /// No send is waiting that a draft would ride on: one for attachments still being read (`sendWhenReady`) or one for
-    /// an account switch (it resends what the field holds).
-    var takesLinkDraft: Bool { !sendWhenReady && !switchWaiting }
+    /// No send is waiting that a draft would ride on. A Return takes the field at once (into the queue, whatever is still
+    /// being read goes along with it), so the field never holds a waiting send; the one auto-send that reads it is the
+    /// resend after an account switch (`continueSwitched`, while `switchWaiting`). Ask on … and a new chat's resend run
+    /// inside one call, with no point for a link to arrive in between.
+    var takesLinkDraft: Bool { !switchWaiting }
 
     /// A Return just after a link's draft is ignored, so a page can't ride the user's typing into a send.
     /// (`linkDraftAt` is the system uptime, so a clock step can't stick it: the hold lasts while 0 ≤ elapsed < 1.)

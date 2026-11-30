@@ -500,8 +500,8 @@ New: `cl-quick://ask?text=<percent-encoded text>` (with `&folder=…` if you lik
 bar the same way and puts the text into the field as a draft, after what is already there, with the caret at its end and
 the field focused, so Raycast and other launchers can hand a question over. It still never sends: you read the draft and
 press Return, and a Return in the first second after the draft arrives is ignored, so a page can't ride your typing into a
-send. While a send is waiting (for attachments still being read, or for an account switch) no draft is added and a quiet
-line says so. It never touches attachments or settings and never changes a profile's settings; with a `folder` it may move
+send. While an account switch waits to resend what is typed, no draft is added and a quiet line says so (messages
+already queued never take a draft: a Return moves the field into the queue at once). It never touches attachments or settings and never changes a profile's settings; with a `folder` it may move
 a chat that isn't under way to that profile, as `chat` does, and a chat under way is kept as it is. Invisible characters
 (control and format characters such as text-direction overrides and zero-width spaces, tag characters, private-use and
 unassigned ones, and joiners and variation selectors where no emoji or script needs them) are dropped, newline and tab

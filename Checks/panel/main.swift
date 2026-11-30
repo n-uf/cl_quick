@@ -5682,14 +5682,20 @@ func quickActionChecks() {
     m.field = ""; m.addDraft("one\ntwo")
     check("ask url: a short one clears that line", m.dictationNote == nil && m.field == "one\ntwo")
     m.field = ""; m.dictationNote = nil
-    // while a send waits (attachments being read, a switch of account) the draft isn't added: nothing would send it by Return
+    // a Return took the field into the queue behind a running answer: the draft goes into the fresh field, never into the
+    // queued message (which keeps its words and goes in its turn)
     m.field = "typed"; m.linkDraftAt = nil
-    m.preparing = 1
+    m.turns[m.turns.count - 1].phase = .streaming
     m.send()
+    let queuedAt = m.queued.map(\.id)
     chat.handle(openURL: URL(string: "cl-quick://ask?text=sneaky")!)
-    check("ask url: a send waiting for attachments takes no draft", m.sendWhenReady && !m.takesLinkDraft && m.field == "typed" && m.turns.count == turnsBefore
-          && m.dictationNote == QCOpenURL.waitingLine && !m.turns.contains { $0.question.contains("sneaky") }, "\(m.field) \(m.turns.count) \(String(describing: m.dictationNote))")
-    m.cancelSendWhenReady(); m.preparing = 0; m.dictationNote = nil
+    check("ask url: a message queued behind a running answer takes no draft; the draft waits in the field",
+          m.queued.count == 1 && m.queued[0].question == "typed" && m.field == "sneaky" && m.turns.count == turnsBefore && m.takesLinkDraft
+          && !m.turns.contains { $0.question.contains("sneaky") }, "\(m.queued.map(\.question)) \(m.field) \(m.turns.count)")
+    queuedAt.forEach { m.removeQueued($0) }
+    m.turns[m.turns.count - 1].phase = .done
+    m.field = "typed"; m.dictationNote = nil
+    // while a switch of account waits, continueSwitched resends the field: no draft is added then
     // (the model's own call: opening the bar draws the notice from the real switcher, which has no switch waiting here)
     m.switchNotice = .waiting(wanted: "other@example.com")
     m.addDraft("sneaky")
