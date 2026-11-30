@@ -45,32 +45,56 @@ enum QCOpenURL {
     static let maxMarks = 8
     static let capNote = "The link's text was cut to fit 10,000 characters."
     static let waitingLine = "A message is about to go; the link's text wasn't added."
+    /// The lines the field shows (ChatViews: its height stops at six).
+    static let fieldLines = 6
+    static let scrollPrefix = "The link's text is "
+    static func scrollLine(_ lines: Int) -> String { "\(scrollPrefix)\(lines) lines; scroll to read it all." }
 
-    /// A text the field can show as it is. Kept: newline and tab, the zero width joiner and non-joiner (emoji and some
-    /// scripts need them), one variation selector right after a base scalar. A return (alone or before its newline) and
-    /// U+2028/2029 become a newline. Dropped: other control characters, the other format characters (bidi overrides, zero
-    /// width spaces, tags U+E0000–E007F), variation selectors U+E0100–E01EF, private use and unassigned scalars, marks past
-    /// `maxMarks` on one base.
+    /// A text the field can show as it is (the field is six lines tall with no scroller, so nothing hides in it). Kept:
+    /// newline and tab; U+200D only after an emoji scalar or modifier and never twice in a row; U+200C only between two
+    /// letters or marks; FE0E and FE0F only, once, right after an emoji scalar (keycaps: 1 FE0F 20E3). A return (alone or
+    /// before its newline) and U+2028/2029 become a newline. Dropped: other control characters, the other format
+    /// characters (bidi overrides, zero width spaces, tags U+E0000–E007F), the other variation selectors, private use and
+    /// unassigned scalars, marks past `maxMarks` on one base, runs of spaces and tabs past `maxSpaces`, and blank lines
+    /// past one in a row (a line of only spaces is blank).
     static func clean(_ raw: String) -> String {
         var out = String.UnicodeScalarView()
-        var n = 0, marks = 0
-        var prev: Unicode.Scalar?, selector = false, skipLF = false
+        var n = 0, marks = 0, spaces = 0
+        var prev: Unicode.Scalar?, selector = false, skipLF = false, zwnj = false
         for s in raw.unicodeScalars {
             if n >= maxScalars { break }
             if skipLF { skipLF = false; if s == "\n" { continue } }
             var u = s
             if s == "\r" { u = "\n"; skipLF = true } else if s.value == 0x2028 || s.value == 0x2029 { u = "\n" }
-            if u == "\n" || u == "\t" { out.append(u); n += 1; marks = 0; selector = false; prev = nil; continue }
+            let wasZWNJ = zwnj
+            zwnj = false
+            if u == "\n" { out.append(u); n += 1; marks = 0; spaces = 0; selector = false; prev = nil; continue }
             let cat = u.properties.generalCategory
+            if u == "\t" || cat == .spaceSeparator {
+                spaces += 1
+                if spaces > maxSpaces { zwnj = wasZWNJ; continue }
+                out.append(u); n += 1; marks = 0; selector = false; prev = nil
+                continue
+            }
+            spaces = 0
             switch cat {
-            case .control, .privateUse, .unassigned: continue
-            case .format where u.value != 0x200C && u.value != 0x200D: continue
+            case .control, .privateUse, .unassigned: zwnj = wasZWNJ; continue
+            case .format where u.value != 0x200C && u.value != 0x200D: zwnj = wasZWNJ; continue
             default: break
             }
-            if (0xE0000...0xE007F).contains(u.value) || (0xE0100...0xE01EF).contains(u.value) { continue }
+            if (0xE0000...0xE007F).contains(u.value) || (0xE0100...0xE01EF).contains(u.value) { zwnj = wasZWNJ; continue }
             if (0xFE00...0xFE0F).contains(u.value) {
-                guard let p = prev, !selector, isBase(p) else { continue }
-                selector = true; out.append(u); n += 1
+                guard u.value >= 0xFE0E, let p = prev, !selector, p.properties.isEmoji else { zwnj = wasZWNJ; continue }
+                selector = true; out.append(u); n += 1; zwnj = false
+                continue
+            }
+            if u.value == 0x200D {              // joins an emoji sequence: only after an emoji, and not after another joiner
+                guard let p = prev, p.properties.isEmoji || p.properties.isEmojiModifier else { continue }
+                out.append(u); n += 1; prev = u; selector = false
+                continue
+            }
+            if u.value == 0x200C {              // keeps two letters apart: only between two letters or marks (the next one decides)
+                if let p = prev, isLetterOrMark(p) { zwnj = true }       // (a run of them is one)
                 continue
             }
             selector = false
@@ -78,18 +102,27 @@ enum QCOpenURL {
                 marks += 1
                 if marks > maxMarks { continue }
             } else { marks = 0 }
+            if wasZWNJ, isLetterOrMark(u) { out.append("\u{200C}"); n += 1 }
             out.append(u); n += 1; prev = u
         }
-        return String(out)
+        // blank lines: a line of only spaces and tabs is empty, and a run of empty lines is one
+        var lines: [Substring] = []
+        var blank = false
+        for line in String(out).split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.unicodeScalars.allSatisfy({ $0 == "\t" || $0.properties.generalCategory == .spaceSeparator }) {
+                if !blank { lines.append("") }
+                blank = true
+            } else { lines.append(line); blank = false }
+        }
+        return lines.joined(separator: "\n")
     }
+    /// The most spaces and tabs kept in a row.
+    static let maxSpaces = 8
 
-    /// A scalar a variation selector may follow: a letter, number, punctuation or symbol.
-    private static func isBase(_ s: Unicode.Scalar) -> Bool {
+    private static func isLetterOrMark(_ s: Unicode.Scalar) -> Bool {
         switch s.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
-             .decimalNumber, .letterNumber, .otherNumber,
-             .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation,
-             .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol: return true
+             .nonspacingMark, .spacingMark, .enclosingMark: return true
         default: return false
         }
     }
@@ -148,7 +181,12 @@ extension QuickChatModel {
     var takesLinkDraft: Bool { !sendWhenReady && !switchWaiting }
 
     /// A Return just after a link's draft is ignored, so a page can't ride the user's typing into a send.
-    var linkDraftHoldsReturn: Bool { linkDraftAt.map { Date().timeIntervalSince($0) < 1 } ?? false }
+    /// (`linkDraftAt` is the system uptime, so a clock step can't stick it: the hold lasts while 0 ≤ elapsed < 1.)
+    var linkDraftHoldsReturn: Bool {
+        guard let t = linkDraftAt else { return false }
+        let elapsed = ProcessInfo.processInfo.systemUptime - t
+        return elapsed >= 0 && elapsed < 1
+    }
 
     /// An ask URL's text: Dictation stops, then the text goes into the field after what is there, the keyboard on it. With
     /// a send waiting it isn't added, and a line says so. Never sends.
@@ -156,11 +194,14 @@ extension QuickChatModel {
         if dictation != .off { dictate(false) }
         guard takesLinkDraft else { dictationNote = QCOpenURL.waitingLine; return }
         let r = QCOpenURL.draft(text, after: field)
+        // the field is six lines tall with no scroller and the caret ends the draft, so a longer one's start is out of sight
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
         if r.cut { dictationNote = QCOpenURL.capNote }
-        else if dictationNote == QCOpenURL.capNote || dictationNote == QCOpenURL.waitingLine { dictationNote = nil }
+        else if lines > QCOpenURL.fieldLines { dictationNote = QCOpenURL.scrollLine(lines) }
+        else if let note = dictationNote, note == QCOpenURL.capNote || note == QCOpenURL.waitingLine || note.hasPrefix(QCOpenURL.scrollPrefix) { dictationNote = nil }
         guard r.field != field else { return }
         field = r.field
-        linkDraftAt = Date()
+        linkDraftAt = ProcessInfo.processInfo.systemUptime
         focusTick += 1
     }
 }

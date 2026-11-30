@@ -592,7 +592,7 @@ final class QuickChatModel: ObservableObject {
     /// whatever marked text Dictation's last words may still have for a moment. Cleared by a send, a new chat, or the mic.
     var returnHeld = false
     /// When a cl-quick://ask draft went into the field (QCOpenURL): a Return within a second of it is ignored.
-    var linkDraftAt: Date?
+    var linkDraftAt: TimeInterval?          // ProcessInfo.systemUptime
 
     /// Whether the field's text input context has Dictation's input source selected (set by QuickChat; a check replaces it).
     var inputSourceIsDictation: () -> Bool = { false }

@@ -5670,8 +5670,18 @@ func quickActionChecks() {
     chat.handle(openURL: URL(string: "cl-quick://ask?text=draft")!)
     m.submit(marked: false)
     check("ask url: a Return just after the draft sends nothing", m.field == "draft" && m.turns.count == turnsBefore && m.linkDraftHoldsReturn, "\(m.field) \(m.turns.count)")
-    m.linkDraftAt = Date(timeIntervalSinceNow: -2)
-    check("ask url: the hold ends after a second", !m.linkDraftHoldsReturn)
+    let uptime = ProcessInfo.processInfo.systemUptime
+    m.linkDraftAt = uptime - 2
+    let afterSecond = !m.linkDraftHoldsReturn
+    m.linkDraftAt = uptime + 100          // a clock that stepped back can't make it stick
+    check("ask url: the hold ends after a second, and a stamp from the future holds nothing", afterSecond && !m.linkDraftHoldsReturn)
+    // a draft taller than the field says so (six lines, no scroller)
+    m.field = ""; m.dictationNote = nil
+    m.addDraft((1...9).map { "line \($0)" }.joined(separator: "\n"))
+    check("ask url: a draft of 9 lines gets the scroll line", m.dictationNote == QCOpenURL.scrollLine(9) && m.dictationNote == "The link's text is 9 lines; scroll to read it all.", "\(String(describing: m.dictationNote))")
+    m.field = ""; m.addDraft("one\ntwo")
+    check("ask url: a short one clears that line", m.dictationNote == nil && m.field == "one\ntwo")
+    m.field = ""; m.dictationNote = nil
     // while a send waits (attachments being read, a switch of account) the draft isn't added: nothing would send it by Return
     m.field = "typed"; m.linkDraftAt = nil
     m.preparing = 1

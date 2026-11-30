@@ -1089,11 +1089,27 @@ do {
     check("ask: invisible characters go: bidi override, tag, zero width space, variation selector supplement",
           text(enc("a\u{202E}b\u{E0041}c\u{200B}d\u{E0100}e\u{FEFF}f\u{2060}g")) == "abcdefg", "\(String(describing: text(enc("a\u{202E}b\u{E0041}c\u{200B}d\u{E0100}e"))))")
     check("ask: private use and unassigned scalars go", text(enc("a\u{E000}b\u{0378}c\u{F0000}d")) == "abcd")
-    check("ask: an emoji family (zero width joiners) and the joiner/non-joiner survive", text(enc("👨‍👩‍👧")) == "👨‍👩‍👧" && text(enc("a\u{200C}b\u{200D}c")) == "a\u{200C}b\u{200D}c")
+    check("ask: an emoji family (zero width joiners) and the joiner/non-joiner survive", text(enc("👨‍👩‍👧")) == "👨‍👩‍👧" && text(enc("a\u{200C}b")) == "a\u{200C}b")
+    // joiners and selectors: where a sequence needs them they stay, anywhere else they go
+    let flag = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}", fire = "\u{2764}\u{FE0F}\u{200D}\u{1F525}", keycap = "1\u{FE0F}\u{20E3}"
+    check("ask: 🏳️‍🌈, ❤️‍🔥, 👨‍👩‍👧 and the keycap 1️⃣ survive", text(enc(flag)) == flag && text(enc(fire)) == fire && text(enc(keycap)) == keycap
+          && text(enc("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}")) == "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+          && text(enc("\u{1F44D}\u{1F3FD}\u{200D}\u{1F525}")) == "\u{1F44D}\u{1F3FD}\u{200D}\u{1F525}")
+    check("ask: a zero width joiner after a letter, at the start or twice in a row goes", text(enc("a\u{200D}b")) == "ab" && text(enc("\u{200D}b")) == "b"
+          && text(enc("\u{1F468}\u{200D}\u{200D}\u{1F469}")) == "\u{1F468}\u{200D}\u{1F469}")
+    check("ask: a non-joiner stays between letters, a run of them is one, at an edge or beside a space it goes",
+          text(enc("a\u{200C}\u{200C}\u{200C}b")) == "a\u{200C}b" && text(enc("\u{200C}b")) == "b" && text(enc("a\u{200C}")) == "a" && text(enc("a\u{200C} b")) == "a b"
+          && text(enc("a\u{200C}\u{200D}b")) == "ab", "\(String(describing: text(enc("a\u{200C}\u{200C}\u{200C}b"))))")
+    check("ask: variation selectors FE01…FE0D go, FE0E and FE0F stay after an emoji only",
+          text(enc("a\u{FE01}b")) == "ab" && text(enc("\u{2764}\u{FE0E}")) == "\u{2764}\u{FE0E}" && text(enc("a\u{FE0E}b")) == "ab" && text(enc("\u{2764}\u{FE01}")) == "\u{2764}")
+    check("ask: a flood of blank lines is one blank line, a line of only spaces is blank", text(enc("a\n\n\n\n\nb")) == "a\n\nb" && text(enc("a\n \n\t\n  \nb")) == "a\n\nb"
+          && text(enc("a\nb\nc")) == "a\nb\nc", "\(String(describing: text(enc("a\n\n\n\n\nb"))))")
+    check("ask: runs of spaces and tabs are cut at 8", text(enc("a" + String(repeating: " ", count: 30) + "b")) == "a" + String(repeating: " ", count: 8) + "b"
+          && text(enc("a" + String(repeating: "\t", count: 20) + "b")) == "a" + String(repeating: "\t", count: 8) + "b")
     check("ask: U+2028/2029 and a lone return become a newline, a CRLF one", text(enc("a\u{2028}b\u{2029}c\rd\r\ne")) == "a\nb\nc\nd\ne",
           "\(String(describing: text(enc("a\u{2028}b\u{2029}c\rd\r\ne"))))")
     check("ask: a variation selector stays after a base scalar, once; alone or after a newline it goes",
-          text(enc("❤\u{FE0F}")) == "❤\u{FE0F}" && text(enc("a\u{FE0F}\u{FE0F}")) == "a\u{FE0F}" && text(enc("\u{FE0F}b")) == "b" && text(enc("x\n\u{FE0F}y")) == "x\ny")
+          text(enc("❤\u{FE0F}")) == "❤\u{FE0F}" && text(enc("\u{2764}\u{FE0F}\u{FE0F}")) == "\u{2764}\u{FE0F}" && text(enc("a\u{FE0F}")) == "a" && text(enc("\u{FE0F}b")) == "b" && text(enc("x\n\u{FE0F}y")) == "x\ny")
     check("ask: at most 8 combining marks stay on a character", text(enc("a" + String(repeating: "\u{0301}", count: 20))) == "a" + String(repeating: "\u{0301}", count: 8))
     check("ask: at most 4 × 10 000 scalars are read", text(enc(String(repeating: "a", count: 4 * QCOpenURL.maxDraft + 100)))?.unicodeScalars.count == 4 * QCOpenURL.maxDraft)
     let long = String(repeating: "é", count: QCOpenURL.maxDraft + 50)
