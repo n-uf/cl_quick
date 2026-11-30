@@ -474,7 +474,7 @@ do {
     oRow.frame.size.width = 340
     check("waiting: a dimmed row is drawn fainter than a standby row at rest (MenuRows' waiting look), and has ink", ink(wRow) < ink(oRow) && ink(wRow) > 0, "\(ink(wRow)) vs \(ink(oRow))")
     check("waiting: VoiceOver says the waiting row is waiting, and the other not", wRow.row.waiting && !oRow.row.waiting
-          && (wRow.accessibilityValue() as? String) == MenuRowWords.standard.waiting && oRow.accessibilityValue() == nil)
+          && (wRow.accessibilityValue() as? String) == MenuAccountRowView.waitingWord && oRow.accessibilityValue() == nil)
     check("waiting: the block of the waiting profile still opens the chat", (waitingMenu[0].view as? QCMenuUsageBlock) != nil && waitingMenu[0].isEnabled)
 }
 // a waiting item stays off on its own, not only because the menu doesn't validate its items: with autoenablesItems on
