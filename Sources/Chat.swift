@@ -331,7 +331,11 @@ final class QuickChatModel: ObservableObject {
     /// One line after a switch: "Main is on <address> now." (the address apart from the words, to blur it).
     @Published var accountNote: QCWords?
     /// Set while the turns on screen belong to a chat that has ended (its `claude` is gone): said under the chat.
-    @Published var ended: QuickChatEnd?
+    @Published var ended: QuickChatEnd? {
+        // a chat that ended (a crash, too long, Stop that didn't stop) with messages queued: they wait for the user (Return,
+        // Retry), also after the end note is gone (typing, reopening)
+        didSet { if ended != nil, !queued.isEmpty { queueHeld = true } }
+    }
     /// What the mic button shows of macOS's Dictation: `off`; `starting` (the button or ⌘D sent `startDictation:`, macOS
     /// hasn't said yet that Dictation entered: a still icon, "Starting Dictation…"); `on` (macOS said so while the panel is
     /// key, whoever started it: the button, macOS's shortcut, the Dictation key). QCDictation, QuickChat.dictationEntered.
@@ -357,6 +361,13 @@ final class QuickChatModel: ObservableObject {
     /// The messages sent but not asked yet, oldest first, shown after the turns with a "Queued" tag. Return always takes
     /// the field at once; the model asks them one by one as the answers end (`pumpQueue`). A new chat forgets them.
     @Published private(set) var queued: [QCQueuedMessage] = []
+    /// The queue waits for the user instead of going on by itself: after a failure the next message would meet again
+    /// (Claude Code missing, not signed in, no profile, a full limit), after a chat ended, and whenever the chat moved
+    /// (another profile, folder or account, a profile removed). Set by those; only the user lifts it: a Return (an empty
+    /// field too), a follow-up, Retry, or a new chat (which empties the queue). Nothing else, typing or reopening included.
+    @Published private(set) var queueHeld = false
+    /// The queue waits for the user (QuickChat.switched holds it while a sign-in lands, so nothing is asked and dropped).
+    func holdQueue() { if !queued.isEmpty { queueHeld = true } }
     /// One line over the field when something was left out (a file that isn't an image, more than five); goes after a while.
     @Published var imageNote: String?
     /// A drag with images is over the panel: its card is outlined.
@@ -643,7 +654,10 @@ final class QuickChatModel: ObservableObject {
         let q = field.trimmingCharacters(in: .whitespacesAndNewlines)
         // images or files alone are a message too (Claude Code takes a message of documents with no text block); so are
         // pictures still being read, they come with it
-        guard !q.isEmpty || !images.isEmpty || !files.isEmpty || preparing > 0 else { return }
+        guard !q.isEmpty || !images.isEmpty || !files.isEmpty || preparing > 0 else {
+            pumpQueue(userAsked: true)          // Return on an empty field lets a held queue go on
+            return
+        }
         guard target != nil else { barProblem = .noProfile; return }
         dictationNote = nil
         QCImageViewer.shared.detach(ids: images.map(\.id))          // what is open on a picture that leaves the field (sent or queued) is a view only
@@ -659,11 +673,11 @@ final class QuickChatModel: ObservableObject {
     }
 
     /// A follow-up as a message of its own (the selection's Explain and Shorter), queued like a sent one if an answer runs:
-    /// the field, with whatever draft and attachments it holds, is left as it is. Not with a full limit, once the chat
-    /// ended or with no message to follow. False then.
+    /// the field, with whatever draft and attachments it holds, is left as it is. It queues with a full limit too, as
+    /// Return does. Not once the chat ended or with no message to follow. False then.
     @discardableResult
     func followUp(_ q: String) -> Bool {
-        guard !q.isEmpty, !turns.isEmpty, !blocked, ended == nil else { return false }
+        guard !q.isEmpty, !turns.isEmpty, ended == nil else { return false }
         guard target != nil else { barProblem = .noProfile; return false }
         // as send() does: Dictation stops first, so the field holds its last words
         if dictation != .off { dictate(false) }
@@ -677,12 +691,12 @@ final class QuickChatModel: ObservableObject {
 
     /// The queued messages go one by one, oldest first, each as soon as the answer before it has ended (done, stopped or
     /// failed alike): the first becomes a turn and is asked through ask(), as a message sent at once is. It waits for its
-    /// pictures, a full limit (it goes when the limit lets it: update()) and a profile. After a failure the next message
-    /// would meet (Claude Code missing, not signed in, a full limit) the queue holds until Retry or a new message of the
-    /// user's; `userAsked` is that new message.
+    /// pictures, a full limit (it goes when the limit lets it: update()) and a profile. While the queue is held
+    /// (`queueHeld`) nothing goes by itself; `userAsked` (a Return, a follow-up) lifts the hold, and is asked even if the
+    /// message can't go yet (a full limit, no profile): the user's word stays.
     private func pumpQueue(userAsked: Bool = false) {
-        guard let next = queued.first, next.isReady, !busy, !blocked, target != nil else { return }
-        if !userAsked, holdsQueue { return }
+        if userAsked { queueHeld = false }
+        guard !queueHeld, let next = queued.first, next.isReady, !busy, !blocked, target != nil else { return }
         barProblem = nil
         // the chat on screen ended: this message starts a new one, with nothing from the old one
         if ended != nil { turns = []; ended = nil; accountNote = nil; takeWebDefault(); takeInstructionsDefault() }
@@ -693,22 +707,25 @@ final class QuickChatModel: ObservableObject {
         ask(next.question, images: next.images, files: next.files)
     }
 
-    /// The last answer failed in a way the next message would meet again: it is Retry's to move on from.
-    private var holdsQueue: Bool {
-        guard let t = turns.last, t.phase == .failed, let p = t.problem else { return false }
+    /// An answer failed in a way the next message would meet again (Claude Code missing, not signed in, no profile, a full
+    /// limit): the queue waits for Retry or a Return instead of being thrown at the same wall. (A crash or a too long chat
+    /// ends the chat, which holds it too: `ended`.) Other failures go on to the next message.
+    private func holdQueueAfter(_ p: QuickChatProblem?) {
+        guard let p, !queued.isEmpty else { return }
         switch p {
-        case .notInstalled, .notSignedIn, .noProfile, .limitFull: return true
-        case .stopped, .refused: return false
+        case .notInstalled, .notSignedIn, .noProfile, .limitFull: queueHeld = true
+        case .stopped, .refused: break
         }
     }
 
-    /// The ✕ on a queued message: it is not asked. Its text (with the pictures and files that are in) goes back into the
-    /// field when the field is empty, as an undo of the Return; otherwise it is dropped.
+    /// The ✕ on a queued message: it is not asked. Its text (with the pictures and files that are in, and the ones still
+    /// being read) goes back into the field when the field is empty, as an undo of the Return; otherwise it is dropped.
     func removeQueued(_ id: UUID) {
         guard let i = queued.firstIndex(where: { $0.id == id }) else { return }
         let m = queued.remove(at: i)
         if ended == nil, field.isEmpty, images.isEmpty, files.isEmpty, preparing == 0 {
             field = m.question; images = m.images; files = m.files
+            fieldReading = m.reading; preparing = m.reading.values.reduce(0, +)
             focusTick += 1
         }
         scrollTick += 1
@@ -919,6 +936,7 @@ final class QuickChatModel: ObservableObject {
     /// Retry a failed answer, or ask the last question again. A chat that ended is gone: the question is asked in a new one.
     func again() {
         guard !busy, let i = turns.indices.last else { return }
+        queueHeld = false          // Retry lets a held queue go on behind it
         if ended != nil {
             let q = turns[i].question, imgs = turns[i].images, fls = turns[i].files
             turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title)]
@@ -981,6 +999,11 @@ final class QuickChatModel: ObservableObject {
     /// `keepField`: what you typed stays (another profile was picked). `dropsSwitch`: a switch of account under way or
     /// gone wrong is forgotten too (not when the chat starts anew because the account changed, which is what it says).
     func newChat(keepField: Bool = false, dropsSwitch: Bool = true) {
+        // a message dispatched but never written to `claude` (its folder still being read, say) goes back to the front of
+        // the queue instead of being lost with the turns
+        if keepField, let t = turns.last, t.busy, t.answer.isEmpty, !messageSent {
+            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files), at: 0)
+        }
         generation += 1
         closeProcess()
         ended = nil
@@ -995,9 +1018,11 @@ final class QuickChatModel: ObservableObject {
         // (the queued messages are what was typed too: another profile keeps them, a new chat throws them away, with
         // the pictures still being read for them)
         if !keepField {
-            field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []
+            field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []; queueHeld = false
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
         }
+        // (the chat moved: what is queued waits for the user's Return, nothing goes to the new profile on its own)
+        else if !queued.isEmpty { queueHeld = true }
         barProblem = nil
         accountNote = nil
         if dropsSwitch { dropSwitch() }
@@ -1040,10 +1065,14 @@ final class QuickChatModel: ObservableObject {
     /// Ask on …: the chat moves to the profile offered and sends the question there. The full one isn't changed.
     func askOnOffer() {
         guard let o = offer else { return }
-        let q = pendingQuestion(), imgs = pendingImages(), fls = pendingFiles(), refused = pendingIsRefusedTurn
+        // the question the limit refused is the first of the queue again (before anything queued since), and nothing goes
+        // until the chat is on the other profile: the move would otherwise let the next queued message go first
+        if pendingIsRefusedTurn, let t = turns.last {
+            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files), at: 0)
+        }
+        queueHeld = true
         pickProfile(o.profileID)
-        field = q; images = imgs; files = fls
-        takeField(front: refused)
+        takeField(front: false)          // what is typed goes after them; the hold is lifted, the queue goes on
     }
 
     /// pendingQuestion() is the question a full limit stopped, not what is typed: it was asked before anything queued
@@ -1068,6 +1097,16 @@ final class QuickChatModel: ObservableObject {
         field.isEmpty && images.isEmpty && files.isEmpty && preparing == 0 && turns.last?.problem == .limitFull ? turns.last?.files ?? [] : files
     }
 
+    /// What goes into the field when the chat moves (pendingQuestion & co). With messages queued, the question a full limit
+    /// refused joins the queue's front instead (it was asked before them), and the field keeps what is typed.
+    private func pendingForMove() -> (String, [QCImage], [QCFile]) {
+        if pendingIsRefusedTurn, !queued.isEmpty, let t = turns.last {
+            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files), at: 0)
+            return ("", [], [])
+        }
+        return (pendingQuestion(), pendingImages(), pendingFiles())
+    }
+
     /// The profile is on another account now: a new chat on the same profile (a chat may not go on across accounts),
     /// what was typed (or the question the full limit stopped) is sent, and one line says where it is.
     /// The caller has set the new target.
@@ -1083,7 +1122,7 @@ final class QuickChatModel: ObservableObject {
     /// starts on the same profile; what was typed (or the question a full limit stopped) stays in the field, and one
     /// line says where it is. Not while an answer is on its way: the next message meets the same rule in ask().
     func accountChanged(to t: QuickChatTarget) {
-        let q = pendingQuestion(), imgs = pendingImages(), fls = pendingFiles()
+        let (q, imgs, fls) = pendingForMove()
         newChat(keepField: true, dropsSwitch: false)
         field = q; images = imgs; files = fls
         forgetAccount()
@@ -1095,7 +1134,7 @@ final class QuickChatModel: ObservableObject {
     /// `claude` was started on the old one, and the conversation lives only in it, so the chat ends and a new one starts
     /// on the same profile. What was typed stays.
     func folderChanged(to t: QuickChatTarget) {
-        let q = pendingQuestion(), imgs = pendingImages(), fls = pendingFiles()
+        let (q, imgs, fls) = pendingForMove()
         newChat(keepField: true, dropsSwitch: false)
         field = q; images = imgs; files = fls
         forgetAccount()
@@ -1133,7 +1172,8 @@ final class QuickChatModel: ObservableObject {
             // contradict the waiting note, so it goes at once
             if case .waiting? = notice { accountNote = nil }
         }
-        // a limit that reset, or a profile that is there again: the queued messages held back go
+        // a limit that reset lets the queued messages go (they were only waiting for it); a held queue (queueHeld: the
+        // chat moved, ended or failed) never goes on by itself, whatever this refresh found
         pumpQueue()
     }
 
@@ -1412,7 +1452,8 @@ final class QuickChatModel: ObservableObject {
             // every later message in it would fail the same way, so the chat ends here; Retry asks in a new chat
             else if tooLong { endChat(.tooLong) }
             else { armIdle() }
-            pumpQueue()          // the next queued message goes as this answer ends
+            if turns[i].phase == .failed { holdQueueAfter(turns[i].problem) }
+            pumpQueue()          // the next queued message goes as this answer ends (unless the queue is held)
         case .control(let id, let error, _):
             // a refused `set_model` leaves the model Claude Code confirmed last answering, so the next message asks again
             if let asked = modelRequests.removeValue(forKey: id) {
@@ -1480,7 +1521,10 @@ final class QuickChatModel: ObservableObject {
     private func armIdle(_ seconds: TimeInterval = QuickChatModel.idleSeconds) {
         idleTimer?.invalidate()
         let t = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
-            guard let self, !self.working, self.process != nil, !self.stale.waiting else { return }
+            guard let self else { return }
+            // messages are waiting (a held queue, a limit): not idle, looked at again a while later
+            if self.working { self.armIdle(seconds); return }
+            guard self.process != nil, !self.stale.waiting else { return }
             self.endChat(.idle)
         }
         t.tolerance = 30
@@ -1525,7 +1569,8 @@ final class QuickChatModel: ObservableObject {
         turns[i].activity = nil
         turns[i].seconds = Date().timeIntervalSince(turns[i].started)
         scrollTick += 1
-        defer { pumpQueue() }          // the next queued message goes unless this failure holds the queue (holdsQueue)
+        holdQueueAfter(p)
+        defer { pumpQueue() }          // the next queued message goes unless this failure holds the queue (queueHeld)
         // `claude` stopped or isn't signed in: its conversation is gone, Retry asks this question in a new chat
         switch p {
         case .stopped, .notSignedIn: endChat(.failed)
@@ -1696,6 +1741,9 @@ final class QuickChat {
     private func switched(_ goal: SwitchGoal, _ outcome: SwitchOutcome) {
         guard goal.origin == .chat, outcome == .reached, !goal.again, model.target?.profileID == goal.profileID,
               let p = store.profile(goal.profileID) else { refresh(); return }
+        // what is queued waits while the new account lands (refresh() would let it go before continueSwitched starts the
+        // new chat, which then threw it away); continueSwitched lets it go on, the user having asked for this switch
+        model.holdQueue()
         model.forgetAccount()
         model.target = QuickChatTarget(p)          // the account signed in now: its address and uuid, for the next `claude`
         refresh()
@@ -1739,13 +1787,13 @@ final class QuickChat {
         // starts. While an answer is on its way the next message meets the same rule in start().
         let now = QuickChatTarget(p)
         var restarted = false
-        if let old = model.target, old.profileID == id, old.configDir != now.configDir || old.workFolder != now.workFolder, !model.working {
+        if let old = model.target, old.profileID == id, old.configDir != now.configDir || old.workFolder != now.workFolder, !model.busy {
             model.folderChanged(to: now)
             restarted = true
         }
         // the folder is on another account than the chat's (a switch from Settings, a sign-in as someone else, Sign in
         // again…, or one outside cl_quick): a chat belongs to its account, so a new chat starts and says so
-        if let old = model.target, old.profileID == id, AccountBook.anotherSeat(old.account, old.email, now.account, now.email), !model.working {
+        if let old = model.target, old.profileID == id, AccountBook.anotherSeat(old.account, old.email, now.account, now.email), !model.busy {
             model.accountChanged(to: now)
             restarted = true
         }

@@ -26,7 +26,7 @@ struct QCQueuedView: View {
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(QCColor.bubble))
                 }
                 HStack(spacing: 0) {
-                    Text(message.isReady ? "Queued" : "Queued · reading pictures")
+                    Text(model.queueHeld ? "Held · send or Retry to go on" : message.isReady ? "Queued" : "Queued · reading pictures")
                         .font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1)
                     QCIconButton(symbol: "xmark", help: "Take it back out", small: true, size: 20,
                                  label: "Remove this queued message") { model.removeQueued(message.id) }
