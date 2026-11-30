@@ -818,6 +818,31 @@ let ctl = (try? String(contentsOfFile: argsFile + ".ctl", encoding: .utf8)) ?? "
 check("refresh: Claude Code was asked for the usage, and no message went to a model", ctl.contains("CTRL get_usage") && !ctl.contains("USER "), ctl)
 check("refresh: the numbers are fresh, so the profile needs nothing more", !refresher.needs(pa, store: store))
 check("refresh: and it's tried at most every few minutes", !refresher.needs(pa, store: store, now: Date().addingTimeInterval(2 * 60)))
+// Use a week reset… was clicked: the next open reads that profile again, though its numbers are fresh and it was just tried
+do {
+    let again = QCMenuUsageRefresher()
+    var readStarted: [String] = [], readEnded: [String] = []
+    again.findClaude = refresher.findClaude; again.workFolder = refresher.workFolder
+    again.onStart = { readStarted.append($0) }; again.onEnd = { readEnded.append($0) }
+    check("again: the numbers are fresh (read above), so nothing needs reading and an open of the menu reads nothing",
+          store.level(of: pa)?.age(Date()) == .fresh && !again.needs(pa, store: store) && !again.readsAgain("alpha"))
+    again.refresh(store: store); spin(0.2)
+    check("again: …indeed nothing was started", readStarted.isEmpty, "\(readStarted)")
+    again.readAgain("alpha")
+    check("again: marked, the profile is read at the next open whatever the age of its numbers", again.readsAgain("alpha") && again.needs(pa, store: store))
+    check("again: and only that profile", !again.readsAgain("beta") && !again.needs(pb, store: store))
+    check("again: nothing is read at the click itself (nothing on a timer)", readStarted.isEmpty && !again.reading("alpha"))
+    again.refresh(store: store)
+    check("again: the next open asks for it, and the mark is spent", again.reading("alpha") && !again.readsAgain("alpha"))
+    spin(until: { !again.reading("alpha") })
+    check("again: it was read, once, and the other profile not at all", readStarted == ["alpha"] && readEnded == ["alpha"], "\(readStarted) \(readEnded)")
+    check("again: tried a moment ago with fresh numbers: nothing needs reading until it is marked again", !again.needs(pa, store: store))
+    again.readAgain("alpha")
+    check("again: marked once more, it needs reading though it was tried a moment ago", again.needs(pa, store: store))
+    again.readAgain("gone")
+    check("again: a profile with no account signed in stays left alone even when marked",
+          !again.needs(Profile(id: "gone", name: "Gone", folder: home + "/.claude-nowhere"), store: store))
+}
 // old numbers are asked for again, once the retry time has passed
 var old = got!; old.at = Date().addingTimeInterval(-10 * 60)
 store.record("alpha", account: owner("ua1", "alpha-1@example.com"), old)
@@ -1036,6 +1061,142 @@ do {
     check("url action: no folder: a plain open", QCOpenURL.action((nil, false), current: "main", underway: true) == A.open(profile: nil))
     check("url action: a folder no profile uses: a line, idle or not", QCOpenURL.action((nil, true), current: "main", underway: false) == A.openSaying(QCOpenURL.unmatchedLine)
           && QCOpenURL.action((nil, true), current: "main", underway: true) == A.openSaying(QCOpenURL.unmatchedLine))
+}
+
+// ── Use a week reset…: a plain item under a profile's bars, from 80% of the week ─────────────────────────
+do {
+    // when the block offers it: the week as shown (last known too) at 80% or more, or a limit holding the account back
+    func offers(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil) -> Bool { make(l, address: address, problem: problem).offersReset }
+    check("reset offered: the week at 80%", offers(level(five: 13, week: 80)))
+    check("reset offered: the week at 88%", offers(level(five: 13, week: 88)))
+    check("reset offered: the week full (100%)", offers(level(five: 13, week: 100)))
+    check("reset not offered: the week at 79%", !offers(level(five: 13, week: 79)))
+    check("reset not offered: the week at 50%, the 5-hour window at 90% (only the week counts)", !offers(level(five: 90, week: 50)))
+    check("reset: the shown number counts (79.6 shows as 80%, 79.4 as 79%)", offers(level(five: 13, week: 79.6)) && !offers(level(five: 13, week: 79.4)))
+    check("reset offered: the 5-hour limit full holds the account back, whatever the week", offers(level(five: 100, week: 40)))
+    check("reset offered: last known numbers count (the week at 88% read 3 h ago)", offers(level(five: 13, week: 88, ago: 3 * 3600)))
+    check("reset offered: a saved full week whose reset is ahead, however old", offers(level(five: 13, week: 100, ago: 26 * 3600)))
+    check("reset not offered: last known numbers under 80% don't make it", !offers(level(five: 13, week: 60, ago: 3 * 3600)))
+    check("reset not offered: no numbers", !offers(nil) && make(nil).noUsage)
+    check("reset not offered: the account is signed out (no address, or the sign-in is gone)", !offers(level(five: 13, week: 88), address: nil) && !offers(level(five: 13, week: 88), problem: .signedOut))
+    check("reset not offered: the sign-in stopped working", !offers(level(five: 13, week: 88), problem: .stopped))
+    check("reset: the block's words are the same with it (the item is the menu's, not a line of the block)", make(level(five: 13, week: 88)).lines == rich.lines)
+
+    // the menu: one plain item per profile that offers it, after its bars and before its standby rows and Add an account…
+    func info(_ p: Profile, _ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil, standby: [KnownAccount] = []) -> QCStatusMenu.Info {
+        .init(profile: p, level: l, address: address, problem: problem, standby: standby)
+    }
+    var opened: [String] = []
+    func resetMenu(_ infos: [QCStatusMenu.Info], rows: Bool = true, reset: Bool = true) -> [NSMenuItem] {
+        let switchTo: ((Profile, KnownAccount) -> Void)? = rows ? { _, _ in } : nil
+        let addAccount: ((Profile) -> Void)? = rows ? { _ in } : nil
+        let useReset: ((Profile) -> Void)? = reset ? { opened.append($0.id) } : nil
+        return QCStatusMenu.items(infos, now: now, switchTo: switchTo, addAccount: addAccount, useReset: useReset) { _ in }
+    }
+    let main2 = Profile(id: "main2", name: "Third", folder: "~/.claude-sample-third")
+    /// B a block, U Use a week reset…, R a standby row, A Add an account…, - a line.
+    func rshape(_ items: [NSMenuItem]) -> String {
+        items.map { $0.isSeparatorItem ? "-" : $0.view is QCMenuUsageBlock ? "B" : $0.title == QCStatusMenu.resetTitle && $0.view == nil ? "U"
+            : ($0.view as? MenuAccountRowView).map { $0.row.isAdd ? "A" : "R" } ?? "?" }.joined()
+    }
+    let zed = KnownAccount(uuid: "u9", email: zedAddress)
+    let hot = info(main, level(five: 13, week: 88), standby: [zed]), cool = info(work2, level(five: 20, week: 79), address: "ultra-2@example.com")
+    check("reset menu: after the bars, before the standby row and Add an account…", rshape(resetMenu([hot])) == "BURA", rshape(resetMenu([hot])))
+    check("reset menu: with no standby account, still before Add an account…", rshape(resetMenu([info(main, level(five: 13, week: 88))])) == "BUA")
+    check("reset menu: on its own (no rows in the menu) it follows its block", rshape(resetMenu([hot], rows: false)) == "BU")
+    check("reset menu: not asked for (no opener), it is never there", rshape(resetMenu([hot], reset: false)) == "BRA")
+    check("reset menu: at 79% it isn't there", rshape(resetMenu([cool])) == "BA")
+    check("reset menu: at 80% and at 88% and full it is there",
+          [80.0, 88, 100].allSatisfy { rshape(resetMenu([info(main, level(five: 13, week: $0))])) == "BUA" })
+    check("reset menu: no numbers, signed out and a stopped sign-in: not there",
+          [info(main, nil), info(main, level(five: 13, week: 88), address: nil), info(main, level(five: 13, week: 88), problem: .stopped),
+           info(main, level(five: 13, week: 88), problem: .signedOut)].allSatisfy { rshape(resetMenu([$0])) == "BA" })
+    let two = resetMenu([hot, cool, info(main2, level(five: 100, week: 30), address: "ultra-3@example.com")])
+    check("reset menu: per profile (two offer it, one doesn't), each under its own bars", rshape(two) == "BURA-BA-BUA", rshape(two))
+    check("reset menu: the item is a plain one: a title, an action, enabled, no submenu and no view (VoiceOver reads the title)",
+          two[1].title == "Use a week reset…" && two[1].action != nil && two[1].target != nil && two[1].isEnabled && two[1].submenu == nil && two[1].view == nil
+          && !(two[1].toolTip ?? "").isEmpty)
+    check("reset menu: no count in it (cl_quick knows none) and the words are the sketch's", !two[1].title.contains { $0.isNumber } && two[1].title == "Use a week reset…")
+    let hotBlock = two[0].view as! QCMenuUsageBlock
+    check("reset menu: the block ends close to the item, as it does before standby rows", hotBlock.frame.height == QCMenuUsageBlock.height(hotBlock.model, joined: true))
+    check("reset menu: the block that offers nothing keeps its plain bottom, with no rows or items after it",
+          (resetMenu([cool], rows: false)[0].view as! QCMenuUsageBlock).frame.height == QCMenuUsageBlock.height((resetMenu([cool], rows: false)[0].view as! QCMenuUsageBlock).model))
+
+    // the click: the opener gets that profile, and the next open reads it again
+    let realAllowReset = QCStatusMenu.allowReset
+    QCStatusMenu.allowReset = { _ in true }
+    let shared = QCMenuUsageRefresher.shared
+    func click(_ item: NSMenuItem) { _ = item.target?.perform(item.action!) }
+    check("click: nothing is marked before it", !shared.readsAgain("main") && !shared.readsAgain("work") && opened.isEmpty)
+    click(two[1])
+    check("click: the opener is called with that profile (the first) and nothing opens in a check", opened == ["main"], "\(opened)")
+    check("click: the refresher is marked for that profile, and not for the others", shared.readsAgain("main") && !shared.readsAgain("work"))
+    click(two[9])
+    check("click: the second profile's item calls the opener with the second", opened == ["main", "main2"], "\(opened)")
+    check("click: and marks that one", shared.readsAgain("main2"))
+    QCStatusMenu.allowReset = { _ in false }
+    opened = []
+    click(two[1])
+    check("click: a profile removed since the menu was built does nothing (no opener, no mark)", opened.isEmpty)
+    QCStatusMenu.allowReset = realAllowReset
+    check("click: the real rule lets a profile that is still there through, and no other",
+          QCStatusMenu.mayUseReset(main, exists: { _ in true }) && !QCStatusMenu.mayUseReset(main, exists: { _ in false }))
+
+    // the script Claude Code is started from, and the way it is opened (stand-ins: no Terminal, no real claude, nothing outside build/)
+    let customFolder = AuthFolder(path: home + "/.claude-sample-main", isDefault: false, home: home)
+    let defaultFolder = AuthFolder(path: home + "/.claude", home: home)
+    let custom = QCLimitReset.scriptLines(claude: "/opt/sample/claude", folder: customFolder, shown: "~/.claude-sample-main")
+    let plain = QCLimitReset.scriptLines(claude: "/opt/sample/claude", folder: defaultFolder, shown: "~/.claude")
+    check("script: starts the login shell, removes its own file, runs Claude Code's /limit-reset weekly as its first prompt",
+          custom.first == "#!/bin/zsh -l" && custom[1] == "rm -f -- \"$0\"" && custom.last == "'/opt/sample/claude' '/limit-reset weekly'"
+          && QCLimitReset.command == "/limit-reset weekly", "\(custom)")
+    check("script: a custom folder is CLAUDE_CONFIG_DIR, the default one has it unset",
+          custom.contains("export CLAUDE_CONFIG_DIR='\(customFolder.path)'") && !custom.contains("unset CLAUDE_CONFIG_DIR")
+          && plain.contains("unset CLAUDE_CONFIG_DIR") && !plain.contains { $0.hasPrefix("export CLAUDE_CONFIG_DIR") })
+    check("script: a key or another provider from the login shell is unset first", custom.contains("unset " + AuthFolder.providerVariables.joined(separator: " ")))
+    check("script: no AppleScript, no keystroke, no other program than claude", !custom.joined().contains("osascript") && !custom.joined().contains("System Events")
+          && !custom.joined().contains("keystroke") && custom.filter { !$0.hasPrefix("print") && !$0.hasPrefix("unset") && !$0.hasPrefix("export") && !$0.hasPrefix("#!") && $0 != "clear" && !$0.hasPrefix("rm ") }.count == 1)
+    check("script: a path with a quote is closed, escaped and opened again", QCLimitReset.scriptLines(claude: "/opt/it's/claude", folder: customFolder, shown: "x").last == "'/opt/it'\\''s/claude' '/limit-reset weekly'")
+
+    let resetWork = work + "/limit-reset"
+    try? FileManager.default.removeItem(atPath: resetWork)
+    let sampleFolder = folder("resetp", email: "reset-1@example.com", uuid: "ur1")
+    let rp = Profile(id: "resetp", name: "Reset", folder: sampleFolder)
+    QCLimitReset.work = URL(fileURLWithPath: resetWork)
+    var terminals: [String] = [], terminalFiles: [String] = [], told: [String] = [], terminalOK = true, claudeAt: String? = "/opt/sample/claude"
+    QCLimitReset.findClaude = { claudeAt }
+    QCLimitReset.openTerminal = { url in
+        terminals.append(url.lastPathComponent)
+        terminalFiles.append((try? String(contentsOf: url, encoding: .utf8)) ?? "")
+        let mode = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions]) as? NSNumber)?.intValue ?? 0
+        terminalFiles.append(String(mode, radix: 8))
+        return terminalOK
+    }
+    QCLimitReset.tell = { told.append($0) }
+    QCLimitReset.open(rp)
+    spin(until: { !terminals.isEmpty })
+    check("open: Terminal is handed one script, in cl_quick's own folder, owner only",
+          terminals.count == 1 && terminals[0].hasPrefix("limit-reset-") && terminals[0].hasSuffix(".command") && terminalFiles.last == "700" && told.isEmpty, "\(terminals) \(terminalFiles.last ?? "") \(told)")
+    let script = terminalFiles.first ?? ""
+    check("open: the script names the profile's folder and runs /limit-reset weekly on the claude found",
+          script.contains("export CLAUDE_CONFIG_DIR='\(sampleFolder)'") && script.hasSuffix("'/opt/sample/claude' '/limit-reset weekly'\n") && !script.contains("example.com"), script)
+    // a sign-in's own files stay apart: ClaudeSignIn's sweep and its watch look only at sign-in-*.command in its folder
+    check("open: the script is not a sign-in's (no `auth login`)", !script.contains("auth login") && !terminals[0].hasPrefix("sign-in-"))
+
+    terminals = []; terminalFiles = []; claudeAt = nil
+    QCLimitReset.open(rp)
+    spin(until: { !told.isEmpty })
+    check("open: no claude on this Mac: said plainly, nothing opened", told == [ClaudeInstall.missing + "."] && terminals.isEmpty, "\(told) \(terminals)")
+    told = []; claudeAt = "/opt/sample/claude"; terminalOK = false
+    QCLimitReset.open(rp)
+    spin(until: { !told.isEmpty })
+    let leftover = ((try? FileManager.default.contentsOfDirectory(atPath: resetWork)) ?? []).filter { $0.hasSuffix(".command") }
+    check("open: Terminal wouldn't open it: said plainly, and the script is not left behind", told.count == 1 && told[0].contains("Terminal didn't open") && leftover.count == 1, "\(told) \(leftover)")
+    told = []; terminalOK = true; terminals = []
+    QCLimitReset.open(Profile(id: "nowhere", name: "Nowhere", folder: home + "/.claude-not-there"))
+    spin(until: { !told.isEmpty })
+    check("open: a folder that isn't there as a plain folder: said plainly, nothing opened (never made)",
+          told.count == 1 && told[0].contains("isn't there") && terminals.isEmpty && !FileManager.default.fileExists(atPath: home + "/.claude-not-there"), "\(told)")
 }
 
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
