@@ -12,6 +12,10 @@
 import AppKit
 import SwiftUI
 
+/// What became of a picture drawn on, handed to its attachment's place: put in it, the attachment is gone (sent, removed, a
+/// new chat), or there is no room for it in the chat (or it could not be made): the old one stays.
+enum QCEditResult { case replaced, gone, noRoom }
+
 final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = QCImageViewer()
     /// Checks turn it off: the window is built and sized but never ordered in, and cl_quick isn't activated.
@@ -27,18 +31,33 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
 
     private(set) var window: NSWindow?
     private(set) var current: QCImage?
-    /// Takes the picture drawn on in place of the attachment; false when it can't (the attachment is gone: sent, removed).
-    private var onEdit: ((QCImage) -> Bool)?
+    /// Takes the picture drawn on (nil: its strokes couldn't be flattened) in place of the attachment, and says whether it
+    /// did (QuickChatModel.receiveDrawing).
+    private var onEdit: ((QCImage?) -> QCEditResult)?
     private var scroll: NSScrollView?
     private var canvas: QCCanvasView?
     private var observers: [NSObjectProtocol] = []
     /// Screen pixels to a point on the window's screen (2 on a Retina one).
     private(set) var backing: CGFloat = 2
+    /// Strokes on their way into a picture, flattened off the main thread (close, Done, another picture pressed).
+    private var jobs: [Job] = []
+    /// The pictures drawn on so far, by id: a thumbnail still holds the picture it was made from until its view is drawn
+    /// again, and a press on it must open the drawn one.
+    private var drawn: [UUID: QCImage] = [:]
 
     /// A picture pressed: the window (made on the first press) shows it, replacing what it showed. `edit`: told the picture
     /// drawn on, when the window leaves this one with strokes on it; nil for a picture that can't be drawn on.
-    func show(_ image: QCImage, edit: ((QCImage) -> Bool)? = nil) {
-        commit()                                     // another picture pressed: the strokes on this one are kept first
+    func show(_ pressed: QCImage, edit: ((QCImage?) -> QCEditResult)? = nil) {
+        settle()                                     // strokes a moment ago let go of are in their picture first
+        let image = drawn[pressed.id] ?? pressed
+        if let w = window, let now = current, now.id == pressed.id, (edit != nil) == editable {
+            // the same thumbnail again: the window and its strokes are as they are (the thumbnail's own picture may be
+            // older than the one drawn on here), it only comes forward
+            if edit != nil { onEdit = edit }
+            bringForward(w)
+            return
+        }
+        if let job = take() { start(job) }           // another picture pressed: the strokes on this one are kept first
         current = image
         onEdit = edit
         editable = edit != nil
@@ -56,12 +75,29 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
         } else {
             w.setContentSize(size)
         }
+        if Self.reveal, !w.isVisible { QCHTMLPreview.place(w) }
+        backing = Self.backing(of: w)                 // the screen it is on now
         fit()
-        if Self.reveal {
-            if !w.isVisible { QCHTMLPreview.place(w) }
-            NSApp.activate(ignoringOtherApps: true)
-            w.makeKeyAndOrderFront(nil)
-        }
+        if Self.reveal { bringForward(w) }
+    }
+
+    private func bringForward(_ w: NSWindow) {
+        guard Self.reveal else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window's screen scale (the window itself once it has one; checks have a fixed 2).
+    private static func backing(of w: NSWindow) -> CGFloat { QCQuiet.on ? 2 : w.backingScaleFactor }
+
+    /// The window moved to a screen with another scale: the zoom is kept as the percent says.
+    func windowDidChangeBackingProperties(_ notification: Notification) {
+        guard let w = window else { return }
+        let b = Self.backing(of: w)
+        guard b != backing else { return }
+        let p = percent, wasFitting = fitting
+        backing = b
+        if wasFitting { fit() } else { setPercent(p, fit: false) }
     }
 
     // MARK: zoom
@@ -126,37 +162,109 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
         set { canvas?.strokes = newValue; canvas?.needsDisplay = true; strokeCount = newValue.count }
     }
 
-    private func commit() {
-        guard let image = current, let onEdit, let canvas, !canvas.strokes.isEmpty else { return }
-        let drawn = canvas.strokes
-        canvas.strokes = []
-        strokeCount = 0
-        guard let new = QCImageEdit.flatten(image, strokes: drawn) else { return }
-        if onEdit(new) {
-            // the window stays on the picture as it is now (a message being sent, QuickChatModel.send): more strokes go on it
-            current = new
-            canvas.load(new)
-            canvas.pencil = pencil
-        } else {
-            editable = false          // its attachment is gone: nothing drawn from here on could be kept
-            pencil = false
-            canvas.pencil = false
+    /// The strokes on the canvas, taken off it with the picture they are on and where to hand the result.
+    private final class Job {
+        let image: QCImage
+        let strokes: [QCStroke]
+        let edit: (QCImage?) -> QCEditResult
+        /// Left when the flattening is done (it runs off the main thread); `result` is nil when it failed.
+        let finished = DispatchGroup()
+        var result: QCImage?
+        var outcome: QCEditResult?          // set when the result was handed on (main thread only)
+        init(image: QCImage, strokes: [QCStroke], edit: @escaping (QCImage?) -> QCEditResult) {
+            self.image = image; self.strokes = strokes; self.edit = edit
         }
     }
 
+    private func take() -> Job? {
+        guard let image = current, let onEdit, let canvas, !canvas.strokes.isEmpty else { return nil }
+        let job = Job(image: image, strokes: canvas.strokes, edit: onEdit)
+        canvas.strokes = []
+        canvas.needsDisplay = true
+        strokeCount = 0
+        return job
+    }
+
+    /// Flattens off the main thread (a 1568 px picture takes a moment: not under a close or a press), then hands the
+    /// picture on from the main thread. A result that lands after the attachment is gone (a new chat, a send, ✕) finds no
+    /// picture to replace (QuickChatModel.replaceImage says `gone`) and lands nowhere.
+    private func start(_ job: Job) {
+        jobs.append(job)
+        job.finished.enter()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            job.result = QCImageEdit.flatten(job.image, strokes: job.strokes)
+            job.finished.leave()
+            DispatchQueue.main.async { self?.apply(job) }
+        }
+    }
+
+    @discardableResult private func apply(_ job: Job) -> QCEditResult {
+        if let o = job.outcome { return o }
+        let o = job.edit(job.result)
+        job.outcome = o
+        jobs.removeAll { $0 === job }
+        if o == .replaced, let new = job.result { drawn[new.id] = new }
+        return o
+    }
+
+    /// Strokes still being flattened are waited for and handed on now (a press, or a send, comes before their turn).
+    private func settle() {
+        for j in jobs { j.finished.wait(); apply(j) }
+    }
+
     /// A message is about to be sent (QuickChatModel.send calls this first): strokes not flattened yet go into their
-    /// picture now, so the message carries the drawn one.
-    func flush() { commit() }
+    /// picture now, so the message carries the drawn one. Synchronous on purpose: a send is rare with strokes open, a
+    /// flatten is a few tens of ms, and the send must read the drawn picture right after. With no room for the drawing
+    /// (or no flattened picture) the strokes stay on the canvas and the message goes with the picture as it was.
+    func flush() {
+        settle()
+        guard let image = current, let onEdit, let canvas, !canvas.strokes.isEmpty else { return }
+        let new = QCImageEdit.flatten(image, strokes: canvas.strokes)
+        switch onEdit(new) {
+        case .replaced:
+            guard let new else { return }
+            drawn[new.id] = new
+            canvas.strokes = []
+            strokeCount = 0
+            current = new                       // the window goes on with the picture as it is now: more strokes go on it
+            canvas.load(new)
+            canvas.pencil = pencil
+        case .gone:
+            canvas.strokes = []
+            strokeCount = 0
+            endDrawing()
+        case .noRoom:
+            break
+        }
+    }
+
+    private func endDrawing() {
+        onEdit = nil
+        editable = false
+        pencil = false
+        canvas?.pencil = false
+    }
+
+    /// These pictures leave the field (sent, or taken off with ✕): what is open on one of them can no longer be kept, so it
+    /// goes on as a view only.
+    func detach(ids: [UUID]) {
+        ids.forEach { drawn[$0] = nil }
+        guard let c = current, ids.contains(c.id) else { return }
+        canvas?.strokes = []
+        canvas?.needsDisplay = true
+        strokeCount = 0
+        endDrawing()
+    }
 
     /// Done: the strokes are kept, and the window closes.
     func done() { close() }
 
     // MARK: the window
 
-    /// The window closed (or Esc, ⌘W, Done, or a check closes it): the strokes are flattened first, then the picture, the
-    /// views and the window are released.
-    func close() {
-        commit()
+    /// The window closed (or Esc, ⌘W, Done, or a check closes it): the strokes are taken into a picture (off the main
+    /// thread), and the views and the window are released at once. `keepStrokes: false`, the chat is gone: nothing is kept.
+    func close(keepStrokes: Bool = true) {
+        if keepStrokes { if let job = take() { start(job) } } else { drawn = [:] }
         let w = window
         window = nil
         scroll = nil
@@ -178,14 +286,19 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
     /// A key the viewer takes (read from the window's `performKeyEquivalent`); true when it did.
     func handle(_ e: NSEvent) -> Bool {
         guard e.type == .keyDown else { return false }
+        // only a key meant for this window (the checks' window is never key, and their events have no window)
+        if !QCQuiet.on { guard e.window === window, window?.isKeyWindow == true else { return false } }
         let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         if e.keyCode == 53, mods.isEmpty { close(); return true }                  // Esc
         guard mods.contains(.command), mods.isSubset(of: [.command, .shift]), let c = e.charactersIgnoringModifiers else { return false }
         let plain = mods == .command
+        // ⌘W and ⌘Z by the key's place on a layout without Latin letters (Cyrillic), as the panel's Edit keys are
+        if plain, let letter = QuickChatPanel.shortcutLetter(e) {
+            if letter == "w" { close(); return true }
+            if letter == "z" { if editable { undo() }; return true }
+        }
         switch c {
-        case "w" where plain: close()
         case "0" where plain: fit()
-        case "z" where plain: if editable { undo() }
         case "=", "+": zoomIn()
         case "-", "_": zoomOut()
         default: return false

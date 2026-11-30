@@ -10,7 +10,7 @@ import SwiftUI
 struct QCImageTile: View {
     let image: QCImage
     var side: CGFloat = QCAttachRow.tile
-    var edit: ((QCImage) -> Bool)? = nil
+    var edit: ((QCImage?) -> QCEditResult)? = nil
     var body: some View {
         let tile = Image(nsImage: image.thumbnail).resizable().scaledToFill()
             .frame(width: side, height: side).clipped()
@@ -50,7 +50,7 @@ struct QCAttachRow: View {
                     switch item {
                     case .image(let img):
                         // a press on the tile opens it big; the ✕ above it only removes
-                        QCImageTile(image: img, edit: { drawn in model.replaceImage(img.id, with: drawn) })
+                        QCImageTile(image: img, edit: { model.receiveDrawing(img.id, $0) })
                             .overlay(alignment: .topTrailing) { remove(img) }
                     case .file(let file):
                         // the ✕ sits half over the chip's corner, off its text

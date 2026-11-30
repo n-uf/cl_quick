@@ -93,17 +93,17 @@ func imageViewerChecks() {
     let before = m.images.map(\.id)
     if let new = QCImageEdit.flatten(b, strokes: [line]) {
         check("viewer: replacing a picture keeps its place and order among the attachments",
-              m.replaceImage(b.id, with: new) && m.images.map(\.id) == before && m.images[1] === new && m.images[1].order == 1
+              m.replaceImage(b.id, with: new) == .replaced && m.images.map(\.id) == before && m.images[1] === new && m.images[1].order == 1
               && m.images[0] === a && m.images[2] === c)
     } else { check("viewer: the picture is drawn on", false) }
     check("viewer: a picture that is no longer attached (removed, sent) is not put back",
-          { () -> Bool in let g = m.images.removeFirst(); return !m.replaceImage(g.id, with: g) && m.images.count == 2 }())
+          { () -> Bool in let g = m.images.removeFirst(); return m.replaceImage(g.id, with: g) == .gone && m.images.count == 2 }())
     m.images = [a, b, c]
     m.imageCap = 1
     check("viewer: a drawing that doesn't fit the chat's room leaves the old picture, and says so",
           { () -> Bool in
-              let ok = QCImageEdit.flatten(b, strokes: [line]).map { m.replaceImage(b.id, with: $0) } ?? true
-              return !ok && m.images[1] === b && m.imageNote != nil
+              let r = QCImageEdit.flatten(b, strokes: [line]).map { m.replaceImage(b.id, with: $0) }
+              return r == .noRoom && m.images[1] === b && m.imageNote != nil
           }())
     m.imageCap = QCImages.chatCap
     m.newChat()
@@ -115,10 +115,12 @@ func imageViewerChecks() {
     QCImageViewer.reveal = false
     let v = QCImageViewer.shared
     var handed: [QCImage] = []
+    /// What a thumbnail hands the viewer for a picture drawn on, as the checks' own attachment: the pictures that come back.
+    let take: (QCImage?) -> QCEditResult = { if let i = $0 { handed.append(i) }; return .replaced }
     check("viewer: nothing exists before a thumbnail is pressed", v.window == nil)
     guard let p1 = solid(400, 300), let p2 = solid(1568, 980) else { check("viewer: fixtures", false); return }
     p1.order = 3
-    autoreleasepool { v.show(p1, edit: { handed.append($0); return true }) }
+    autoreleasepool { v.show(p1, edit: take) }
     if let w = v.window {
         check("viewer: a titled, closable, resizable window of our own, kept after closing by us alone",
               w.title == "Image" && w.styleMask.contains(.titled) && w.styleMask.contains(.closable) && w.styleMask.contains(.resizable)
@@ -162,14 +164,16 @@ func imageViewerChecks() {
     check("viewer: with no stroke, closing hands nothing on (nothing changes)", { v.close(); return handed.isEmpty && v.window == nil && v.current == nil }())
 
     // closing with a stroke hands the flattened picture on; Esc closes
-    autoreleasepool { v.show(p1, edit: { handed.append($0); return true }) }
+    autoreleasepool { v.show(p1, edit: take) }
     v.strokes = [QCStroke(points: [CGPoint(x: 10, y: 150), CGPoint(x: 390, y: 150)])]
     check("viewer: Esc closes the window", press(key("\u{1b}", 53, [])) && v.window == nil)
+    check("viewer: …at once: the picture is flattened off the main thread and lands a moment later", handed.isEmpty)
+    spinUntil(10) { handed.count == 1 }
     check("viewer: …and the picture drawn on was handed on, keeping its id and order",
           handed.count == 1 && handed[0].id == p1.id && handed[0].order == 3 && near(handed[0].pixels == p1.pixels ? pixel(handed[0], 200, 150) : nil, clay))
 
     // another thumbnail pressed: the same window, the first one's strokes handed on; a sent picture has no pencil
-    autoreleasepool { v.show(p1, edit: { handed.append($0); return true }) }
+    autoreleasepool { v.show(p1, edit: take) }
     let first = v.window
     v.togglePencil()
     v.strokes = [line]
@@ -178,6 +182,7 @@ func imageViewerChecks() {
     autoreleasepool { v.show(p2) }
     defer { QCQuiet.screen = savedScreen }
     check("viewer: another thumbnail swaps the picture in the same window", v.window === first && v.current === p2)
+    spinUntil(10) { handed.count == 2 }
     check("viewer: …and the strokes on the first were kept first", handed.count == 2 && handed[1].id == p1.id)
     check("viewer: a sent picture is view and zoom only: no pencil, no strokes", !v.editable && !v.pencil && v.strokeCount == 0)
     v.togglePencil(); v.strokes = []; v.undo(); v.clear()
@@ -199,7 +204,8 @@ func imageViewerChecks() {
     m.images = [a, b, c]
     let target = m.target
     m.target = nil                       // send() stops after the flush: nothing is asked of any `claude`
-    autoreleasepool { v.show(b, edit: { m.replaceImage(b.id, with: $0) }) }
+    let recv: (QCImage?) -> QCEditResult = { m.receiveDrawing(b.id, $0) }
+    autoreleasepool { v.show(b, edit: recv) }
     v.togglePencil()
     v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 50), CGPoint(x: 180, y: 50)])]
     m.field = "look at this"
@@ -221,8 +227,92 @@ func imageViewerChecks() {
     m.send()
     check("viewer: a picture that is no longer attached ends the pencil, and no picture is put back",
           !v.editable && !v.pencil && v.strokeCount == 0 && m.images.map(\.id) == [a.id, c.id])
-    m.target = target
     v.close()
+
+    // the same thumbnail pressed again while it has strokes: the window and its strokes stay (its picture is the older one)
+    m.newChat(); m.images = [a, b, c]; m.field = ""
+    autoreleasepool { v.show(b, edit: recv) }
+    let opened = v.window
+    v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 50), CGPoint(x: 180, y: 50)])]
+    autoreleasepool { v.show(b, edit: recv) }
+    check("viewer: the same thumbnail again keeps the window, its picture and its strokes", v.window === opened && v.current === b && v.strokeCount == 1)
+    m.field = "x"; m.send()
+    let drawnB = m.images[1]
+    check("viewer: …a send then flattens them into the picture in place", drawnB !== b && near(pixel(drawnB, 100, 50), clay))
+    autoreleasepool { v.show(b, edit: recv) }          // the tile still holds the picture it was made from
+    check("viewer: …and that thumbnail again opens the drawn picture, not the older one, and the strokes are not lost",
+          v.window === opened && v.current === drawnB && m.images[1] === drawnB && v.editable)
+    v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 80), CGPoint(x: 180, y: 80)])]
+    v.close()
+    autoreleasepool { v.show(b, edit: recv) }          // pressed again at once, while the close's flattening may still run
+    check("viewer: pressed again just after a close, it opens the picture with those strokes in it",
+          v.current.map { near(pixel($0, 100, 50), clay) && near(pixel($0, 100, 80), clay) } == true && m.images[1] === v.current)
+    v.close(); spinUntil(10) { v.window == nil }
+
+    // a picture that leaves the field: ✕, a send (detach is send()'s line after it takes the pictures), a new chat
+    m.newChat(); m.images = [a, b, c]
+    autoreleasepool { v.show(b, edit: recv) }
+    v.togglePencil()
+    v.strokes = [line]
+    m.removeImage(b.id)
+    check("viewer: ✕ on the picture open here ends its pencil and drops the strokes; it stays open to look at",
+          v.window != nil && !v.editable && !v.pencil && v.strokeCount == 0 && m.images.map(\.id) == [a.id, c.id])
+    v.close(); spinUntil(10) { v.window == nil }
+    m.images = [a, b, c]
+    autoreleasepool { v.show(b, edit: recv) }
+    v.togglePencil(); v.strokes = [line]
+    v.detach(ids: [a.id, c.id])
+    check("viewer: pictures sent that are not the one open leave it alone", v.editable && v.pencil && v.strokeCount == 1)
+    v.detach(ids: [b.id])
+    check("viewer: a sent picture open here ends its pencil too", !v.editable && !v.pencil && v.strokeCount == 0)
+    autoreleasepool { v.show(b) }          // the sent picture's thumbnail in the chat: no way to draw
+    check("viewer: …and its thumbnail in the chat keeps it a view only", v.window != nil && !v.editable)
+    m.newChat()
+    check("viewer: a new chat with its field cleared closes the viewer", v.window == nil && v.current == nil)
+
+    // no room for the drawing, or a drawing that can't be made: the strokes stay
+    m.images = [a, b, c]
+    m.imageCap = 1
+    autoreleasepool { v.show(b, edit: recv) }
+    v.togglePencil(); v.strokes = [line]
+    m.send()
+    check("viewer: no room for the drawing: the strokes stay on the picture, the pencil stays, the old picture is kept, a note says why",
+          v.strokeCount == 1 && v.editable && v.pencil && m.images[1] === b && m.imageNote != nil)
+    m.imageCap = QCImages.chatCap
+    m.send()
+    check("viewer: …and with room again the same strokes go in", v.strokeCount == 0 && m.images[1] !== b && near(pixel(m.images[1], 100, 50), clay))
+    v.close(); spinUntil(10) { v.window == nil }
+    let broken = QCImage(payload: QuickChatImageData(mediaType: "image/png", data: Data("not a picture".utf8)), thumbnail: NSImage(),
+                         pixels: CGSize(width: 50, height: 50))
+    m.images = [broken]; m.imageNote = nil
+    autoreleasepool { v.show(broken, edit: { m.receiveDrawing(broken.id, $0) }) }
+    v.togglePencil(); v.strokes = [line]
+    m.send()
+    check("viewer: strokes that can't be flattened stay, with a quiet note, and the picture is kept",
+          v.strokeCount == 1 && v.editable && m.images.first === broken && m.imageNote != nil)
+    v.close(); spinUntil(10) { v.window == nil }
+
+    // ⌘W and ⌘Z by the key's place on a Cyrillic layout; a key not meant for this window is left alone
+    m.newChat(); m.images = [a, b, c]
+    autoreleasepool { v.show(b, edit: recv) }
+    v.strokes = [line]
+    check("viewer: ⌘Z on a Cyrillic layout (я on the Z key) takes the last stroke back", press(key("я", 6, .command)) && v.strokeCount == 0)
+    check("viewer: ⌘W on a Cyrillic layout (ц on the W key) closes the window", press(key("ц", 13, .command)) && v.window == nil)
+    autoreleasepool { v.show(b, edit: recv) }
+    check("viewer: ⌘+ ⌘− ⌘0 keep their characters", press(key("=", 24, .command)) && v.percent == 150 && press(key("-", 27, .command)) && press(key("0", 29, .command)) && v.fitting)
+    v.close(); spinUntil(10) { v.window == nil }
+
+    // a picture with no alpha channel stays without one when it is drawn on
+    if let ctx = CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+        ctx.setFillColor(CGColor(gray: 0.9, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        if let cg = ctx.makeImage(), case .success(let opaque) = QCImages.make(base: cg, side: 60), let before = QCImageEdit.decode(opaque),
+           let after = QCImageEdit.flatten(opaque, strokes: [QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 50, y: 30)])]).flatMap(QCImageEdit.decode) {
+            let none: Set<CGImageAlphaInfo> = [.none, .noneSkipFirst, .noneSkipLast]
+            check("viewer: a picture with no alpha channel is drawn on without gaining one", !none.contains(before.alphaInfo) || none.contains(after.alphaInfo),
+                  "\(before.alphaInfo.rawValue) → \(after.alphaInfo.rawValue)")
+        } else { check("viewer: the opaque fixture is made", false) }
+    }
+    m.target = target
     m.newChat()
     QCImageViewer.reveal = true
 }

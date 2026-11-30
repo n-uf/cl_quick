@@ -622,6 +622,7 @@ final class QuickChatModel: ObservableObject {
         guard target != nil else { barProblem = .noProfile; return }
         dictationNote = nil
         let sent = images, sentFiles = files
+        QCImageViewer.shared.detach(ids: sent.map(\.id))          // what is open on a sent picture is a view only
         recall = nil
         field = ""
         images = []; files = []; imageNote = nil
@@ -755,6 +756,7 @@ final class QuickChatModel: ObservableObject {
     }
 
     func removeImage(_ id: UUID) {
+        QCImageViewer.shared.detach(ids: [id])
         images.removeAll { $0.id == id }
         imageNote = nil
         focusTick += 1
@@ -763,16 +765,26 @@ final class QuickChatModel: ObservableObject {
     /// A picture drawn on in the viewer (QCImageViewer, QCImageEdit.flatten) takes the place of the one it was made from,
     /// at the same position and in the same order. False, with the old picture kept, when that one is gone meanwhile
     /// (removed, sent, a new chat) or the drawn one would take the chat past the room it has for pictures.
-    @discardableResult func replaceImage(_ id: UUID, with new: QCImage) -> Bool {
-        guard let i = images.firstIndex(where: { $0.id == id }) else { return false }
+    @discardableResult func replaceImage(_ id: UUID, with new: QCImage) -> QCEditResult {
+        guard let i = images.firstIndex(where: { $0.id == id }) else { return .gone }
         let old = images[i]
         guard sentImageBytes + waitingBytes - old.base64Size + new.base64Size <= imageCap else {
             say("The drawing doesn't fit: this chat holds as many pictures as it can. Start a new chat (⌘N) for more.")
-            return false
+            return .noRoom
         }
         new.order = old.order
         images[i] = new
-        return true
+        return .replaced
+    }
+
+    /// The viewer's hand-over: the picture drawn on, or nil when its strokes couldn't be flattened (a quiet line, and the
+    /// old picture stays).
+    @discardableResult func receiveDrawing(_ id: UUID, _ new: QCImage?) -> QCEditResult {
+        guard let new else {
+            if images.contains(where: { $0.id == id }) { say("The drawing couldn't be added to the picture.") }
+            return .noRoom
+        }
+        return replaceImage(id, with: new)
     }
 
     func removeFile(_ id: UUID) {
@@ -899,7 +911,10 @@ final class QuickChatModel: ObservableObject {
         if dictation != .off { dictate(false) }
         // (what was still being read is dropped when it lands, and no longer counts: a read that never lands can't hold
         // Send off, and the late ones can't push the count below zero)
-        if !keepField { field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0 }
+        if !keepField {
+            field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0
+            QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
+        }
         barProblem = nil
         accountNote = nil
         if dropsSwitch { dropSwitch() }
