@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cl_quick: limit resets</title>
+<style>
+:root{color-scheme:dark;--bg:#101012;--text:#ececee;--soft:#c2c2c8;--muted:#9a9aa2;--line:rgba(255,255,255,.08);--accent:#ff9a66;
+ --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;
+ --green:#30d158;--amber:#ff9f0a;--crimson:#eb445b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--font)}
+.sk{max-width:1320px;margin:0 auto;padding:22px 16px 60px}
+.sk h1{font-size:20px;margin:0 0 6px}
+.lede{color:var(--muted);font-size:14px;max-width:110ch;margin:0 0 12px}
+.rules{margin:0 0 6px;padding:0 0 0 18px;font-size:13px;color:var(--soft);max-width:110ch}.rules li{margin:3px 0}.rules b{color:var(--text)}
+.sk-step{padding:26px 0;border-top:1px solid var(--line)}
+.sk-step .t{font:600 11px var(--mono);letter-spacing:.1em;color:var(--accent)}
+.sk-step h2{font-size:17px;margin:4px 0 6px;line-height:1.3}
+.sk-step .sum{font-size:13px;color:var(--soft);max-width:110ch;margin:0 0 14px}
+.rec{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;font:700 10.5px var(--mono);letter-spacing:.08em;color:#101012;background:var(--green);vertical-align:2px}
+.later{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;font:700 10.5px var(--mono);letter-spacing:.08em;color:#101012;background:#9a9aa2;vertical-align:2px}
+.sw{max-width:100%;overflow-x:auto;padding-bottom:4px}
+.cols{display:flex;flex-wrap:wrap;gap:22px 26px;align-items:flex-start}
+.col{max-width:100%}.col h3{font-size:14px;margin:0 0 4px}.col p{font-size:12.5px;color:var(--soft);max-width:48ch;margin:0 0 8px}
+
+/* menu bars, real size, shown at 1.5x */
+.strip{display:inline-flex;flex-wrap:wrap;gap:6px;padding:7px;border-radius:9px;zoom:1.5}
+.strip.dk{background:radial-gradient(120% 140% at 20% 0%,#3a4a72 0%,#222a44 55%,#0f121c 100%)}
+.strip.lt{background:radial-gradient(120% 140% at 20% 0%,#cfd8ea 0%,#b7c2da 55%,#9eabc8 100%)}
+.cell{display:grid;justify-items:center;gap:3px}
+.mb{height:22px;display:flex;align-items:center;gap:7px;padding:0 7px;border-radius:5px;font:12px var(--font)}
+.dk .mb{background:rgba(20,22,32,.55);color:#f2f2f2}.lt .mb{background:rgba(246,246,250,.7);color:#1d1d1f}
+.mb .gl{width:11px;height:8px;border-radius:2px;opacity:.45;background:currentColor}.mb .gl.s{width:8px}
+.mb .me{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 3px;border-radius:4px;white-space:nowrap}
+.mb .me svg{display:block;flex:none}
+.mb .clock{opacity:.85;font-size:11px}
+.cd{font:12px var(--font);font-variant-numeric:tabular-nums}
+.rz{font:600 10.5px var(--font);font-variant-numeric:tabular-nums;padding:0 3px;border-radius:3px;line-height:14px}
+.dk .rz{color:#7ee2a0;background:rgba(48,209,88,.16)}.lt .rz{color:#11782f;background:rgba(48,209,88,.2)}
+.rz.dim{opacity:.45}
+.cap{font:600 6.5px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.dk .cap{color:rgba(255,255,255,.7)}.lt .cap{color:rgba(0,0,0,.6)}
+
+/* the menu, as cl_quick draws it today, real size shown at 2x */
+.stage{zoom:2;display:inline-block;vertical-align:top;border-radius:7px;overflow:hidden;color:#fff;font:13px/1.2 var(--font);padding:6px 10px 12px;
+ background:radial-gradient(120% 90% at 20% 0%,#3a4a72 0%,#222a44 50%,#0f121c 100%)}
+.menu{width:300px;background:rgba(44,44,47,.96);border-radius:9px;padding:5px;box-shadow:0 0 0 .5px rgba(255,255,255,.18),0 10px 30px rgba(0,0,0,.55)}
+.menu.wide{width:328px}
+.it,.acc,.pt{display:flex;align-items:center;gap:6px;height:22px;padding:0 10px;border-radius:5px;white-space:nowrap}
+.it .r{margin-left:auto;color:rgba(235,235,245,.5)}
+.it.lit{background:#2f6fd6}
+.it.add{color:rgba(235,235,245,.5)}
+.sep{height:11px;position:relative}.sep::after{content:"";position:absolute;left:8px;right:8px;top:5px;height:1px;background:rgba(255,255,255,.16)}
+.pt{font-weight:600}.pt i{width:7px;height:7px;border-radius:50%;flex:none}
+.acc{font-size:12.5px}
+.lamp{width:7px;height:7px;border-radius:50%;flex:none;background:var(--green);box-shadow:0 0 5px rgba(48,209,88,.7)}
+.lamp.hollow{background:none;box-shadow:inset 0 0 0 1.2px rgba(235,235,245,.5)}
+.tag{color:rgba(235,235,245,.55);font-size:12px}.acc.sb{color:rgba(235,235,245,.55)}
+.ad{display:inline-block;filter:blur(3.2px)}
+.bars{padding:2px 10px 4px}
+.br{display:grid;grid-template-columns:44px 96px 34px auto;align-items:center;gap:8px;height:18px;font-size:12px;color:rgba(235,235,245,.85)}
+.br u{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}.br i{display:block;height:100%;border-radius:3px}
+.br b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.br em{font-style:normal;color:rgba(235,235,245,.55);font-size:11.5px;white-space:nowrap}
+.br em .n{color:rgba(126,226,160,.95)}
+.note{font-size:11px;color:rgba(235,235,245,.5);margin-top:2px}
+
+/* the app's small dialog */
+.dlg{width:260px;background:rgba(50,50,54,.98);border-radius:11px;padding:16px 16px 14px;text-align:center;font:13px/1.35 var(--font);color:#fff;
+ box-shadow:0 0 0 .5px rgba(255,255,255,.2),0 16px 40px rgba(0,0,0,.6)}
+.dlg .ic{width:40px;height:40px;margin:0 auto 8px;border-radius:9px;background:linear-gradient(#3a3a3e,#2a2a2d);display:grid;place-items:center}
+.dlg b{display:block;font-size:13px;margin-bottom:4px}
+.dlg p{margin:0 0 12px;font-size:11.5px;color:rgba(235,235,245,.7)}
+.dlg .btns{display:grid;gap:6px}
+.dlg .btns span{display:block;padding:4px 0;border-radius:6px;background:rgba(255,255,255,.14);font-size:12.5px}
+.dlg .btns span.go{background:#2f6fd6}
+
+/* Terminal, as Add an account opens it today */
+.term{width:420px;border-radius:9px;overflow:hidden;background:#1e1e20;box-shadow:0 0 0 .5px rgba(255,255,255,.18),0 12px 32px rgba(0,0,0,.55);font:12px/1.5 var(--mono);color:#e6e6e6}
+.term .tb{height:24px;display:flex;align-items:center;gap:6px;padding:0 10px;background:#2c2c2f;font:600 11px var(--font);color:rgba(235,235,245,.6)}
+.term .tb i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.term .bd{padding:10px 12px 14px;white-space:pre-wrap}
+.term .p{color:#7ee2a0}.term .c{color:#9a9aa2}
+
+.foot{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;margin-top:10px;max-width:110ch}
+.why{font-size:12.5px;color:var(--soft);max-width:110ch;margin:0 0 6px;padding:10px 12px;border-radius:8px;background:rgba(255,159,10,.08)}
+.why b{color:var(--text)}
+@media (max-width:700px){.strip{zoom:1.2}.stage{zoom:1.2}}
+</style></head>
+<body><main class="sk">
+<h1>cl_quick: limit resets</h1>
+<p class="lede">Showing and using week resets in cl_quick, in the words cl_audit decided (its limit resets sketch, "Decided"): ↺2 after the menu
+bar icon from 80 %, "·&nbsp;2&nbsp;resets" on the Week line, the menu item "Use a week reset (2 left)…" and the app's small dialog "Use 1 of 2 week resets?".
+Sample account (alex@example.com), sample numbers; drawn at real size in points and shown enlarged.</p>
+
+<p class="why"><b>What cl_quick can reach.</b> cl_quick never reads the Keychain or a token: everything it knows comes from the Claude Code it
+runs. Claude Code 2.1 reads the resets itself (its usage read with <code>cedar_ember=1</code>) and can use one (its <code>/limit-reset</code>
+command), but it hands neither to cl_quick: its <code>get_usage</code> answer carries the 5-hour and week numbers and no resets, and
+<code>/limit-reset</code> runs only in Claude Code's own window. So cl_quick can't count the resets today. It can open Claude Code's own
+<code>/limit-reset</code>, which shows what's left and asks before it uses one.</p>
+<ul class="rules">
+<li><b>R1</b> works now and keeps the no-token rule: a menu item opens Claude Code's reset screen in Terminal, in the profile's folder, as Add an account… does. No count anywhere.</li>
+<li><b>R2</b> is cl_audit's whole language with the count and cl_quick's own confirm. It needs Claude Code to give cl_quick the resets with the numbers it already reads (its <code>get_usage</code> answer) and a way to use one without its window, or cl_quick to read and claim them with a token, which it never does.</li>
+<li><b>Both</b> claim only on a click and a confirm, never retry on their own, and read the usage again afterwards.</li>
+</ul>
+
+<section class="sk-step"><div class="t">R1</div><h2>Use a week reset…, through Claude Code<span class="rec">REC</span></h2>
+<p class="sum">From 80 % of the week (and while it is full) the profile's block gets one more item, under the bars: <b>Use a week reset…</b>. A click
+opens Terminal in that profile's folder running <code>claude /limit-reset weekly</code>. Claude Code lists what's left and confirms before
+using one; cl_quick reads the usage again when you come back to the menu. Below 80 % the item isn't there, and the icon doesn't change.</p>
+<div class="sw"><div class="cols">
+<div class="col"><h3>Menu, the week at 88 %</h3><p>The item sits with the profile, so with two profiles each has its own. No count: cl_quick doesn't know it.</p>
+<div class="stage"><div class="menu">
+<div class="it">Quick chat <span class="r">⌃⇧Space</span></div><div class="sep"></div>
+<div class="pt"><i style="background:var(--amber)"></i>Claude Main</div>
+<div class="acc"><span class="lamp"></span><span class="ad">alex@example.com</span><span class="tag">· in use</span></div>
+<div class="bars">
+<div class="br"><span>5-hour</span><u><i style="width:41%;background:var(--green)"></i></u><b style="color:var(--green)">41%</b><em>in 1h 5m</em></div>
+<div class="br"><span>Week</span><u><i style="width:88%;background:var(--amber)"></i></u><b style="color:var(--amber)">88%</b><em>in 1d 5h</em></div>
+<div class="note">Updated just now</div></div>
+<div class="it lit">Use a week reset…</div>
+<div class="sep"></div>
+<div class="it">Settings… <span class="r">⌘,</span></div><div class="it">Quit cl_quick <span class="r">⌘Q</span></div>
+</div></div></div>
+<div class="col"><h3>The click: Claude Code's own screen</h3><p>Terminal, in the profile's folder, as Add an account… opens it. The rest is Claude Code's: it says how many are left and until when, and asks. Its exact screen isn't drawn here.</p>
+<div class="stage"><div class="term"><div class="tb"><i style="background:#ec6a5e"></i><i style="background:#f4bf4f"></i><i style="background:#61c554"></i><span style="margin-left:8px">Claude Main — claude</span></div>
+<div class="bd"><span class="p">~/.claude-main %</span> claude /limit-reset weekly
+<span class="c">Claude Code shows the week resets left
+and asks before using one.</span></div></div></div></div>
+</div></div>
+</section>
+
+<section class="sk-step"><div class="t">R2</div><h2>cl_audit's language, once cl_quick can count them<span class="later">LATER</span></h2>
+<p class="sum">The same as cl_audit. In the menu bar, a lit <b>↺2</b> after the bubble from 80 % while a week reset is usable, dim during a cooldown,
+none with no week reset. In the menu, the count in date style on the Week line ("in 1d 5h · 2 resets") and the item <b>Use a week reset (2 left)…</b>;
+a menu closes on a click, so the confirm is the app's small dialog. Afterwards the week's row shows 0 % once the numbers are read again.</p>
+<div class="sw"><div class="cols">
+<div class="col"><h3>Menu bar: today's bubble, then with ↺2</h3><p>The bubble as built (the week at 88 %, amber), then with the count; then full with its countdown and the count; then a cooldown (dim).</p>
+<div class="strip dk">
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><defs><clipPath id="b1"><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z"/></clipPath></defs><rect x="0" y="3.24" width="16" height="12" fill="#ff9f0a" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#f2f2f2" stroke-width="1.3" stroke-linejoin="round"/></svg>
+</span><span class="clock">9:41</span></div><div class="cap">today, 88 %</div></div>
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="3.24" width="16" height="12" fill="#ff9f0a" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#f2f2f2" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<span class="rz">↺2</span></span><span class="clock">9:41</span></div><div class="cap">88 %, 2 resets</div></div>
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="0" width="16" height="16" fill="#eb445b" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#f2f2f2" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<span class="cd">1d 5h</span><span class="rz">↺2</span></span><span class="clock">9:41</span></div><div class="cap">full, 2 resets</div></div>
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="3.24" width="16" height="12" fill="#ff9f0a" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#f2f2f2" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<span class="rz dim">↺2</span></span><span class="clock">9:41</span></div><div class="cap">cooldown</div></div>
+</div>
+<div style="height:8px"></div>
+<div class="strip lt">
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="3.24" width="16" height="12" fill="#ff9f0a" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#1d1d1f" stroke-width="1.3" stroke-linejoin="round"/></svg>
+</span><span class="clock">9:41</span></div><div class="cap">today, 88 %</div></div>
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="3.24" width="16" height="12" fill="#ff9f0a" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#1d1d1f" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<span class="rz">↺2</span></span><span class="clock">9:41</span></div><div class="cap">88 %, 2 resets</div></div>
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="0" width="16" height="16" fill="#eb445b" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#1d1d1f" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<span class="cd">1d 5h</span><span class="rz">↺2</span></span><span class="clock">9:41</span></div><div class="cap">full, 2 resets</div></div>
+<div class="cell"><div class="mb"><span class="gl"></span><span class="gl s"></span><span class="me">
+<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="0" y="3.24" width="16" height="12" fill="#ff9f0a" clip-path="url(#b1)"/><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#1d1d1f" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<span class="rz dim">↺2</span></span><span class="clock">9:41</span></div><div class="cap">cooldown</div></div>
+</div></div>
+
+<div class="col"><h3>Menu: the count and the item</h3><p>"· 2 resets" after the week's date; the item names how many are left. Under 80 % the count stays on the Week line and the item stays too (a reset is usable before the week is full). The menu grows a little to fit the count.</p>
+<div class="stage"><div class="menu wide">
+<div class="it">Quick chat <span class="r">⌃⇧Space</span></div><div class="sep"></div>
+<div class="pt"><i style="background:var(--amber)"></i>Claude Main</div>
+<div class="acc"><span class="lamp"></span><span class="ad">alex@example.com</span><span class="tag">· in use</span></div>
+<div class="bars">
+<div class="br"><span>5-hour</span><u><i style="width:41%;background:var(--green)"></i></u><b style="color:var(--green)">41%</b><em>in 1h 5m</em></div>
+<div class="br"><span>Week</span><u><i style="width:88%;background:var(--amber)"></i></u><b style="color:var(--amber)">88%</b><em>in 1d 5h · <span class="n">2 resets</span></em></div>
+<div class="note">Updated just now</div></div>
+<div class="it lit">Use a week reset (2 left)…</div>
+<div class="sep"></div>
+<div class="it">Settings… <span class="r">⌘,</span></div><div class="it">Quit cl_quick <span class="r">⌘Q</span></div>
+</div></div></div>
+
+<div class="col"><h3>The confirm</h3><p>The app's small dialog, as cl_audit's. Use reset has Claude Code use one; the result (or the reason it couldn't, in amber) replaces "Updated just now" until the next read.</p>
+<div class="stage"><div class="dlg"><div class="ic"><svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 1.5h9.6a2.2 2.2 0 0 1 2.2 2.2v6a2.2 2.2 0 0 1-2.2 2.2H7.1L4.1 14.4v-2.5H3.2A2.2 2.2 0 0 1 1 9.7v-6A2.2 2.2 0 0 1 3.2 1.5z" fill="none" stroke="#f2f2f2" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+<b>Use 1 of 2 week resets?</b><p>Claude Main's week goes back to 0 %.</p>
+<div class="btns"><span class="go">Use reset</span><span>Cancel</span></div></div></div></div>
+</div></div>
+</section>
+
+<p class="foot">To pick: R1 now (recommended), R2 later, or both (R1 now, R2 when Claude Code's get_usage carries the resets). Not decided here:
+whether R1's item also shows for a profile that isn't the default one, and whether a 5-hour reset gets an item of its own (cl_audit shows
+week resets only). The build follows the pick.</p>
+</main></body></html>
