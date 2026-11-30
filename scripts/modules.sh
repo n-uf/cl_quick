@@ -8,7 +8,7 @@
 # cl_audit uses it too): the blurred stand-in of an address, its views and the plain text API. Built by the copy's own
 # kit_build_privacy; the names below stay as cl_quick's scripts know them.
 #
-# and MenuRows, a fifth, on top of ProfileCore and AddressPrivacy (cl_kit's MenuRows/, vendored): the menu bar menu's account
+# and MenuRows, a fifth, on top of AddressPrivacy (cl_kit's MenuRows/, vendored): the menu bar menu's account
 # rows. Built by the copy's own kit_build_menurows, after the two it imports, into the same OUT.
 #
 #   build_modules OUT [swiftc flags...]               builds the five into OUT
