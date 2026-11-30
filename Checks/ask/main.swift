@@ -89,14 +89,8 @@ func run(_ name: String, config: String?, wantAccount: Bool) {
     while watch?.ended == nil, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
     let named = a.account?["email"] != nil
     let account = a.account == nil ? "no initialize answer" : named ? "<address>" + (a.account?["organization"] != nil ? " with an organisation" : "") : "names nobody"
-    let limits: String
-    switch a.replies["get_usage"] {
-    case .response(let d)?:
-        let l = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]).map(ClaudeAsk.limits)
-        limits = l.map { l in !l.available ? "not available" : [l.fiveHour != nil ? "5-hour" : nil, l.week != nil ? "week" : nil].compactMap { $0 }.joined(separator: " and ") + " given" } ?? "none"
-    case .error?: limits = "refused"
-    case nil: limits = "none"
-    }
+    var limits = ClaudeAsk.limits(reply: a.replies["get_usage"]).map { l in !l.available ? "not available" : [l.fiveHour != nil ? "5-hour" : nil, l.week != nil ? "week" : nil].compactMap { $0 }.joined(separator: " and ") + " given" } ?? "none"
+    if case .error? = a.replies["get_usage"] { limits = "refused" }
     var ok = true
     var step = "not seen"
     if let w = watch, w.registered, let x = w.ended {

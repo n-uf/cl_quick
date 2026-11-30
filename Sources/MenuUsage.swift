@@ -693,11 +693,7 @@ final class QCMenuUsageRefresher {
         // thread; the answer is taken on the main queue, which an open menu's run loop serves too
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: folder, also: ["get_usage"], timeout: giveUp)
-            let limits: ClaudeAsk.Limits?
-            switch answer.replies["get_usage"] {
-            case .response(let d)?: limits = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]).map(ClaudeAsk.limits)
-            case .error?, nil: limits = nil
-            }
+            let limits = ClaudeAsk.limits(reply: answer.replies["get_usage"])
             DispatchQueue.main.async {
                 guard let self, self.running == p.id else { return }
                 trail.said(SignedInAccount.process(answer.account.map { $0 as [String: Any] }))

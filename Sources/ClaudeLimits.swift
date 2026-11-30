@@ -39,6 +39,13 @@ extension ClaudeAsk {
         return Limits(available: (u["rate_limits_available"] as? Bool) ?? (all != nil), fiveHour: window("five_hour"), week: window("seven_day"))
     }
 
+    /// The limits in the ask's reply to `get_usage` (`ClaudeAsk.Answer.replies["get_usage"]`): nil when there is no reply, it
+    /// is an error (the kit's "too large" for a reply over `replyMax` among them), or its response isn't a JSON object.
+    public static func limits(reply: Reply?) -> Limits? {
+        guard case .response(let data)? = reply else { return nil }
+        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).map { limits($0) }
+    }
+
     /// "2026-11-12T18:00:00Z", with or without fractional seconds (any number of digits, dropped) or an offset.
     public static func isoDate(_ s: String) -> Date? {
         let f = ISO8601DateFormatter()

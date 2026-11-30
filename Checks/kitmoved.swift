@@ -114,16 +114,61 @@ func kitMovedChecks() {
         fm.createFile(atPath: path, contents: Data(body.utf8), attributes: [.posixPermissions: 0o755])
         let env = ClaudeEnvironment.make(["HOME": home, "PATH": "/usr/bin:/bin"], claude: path, configDir: home + "/.claude-work")
         let a = ClaudeAsk.ask(claude: path, environment: env, folder: work, also: ["get_usage"], timeout: 10)
-        var limits: ClaudeAsk.Limits?
-        if case .response(let d)? = a.replies["get_usage"] {
-            limits = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]).map(ClaudeAsk.limits)
-        }
-        ck("get_usage: answered, read from the reply", a.end == .answered && limits != nil, a)
+        let limits = ClaudeAsk.limits(reply: a.replies["get_usage"])
+        ck("get_usage: answered, read from the reply (.response)", a.end == .answered && limits != nil, a)
         ck("get_usage: clamped to 100, any fraction of a second read, a lock seen",
            limits?.available == true && limits?.fiveHour?.used == 100 && limits?.fiveHour?.locked == false
            && limits?.fiveHour?.resets == ClaudeAsk.isoDate("2026-11-12T18:00:00Z")
            && limits?.week == ClaudeAsk.Window(used: 68, resets: ClaudeAsk.isoDate("2026-11-14T09:00:00Z"), locked: true), limits as Any)
         ck("get_usage: rate limits null: not available", ClaudeAsk.limits(["rate_limits": NSNull()]).available == false)
+        // the other replies: an error answer (.error), no reply at all (nil), a response that isn't an object, and a reply over
+        // the kit's replyMax (the ask turns it into .error("too large")): never limits
+        let refuses = home + "/claude-refuses", large = home + "/claude-large", silentUsage = home + "/claude-no-usage"
+        let refusesBody = """
+            #!/bin/sh
+            while IFS= read -r line; do
+              case "$line" in
+                *'"initialize"'*) printf '%s\\n' '\(initialize)' ;;
+                *'"get_usage"'*) echo '{"type":"control_response","response":{"subtype":"error","request_id":"ask-2","error":"not allowed"}}' ;;
+              esac
+            done
+
+            """
+        // a response over replyMax (256 KB) in one line under lineMax (1 MB): a 300 KB value
+        let largeBody = """
+            #!/bin/sh
+            pad=$(head -c 300000 /dev/zero | tr '\\0' a)
+            while IFS= read -r line; do
+              case "$line" in
+                *'"initialize"'*) printf '%s\\n' '\(initialize)' ;;
+                *'"get_usage"'*) printf '%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ask-2","response":{"rate_limits_available":true,"pad":"'"$pad"'"}}}' ;;
+              esac
+            done
+
+            """
+        let noUsageBody = """
+            #!/bin/sh
+            while IFS= read -r line; do
+              case "$line" in
+                *'"initialize"'*) printf '%s\\n' '\(initialize)' ;;
+              esac
+            done
+
+            """
+        for (p, b) in [(refuses, refusesBody), (large, largeBody), (silentUsage, noUsageBody)] {
+            fm.createFile(atPath: p, contents: Data(b.utf8), attributes: [.posixPermissions: 0o755])
+        }
+        let r = ClaudeAsk.ask(claude: refuses, environment: env, folder: work, also: ["get_usage"], timeout: 10)
+        ck("get_usage: an error reply (.error) is no limits", r.end == .answered && r.replies["get_usage"] == .error("not allowed")
+           && ClaudeAsk.limits(reply: r.replies["get_usage"]) == nil, r)
+        let big = ClaudeAsk.ask(claude: large, environment: env, folder: work, also: ["get_usage"], timeout: 10)
+        ck("get_usage: a reply over the kit's replyMax is .error(\"too large\"), no limits",
+           big.replies["get_usage"] == .error("too large") && ClaudeAsk.limits(reply: big.replies["get_usage"]) == nil, big.replies["get_usage"] as Any)
+        let none = ClaudeAsk.ask(claude: silentUsage, environment: env, folder: work, also: ["get_usage"], timeout: 2, grace: 0.5)
+        ck("get_usage: no reply (nil) is no limits", none.replies["get_usage"] == nil && ClaudeAsk.limits(reply: none.replies["get_usage"]) == nil, none)
+        ck("get_usage: no reply argument, or a response that isn't an object, is no limits",
+           ClaudeAsk.limits(reply: nil) == nil && ClaudeAsk.limits(reply: .response(Data("[1]".utf8))) == nil
+           && ClaudeAsk.limits(reply: .response(Data("not json".utf8))) == nil)
         ck("get_usage: ISO dates: an offset, a fraction dropped, words never",
            ClaudeAsk.isoDate("2026-11-12T18:00:00+01:00") != nil && ClaudeAsk.isoDate("2026-11-12T18:00:00.5Z") == ClaudeAsk.isoDate("2026-11-12T18:00:00Z")
            && ClaudeAsk.isoDate("soon") == nil)
