@@ -100,7 +100,8 @@ import SwiftUI
     if let off = render(m, hover: false), let on = render(m, hover: true), let free = render(m, hover: nil) {
         let bg = px(off, 430, 100)          // the row's own background, far from every card
         func isBG(_ c: RGB?) -> Bool { same(c, bg) }
-        check("attach row: the background reference is a flat grey", bg != nil && same(px(off, 430, 5), bg), "\(String(describing: bg))")
+        check("attach row: the background reference is the flat grey behind the row (a picture of it holds no placeholder for a view it can't draw)",
+              bg != nil && same(px(off, 430, 5), bg) && same(bg, (63, 63, 63), 6) && same(px(on, 430, 100), bg), "\(String(describing: bg))")
         check("attach row: not hovered, the card's corner shows no ✕ (the row's own background there)", isBG(px(off, 112, 5)) && isBG(px(off, 112, 14)) && isBG(px(off, 121, 10)),
               "\(String(describing: px(off, 112, 5))) \(String(describing: px(off, 112, 14)))")
         check("attach row: hovered, the ✕'s disc is on the corner, QCColor.lit grey (just above it, and in the middle beside the cross)",

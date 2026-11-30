@@ -89,7 +89,7 @@ struct QCAttachRow: View {
             }
             .frame(height: Self.height)
             // the panel hidden or covered sends no mouse exit: no card stays hovered
-            .background(QCWindowProbe(window: $window))
+            .background { if !rendering { QCWindowProbe(window: $window) } }          // (a picture can't draw an AppKit view)
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
                 if let w = window, (note.object as? NSWindow) === w { hovered = nil }
             }
