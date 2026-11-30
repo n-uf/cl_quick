@@ -10,7 +10,8 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 - [limit-resets-sketch.html](limit-resets-sketch.html): week resets in cl_quick, in cl_audit's decided words. R1 (works
   now, no token): from 80 % of the week a "Use a week reset…" item opens Claude Code's own `/limit-reset` in Terminal,
   with no count. R2 (later): ↺2 after the bubble, "· 2 resets" on the Week line, "Use a week reset (2 left)…" and the
-  app's dialog, once Claude Code gives cl_quick the resets. Proposed 2026-11-29, not picked yet.
+  app's dialog, once Claude Code gives cl_quick the resets. Proposed 2026-11-29; R1 picked 2026-11-29 and built (it
+  opens `/limit-reset weekly`); R2 not built.
 - [settings-strip-width-sketch.html](settings-strip-width-sketch.html): the Settings strip (General, profile tiles,
   APP / CHAT) reaches the window's right edge as cl_audit's does; tiles keep their width, left-aligned; today vs
   proposed, plus wrapping in a narrow window. Proposed 2026-11-22, not approved yet.

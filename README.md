@@ -135,7 +135,16 @@ a profile with no numbers yet says "No usage yet" ("Reading now…" while they a
 account in use and its bars: dimmed, with a hollow lamp, the address (blurred until the row is highlighted) and
 "· standby", and no usage. Point at one and it is highlighted, the address turns sharp and a quiet **Switch…** shows at
 the right; a click anywhere on the row asks the same question as Switch… in Settings. While a sign-in for the profile is
-waited for, its standby rows are dimmed further and do nothing. After the standby rows (or straight after the block when
+waited for, its standby rows are dimmed further and do nothing. Under the bars, before the standby rows, a profile whose
+account in use is signed in and whose week shows 80% or more (last known numbers too), or that a limit holds back, has
+one more item, **Use a week reset…** (nothing under 80%, with no numbers, signed out or with a sign-in problem). A click
+opens Terminal on that profile's folder with Claude Code's own `/limit-reset weekly` (the way Add an account… and Switch…
+open Claude Code's sign-in: Terminal, the folder as `CLAUDE_CONFIG_DIR`; nothing is typed for you); Claude Code shows
+what is left and asks before it uses one. cl_quick shows no count, claims nothing itself and never retries; the next time
+the menu opens it reads that profile's numbers again, whatever their age, and that is all it does afterwards. The
+command is Claude Code's own, so it exists only on a Claude Code that has the reset feature on for the account (2.1.326:
+`weekly` is read only then; with it off Claude Code ignores the argument, and on the older 5-hour reset the command can
+use it without asking). After the standby rows (or straight after the block when
 there are none) comes **Add an account…**: a plus and the words, in the same dimmed look; it opens Settings on that profile
 with its Add an account… form open, and is dimmed while a sign-in for the profile is waited for. Lines separate profiles
 only, not a profile's block from its rows.
@@ -487,8 +496,9 @@ steps, the keys button opens and closes its list (a click elsewhere or Esc close
 shows the limit closest to full with its label before the bars on that window's row.
 `Checks/menu.sh` checks the menu bar menu's profile blocks (their words, level colours, the address blurred until the
 pointer is on it, no usage for a standby account, "No usage yet", the standby rows and Add an account… in each profile's
-group and what choosing them does) and the background refresh of old numbers against
-the stand-in `claude`: one at a time, throttled, only `get_usage` asked.
+group and what choosing them does), Use a week reset… (when it is offered, its place, per profile, what the click hands
+the opener and the mark it leaves for the next read, the script it opens, all against stand-ins: no Terminal) and the
+background refresh of old numbers against the stand-in `claude`: one at a time, throttled, only `get_usage` asked.
 `Checks/signin.sh` checks the sign-in (ClaudeSignIn and the switch on it) against a stand-in Terminal and a stand-in
 `claude auth login`: each outcome, a wrong account by id and by address and organisation, Stop and a new sign-in ending
 the login, the lock and the process guard, a folder that isn't ready; first its lint that nothing cl_quick compiles can
