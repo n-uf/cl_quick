@@ -5,16 +5,22 @@
 import AppKit
 import SwiftUI
 
-/// One thumbnail: the picture filled into a rounded square.
+/// One thumbnail: the picture filled into a rounded square. A press opens the picture big (QCImageViewer): `edit` is told
+/// the picture drawn on when the viewer leaves it with strokes (nil: a sent picture, which can't be drawn on).
 struct QCImageTile: View {
     let image: QCImage
     var side: CGFloat = QCAttachRow.tile
+    var edit: ((QCImage) -> Void)? = nil
     var body: some View {
-        Image(nsImage: image.thumbnail).resizable().scaledToFill()
+        let tile = Image(nsImage: image.thumbnail).resizable().scaledToFill()
             .frame(width: side, height: side).clipped()
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(QCColor.line))
-            .accessibilityLabel("Attached image")
+        Button { QCImageViewer.shared.show(image, edit: edit) } label: { tile.qcControl() }
+            .buttonStyle(.plain)
+            .qcPointingHand()
+            .help("Open")
+            .accessibilityLabel("Open attached image")
     }
 }
 
@@ -43,7 +49,9 @@ struct QCAttachRow: View {
                 ForEach(QCAttachItem.all(images: model.images, files: model.files)) { item in
                     switch item {
                     case .image(let img):
-                        QCImageTile(image: img).overlay(alignment: .topTrailing) { remove(img) }
+                        // a press on the tile opens it big; the ✕ above it only removes
+                        QCImageTile(image: img, edit: { drawn in model.replaceImage(img.id, with: drawn) })
+                            .overlay(alignment: .topTrailing) { remove(img) }
                     case .file(let file):
                         // the ✕ sits half over the chip's corner, off its text
                         QCFileChip(file: file)

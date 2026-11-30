@@ -1974,6 +1974,8 @@ struct QCIconButton: View {
     var label: String? = nil
     /// False: dimmed and inert (▲ at the first message).
     var enabled = true
+    /// A toggle that is on (the image viewer's pencil): Claude's clay on a faint warm fill.
+    var on = false
     /// Told when keyboard focus (Full Keyboard Access) comes to the button or leaves it (the edge handles' stacks stay open
     /// while focus is inside them).
     var onFocus: ((Bool) -> Void)? = nil
@@ -1985,8 +1987,9 @@ struct QCIconButton: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: small ? 12 : 13.5, weight: .medium))
                 .frame(width: side, height: side)
-                .foregroundColor(!enabled ? QCColor.muted.opacity(0.35) : hover ? QCColor.text : QCColor.muted)
-                .background(RoundedRectangle(cornerRadius: small ? 6 : QCSpace.keyCorner, style: .continuous).fill(hover && enabled ? QCColor.hover : .clear))
+                .foregroundColor(!enabled ? QCColor.muted.opacity(0.35) : on ? QCColor.accent : hover ? QCColor.text : QCColor.muted)
+                .background(RoundedRectangle(cornerRadius: small ? 6 : QCSpace.keyCorner, style: .continuous)
+                    .fill(on ? QCColor.accent.opacity(0.18) : hover && enabled ? QCColor.hover : .clear))
                 .qcControl()     // the whole target
         }
         .buttonStyle(.plain).help(help).onHover { hover = $0 }
@@ -1995,6 +1998,7 @@ struct QCIconButton: View {
         .onChange(of: focused) { onFocus?($0) }
         .onDisappear { if focused { onFocus?(false) } }        // a button that goes with focus on it takes the focus with it
         .accessibilityLabel(Text(label ?? help))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

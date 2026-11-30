@@ -82,7 +82,7 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         let w = window ?? makeWindow()
         window = w
         if Self.reveal {
-            if !w.isVisible { place(w) }
+            if !w.isVisible { Self.place(w) }
             NSApp.activate(ignoringOtherApps: true)
             w.makeKeyAndOrderFront(nil)
         }
@@ -198,11 +198,11 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         return (centred, true)
     }
 
-    /// The window opens beside the chat panel, not behind it.
-    private func place(_ w: NSWindow) {
+    /// A window opens beside the chat panel, not behind it (this one, and the image viewer's: ImageViewer.swift).
+    static func place(_ w: NSWindow) {
         let panel = NSApp.windows.compactMap { $0 as? QuickChatPanel }.first { $0.isVisible }
         guard let screen = (panel?.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let r = Self.placement(panel: panel?.frame, screen: screen, size: w.frame.size)
+        let r = placement(panel: panel?.frame, screen: screen, size: w.frame.size)
         w.setFrameOrigin(r.origin)
         w.level = r.floating ? .floating : .normal
         w.hidesOnDeactivate = r.floating          // floating over every app would stay on top of the one in use
