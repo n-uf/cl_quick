@@ -550,7 +550,8 @@ enum QCStatusMenu {
             if n > 0 { items.append(.separator()) }
             let p = i.profile
             let model = QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem, reading: reading(p), now: now)
-            let resets = useReset != nil && model.offersReset
+            // (the numbers are asked first: the profile's config file is looked at only when the numbers say it is time)
+            let resets = useReset != nil && model.offersReset && QCResetGate.isOn(p)
             let block = QCMenuUsageBlock(model, joined: resets || (switchTo != nil && !i.standby.isEmpty) || addAccount != nil) { pick(p.id) }
             if let live {
                 block.provider = {
@@ -748,9 +749,12 @@ enum QCMenuRender {
         var resetAfter: Set<Int> = []
         switch state {
         case "reset":
-            // the week at 88%: the item under the bars (the block ends closer to it, as it does before standby rows)
-            blocks = [block("main", "Main", level(41, 88), "alex@example.com", joined: true)]
-            resetAfter = [0]
+            // the week at 88%: the item under the bars (the block ends closer to it, as it does before standby rows),
+            // with Claude Code's resets on (the gate, QCResetGate, is given here: a picture reads no profile's file)
+            QCResetGate.isOn = { _ in true }
+            let sample = block("main", "Main", level(41, 88), "alex@example.com", joined: true)
+            blocks = [sample]
+            if sample.model.offersReset && QCResetGate.isOn(Profile(id: "main", name: "Main", folder: "~/.claude-main")) { resetAfter = [0] }
         case "add", "add-lit", "add-waiting":
             // Add an account… after the standby row (-lit: highlighted; -waiting: a sign-in waited for, both dimmed further)
             blocks = [block("main", "Main", level(42, 68), "alex@example.com", joined: true)]

@@ -12,10 +12,60 @@
 // where a bare `/limit-reset` lists every reset or, with the older 5-hour one on, can use it without a question. With the
 // feature off Claude Code ignores the argument (see README ▸ The menu bar menu). The initial prompt of an interactive
 // `claude "…"` is submitted as if typed, so the command runs.
+//
+// The gate (QCResetGate): the item shows only where that profile's Claude Code has the new reset feature on, as the
+// profile's own config file records it (see QCResetGate).
 
 import AppKit
 import ClaudeAuth
 import Runs
+
+/// Whether a profile's Claude Code offers the resets: Claude Code 2.1.326's `/limit-reset` takes `weekly` and asks before
+/// it uses one only while the feature `tengu_cedar_ember` is on (`F_e()`: the feature's value is an object whose `enabled`
+/// is the boolean true). The older `tengu_nifty_lemur` feature runs `/limit-reset` as a 5-hour reset with no question, so
+/// it never counts here, and is never read.
+///
+/// Claude Code keeps what it last fetched in the config file it records the account in (the folder's .claude.json; the
+/// home folder's for the default folder: `ClaudeFolder.json`), as `cachedGrowthBookFeatures`, or, in a file that has no
+/// such object, `cachedFeatureFlags` (its reader is `cachedGrowthBookFeatures ?? cachedFeatureFlags`, the whole object,
+/// not key by key). Only `tengu_cedar_ember.enabled` is taken from the file; nothing else is kept, and no token or
+/// Keychain item is involved. A file that is missing, isn't a plain file, can't be read or parsed, or says anything but
+/// `enabled: true` means no. The answer is kept per file while its modification time, size and inode stand.
+enum QCResetGate {
+    static let feature = "tengu_cedar_ember"
+
+    /// Whether a profile's Claude Code has the resets on (a seam: the checks and the picture put their own here).
+    static var isOn: (Profile) -> Bool = { enabled(inFile: ClaudeFolder.json($0.path)) }
+
+    private struct Stamp: Equatable { var sec: Int, nsec: Int, size: Int64, ino: UInt64 }
+    private static var kept: [String: (stamp: Stamp, on: Bool)] = [:]
+
+    /// The answer for one config file, read again only when the file changed since the last look.
+    static func enabled(inFile path: String) -> Bool {
+        var st = stat()
+        guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { kept[path] = nil; return false }
+        let stamp = Stamp(sec: Int(st.st_mtimespec.tv_sec), nsec: Int(st.st_mtimespec.tv_nsec), size: Int64(st.st_size), ino: UInt64(st.st_ino))
+        if let k = kept[path], k.stamp == stamp { return k.on }
+        let on = read(path, size: stamp.size)
+        kept[path] = (stamp, on)
+        return on
+    }
+
+    private static func read(_ path: String, size: Int64) -> Bool {
+        guard size <= Int64(RecordFile.max), let data = FileManager.default.contents(atPath: path) else { return false }
+        return enabled(inJSON: data)
+    }
+
+    /// The feature's answer in a config file's bytes: the object Claude Code reads its features from is
+    /// `cachedGrowthBookFeatures` when that is there (not null), else `cachedFeatureFlags`; the feature's value is an
+    /// object, and `enabled` in it the boolean true (not 1, not "true").
+    static func enabled(inJSON data: Data) -> Bool {
+        guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        let features = [top["cachedGrowthBookFeatures"], top["cachedFeatureFlags"]].compactMap { $0 }.first { !($0 is NSNull) }
+        guard let value = (features as? [String: Any])?[feature] as? [String: Any], let on = value["enabled"] as? NSNumber else { return false }
+        return CFGetTypeID(on) == CFBooleanGetTypeID() && on.boolValue
+    }
+}
 
 enum QCLimitReset {
     /// The command Claude Code is started with as its first prompt.
