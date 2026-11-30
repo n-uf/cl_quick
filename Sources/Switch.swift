@@ -233,6 +233,12 @@ final class AccountSwitcher {
                     }
                     ClaudeFolder.reload([folder]) { _ in
                         ProfileStore.shared.reload()
+                        // a sign-in landed: the reset feature cache in the folder's config file is the earlier account's
+                        // until Claude Code fetches again (QCResetGate)
+                        switch outcome {
+                        case .signedIn, .wrongAccount, .unverified: QCResetGate.noteSwitch(folder: folder)
+                        default: break
+                        }
                         ended(outcome)
                     }
                 })

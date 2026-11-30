@@ -46,21 +46,37 @@ enum QCResetGate {
         var cedar = false, lemur = false
         /// The stamp of the object the features were read from, in milliseconds since 1970; nil: none.
         var stampMs: Double?
-        func on(now: Date) -> Bool {
+        /// On: cedar_ember, no nifty_lemur, a stamp that is not older than 24 hours, not more than 5 minutes ahead of the clock
+        /// (a stamp from the future says nothing), and, when `notBefore` is given (cl_quick signed the folder in to another
+        /// account at that time), newer than it: the cache then is the account's from before.
+        func on(now: Date, notBefore: Date? = nil) -> Bool {
             guard cedar, !lemur, let ms = stampMs else { return false }
-            return now.timeIntervalSince1970 - ms / 1000 <= QCResetGate.maxAge
+            let age = now.timeIntervalSince1970 - ms / 1000
+            if let notBefore, ms / 1000 <= notBefore.timeIntervalSince1970 { return false }
+            return age <= QCResetGate.maxAge && age >= -QCResetGate.maxAhead
         }
     }
+    /// How far ahead of the clock a stamp may be.
+    static let maxAhead: TimeInterval = 5 * 60
 
     /// Whether a profile's Claude Code has the resets on (a seam: the checks and the picture put their own here).
-    static var isOn: (Profile) -> Bool = { enabled(inFile: ClaudeFolder.json($0.path)) }
+    static var isOn: (Profile) -> Bool = { enabled(inFile: ClaudeFolder.json($0.path), notBefore: switchedAt[ClaudeFolder.json($0.path)]) }
+
+    /// When cl_quick last signed each config file's folder in to an account (by the file's path), kept in memory: the cache
+    /// of features in the file is the account's from before until Claude Code fetches again (a newer stamp). Lost at relaunch,
+    /// when the item follows the cache's own age.
+    private(set) static var switchedAt: [String: Date] = [:]
+    /// A sign-in on this folder landed (a switch, a sign-in again, a wrong account, an unconfirmed one).
+    static func noteSwitch(folder: String, at: Date = Date()) { switchedAt[ClaudeFolder.json(folder)] = at }
+    /// (the checks)
+    static func forgetSwitches() { switchedAt = [:] }
 
     private struct Stamp: Equatable { var sec: Int, nsec: Int, size: Int64, ino: UInt64 }
     private static var kept: [String: (stamp: Stamp, facts: Facts)] = [:]
 
     /// The answer for one config file, read again only when the file changed since the last look.
-    static func enabled(inFile path: String, now: Date = Date()) -> Bool {
-        look(path)?.on(now: now) ?? false
+    static func enabled(inFile path: String, now: Date = Date(), notBefore: Date? = nil) -> Bool {
+        look(path)?.on(now: now, notBefore: notBefore) ?? false
     }
 
     /// The file's facts: opened without blocking and without following a link at its end (a link on the way is resolved
