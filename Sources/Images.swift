@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 
 /// One attached image: the bytes that are sent, and a small picture of them. In memory only.
 final class QCImage: Identifiable, Equatable {
-    let id = UUID()
+    let id: UUID
     let payload: QuickChatImageData
     /// What is drawn (a few times the size of its tile, so a small tile stays sharp).
     let thumbnail: NSImage
@@ -26,8 +26,8 @@ final class QCImage: Identifiable, Equatable {
     /// Where it came in among the attachments (images and files share one order: the message lists them in it).
     var order = 0
 
-    init(payload: QuickChatImageData, thumbnail: NSImage, pixels: CGSize) {
-        self.payload = payload; self.thumbnail = thumbnail; self.pixels = pixels
+    init(payload: QuickChatImageData, thumbnail: NSImage, pixels: CGSize, id: UUID = UUID()) {
+        self.id = id; self.payload = payload; self.thumbnail = thumbnail; self.pixels = pixels
     }
     static func == (a: QCImage, b: QCImage) -> Bool { a.id == b.id }
 }
@@ -168,15 +168,23 @@ enum QCImages {
         // refused before any decoding: a picture this large would take a gigabyte or more of memory to read
         guard w * h <= maxPixels else { return .failure(.tooManyPixels) }
         // decoded once, at the size that is sent; the smaller passes and the thumbnail are drawn from that
-        var side = min(maxSide, max(w, h))          // never larger than it is
+        let side = min(maxSide, max(w, h))          // never larger than it is
         guard let base = scaled(src, index, side) else { return .failure(.unreadable) }
+        return make(base: base, side: side)
+    }
+
+    /// Encodes `base` (decoded, upright) at `side` pixels on its long side at most, smaller by a quarter at a time until it
+    /// fits `maxBase64` (PNG, else JPEG), with its thumbnail. One path for a picture that comes in and one drawn on in the
+    /// viewer (QCImageEdit), so both keep the same size and byte rules. `id`: a picture that replaces another keeps its id.
+    static func make(base: CGImage, side start: Int, id: UUID = UUID()) -> Result<QCImage, Failure> {
+        var side = start
         for _ in 0..<7 {
             guard let cg = resized(base, side: side) else { return .failure(.unreadable) }
             if let e = encode(cg) {
                 let pixels = CGSize(width: cg.width, height: cg.height)
                 guard let thumb = resized(base, side: thumbnailPixels) else { return .failure(.unreadable) }
                 let img = NSImage(cgImage: thumb, size: NSSize(width: thumb.width, height: thumb.height))
-                return .success(QCImage(payload: e, thumbnail: img, pixels: pixels))
+                return .success(QCImage(payload: e, thumbnail: img, pixels: pixels, id: id))
             }
             side = Int(Double(side) * 0.75)
             if side < 128 { break }

@@ -759,6 +759,21 @@ final class QuickChatModel: ObservableObject {
         focusTick += 1
     }
 
+    /// A picture drawn on in the viewer (QCImageViewer, QCImageEdit.flatten) takes the place of the one it was made from,
+    /// at the same position and in the same order. False, with the old picture kept, when that one is gone meanwhile
+    /// (removed, sent, a new chat) or the drawn one would take the chat past the room it has for pictures.
+    @discardableResult func replaceImage(_ id: UUID, with new: QCImage) -> Bool {
+        guard let i = images.firstIndex(where: { $0.id == id }) else { return false }
+        let old = images[i]
+        guard sentImageBytes + waitingBytes - old.base64Size + new.base64Size <= imageCap else {
+            say("The drawing doesn't fit: this chat holds as many pictures as it can. Start a new chat (⌘N) for more.")
+            return false
+        }
+        new.order = old.order
+        images[i] = new
+        return true
+    }
+
     func removeFile(_ id: UUID) {
         files.removeAll { $0.id == id }
         imageNote = nil
