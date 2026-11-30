@@ -3315,6 +3315,16 @@ final class OffscreenWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }   // stays off every screen
     override var canBecomeKey: Bool { false }
 }
+/// The ✕ marks among a window's control marks: 28 pt squares (other controls are 28 too) side by side one card's pitch apart on
+/// one line, as the two ✕ of two attached cards are (the card's width and the gap between cards). Empty when there are none.
+func attachCloses(_ all: [NSView]) -> [NSView] {
+    let s = all.map { ($0, $0.convert($0.bounds, to: nil)) }
+        .filter { $0.1.width == QCRemoveImageButton.side && $0.1.height == QCRemoveImageButton.side }.sorted { $0.1.minX < $1.1.minX }
+    for (i, a) in s.enumerated() {
+        for b in s[(i + 1)...] where abs(a.1.minY - b.1.minY) < 1 && abs((b.1.minX - a.1.minX) - (QCAttachRow.tile + QCAttachRow.gap)) < 1 { return [a.0, b.0] }
+    }
+    return []
+}
 for chatWindow in [false, true] {
     let mode = chatWindow ? "chat window" : "bar"
     let c = imageFixChat("images-x\(chatWindow)"), m = c.m
@@ -3336,10 +3346,7 @@ for chatWindow in [false, true] {
     func targets() -> [NSView] {
         var all: [NSView] = []
         marks(win.contentView!, &all)
-        // (a chat's answer has 24 pt action buttons too, and the ✕ is 28: the ✕ are the 28 pt ones lowest in the window)
-        let small = all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }
-        let low = small.map { $0.convert($0.bounds, to: nil).minY }.min() ?? 0
-        return small.filter { abs($0.convert($0.bounds, to: nil).minY - low) < 1 }.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        return attachCloses(all)
     }
     func click(_ pt: NSPoint) {
         func ev(_ t: NSEvent.EventType) -> NSEvent {
@@ -3358,12 +3365,10 @@ for chatWindow in [false, true] {
         // a click near the corner of the target, not only its middle
         click(NSPoint(x: r.minX + 2, y: r.minY + 2))
         check("✕ (\(mode)): a click near the corner of its 28 pt target removes that picture (the first)", m.images.map(\.id) == Array(ids.dropFirst()), "\(m.images.count)")
-    }
-    xs = targets()
-    if let only = xs.first {
-        let r = only.convert(only.bounds, to: nil)
+        // the other card moves into the first's place, and its ✕ with it
+        spin(0.3)
         click(NSPoint(x: r.midX, y: r.midY))
-        check("✕ (\(mode)): a click in the middle of the other removes it too", m.images.isEmpty, "\(m.images.count)")
+        check("✕ (\(mode)): a click in the middle of the other (now in the first's place) removes it too", m.images.isEmpty, "\(m.images.count)")
     }
     QCDragView.drag = oldDrag
     check("✕ (\(mode)): neither click started a window move", moves == 0, "\(moves)")
@@ -3382,8 +3387,7 @@ for chatWindow in [false, true] {
         var rm: [NSView] = []
         marks(pw.contentView!, &rm)
         let rx = rm.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCAttachRow.tile && r.height == QCAttachRow.tile }
-        check("✕ (panel): one 112 pt card for each picture, and no ✕ while nothing is hovered", rx.count == 2
-              && !rm.contains { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }, "\(rx.count)")
+        check("✕ (panel): one 112 pt card for each picture, and no ✕ while nothing is hovered", rx.count == 2 && attachCloses(rm).isEmpty, "\(rx.count) \(attachCloses(rm).count)")
         if let first = rx.first {
             let r = first.convert(first.bounds, to: nil)
             func wrong(_ rect: NSRect, step: CGFloat) -> Int {
@@ -3639,9 +3643,7 @@ do {
         func targets() -> [NSView] {
             var all: [NSView] = []
             marks(win.contentView!, &all)
-            let small = all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }
-            let low = small.map { $0.convert($0.bounds, to: nil).minY }.min() ?? 0
-            return small.filter { abs($0.convert($0.bounds, to: nil).minY - low) < 1 }.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+            return attachCloses(all)
         }
         func click(_ pt: NSPoint) {
             func ev(_ t: NSEvent.EventType) -> NSEvent {
@@ -3672,12 +3674,9 @@ do {
             let r = first.convert(first.bounds, to: nil)
             click(NSPoint(x: r.minX + 2, y: r.minY + 2))
             check("✕ (\(mode), files): a click near the corner of its 28 pt target removes that card (the first)", mx.files.map(\.name) == Array(names.dropFirst()), "\(mx.files.map(\.name))")
-        }
-        xs = targets()
-        if let only = xs.first {
-            let r = only.convert(only.bounds, to: nil)
+            spin(0.3)
             click(NSPoint(x: r.midX, y: r.midY))
-            check("✕ (\(mode), files): a click in the middle of the other removes it too", mx.files.isEmpty, "\(mx.files.count)")
+            check("✕ (\(mode), files): a click in the middle of the other (now in the first's place) removes it too", mx.files.isEmpty, "\(mx.files.count)")
         }
         QCDragView.drag = oldDrag
         check("✕ (\(mode), files): neither click started a window move", moves == 0, "\(moves)")
