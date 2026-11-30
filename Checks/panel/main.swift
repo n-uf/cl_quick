@@ -3399,6 +3399,13 @@ for chatWindow in [false, true] {
                 return n
             }
             check("✕ (panel): no point of the 112 pt card is a drag surface or outside the panel", wrong(r, step: 2) == 0, "\(wrong(r, step: 2))")
+            // the empty part of the row (right of the last card, which fits the width here) drags the panel, as the box around it does
+            if let last = rx.last {
+                let e = last.convert(last.bounds, to: nil)
+                let probes = [NSPoint(x: e.maxX + 30, y: e.midY), NSPoint(x: e.maxX + 30, y: e.maxY + 6), NSPoint(x: e.maxX + 100, y: e.midY)]
+                check("✕ (panel): the empty part of the attach row is a drag surface", probes.allSatisfy { QCDragView.hit(at: $0, in: pw) is QCDragView },
+                      "\(probes.map { String(describing: QCDragView.hit(at: $0, in: pw)) })")
+            }
         }
         cm.newChat()
     }

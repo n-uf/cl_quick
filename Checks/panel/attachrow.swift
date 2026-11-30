@@ -32,14 +32,33 @@ import SwiftUI
           && QCRemoveImageButton.side == 28 && QCAttachRow.overhang == 14, "\(QCAttachRow.height)")
     check("attach row: the ✕'s target is at least 24 pt", QCRemoveImageButton.side >= 24)
     check("attach row: a sent message's tiles stay 44 pt", QCSentAttachments.side == 44)
-    check("attach row: a thumbnail reaches a card on Retina: 448 px long side (a 16:9 picture's short side 252 ≥ 224)",
-          QCImages.thumbnailPixels >= 360 && Int(a.thumbnail.size.height) >= 224, "\(QCImages.thumbnailPixels) \(a.thumbnail.size)")
+    // ── the small thumbnail and the card's picture (memory) ─────────────────────────────────────────────────────────
+    check("attach row: the thumbnail kept with every picture is small: 132 px on its long side at most (the 44 pt tiles at 3×)",
+          QCImages.thumbnailPixels == 132 && max(a.thumbnail.size.width, a.thumbnail.size.height) <= 132, "\(a.thumbnail.size)")
+    check("attach row: no card picture is held until a card draws it", !a.holdsCard)
+    let big = a.card
+    check("attach row: the card picture is 448 px long, a 16:9 picture's short side 252 (≥ 224: sharp in a 112 pt card on Retina)",
+          max(big.size.width, big.size.height) == 448 && min(big.size.width, big.size.height) >= 224, "\(big.size)")
+    check("attach row: …and is held for the next draw", a.holdsCard && a.card === big)
+    a.dropCard()
+    check("attach row: …and let go of on request", !a.holdsCard)
+    let junk = QCImage(payload: QuickChatImageData(mediaType: "image/png", data: Data("not a picture".utf8)), thumbnail: a.thumbnail, pixels: CGSize(width: 50, height: 50))
+    check("attach row: bytes that can't be read draw the small thumbnail", junk.card === a.thumbnail && !junk.holdsCard)
 
     func height(_ m: QuickChatModel) -> CGFloat {
         let v = NSHostingView(rootView: QCAttachRow(model: m))
         return v.fittingSize.height
     }
     let m = QuickChatModel()
+    m.images = [a, b]; _ = a.card; _ = b.card
+    check("attach row: pictures in the field hold their card pictures", a.holdsCard && b.holdsCard)
+    m.removeImage(a.id)
+    check("attach row: a picture removed from the field lets go of its card picture; the other keeps it", !a.holdsCard && b.holdsCard)
+    m.images = []
+    check("attach row: pictures that leave the field (sent, queued) let go of them", !b.holdsCard)
+    m.images = [b]
+    check("attach row: a picture back in the field (a queued message taken out) makes it again when drawn", !b.holdsCard && max(b.card.size.width, b.card.size.height) > 132 && b.holdsCard)
+    m.images = []
     check("attach row: nothing attached, no row", height(m) == 0, "\(height(m))")
     m.images = [a]
     let h1 = height(m)
@@ -109,7 +128,7 @@ import SwiftUI
 
     // ── the card: "Remove" is an accessibility action of the card, there with no pointer on it ──────────────────────
     var removed = 0
-    let card = QCAttachCard(removeLabel: "Remove image", remove: { removed += 1 }) { Color.gray.frame(width: 112, height: 112) }
+    let card = QCAttachCard(hovered: false, onHover: { _ in }, removeLabel: "Remove image", remove: { removed += 1 }) { Color.gray.frame(width: 112, height: 112) }
     let host = NSHostingView(rootView: card.environment(\.qcRendering, true))
     let win = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 200, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
     win.contentView = host
@@ -138,4 +157,71 @@ import SwiftUI
         print("NOTE attach card: no accessibility tree is built without a client; the \"Remove\" action is not looked for here")
     }
     win.orderOut(nil)
+
+    // ── the row's own hover (no `forced`): the card that slides into a removed one's place keeps the ✕ ─────────────
+    QCAttachHover.forced = nil
+    let hm = QuickChatModel()
+    guard let c0 = sample(300, 200, (0.7, 0.3, 0.2), (0.9, 0.9, 0.5)), let c1 = sample(300, 200, (0.2, 0.6, 0.3), (0.9, 0.9, 0.5)),
+          let c2 = sample(300, 200, (0.3, 0.3, 0.7), (0.9, 0.9, 0.5)) else { print("FAIL attach row: sample pictures 2"); exit(1) }
+    hm.images = [c0, c1, c2]
+    let rowWin = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 700, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
+    rowWin.contentView = NSHostingView(rootView: QCAttachRow(model: hm, hovered: c0.id))
+    rowWin.alphaValue = 0.01
+    rowWin.orderFrontRegardless()
+    rowWin.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+    spin(0.6)
+    func marks(_ v: NSView, _ out: inout [NSView]) { if v is QCControlMarkView { out.append(v) }; v.subviews.forEach { marks($0, &out) } }
+    /// The ✕ in this window (the cards are 112 pt: the 28 pt marks are the ✕).
+    func closes() -> [NSRect] {
+        var all: [NSView] = []
+        marks(rowWin.contentView!, &all)
+        return all.map { $0.convert($0.bounds, to: nil) }.filter { $0.width == QCRemoveImageButton.side && $0.height == QCRemoveImageButton.side }
+    }
+    func click(_ pt: NSPoint) {
+        func ev(_ t: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: rowWin.windowNumber, context: nil, eventNumber: 11, clickCount: 1, pressure: 1)!
+        }
+        rowWin.sendEvent(ev(.leftMouseDown)); spin(0.05); rowWin.sendEvent(ev(.leftMouseUp)); spin(0.4)
+    }
+    let first = closes()
+    check("attach row (hover): only the hovered card has its ✕", first.count == 1, "\(first.count)")
+    if let r = first.first {
+        click(NSPoint(x: r.midX, y: r.midY))
+        check("attach row (hover): the ✕ removes the first picture", hm.images.map(\.id) == [c1.id, c2.id], "\(hm.images.count)")
+        let again = closes()
+        check("attach row (hover): the card that slid into its place has the ✕ in the same spot, with no pointer move",
+              again.count == 1 && abs(again[0].minX - r.minX) < 1 && abs(again[0].minY - r.minY) < 1, "\(again)")
+        click(NSPoint(x: r.midX, y: r.midY))
+        check("attach row (hover): a second click in the same spot removes the next one", hm.images.map(\.id) == [c2.id], "\(hm.images.count)")
+        // the last card: its ✕ is for the one that slid in, then none when it goes
+        click(NSPoint(x: r.midX, y: r.midY))
+        check("attach row (hover): …and the third", hm.images.isEmpty, "\(hm.images.count)")
+    }
+    // the panel hidden or covered sends no mouse exit: the hover is cleared by the occlusion notification
+    rowWin.orderOut(nil)
+    spin(0.5)
+    hm.images = [c0, c1]
+    let occWin = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 700, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
+    occWin.contentView = NSHostingView(rootView: QCAttachRow(model: hm, hovered: c0.id))
+    occWin.alphaValue = 0.01
+    occWin.orderFrontRegardless()
+    occWin.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+    spin(0.8)
+    func closes2() -> Int {
+        var all: [NSView] = []
+        marks(occWin.contentView!, &all)
+        return all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }.count
+    }
+    check("attach row (hover): a ✕ shows for the hovered card in a fresh window", closes2() == 1, "\(closes2())")
+    // another window's occlusion is none of this row's business
+    NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: rowWin)
+    spin(0.3)
+    check("attach row (hover): another window's occlusion change leaves the hover", closes2() == 1, "\(closes2())")
+    NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: occWin)
+    spin(0.4)
+    check("attach row (hover): when the row's own window's occlusion changes no card stays hovered (S2)", closes2() == 0, "\(closes2())")
+    // the cards drawn hold their card pictures while they are in the field
+    check("attach row (hover): the cards drawn hold their card pictures", c0.holdsCard && c1.holdsCard)
+    occWin.orderOut(nil)
 }
