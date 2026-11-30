@@ -9,7 +9,7 @@ cl_kit's own `.github/`). `CL_KIT` names the tag and its commit; `scripts/module
 | `Run/` | Runs | Foundation only; the one runner, the cleaned environment, the process table |
 | `Auth/` | ClaudeAuth | imports ProfileCore and Runs: one folder's Claude Code sign-in, and ClaudeSignIn |
 | `Privacy/` | AddressPrivacy | apart from the layers (Apple's UI frameworks, nothing of ours): an address hidden on screen |
-| `MenuRows/` | MenuRows | on top of ProfileCore and AddressPrivacy (Foundation, AppKit): one account row of a menu; cl_quick's standby rows |
+| `MenuRows/` | MenuRows | on top of AddressPrivacy (Foundation, AppKit): one account row of a menu; cl_quick's standby rows |
 
 ## The rule
 
@@ -24,12 +24,15 @@ scripts/vendor.sh v26.11.4   # copies the tag, removes the old folder, rewrites 
 ## What cl_quick builds
 
 `scripts/modules.sh` sources the copy's own `scripts/modules.sh` (cl_kit's build recipe: static libraries in their layers,
-ProfileCore, then Runs, then ClaudeAuth) and always builds **without `Auth/Keychain.swift`**: cl_quick never reads the
-Keychain (a standing rule), and ClaudeAuth reaches a stored sign-in only through `StoredSignInReader`, which cl_quick never
-passes. The kit's no-keychain build also leaves out `Auth/DiscoveryApp.swift` (the desktop app's session folders and the
-chats' account ids, which cl_quick never calls). `Checks/signin.sh` holds both. AddressPrivacy (`Privacy/`) is built beside
+ProfileCore, then Runs, then ClaudeAuth). There is no build mode to pick: since cl_kit 26.11.10 the kit has no
+`Auth/Keychain.swift` and no `Auth/DiscoveryApp.swift` (they went to cl_audit), and ClaudeAuth reaches a stored sign-in
+only through `StoredSignInReader`, which cl_quick never passes (cl_quick never reads the Keychain: a standing rule).
+`Checks/signin.sh` holds it: its lint reads every file of the vendored modules and cl_quick's own sources. What only
+cl_quick uses is cl_quick's own source, not the kit's: `ClaudeFinder`, `AccountKey`, `ProcessTrail`, get_usage's `Limits`
+and `AddressKeyLabel` (`Sources/`, each with a header naming where it came from). AddressPrivacy (`Privacy/`) is built beside
 them by the copy's `kit_build_privacy`, under cl_quick's old name `build_address_privacy`, then MenuRows (`MenuRows/`) by
 `kit_build_menurows` into the same folder; its link flags come before the others'.
 
-`Checks/vendor.sh` runs cl_kit's own suites on the copy (`cl_kit-<tag>/Checks/run.sh`): core, runs, auth (with
-`Keychain.swift` and a fake Keychain tool, as cl_kit checks it; nothing reads the real one), claudesignin and nokeychain.
+`Checks/vendor.sh` runs cl_kit's own suites on the copy (`cl_kit-<tag>/Checks/run.sh`): core, runs, auth,
+claudesignin, nokeychain, addressprivacy and menurows. The checks of what moved here from the kit are cl_quick's own
+(`Checks/kitmoved.swift`, run by `Checks/run.sh`).
