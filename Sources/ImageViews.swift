@@ -6,15 +6,18 @@
 import AppKit
 import SwiftUI
 
-/// One thumbnail: the picture filled into a rounded square. A press opens the picture big (QCImageViewer): `edit` is told
-/// the picture drawn on when the viewer leaves it with strokes (nil: a sent picture, which can't be drawn on).
+/// One picture: it is filled into a rounded square. A press opens the picture big (QCImageViewer): `edit` is told
+/// the picture drawn on when the viewer leaves it with strokes (nil: a sent picture, which can't be drawn on). `card`: a
+/// card over the field, which draws the larger picture it holds while it is in the field (QCImage.card); otherwise a small
+/// tile, which draws the small thumbnail.
 struct QCImageTile: View {
     let image: QCImage
     var side: CGFloat = QCSentAttachments.side
     var corner: CGFloat = 8
+    var card = false
     var edit: ((QCImage?) -> QCEditResult)? = nil
     var body: some View {
-        let tile = Image(nsImage: image.thumbnail).resizable().scaledToFill()
+        let tile = Image(nsImage: card ? image.card : image.thumbnail).interpolation(.high).resizable().scaledToFill()
             .frame(width: side, height: side).clipped()
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(QCColor.line))
@@ -40,10 +43,18 @@ enum QCAttachItem: Identifiable {
 }
 
 /// The pictures and files attached to the message being written, in a row of cards over the field; each can be removed
-/// (the ✕ shows while the pointer is over its card; VoiceOver has the action "Remove" on the card at any time).
+/// (the ✕ shows while the pointer is over its card, or the card has the keyboard; VoiceOver has the action "Remove" on the card
+/// at any time). The row is the one place that knows which card is hovered, so a card that slides into a removed one's place
+/// keeps the ✕ (the pointer has not moved).
 struct QCAttachRow: View {
     @ObservedObject var model: QuickChatModel
     @Environment(\.qcRendering) private var rendering
+    /// The card the pointer is over, or its ✕ is.
+    @State private var hovered: UUID?
+    /// How many cards the scrolling row has seen (a card added is scrolled into view).
+    @State private var seen = 0
+    /// The window the row is in (its occlusion ends a hover).
+    @State private var window: NSWindow?
     /// A card's side: a picture's square, a file's card.
     static let tile: CGFloat = 112
     static let corner: CGFloat = 12
@@ -53,6 +64,12 @@ struct QCAttachRow: View {
     /// The row's one height: a card and the ✕'s upper half above it.
     static let height: CGFloat = tile + overhang
 
+    /// `hovered`: the card the pointer starts on (a check's own: no pointer can be driven there).
+    init(model: QuickChatModel, hovered: UUID? = nil) {
+        _model = ObservedObject(wrappedValue: model)
+        _hovered = State(initialValue: hovered)
+    }
+
     private var items: [QCAttachItem] { QCAttachItem.all(images: model.images, files: model.files) }
 
     var body: some View {
@@ -60,9 +77,42 @@ struct QCAttachRow: View {
             Group {
                 // a picture can't draw a scroll view (`--render-quick-chat`): its cards from the left
                 if rendering { cards.frame(maxWidth: .infinity, alignment: .leading) }
-                else { ScrollView(.horizontal, showsIndicators: false) { cards } }
+                else {
+                    // the cards as they are while they fit (the empty part of the row drags the panel, as the rest of the
+                    // field box does), a sideways scroll when they don't
+                    ViewThatFits(in: .horizontal) {
+                        cards
+                        scrolling
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .frame(height: Self.height)
+            // the panel hidden or covered sends no mouse exit: no card stays hovered
+            .background(QCWindowProbe(window: $window))
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
+                if let w = window, (note.object as? NSWindow) === w { hovered = nil }
+            }
+        }
+    }
+
+    private var scrolling: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                cards.background(GeometryReader { g in
+                    Color.clear.preference(key: QCAttachScrollKey.self, value: g.frame(in: .named("qcAttachScroll")).minX)
+                })
+            }
+            .coordinateSpace(name: "qcAttachScroll")
+            .onPreferenceChange(QCAttachScrollKey.self) { _ in hovered = nil }        // the cards move under a still pointer
+            .onChange(of: items.count) { n in
+                let before = seen; seen = n
+                if n > before, let last = items.last?.id { proxy.scrollTo(last, anchor: .trailing) }
+            }
+            .onAppear {
+                seen = items.count
+                if let last = items.last?.id { DispatchQueue.main.async { proxy.scrollTo(last, anchor: .trailing) } }
+            }
         }
     }
 
@@ -74,11 +124,13 @@ struct QCAttachRow: View {
                 switch item {
                 case .image(let img):
                     // a press on the card opens it big; the ✕ only removes
-                    QCAttachCard(removeLabel: "Remove image", remove: { model.removeImage(img.id) }) {
-                        QCImageTile(image: img, side: Self.tile, corner: Self.corner, edit: { model.receiveDrawing(img.id, $0) })
+                    QCAttachCard(hovered: hovered == item.id, onHover: { hover(item.id, $0) },
+                                 removeLabel: "Remove image", remove: { remove(item) }) {
+                        QCImageTile(image: img, side: Self.tile, corner: Self.corner, card: true, edit: { model.receiveDrawing(img.id, $0) })
                     }
                 case .file(let file):
-                    QCAttachCard(removeLabel: "Remove file", remove: { model.removeFile(file.id) }) {
+                    QCAttachCard(hovered: hovered == item.id, onHover: { hover(item.id, $0) },
+                                 removeLabel: "Remove file", remove: { remove(item) }) {
                         QCFileChip(file: file, card: true)
                     }
                 }
@@ -91,30 +143,70 @@ struct QCAttachRow: View {
             }
         }
     }
+
+    private func hover(_ id: UUID, _ on: Bool) {
+        if on { hovered = id } else if hovered == id { hovered = nil }
+    }
+
+    /// The ✕ pressed: the card behind this one slides into its place under the pointer, so it is the hovered one now (none
+    /// when this was the last).
+    private func remove(_ item: QCAttachItem) {
+        let all = items
+        if let i = all.firstIndex(where: { $0.id == item.id }) { hovered = i + 1 < all.count ? all[i + 1].id : nil }
+        switch item {
+        case .image(let img): model.removeImage(img.id)
+        case .file(let file): model.removeFile(file.id)
+        }
+    }
+}
+
+/// Tells the window its view is in (an inert view behind the row: never hit, no tracking).
+private struct QCWindowProbe: NSViewRepresentable {
+    @Binding var window: NSWindow?
+    final class Probe: NSView {
+        var onWindow: ((NSWindow?) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); let w = window; DispatchQueue.main.async { [weak self] in self?.onWindow?(w) } }
+    }
+    func makeNSView(context: Context) -> Probe { let p = Probe(); p.onWindow = { window = $0 }; return p }
+    func updateNSView(_ view: Probe, context: Context) { view.onWindow = { window = $0 } }
+}
+
+private struct QCAttachScrollKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Set by a check, before it builds its views, to show (true) or hide (false) every card's ✕ with no pointer; nil (always,
 /// in the app): the pointer decides.
 enum QCAttachHover { static var forced: Bool? }
 
-/// One attachment's card with the ✕ on its top-right corner, which is there only while the pointer is over the card (or over
-/// the ✕ itself, which sticks out of it) and takes no animation. The card's own press is its own (the viewer); the ✕'s only
-/// removes. Without the pointer, "Remove" is an accessibility action of the card, so VoiceOver can remove it.
+/// One attachment's card with the ✕ on its top-right corner, which is there only while the row says the pointer is over the
+/// card (`hovered`, or over the ✕ itself, which sticks out of it) or the card has the keyboard, and takes no animation. The
+/// card's own press is its own (the viewer); the ✕'s only removes. Without the pointer, "Remove" is an accessibility action of
+/// the card, so VoiceOver can remove it.
 struct QCAttachCard<Content: View>: View {
+    let hovered: Bool
+    let onHover: (Bool) -> Void
     let removeLabel: String
     let remove: () -> Void
     @ViewBuilder let content: Content
-    @State private var hover = false
+    private enum Focus { case card, close }
+    /// Which part has the keyboard: the ✕ is there while either does (so Tab can reach it).
+    @FocusState private var focus: Focus?
 
-    private var shown: Bool { QCAttachHover.forced ?? hover }
+    private var shown: Bool { QCAttachHover.forced ?? (hovered || focus != nil) }
 
     var body: some View {
         content
+            .focused($focus, equals: .card)
             .accessibilityAction(named: "Remove") { remove() }
             .padding(.top, QCAttachRow.overhang).padding(.trailing, QCAttachRow.overhang)
-            .overlay(alignment: .topTrailing) { if shown { QCRemoveImageButton(label: removeLabel, action: remove) } }
+            .overlay(alignment: .topTrailing) {
+                if shown { QCRemoveImageButton(label: removeLabel, action: remove).focused($focus, equals: .close) }
+            }
             .contentShape(QCCardHover(overhang: QCAttachRow.overhang))
-            .onHover { hover = $0 }
+            .onHover { onHover($0) }
             .zIndex(shown ? 1 : 0)            // the ✕ reaches over the next card's edge: above it
     }
 }

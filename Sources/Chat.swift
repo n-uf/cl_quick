@@ -343,9 +343,12 @@ final class QuickChatModel: ObservableObject {
     @Published var dictation: DictationState = .off
     /// One line over the field when the mic button finds Dictation off in macOS (once a run); goes with the next send.
     @Published var dictationNote: String?
-    /// The images attached to the message being written (thumbnails over the field), up to QCImages.maxCount, in memory only.
-    @Published var images: [QCImage] = []
-    /// The files (PDFs and text files) attached to it: chips next to the thumbnails, in memory only. Pictures and files
+    /// The images attached to the message being written (cards over the field), up to QCImages.maxCount, in memory only. A
+    /// picture that leaves the field (sent, queued, removed) lets go of its card picture (QCImage.card); the small thumbnail stays.
+    @Published var images: [QCImage] = [] {
+        didSet { for gone in oldValue where !images.contains(where: { $0 === gone }) { gone.dropCard() } }
+    }
+    /// The files (PDFs and text files) attached to it: cards next to the pictures, in memory only. Pictures and files
     /// together are at most QCImages.maxCount.
     @Published var files: [QCFile] = []
     /// Images and files being read (a placeholder tile each); a message waits for them.

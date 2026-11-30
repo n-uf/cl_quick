@@ -1,5 +1,5 @@
 // Images: pictures attached to a quick chat message. Pasted (⌘V with an image on the pasteboard, or image files copied in
-// Finder) or dropped on the panel; they sit as thumbnails over the field until the message is sent, go to Claude Code as
+// Finder) or dropped on the panel; they sit as cards over the field until the message is sent, go to Claude Code as
 // image blocks in the same stream-json line as the text, and show in the chat as thumbnails of the message. PDFs and
 // text files attach the same way (Attachments.swift); the paste and drop rules here sort a pasteboard's contents for both.
 //
@@ -17,8 +17,29 @@ import UniformTypeIdentifiers
 final class QCImage: Identifiable, Equatable {
     let id: UUID
     let payload: QuickChatImageData
-    /// What is drawn (a few times the size of its tile, so a small tile stays sharp).
+    /// What a small tile draws (the 44 pt tiles of a sent or queued message): 132 px at most, kept for as long as the picture.
     let thumbnail: NSImage
+    private let cardLock = NSLock()
+    private var cardImage: NSImage?
+    /// What a card over the field draws: the sent bytes scaled to 448 px at most, made when first asked for (the field's row
+    /// draws it, on the main thread), kept while the picture is in the field (QuickChatModel.images lets go of it when
+    /// the picture leaves: sent, queued, removed) and made again if it comes back (a queued message taken out, a chat moved).
+    /// The small thumbnail when the bytes can't be read.
+    var card: NSImage {
+        cardLock.lock(); defer { cardLock.unlock() }
+        if let c = cardImage { return c }
+        let o: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true,
+                                  kCGImageSourceThumbnailMaxPixelSize: QCImages.cardPixels]
+        guard let src = CGImageSourceCreateWithData(payload.data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, o as CFDictionary) else { return thumbnail }
+        let c = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        cardImage = c
+        return c
+    }
+    /// Lets go of the card's picture (the picture left the field).
+    func dropCard() { cardLock.lock(); cardImage = nil; cardLock.unlock() }
+    /// Whether the card's picture is held now.
+    var holdsCard: Bool { cardLock.lock(); defer { cardLock.unlock() }; return cardImage != nil }
     /// The size that is sent, in pixels.
     let pixels: CGSize
     /// What it adds to a request: its bytes as base64.
@@ -48,10 +69,13 @@ enum QCImages {
     /// A picture of more pixels than this (width × height) is refused unread.
     static let maxPixels = 100_000_000
     static let jpegQuality = 0.85
-    /// A thumbnail's long side in pixels. A card over the field is 112 pt (224 px on Retina) and the picture is filled into it,
-    /// cropped, so the short side of a wide picture is what must reach that: 448 gives a 16:9 screenshot 252. In memory only:
-    /// at most 448 × 448 × 4 bytes (0.8 MB) a picture, 4 MB for the five a message holds.
-    static let thumbnailPixels = 448
+    /// The small thumbnail's long side in pixels, kept for as long as the picture is: the 44 pt tiles of a sent or queued
+    /// message (132 px is 3× on a Retina screen).
+    static let thumbnailPixels = 132
+    /// The card's picture, made while the picture is in the field only (QCImage.card): a card over the field is 112 pt
+    /// (224 px on Retina) and the picture is filled into it, cropped, so the short side of a wide picture is what must reach
+    /// that: 448 gives a 16:9 screenshot 252. At most 448 × 448 × 4 bytes (0.8 MB) a picture, 4 MB for the five of a message.
+    static let cardPixels = 448
 
     // MARK: what a pasteboard holds
 

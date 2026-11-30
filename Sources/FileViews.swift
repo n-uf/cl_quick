@@ -29,6 +29,7 @@ struct QCFileChip: View {
         .frame(width: QCAttachRow.tile, height: QCAttachRow.tile, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: QCAttachRow.corner, style: .continuous).fill(QCColor.hover))
         .overlay(RoundedRectangle(cornerRadius: QCAttachRow.corner, style: .continuous).strokeBorder(QCColor.line))
+        .help(file.name)                      // the name is cut in the middle: the whole of it on hover
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Attached file \(file.name), \(file.detail)")
     }
