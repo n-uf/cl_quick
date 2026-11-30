@@ -17,7 +17,7 @@
 // ever seen. The rules the block follows (how old, what holds the account back, the colours, the week-only rule, the
 // time words) are ProfileCore's (QuickChatLevel.display).
 //
-// Under the bars a profile whose week shows 80% or more (or that a limit holds back) gets "Use a week reset…", a plain
+// Under the bars a profile whose week shows 95% or more (WeekReset.threshold), or that a limit on the week holds back, gets "Use a week reset…", a plain
 // menu item (QCMenuProfile.offersReset, QCStatusMenu.resetItem): it opens Claude Code's own `/limit-reset weekly` in
 // Terminal (LimitReset.swift) and marks the profile so each menu open in the next 10 minutes reads its numbers again
 // (readAgain).

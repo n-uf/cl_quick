@@ -1205,6 +1205,20 @@ do {
         try? gb(cedarOn, at: ms - 30 * 60 * 1000).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
         QCResetGate.noteSwitch(folder: live, at: Date().addingTimeInterval(-3600))
         check("gate: …and the cache Claude Code fetched again after the switch (30 minutes ago, the switch an hour ago): the item", QCResetGate.isOn(liveP))
+        // the key as the app uses it: a profile's folder spelled with a trailing slash (and with ~), the switch noted by the
+        // folder's path (`noteSwitch(folder: p.path)`, as Switch.swift does) and the gate asked with the profile: one key
+        let slashP = Profile(id: "gateslash", name: "Slash", folder: live + "/")
+        QCResetGate.forgetSwitches()
+        try? gb(cedarOn, at: ms - 2 * hour).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: a folder spelled with a trailing slash: the 2-hour-old cache gives the item before any switch", QCResetGate.isOn(slashP))
+        QCResetGate.noteSwitch(folder: slashP.path, at: Date().addingTimeInterval(-3600))
+        check("gate: …and after a switch noted by its path an hour ago, no item", !QCResetGate.isOn(slashP))
+        let tildeP = Profile(id: "gatetilde", name: "Tilde", folder: "~/.claude-gatelive/")
+        check("gate: ~ and a trailing slash name the same record as the expanded folder (one key for the switch and the gate)",
+              QCResetGate.folder(tildeP.folder).recordPath == QCResetGate.folder(expand("~/.claude-gatelive")).recordPath
+              && QCResetGate.folder(tildeP.path).recordPath == QCResetGate.folder(tildeP.folder).recordPath
+              && QCResetGate.folder(slashP.path).recordPath == live + "/.claude.json")
+        QCResetGate.forgetSwitches()
         check("gate: the switch time is that folder's own (another folder's cache is not held back)",
               QCResetGate.isOn(Profile(id: "gate0b", name: "Gate0", folder: home + "/.claude-gate0")))
         check("gate: the switch is noted by the config file's path (the default folder's is ~/.claude.json)",
