@@ -29,13 +29,12 @@ for gone in Auth/Keychain.swift Auth/DiscoveryApp.swift; do
   [ -e "$modules_kit/$gone" ] && fail "the vendored kit holds $gone (it went to cl_audit in 26.11.10)"
 done
 # What no compiled file may hold, as plain text (grep -F): the Keychain's names and calls, then the places a sign-in's token
-# is kept or named (the credentials file, its fields). The one exception is the vendored Core/Login.swift, which parses the
-# Keychain item's text and names those fields; cl_quick never calls it (nothing reads the item). The kit's deny-list of
-# variables it strips from a run's environment (Run/Environment.swift: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN…) names
-# tokens only to remove them, so the variable names are not in this list.
+# is kept or named (the credentials file, its fields). There is no exception: the token parser (Core/Login.swift) left the
+# kit in 26.11.11 (it is cl_audit's now). The kit's deny-list of variables it strips from a run's environment
+# (Run/Environment.swift: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN…) names tokens only to remove them, so the variable
+# names are not in this list.
 keychain_names=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecItem' 'SecKeychain' 'kSecClass' 'import Security')
 token_names=('credentials.json' 'claudeAiOauth' 'accessToken' 'access_token' 'refreshToken' 'refresh_token')
-token_allowed="$modules_kit/Core/Login.swift"
 # one file's part of the lint (a function, so the self-checks below can run it on probe files)
 lint_file() {
   local f="$1" args=() p hit
@@ -44,11 +43,9 @@ lint_file() {
   for p in "${keychain_names[@]}"; do args+=(-e "$p"); done
   hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
   [ -z "$hit" ] || fail "$f names the Keychain: $hit"
-  if [ "$f" != "$token_allowed" ]; then
-    args=(); for p in "${token_names[@]}"; do args+=(-e "$p"); done
-    hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
-    [ -z "$hit" ] || fail "$f names where a sign-in's token is kept: $hit"
-  fi
+  args=(); for p in "${token_names[@]}"; do args+=(-e "$p"); done
+  hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
+  [ -z "$hit" ] || fail "$f names where a sign-in's token is kept: $hit"
   return 0
 }
 compiled=("$repo"/Sources/*.swift)

@@ -7,7 +7,7 @@ cl_kit's own `.github/`). `CL_KIT` names the tag and its commit; `scripts/module
 | --- | --- | --- |
 | `Core/` | ProfileCore | Foundation only; imports nothing of ours |
 | `Run/` | Runs | Foundation only; the one runner, the cleaned environment, the process table |
-| `Auth/` | ClaudeAuth | imports ProfileCore and Runs: one folder's Claude Code sign-in, and ClaudeSignIn |
+| `Auth/` | ClaudeAuth | imports ProfileCore and Runs: one folder's Claude Code sign-in, ClaudeSignIn, and WeekReset (the week reset's gate, threshold, command and script; since 26.11.11) |
 | `Privacy/` | AddressPrivacy | apart from the layers (Apple's UI frameworks, nothing of ours): an address hidden on screen |
 | `MenuRows/` | MenuRows | on top of AddressPrivacy (Foundation, AppKit): one account row of a menu; cl_quick's standby rows |
 
