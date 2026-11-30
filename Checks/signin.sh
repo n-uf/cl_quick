@@ -28,32 +28,61 @@ lintn=$((lintn + 1))
 for gone in Auth/Keychain.swift Auth/DiscoveryApp.swift; do
   [ -e "$modules_kit/$gone" ] && fail "the vendored kit holds $gone (it went to cl_audit in 26.11.10)"
 done
-# one file's part of the lint (a function, so the self-check below can run it on Keychain.swift itself)
+# What no compiled file may hold, as plain text (grep -F): the Keychain's names and calls, then the places a sign-in's token
+# is kept or named (the credentials file, its fields). The one exception is the vendored Core/Login.swift, which parses the
+# Keychain item's text and names those fields; cl_quick never calls it (nothing reads the item). The kit's deny-list of
+# variables it strips from a run's environment (Run/Environment.swift: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN…) names
+# tokens only to remove them, so the variable names are not in this list.
+keychain_names=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecItem' 'SecKeychain' 'kSecClass' 'import Security')
+token_names=('credentials.json' 'claudeAiOauth' 'accessToken' 'access_token' 'refreshToken' 'refresh_token')
+token_allowed="$modules_kit/Core/Login.swift"
+# one file's part of the lint (a function, so the self-checks below can run it on probe files)
 lint_file() {
-  local f="$1"
+  local f="$1" args=() p hit
   [ "$(basename "$f")" = Keychain.swift ] && fail "$f is compiled into cl_quick"
   [ "$(basename "$f")" = DiscoveryApp.swift ] && fail "$f is compiled into cl_quick"
-  if grep -n -E 'KeychainSignIn|/usr/bin/security|find-generic-password|SecItem|SecKeychain|kSecClass|import Security' "$f" >/dev/null; then
-    fail "$f names the Keychain: $(grep -n -E 'KeychainSignIn|/usr/bin/security|find-generic-password|SecItem|SecKeychain|kSecClass|import Security' "$f" | head -3)"
+  for p in "${keychain_names[@]}"; do args+=(-e "$p"); done
+  hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
+  [ -z "$hit" ] || fail "$f names the Keychain: $hit"
+  if [ "$f" != "$token_allowed" ]; then
+    args=(); for p in "${token_names[@]}"; do args+=(-e "$p"); done
+    hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
+    [ -z "$hit" ] || fail "$f names where a sign-in's token is kept: $hit"
   fi
   return 0
 }
 compiled=("$repo"/Sources/*.swift)
-while IFS= read -r f; do compiled+=("$f"); done < <(module_sources Core; module_sources Run; module_sources Auth; module_sources Privacy; module_sources MenuRows)
+# every module must yield files: an empty listing would lint nothing
+for m in Core Run Auth Privacy MenuRows; do
+  lintn=$((lintn + 1))
+  n=0
+  while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(module_sources $m)
+  [ "$n" -gt 0 ] || fail "the vendored kit's $m yields no source files (the lint would read nothing of it)"
+done
 for f in "${compiled[@]}"; do
   lintn=$((lintn + 1))
   lint_file "$f"
 done
-# the lint still fails when a Keychain reader is compiled in: the kit no longer has Keychain.swift or DiscoveryApp.swift,
-# so run it on probe files of those names (and of the old reader's names and calls); it must say so for each
+# the lint still fails on each of its patterns: one probe file (a neutral name) per pattern, holding that pattern alone; and
+# on the old reader's file names (the kit no longer has Keychain.swift or DiscoveryApp.swift)
 probe="$out/lint-probe"; rm -rf "$probe"; mkdir -p "$probe"
-printf 'import Foundation\nstruct KeychainSignInReader {}\n' > "$probe/Keychain.swift"
+printf 'import Foundation\n' > "$probe/Keychain.swift"
 printf 'import Foundation\n' > "$probe/DiscoveryApp.swift"
-printf 'import Security\nlet q = [kSecClass: 1]\nlet s = "/usr/bin/security"\n' > "$probe/Reader.swift"
-for p in Keychain.swift DiscoveryApp.swift Reader.swift; do
+for p in Keychain.swift DiscoveryApp.swift; do
   lintn=$((lintn + 1))
   if [ -z "$(lint_file "$probe/$p" 2>&1)" ]; then fail "the lint would not catch a $p compiled in"; fi
 done
+i=0
+for p in "${keychain_names[@]}" "${token_names[@]}"; do
+  i=$((i + 1))
+  printf 'let x = "%s"\n' "$p" > "$probe/x$i.swift"
+  lintn=$((lintn + 1))
+  if [ -z "$(lint_file "$probe/x$i.swift" 2>&1)" ]; then fail "the lint would not catch '$p' alone in a file"; fi
+done
+# a probe with none of them passes (the probes fail for their pattern, not for being a probe)
+printf 'let x = "nothing here"\n' > "$probe/clean.swift"
+lintn=$((lintn + 1))
+[ -z "$(lint_file "$probe/clean.swift" 2>&1)" ] || fail "the lint fails a file that holds none of its patterns"
 rm -rf "$probe"
 lintn=$((lintn + 1))
 grep -q -- '-framework Security' "$repo/build.sh" && fail "build.sh links the Security framework"
