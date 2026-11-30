@@ -803,7 +803,10 @@ final class QuickChatModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let results: [Prepared] = take.map {
                 switch $0 {
-                case .image(let s): return .image(QCImages.prepare(s))
+                case .image(let s):
+                    let r = QCImages.prepare(s)
+                    if case .success(let img) = r { _ = img.card }          // the card's picture, made here and not by the row's draw
+                    return .image(r)
                 case .file(let u): return .file(QCFiles.prepare(u))
                 }
             }
@@ -837,6 +840,7 @@ final class QuickChatModel: ObservableObject {
                         if held + img.base64Size > self.imageCap { chatFull = true; continue }
                         held += img.base64Size; occupied += 1
                         img.order = firstOrder + n
+                        if owner != nil { img.dropCard() }          // a queued message's picture is no card (it never passes `images`' didSet)
                         landedImages.append(img)
                     case .image(.failure(let why)): failures.append(why)
                     case .file(.success(let file)):

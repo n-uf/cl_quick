@@ -226,6 +226,7 @@ enum QCImageEdit {
         draw(drawn, in: ctx, pixels: CGSize(width: w, height: h))
         guard let flat = ctx.makeImage(), case .success(let made) = QCImages.make(base: flat, side: max(w, h), id: image.id) else { return nil }
         made.order = image.order
+        _ = made.card                      // the card's picture is made here, off the main thread, for the card it takes the place of
         return made
     }
 }

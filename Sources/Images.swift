@@ -21,8 +21,9 @@ final class QCImage: Identifiable, Equatable {
     let thumbnail: NSImage
     private let cardLock = NSLock()
     private var cardImage: NSImage?
-    /// What a card over the field draws: the sent bytes scaled to 448 px at most, made when first asked for (the field's row
-    /// draws it, on the main thread), kept while the picture is in the field (QuickChatModel.images lets go of it when
+    /// What a card over the field draws: the sent bytes scaled to 448 px at most, made when first asked for: warmed off the
+    /// main thread where a picture is made for the field (attach, a flatten), else by the row's draw, on the main thread.
+    /// Kept while the picture is in the field (QuickChatModel.images lets go of it when
     /// the picture leaves: sent, queued, removed) and made again if it comes back (a queued message taken out, a chat moved).
     /// The small thumbnail when the bytes can't be read.
     var card: NSImage {
