@@ -292,6 +292,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         settingsOpen = false
         strokeCount = 0
         o?.tearDown()
+        if o != nil { QuickChat.shared.lightbox(false) }
     }
 
     /// A key the viewer takes (read from the chat panel's `performKeyEquivalent`, which asks first); true when it did.
@@ -320,6 +321,7 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// The lightbox, over the chat panel's whole content (a panel that is not made yet, as in a check without one, gets a
     /// panel-sized stand-in that is attached to nothing).
     private func makeOverlay() -> QCViewerOverlay {
+        QuickChat.shared.lightbox(true)               // a bar is grown to room enough for it (given back when it closes)
         let host = QCViewerOverlay.panel()?.contentView
         let o = QCViewerOverlay(viewer: self, frame: host?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }

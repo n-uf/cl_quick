@@ -2099,6 +2099,7 @@ final class QuickChat {
         p.onDigit = { [weak self] action in self?.digit(action) }
         p.onResized = { [weak self] in
             guard let self, let p = self.panel, let host = self.host else { return }
+            if self.lightboxFrame != nil { self.keepOnScreen(p); return }       // the picture viewer's room is not the user's size
             // the user finished sizing it (macOS's live resize): the chat keeps its height; the bar keeps the height it
             // was given beyond its content's; both keep the width (the frame's own)
             if self.model.isWindow { self.chatHeight = p.frame.height }
@@ -2135,6 +2136,7 @@ final class QuickChat {
     /// (Internal, not private, so Checks/panel can call it.)
     func fit() {
         guard let p = panel, let host, p.isIdle else { return }
+        if lightboxFrame != nil { return }     // the picture viewer has grown the panel: it is given back as it was when that closes
         let chat = model.isWindow
         if chat, sizedForChat { return }       // the frequent streaming calls end here, before anything is looked up
         let vis = visibleFrame(of: p)
@@ -2200,7 +2202,7 @@ final class QuickChat {
     /// its content, and what the user gave it beyond that, barExtra, is left as it is); in the chat both do, and the
     /// chat's height is remembered (chatHeight) like a hand-made one. The width is the frame's own, for both.
     func resize(to size: QCPanelSize) {
-        guard let p = panel, p.isVisible, p.isIdle, let vis = visibleFrame(of: p) else { return }
+        guard let p = panel, p.isVisible, p.isIdle, lightboxFrame == nil, let vis = visibleFrame(of: p) else { return }
         let chat = model.isWindow
         let t = size.target(current: p.frame.size, in: vis)
         // the place by the frame's edges (a big panel flush at a corner is at that corner); the last ⌃ place only settles an
@@ -2249,6 +2251,45 @@ final class QuickChat {
         f.origin.x = min(max(f.minX, vis.minX), vis.maxX - f.width)
         f.origin.y = min(max(f.minY, vis.minY), vis.maxY - f.height)
         if f != p.frame { p.setFrame(f, display: true); p.invalidateShadow() }
+    }
+
+    /// The least size the picture viewer's lightbox (ImageViewer.swift) is given: it covers the whole panel, so a bar (about 140
+    /// pt tall) is grown to this while it is up. The chat's own first size (520 × 580) is already enough.
+    static let lightboxLeast = NSSize(width: 520, height: 520)
+    /// The panel's frame as it was before the lightbox grew it (nil: it did not, or none is up). While it is set fit() leaves
+    /// the size alone, so the bar's own rule does not take the room back.
+    private(set) var lightboxFrame: NSRect?
+
+    /// The lightbox opens (`open`) or closes. Opening: a panel smaller than `lightboxLeast` grows to it, about its middle with
+    /// its top edge kept, and is held on the screen (keepOnScreen); one that is big enough is left as it is. Closing: the
+    /// panel goes back to exactly the frame it had, and fit() looks at the content once more.
+    func lightbox(_ open: Bool) {
+        guard let p = panel, let host else { return }
+        if open {
+            guard lightboxFrame == nil else { return }
+            let old = p.frame
+            let w = max(old.width, Self.lightboxLeast.width), h = max(old.height, Self.lightboxLeast.height)
+            guard w - old.width > 0.5 || h - old.height > 0.5 else { return }
+            lightboxFrame = old
+            var f = old
+            f.size = NSSize(width: w, height: h)
+            f.origin.x = old.minX - (w - old.width) / 2
+            f.origin.y = old.maxY - h
+            host.fitting = true                  // the constraint updates of this change are ours, not news
+            p.setFrame(f, display: true)
+            host.layoutSubtreeIfNeeded()
+            host.fitting = false
+            keepOnScreen(p)
+            p.invalidateShadow()
+        } else if let old = lightboxFrame {
+            lightboxFrame = nil
+            host.fitting = true
+            p.setFrame(old, display: true)
+            host.layoutSubtreeIfNeeded()
+            host.fitting = false
+            p.invalidateShadow()
+            fit()
+        }
     }
 
     /// On opening: the size held to the screen it's on (a smaller display than last time).

@@ -196,6 +196,39 @@ func imageViewerChecks() {
     check("viewer: nothing exists before a thumbnail is pressed", v.overlay == nil && !v.isOpen)
     guard let p1 = solid(400, 300), let p2 = solid(1568, 980) else { check("viewer: fixtures", false); return }
     p1.order = 3
+
+    // the panel's room: a bar (about 140 pt tall) is grown for the lightbox and given back exactly; a panel big enough is left alone
+    m.newChat(); spin(0.4)
+    let bar0 = panel.frame
+    check("viewer: (the check panel is the bar here, shorter than the lightbox needs)", !m.isWindow && bar0.height < QuickChat.lightboxLeast.height, "\(bar0)")
+    autoreleasepool { v.show(p1, edit: take) }
+    let grown = panel.frame
+    check("viewer: opened on the bar, the panel grows to room enough (520 × 520 at least)", grown.width >= 520 && grown.height >= 520 && QuickChat.shared.lightboxFrame == bar0, "\(grown) \(bar0)")
+    check("viewer: …about its middle, and held on the screen", abs(grown.midX - bar0.midX) < 1 && QCQuiet.screen.contains(grown), "\(grown) \(QCQuiet.screen)")
+    check("viewer: …the lightbox covers all of it, so the picture has the room",
+          v.overlay.map { $0.frame.size == host.bounds.size && $0.bounds.height >= 520 && QCViewerLayout.box(in: $0.bounds.size).height >= 472 } == true, "\(String(describing: v.overlay?.frame)) \(host.bounds)")
+    chat.fit()
+    check("viewer: …the bar's own sizing leaves it alone while the lightbox is up", panel.frame == grown)
+    v.close(); spin(0.2)
+    check("viewer: closed, the panel is back to exactly the frame it had", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(bar0)")
+    v.close()
+    check("viewer: a second close changes nothing", panel.frame == bar0)
+    let bigBar = NSRect(x: bar0.minX, y: bar0.minY, width: 560, height: 600)
+    panel.setFrame(bigBar, display: true)
+    autoreleasepool { v.show(p1, edit: take) }
+    check("viewer: a bar already big enough is left as it is, open and closed", panel.frame == bigBar && QuickChat.shared.lightboxFrame == nil)
+    v.close()
+    check("viewer: …(closed)", panel.frame == bigBar)
+    panel.setFrame(bar0, display: true); spin(0.2)
+    m.turns = [oneTurn()]; spin(0.6)
+    let chatFrame = panel.frame
+    check("viewer: (the chat's own size is enough: no change when it opens)", m.isWindow && chatFrame.width >= 520 && chatFrame.height >= 520, "\(chatFrame)")
+    autoreleasepool { v.show(p1, edit: take) }
+    check("viewer: in the chat nothing changes when it opens", panel.frame == chatFrame && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(chatFrame)")
+    v.close(); spin(0.2)
+    check("viewer: …nor when it closes", panel.frame == chatFrame)
+    m.newChat(); spin(0.4)
+
     autoreleasepool { v.show(p1, edit: take) }
     v.overlay?.frame = NSRect(origin: .zero, size: panelSize)          // the chat at its first size
     if let o = v.overlay {
