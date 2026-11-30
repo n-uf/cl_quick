@@ -5663,6 +5663,64 @@ quickActionChecks()
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
 
+// The camera key (Sources/Screenshot.swift): the picker is a stand-in, so `screencapture` never starts and nothing shows
+func screenshotChecks() {
+    func png(_ w: Int, _ h: Int) -> Data {
+        let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                 isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        return r.representation(using: .png, properties: [:])!
+    }
+    func settle(_ m: QuickChatModel, _ n: Int) { spinUntil(6) { !m.shooting && m.preparing == 0 && m.images.count == n } }
+    let savedCapture = QCScreenshot.capture
+    defer { QCScreenshot.capture = savedCapture }
+    let m = QuickChatModel()
+    var events: [String] = [], pending: [(Data?) -> Void] = []
+    m.shotWindow = { events.append($0 ? "show" : "hide") }
+    QCScreenshot.capture = { events.append("capture"); pending.append($0) }
+    m.attach(QCImages.Found(sources: [.data(png(64, 48))])); settle(m, 1)
+    m.takeScreenshot()
+    check("shot: the panel is hidden before the picker runs, and the key waits meanwhile", events == ["hide", "capture"] && m.shooting && !m.canShoot, "\(events)")
+    m.takeScreenshot()
+    check("shot: a second press while one runs does nothing", events == ["hide", "capture"], "\(events)")
+    pending.removeFirst()(png(40, 30)); settle(m, 2)
+    check("shot: the panel is back after, and it attaches like a paste: after the first picture, scaled to the same rules",
+          events == ["hide", "capture", "show"] && !m.shooting && m.images.count == 2 && m.images[1].pixels == CGSize(width: 40, height: 30)
+          && m.images[0].order < m.images[1].order, "\(events) \(m.images.map { $0.order })")
+    m.takeScreenshot(); pending.removeFirst()(nil); spin(0.2)
+    check("shot: Esc (nothing came back) attaches nothing, says nothing, and the panel is back",
+          m.images.count == 2 && m.imageNote == nil && !m.shooting && events.suffix(1) == ["show"], "\(m.images.count) \(String(describing: m.imageNote))")
+    m.attach(QCImages.Found(sources: [.data(png(8, 8)), .data(png(8, 8)), .data(png(8, 8))])); settle(m, 5)
+    let before = events.count
+    check("shot: the key is off at the attachment limit, and a press then does nothing", !m.canShoot, "")
+    m.takeScreenshot()
+    check("shot: …no picker was run", events.count == before && !m.shooting)
+    // the private file and its folder, with stand-in tools
+    let work = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("shot-check")
+    try? FileManager.default.removeItem(at: work)
+    let parent = work.appendingPathComponent("shot")
+    func tool(_ name: String, _ body: String) -> String {
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let u = work.appendingPathComponent(name)
+        try? ("#!/bin/sh\nfor a; do f=\"$a\"; done\n" + body + "\n").write(to: u, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: u.path)
+        return u.path
+    }
+    func left() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [] }
+    let got = QCScreenshot.shoot(tool: tool("ok", "printf 'BYTES' > \"$f\""), parent: parent)
+    check("shot file: the bytes come back, and the folder and file are gone", got == Data("BYTES".utf8) && left().isEmpty, "\(String(describing: got)) \(left())")
+    let cancelled = QCScreenshot.shoot(tool: tool("esc", "exit 1"), parent: parent)
+    check("shot file: cancelled (no file): nil, nothing left", cancelled == nil && left().isEmpty, "\(left())")
+    let failed = QCScreenshot.shoot(tool: tool("bad", "printf 'HALF' > \"$f\"; exit 1"), parent: parent)
+    check("shot file: a failure after a file was written: nil, and the file is gone", failed == nil && left().isEmpty, "\(left())")
+    check("shot file: a tool that can't start: nil, nothing left", QCScreenshot.shoot(tool: work.path + "/none", parent: parent) == nil && left().isEmpty)
+    var mode: UInt16 = 0
+    _ = QCScreenshot.shoot(tool: tool("mode", "stat -f %Lp \"$(dirname \"$f\")\" > \"\(work.path)/mode.txt\""), parent: parent)
+    mode = UInt16((try? String(contentsOf: work.appendingPathComponent("mode.txt")))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+    check("shot file: its folder is private (0700)", mode == 700, "\(mode)")
+    try? FileManager.default.removeItem(at: work)
+}
+screenshotChecks()
+
 CheckQuiet.verify("at the end")
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
 // a changed count is only a NOTE
