@@ -129,7 +129,7 @@ import SwiftUI
 
     // ── the card: "Remove" is an accessibility action of the card, there with no pointer on it ──────────────────────
     var removed = 0
-    let card = QCAttachCard(hovered: false, onHover: { _ in }, removeLabel: "Remove image", remove: { removed += 1 }) { Color.gray.frame(width: 112, height: 112) }
+    let card = QCAttachCard(id: UUID(), hovered: false, onHover: { _ in }, removeLabel: "Remove image", remove: { removed += 1 }) { Color.gray.frame(width: 112, height: 112) }
     let host = NSHostingView(rootView: card.environment(\.qcRendering, true))
     let win = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 200, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
     win.contentView = host
@@ -161,6 +161,8 @@ import SwiftUI
 
     // ── the row's own hover (no `forced`): the card that slides into a removed one's place keeps the ✕ ─────────────
     QCAttachHover.forced = nil
+    // the pointer stays where the first card's ✕ is (the row's space: the card's top-right corner) through the removals below
+    QCAttachHover.pointer = CGPoint(x: QCAttachRow.tile, y: QCAttachRow.overhang)
     let hm = QuickChatModel()
     guard let c0 = sample(300, 200, (0.7, 0.3, 0.2), (0.9, 0.9, 0.5)), let c1 = sample(300, 200, (0.2, 0.6, 0.3), (0.9, 0.9, 0.5)),
           let c2 = sample(300, 200, (0.3, 0.3, 0.7), (0.9, 0.9, 0.5)) else { print("FAIL attach row: sample pictures 2"); exit(1) }
@@ -225,4 +227,70 @@ import SwiftUI
     // the cards drawn hold their card pictures while they are in the field
     check("attach row (hover): the cards drawn hold their card pictures", c0.holdsCard && c1.holdsCard)
     occWin.orderOut(nil)
+    QCAttachHover.pointer = nil
+
+    // ── what the hover is handed on to ───────────────────────────────────────────────────────────────────────────────
+    let ids = [UUID(), UUID(), UUID()]
+    check("attach row (hover): removing the hovered card hands the hover to the one behind it, none from the last",
+          QCAttachRow.hoverAfterRemoving(ids[1], hovered: ids[1], order: ids) == ids[2] && QCAttachRow.hoverAfterRemoving(ids[2], hovered: ids[2], order: ids) == nil)
+    check("attach row (hover): a removal by the keyboard or VoiceOver (the card is not the hovered one) hands nothing on",
+          QCAttachRow.hoverAfterRemoving(ids[1], hovered: nil, order: ids) == nil && QCAttachRow.hoverAfterRemoving(ids[1], hovered: ids[0], order: ids) == ids[0])
+
+    // ── five cards in a row that scrolls, at the end, the middle one removed: the ✕ is on the card under the still pointer ─
+    let five = (0..<5).compactMap { i in sample(300, 200, (0.2 + 0.12 * CGFloat(i), 0.4, 0.6), (0.9, 0.9, 0.5)) }
+    guard five.count == 5 else { print("FAIL attach row: sample pictures 3"); exit(1) }
+    let fm = QuickChatModel()
+    fm.images = five
+    func scrollWindow(hovered: UUID?) -> OffscreenWindow {
+        let w = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 400, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
+        w.contentView = NSHostingView(rootView: QCAttachRow(model: fm, hovered: hovered))
+        w.alphaValue = 0.01
+        w.orderFrontRegardless()
+        w.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        spin(1.0)
+        return w
+    }
+    func closesIn(_ w: NSWindow) -> [NSRect] {
+        var all: [NSView] = []
+        marks(w.contentView!, &all)
+        return all.map { $0.convert($0.bounds, to: nil) }.filter { $0.width == QCRemoveImageButton.side && $0.height == QCRemoveImageButton.side }
+    }
+    func clickIn(_ w: NSWindow, _ pt: NSPoint) {
+        func ev(_ t: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: w.windowNumber, context: nil, eventNumber: 13, clickCount: 1, pressure: 1)!
+        }
+        w.sendEvent(ev(.leftMouseDown)); spin(0.05); w.sendEvent(ev(.leftMouseUp)); spin(0.6)
+    }
+    // first with nothing hovered, to see where the cards lie once the row has scrolled to its end
+    let winA = scrollWindow(hovered: nil)
+    var tileMarks: [NSView] = []
+    marks(winA.contentView!, &tileMarks)
+    let cards5 = tileMarks.map { $0.convert($0.bounds, to: nil) }.filter { $0.width == QCAttachRow.tile && $0.height == QCAttachRow.tile }.sorted { $0.minX < $1.minX }
+    check("attach row (scroll): five cards, scrolled to the end (the last card's ✕ room ends at the window's right edge)", cards5.count == 5 && abs(cards5[4].maxX - (400 - QCAttachRow.overhang)) < 3,
+          "\(cards5.map { $0.minX })")
+    winA.orderOut(nil)
+    spin(0.5)
+    if cards5.count == 5 {
+        let spot = CGPoint(x: cards5[2].maxX, y: QCAttachRow.overhang)         // the middle card's ✕, in the row's space
+        QCAttachHover.pointer = spot
+        let winB = scrollWindow(hovered: five[2].id)
+        let one = closesIn(winB)
+        check("attach row (scroll): the middle card's ✕ is on its corner", one.count == 1 && abs(one[0].midX - spot.x) < 3, "\(one) \(spot)")
+        if let r = one.first {
+            clickIn(winB, NSPoint(x: r.midX, y: r.midY))
+            check("attach row (scroll): the middle card is removed", fm.images.map(\.id) == [five[0], five[1], five[3], five[4]].map(\.id), "\(fm.images.count)")
+            // the content shrinks and the row, at its end, slides the cards the other way: the card under the pointer is the one before
+            let after = closesIn(winB)
+            check("attach row (scroll): the ✕ is on the card under the still pointer, not the one that followed the removed one",
+                  after.count == 1 && abs(after[0].midX - spot.x) < 3, "\(after) \(spot)")
+            if let r2 = after.first {
+                clickIn(winB, NSPoint(x: r2.midX, y: r2.midY))
+                check("attach row (scroll): a second click there removes the card that is under the pointer (the second), not the one that followed",
+                      fm.images.map(\.id) == [five[0], five[3], five[4]].map(\.id), "\(fm.images.count)")
+            }
+        }
+        winB.orderOut(nil)
+    }
+    QCAttachHover.pointer = nil
 }
