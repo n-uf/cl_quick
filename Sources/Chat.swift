@@ -608,6 +608,7 @@ final class QuickChatModel: ObservableObject {
     }
 
     func send() {
+        QCImageViewer.shared.flush()          // strokes still open in the picture viewer go into their picture first
         returnHeld = false
         // what was dictated is sent: Dictation stops first, so the field holds its last words before it is read
         if dictation != .off, !busy, !blocked { dictate(false) }

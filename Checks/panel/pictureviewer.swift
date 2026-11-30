@@ -118,7 +118,7 @@ func imageViewerChecks() {
     check("viewer: nothing exists before a thumbnail is pressed", v.window == nil)
     guard let p1 = solid(400, 300), let p2 = solid(1568, 980) else { check("viewer: fixtures", false); return }
     p1.order = 3
-    autoreleasepool { v.show(p1, edit: { handed.append($0) }) }
+    autoreleasepool { v.show(p1, edit: { handed.append($0); return true }) }
     if let w = v.window {
         check("viewer: a titled, closable, resizable window of our own, kept after closing by us alone",
               w.title == "Image" && w.styleMask.contains(.titled) && w.styleMask.contains(.closable) && w.styleMask.contains(.resizable)
@@ -162,14 +162,14 @@ func imageViewerChecks() {
     check("viewer: with no stroke, closing hands nothing on (nothing changes)", { v.close(); return handed.isEmpty && v.window == nil && v.current == nil }())
 
     // closing with a stroke hands the flattened picture on; Esc closes
-    autoreleasepool { v.show(p1, edit: { handed.append($0) }) }
+    autoreleasepool { v.show(p1, edit: { handed.append($0); return true }) }
     v.strokes = [QCStroke(points: [CGPoint(x: 10, y: 150), CGPoint(x: 390, y: 150)])]
     check("viewer: Esc closes the window", press(key("\u{1b}", 53, [])) && v.window == nil)
     check("viewer: …and the picture drawn on was handed on, keeping its id and order",
           handed.count == 1 && handed[0].id == p1.id && handed[0].order == 3 && near(handed[0].pixels == p1.pixels ? pixel(handed[0], 200, 150) : nil, clay))
 
     // another thumbnail pressed: the same window, the first one's strokes handed on; a sent picture has no pencil
-    autoreleasepool { v.show(p1, edit: { handed.append($0) }) }
+    autoreleasepool { v.show(p1, edit: { handed.append($0); return true }) }
     let first = v.window
     v.togglePencil()
     v.strokes = [line]
@@ -192,5 +192,37 @@ func imageViewerChecks() {
     }
     check("viewer: ⌘W closes it", press(key("w", 13, .command)) && v.window == nil)
     check("viewer: …and a sent picture's close hands nothing on", handed.count == 2)
+
+    // a message sent while the viewer has strokes open: they go into the picture first (send() calls the viewer's flush)
+    QCQuiet.screen = savedScreen
+    m.newChat(); m.field = ""
+    m.images = [a, b, c]
+    let target = m.target
+    m.target = nil                       // send() stops after the flush: nothing is asked of any `claude`
+    autoreleasepool { v.show(b, edit: { m.replaceImage(b.id, with: $0) }) }
+    v.togglePencil()
+    v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 50), CGPoint(x: 180, y: 50)])]
+    m.field = "look at this"
+    m.send()
+    check("viewer: a send with strokes open flattens them into the picture first, in its place",
+          m.images.map(\.id) == [a.id, b.id, c.id] && m.images[1] !== b && m.images[1].order == 1 && m.images[0] === a && m.images[2] === c
+          && near(pixel(m.images[1], 100, 50), clay), "\(m.images.map(\.id))")
+    check("viewer: …and the window goes on with the drawn picture, no stroke left, the pencil still on",
+          v.current === m.images[1] && v.strokeCount == 0 && v.editable && v.pencil)
+    v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 80), CGPoint(x: 180, y: 80)])]
+    m.send()
+    check("viewer: strokes drawn after that are flattened on top of the first ones",
+          near(pixel(m.images[1], 100, 50), clay) && near(pixel(m.images[1], 100, 80), clay))
+    m.send()
+    check("viewer: a send with no strokes open changes nothing", m.images.count == 3 && m.images[1] === v.current)
+    // the picture has been sent (gone from the field): what is drawn on it after that has nowhere to go
+    m.images = [a, c]
+    v.strokes = [QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 90, y: 5)])]
+    m.send()
+    check("viewer: a picture that is no longer attached ends the pencil, and no picture is put back",
+          !v.editable && !v.pencil && v.strokeCount == 0 && m.images.map(\.id) == [a.id, c.id])
+    m.target = target
+    v.close()
+    m.newChat()
     QCImageViewer.reveal = true
 }

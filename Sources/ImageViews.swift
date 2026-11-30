@@ -10,7 +10,7 @@ import SwiftUI
 struct QCImageTile: View {
     let image: QCImage
     var side: CGFloat = QCAttachRow.tile
-    var edit: ((QCImage) -> Void)? = nil
+    var edit: ((QCImage) -> Bool)? = nil
     var body: some View {
         let tile = Image(nsImage: image.thumbnail).resizable().scaledToFill()
             .frame(width: side, height: side).clipped()

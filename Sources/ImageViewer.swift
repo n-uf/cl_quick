@@ -27,7 +27,8 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
 
     private(set) var window: NSWindow?
     private(set) var current: QCImage?
-    private var onEdit: ((QCImage) -> Void)?
+    /// Takes the picture drawn on in place of the attachment; false when it can't (the attachment is gone: sent, removed).
+    private var onEdit: ((QCImage) -> Bool)?
     private var scroll: NSScrollView?
     private var canvas: QCCanvasView?
     private var observers: [NSObjectProtocol] = []
@@ -36,7 +37,7 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
 
     /// A picture pressed: the window (made on the first press) shows it, replacing what it showed. `edit`: told the picture
     /// drawn on, when the window leaves this one with strokes on it; nil for a picture that can't be drawn on.
-    func show(_ image: QCImage, edit: ((QCImage) -> Void)? = nil) {
+    func show(_ image: QCImage, edit: ((QCImage) -> Bool)? = nil) {
         commit()                                     // another picture pressed: the strokes on this one are kept first
         current = image
         onEdit = edit
@@ -130,8 +131,22 @@ final class QCImageViewer: NSObject, ObservableObject, NSWindowDelegate {
         let drawn = canvas.strokes
         canvas.strokes = []
         strokeCount = 0
-        if let new = QCImageEdit.flatten(image, strokes: drawn) { onEdit(new) }
+        guard let new = QCImageEdit.flatten(image, strokes: drawn) else { return }
+        if onEdit(new) {
+            // the window stays on the picture as it is now (a message being sent, QuickChatModel.send): more strokes go on it
+            current = new
+            canvas.load(new)
+            canvas.pencil = pencil
+        } else {
+            editable = false          // its attachment is gone: nothing drawn from here on could be kept
+            pencil = false
+            canvas.pencil = false
+        }
     }
+
+    /// A message is about to be sent (QuickChatModel.send calls this first): strokes not flattened yet go into their
+    /// picture now, so the message carries the drawn one.
+    func flush() { commit() }
 
     /// Done: the strokes are kept, and the window closes.
     func done() { close() }
