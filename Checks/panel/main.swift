@@ -5719,6 +5719,47 @@ func screenshotChecks() {
     _ = QCScreenshot.shoot(tool: tool("mode", "stat -f %Lp \"$(dirname \"$f\")\" > \"\(work.path)/mode.txt\""), parent: parent)
     mode = UInt16((try? String(contentsOf: work.appendingPathComponent("mode.txt")))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
     check("shot file: its folder is private (0700)", mode == 700, "\(mode)")
+    // a leftover folder: gone at the start of the next shot, and at launch whatever its age
+    func leftover() { try? FileManager.default.createDirectory(at: parent.appendingPathComponent("stale"), withIntermediateDirectories: true)
+                      try? Data("old".utf8).write(to: parent.appendingPathComponent("stale/x.png")) }
+    leftover()
+    let counted = work.appendingPathComponent("count.txt").path
+    _ = QCScreenshot.shoot(tool: tool("count", "ls \"$(dirname \"$(dirname \"$f\")\")\" | wc -l > \"\(counted)\""), parent: parent)
+    check("shot file: a stale sibling folder is removed when the next shot starts (only its own was there)",
+          (try? String(contentsOfFile: counted))?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" && left().isEmpty, "\(left())")
+    leftover()
+    QCScreenshot.sweepStale(in: parent)
+    check("shot file: the launch sweep takes a folder just made (age 0)", left().isEmpty, "\(left())")
+    // quitting ends a picker still up, and clears the folder
+    leftover()
+    var ended: Data? = Data()
+    let slow = tool("slow", "sleep 30")
+    let finished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async { ended = QCScreenshot.shoot(tool: slow, parent: parent); finished.signal() }
+    spin(0.6)
+    QCScreenshot.stop(in: parent)
+    check("shot file: stop() ends a picker still up, and the folder is gone", finished.wait(timeout: .now() + 5) == .success && ended == nil && left().isEmpty,
+          "\(String(describing: ended)) \(left())")
+    // a new chat (or a profile switch, which is one that keeps the field) during the pick: the picture is dropped
+    m.newChat(); settle(m, 0)
+    for keep in [false, true] {
+        m.takeScreenshot()
+        m.newChat(keepField: keep)
+        pending.removeFirst()(png(40, 30)); spin(0.3)
+        check("shot: a new chat during the pick (keepField \(keep)) drops the picture, and the key is free again", m.images.isEmpty && m.preparing == 0 && !m.shooting && m.canShoot,
+              "\(m.images.count) \(m.preparing)")
+    }
+    // the panel through QuickChat: back after a pick, but not when it was hidden by hand meanwhile
+    chat.open(); spin(0.3)
+    chat.shotWindow(false)
+    check("shot panel: it is off the screen during the pick", !chat.isOpen)
+    chat.shotWindow(true); spin(0.3)
+    check("shot panel: and back after it", chat.isOpen)
+    chat.shotWindow(false); chat.hide(); chat.shotWindow(true); spin(0.3)
+    check("shot panel: hidden by hand during the pick, it stays hidden", !chat.isOpen)
+    chat.shotWindow(false); chat.open(); chat.hide(); chat.open(); chat.shotWindow(true); spin(0.3)
+    check("shot panel: opened by hand during the pick, it stays as it is", chat.isOpen)
+    chat.hide(); spin(0.2)
     try? FileManager.default.removeItem(at: work)
 }
 screenshotChecks()
