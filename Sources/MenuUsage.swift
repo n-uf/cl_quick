@@ -80,13 +80,12 @@ struct QCMenuProfile: Equatable {
     /// `fullNote` is a saved full limit, last known and not now: drawn grey, not crimson.
     var fullNoteStale = false
     /// The menu gives this profile "Use a week reset…" under its bars: the account in use is signed in and the numbers
-    /// shown (last known ones too) say the week is at 80% or more, or that a limit on the week (or one that names no
-    /// window) holds the account back; a 5-hour limit alone doesn't count (a weekly reset doesn't clear it). Never with no
-    /// numbers, signed out or a sign-in problem. cl_quick knows no count of resets: Claude Code does (QCLimitReset).
+    /// shown (last known ones too) say what the kit's WeekReset.wanted says: the week at 95% or more (as shown, rounded), or
+    /// a limit on the week (or one that names no window) holds the account back; a 5-hour limit alone doesn't count (a weekly
+    /// reset doesn't clear it). Never with no numbers, signed out or a sign-in problem. cl_quick knows no count of resets:
+    /// Claude Code does (QCLimitReset).
     var offersReset = false
 
-    /// From this share of the week (as shown, rounded) the reset item is there.
-    static let resetFrom: Double = 80
     static let noUsageWords = "No usage yet"
     /// Said while QCMenuUsageRefresher asks Claude Code for this profile's numbers (it starts as the menu opens).
     static let readingWords = "Reading now…"
@@ -186,13 +185,10 @@ struct QCMenuProfile: Equatable {
         let ago = agoWords.map { " " + $0 } ?? ""
         let updated: String? = rows.isEmpty ? nil : fresh ? agoWords.map { "Updated " + $0 } : (reading ? readingLead : "Last known") + ago
         let noUsageText = reading ? readingWords : noUsageWords
-        // the reset item: from the week's shown share (the Week row, a full limit's 100 included) or while a limit holds
-        // the account back; fresh or last known alike, never with nothing to show
-        let weekShown = rows.first { $0.id == "wk" }?.p.map { $0.rounded() >= resetFrom } ?? false
-        // (a 5-hour limit alone doesn't count: a weekly reset doesn't clear the 5-hour window; one holding the week, or one
-        // that names no window, does)
-        let weekHeld = full.map { $0.window == .week || $0.window == .any } ?? false
-        let offersReset = !rows.isEmpty && (weekShown || weekHeld)
+        // the reset item: the kit's rule (WeekReset.wanted) on the week's shown share (the Week row, a full limit's 100
+        // included) and what holds the account back; fresh or last known alike, never with nothing to show (the sign-in
+        // problems returned above)
+        let offersReset = !rows.isEmpty && WeekReset.wanted(week: rows.first { $0.id == "wk" }?.p, heldBack: full)
         return QCMenuProfile(id: p.id, title: title(p.name), dotP: fresh ? d?.binding?.p : nil, fullNote: note,
                              account: .inUse(address: address), rows: rows, noUsage: rows.isEmpty, updated: updated,
                              noUsageText: noUsageText, fullNoteStale: !fresh && note != nil, offersReset: offersReset)
