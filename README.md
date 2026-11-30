@@ -136,9 +136,10 @@ account in use and its bars: dimmed, with a hollow lamp, the address (blurred un
 "· standby", and no usage. Point at one and it is highlighted, the address turns sharp and a quiet **Switch…** shows at
 the right; a click anywhere on the row asks the same question as Switch… in Settings. While a sign-in for the profile is
 waited for, its standby rows are dimmed further and do nothing. Under the bars, before the standby rows, a profile whose
-account in use is signed in and whose week shows 80% or more (last known numbers too), or that a limit on the week holds
-back, has one more item, **Use a week reset…** (nothing under 80%, with no numbers, signed out or with a sign-in
-problem; a full 5-hour limit alone doesn't count, as a weekly reset doesn't clear it). A click
+account in use is signed in and whose week shows 95% or more (last known numbers too), or that a limit on the week holds
+back, has one more item, **Use a week reset…** (nothing under 95%, with no numbers, signed out or with a sign-in
+problem; a full 5-hour limit alone doesn't count, as a weekly reset doesn't clear it; the threshold, the gate below and
+the script are cl_kit's `WeekReset`, shared with cl_audit). A click
 opens Terminal on that profile's folder with Claude Code's own `/limit-reset weekly` (the way Add an account… and Switch…
 open Claude Code's sign-in: Terminal, the folder as `CLAUDE_CONFIG_DIR`; nothing is typed for you); Claude Code shows
 what is left and asks before it uses one (if only a "full" reset is held, it says so, and `/limit-reset full` can be

@@ -10,6 +10,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   Fit (⌘0), and, for a picture not sent yet, a pencil: drag to draw in Claude's clay, ⌘Z or the undo button takes the last
   stroke back, Clear takes them all. When the window closes the strokes are drawn into the picture, which takes its place
   among the attachments. A sent picture is for looking only. Nothing of it is written to disk.
+- **Use a week reset… now shows from 95 % of the week** (shared with cl_audit through cl_kit 26.11.11), not from 80 %.
+  The gate on Claude Code's reset feature, the threshold, the command and the Terminal script are the kit's `WeekReset`
+  now; cl_quick keeps its own last sign-in time per folder and how it opens Terminal.
 - **Use a week reset… in the menu.** From 80% of the week (or while a limit on the week holds the account back), and only where
   that profile's Claude Code offers resets, its block gets one more item under its bars; a click opens Claude Code's own `/limit-reset weekly` in Terminal on the
   profile's folder, where it shows what is left and asks before it uses one. cl_quick shows no count and reads that
