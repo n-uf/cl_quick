@@ -492,9 +492,16 @@ Other apps can open a quick chat with `cl-quick://chat?folder=<percent-encoded C
 profile that uses that folder (as a click on it in the menu bar menu does) when no chat is under way. With a chat under
 way (answers, a draft or attachments), the bar opens on that chat as it is, with a quiet line if the URL named another
 profile. With no folder or one no profile uses, it opens the chat under way, or else the default profile, the second
-case with a quiet line saying so. A URL only picks a profile and opens the bar: it never ends or replaces a chat, sends
+case with a quiet line saying so. `chat` only picks a profile and opens the bar: it never ends or replaces a chat, sends
 a message, fills the field or changes anything, and the folder is matched by its path as written, never read. Spaces in
 `folder` are `%20`, not `+`.
+
+New: `cl-quick://ask?text=<percent-encoded text>` (with `&folder=…` if you like, matched exactly as for `chat`) opens the
+bar the same way and puts the text into the field as a draft, after what is already there, with the caret at its end and
+the field focused, so Raycast and other launchers can hand a question over. It still never sends: you read the draft and
+press Return. It never touches attachments, settings or profiles, and a chat under way is kept as it is. Control characters
+other than newline and tab are dropped and the text is cut at 10 000 characters. Without `text` it is `chat`. Percent-encode
+only: spaces in `text` are `%20`, and a `+` stays a plus.
 
 cl_quick runs with or without [cl_audit](https://github.com/n-uf/cl_audit) and shares nothing with it while running
 but a folder's sign-in lock (`~/Library/Caches/n-uf/signin-*.lock`), so the two never sign one folder in at once. Both
