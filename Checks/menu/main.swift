@@ -1085,29 +1085,33 @@ do {
           && QCOpenURL.action((nil, true), current: "main", underway: true) == A.openSaying(QCOpenURL.unmatchedLine))
 }
 
-// ── Use a week reset…: a plain item under a profile's bars, from 80% of the week ─────────────────────────
+// ── Use a week reset…: a plain item under a profile's bars, from 95% of the week (the kit's WeekReset.wanted) ─────────
+// The rules themselves (the threshold's rounding, the gate's file reading and age, the command and the script) are cl_kit's
+// and checked there (Checks/vendor.sh); what is checked here is cl_quick's wiring of them.
 do {
-    // the real gate (QCResetGate reads a profile's config file) is checked below against stand-in files; the checks of the
-    // item itself give it as on
+    // the real gate (QCResetGate: the kit's gate on a profile's config file, with the last sign-in time) is checked below
+    // against stand-in files; the checks of the item itself give it as on
     let realGate = QCResetGate.isOn
     QCResetGate.isOn = { _ in true }
-    // when the block offers it: the week as shown (last known too) at 80% or more, or a limit holding the account back
+    // when the block offers it: the week as shown (last known too) at 95% or more, or a limit holding the account back
     func offers(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil) -> Bool { make(l, address: address, problem: problem).offersReset }
-    check("reset offered: the week at 80%", offers(level(five: 13, week: 80)))
-    check("reset offered: the week at 88%", offers(level(five: 13, week: 88)))
+    check("reset offered: the week at 95%", offers(level(five: 13, week: 95)))
+    check("reset offered: the week at 96%", offers(level(five: 13, week: 96)))
     check("reset offered: the week full (100%)", offers(level(five: 13, week: 100)))
-    check("reset not offered: the week at 79%", !offers(level(five: 13, week: 79)))
+    check("reset not offered: the week at 94%", !offers(level(five: 13, week: 94)))
+    check("reset not offered: the week at 88% (it was offered from 80% before cl_kit 26.11.11)", !offers(level(five: 13, week: 88)))
     check("reset not offered: the week at 50%, the 5-hour window at 90% (only the week counts)", !offers(level(five: 90, week: 50)))
-    check("reset: the shown number counts (79.6 shows as 80%, 79.4 as 79%)", offers(level(five: 13, week: 79.6)) && !offers(level(five: 13, week: 79.4)))
+    check("reset: the shown number counts (94.5 shows as 95%, 94.4 as 94%)", offers(level(five: 13, week: 94.5)) && !offers(level(five: 13, week: 94.4)))
     check("reset not offered: the 5-hour limit full and the week at 40% (a weekly reset doesn't clear the 5-hour window)", !offers(level(five: 100, week: 40)))
     check("reset offered: the 5-hour limit full with the week full too", offers(level(five: 100, week: 100)))
-    check("reset offered: last known numbers count (the week at 88% read 3 h ago)", offers(level(five: 13, week: 88, ago: 3 * 3600)))
+    check("reset offered: last known numbers count (the week at 96% read 3 h ago)", offers(level(five: 13, week: 96, ago: 3 * 3600)))
     check("reset offered: a saved full week whose reset is ahead, however old", offers(level(five: 13, week: 100, ago: 26 * 3600)))
-    check("reset not offered: last known numbers under 80% don't make it", !offers(level(five: 13, week: 60, ago: 3 * 3600)))
+    check("reset not offered: last known numbers under 95% don't make it", !offers(level(five: 13, week: 60, ago: 3 * 3600)))
     check("reset not offered: no numbers", !offers(nil) && make(nil).noUsage)
-    check("reset not offered: the account is signed out (no address, or the sign-in is gone)", !offers(level(five: 13, week: 88), address: nil) && !offers(level(five: 13, week: 88), problem: .signedOut))
-    check("reset not offered: the sign-in stopped working", !offers(level(five: 13, week: 88), problem: .stopped))
-    check("reset: the block's words are the same with it (the item is the menu's, not a line of the block)", make(level(five: 13, week: 88)).lines == rich.lines)
+    check("reset not offered: the account is signed out (no address, or the sign-in is gone)", !offers(level(five: 13, week: 96), address: nil) && !offers(level(five: 13, week: 96), problem: .signedOut))
+    check("reset not offered: the sign-in stopped working", !offers(level(five: 13, week: 96), problem: .stopped))
+    check("reset: the block's words are the same with it (the item is the menu's, not a line of the block)", make(level(five: 13, week: 88)).lines == rich.lines
+          && make(level(five: 13, week: 88)).offersReset == false)
 
     // the menu: one plain item per profile that offers it, after its bars and before its standby rows and Add an account…
     func info(_ p: Profile, _ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil, standby: [KnownAccount] = []) -> QCStatusMenu.Info {
@@ -1127,17 +1131,18 @@ do {
             : ($0.view as? MenuAccountRowView).map { $0.row.isAdd ? "A" : "R" } ?? "?" }.joined()
     }
     let zed = KnownAccount(uuid: "u9", email: zedAddress)
-    let hot = info(main, level(five: 13, week: 88), standby: [zed]), cool = info(work2, level(five: 20, week: 79), address: "ultra-2@example.com")
+    let hot = info(main, level(five: 13, week: 96), standby: [zed]), cool = info(work2, level(five: 20, week: 94), address: "ultra-2@example.com")
     check("reset menu: after the bars, before the standby row and Add an account…", rshape(resetMenu([hot])) == "BURA", rshape(resetMenu([hot])))
-    check("reset menu: with no standby account, still before Add an account…", rshape(resetMenu([info(main, level(five: 13, week: 88))])) == "BUA")
+    check("reset menu: with no standby account, still before Add an account…", rshape(resetMenu([info(main, level(five: 13, week: 96))])) == "BUA")
     check("reset menu: on its own (no rows in the menu) it follows its block", rshape(resetMenu([hot], rows: false)) == "BU")
     check("reset menu: not asked for (no opener), it is never there", rshape(resetMenu([hot], reset: false)) == "BRA")
-    check("reset menu: at 79% it isn't there", rshape(resetMenu([cool])) == "BA")
-    check("reset menu: at 80% and at 88% and full it is there",
-          [80.0, 88, 100].allSatisfy { rshape(resetMenu([info(main, level(five: 13, week: $0))])) == "BUA" })
+    check("reset menu: at 94% it isn't there", rshape(resetMenu([cool])) == "BA")
+    check("reset menu: at 95% and at 96% and full it is there",
+          [95.0, 96, 100].allSatisfy { rshape(resetMenu([info(main, level(five: 13, week: $0))])) == "BUA" })
+    check("reset menu: never on a 5-hour-only full (the week at 40%)", rshape(resetMenu([info(main, level(five: 100, week: 40))])) == "BA")
     check("reset menu: no numbers, signed out and a stopped sign-in: not there",
-          [info(main, nil), info(main, level(five: 13, week: 88), address: nil), info(main, level(five: 13, week: 88), problem: .stopped),
-           info(main, level(five: 13, week: 88), problem: .signedOut)].allSatisfy { rshape(resetMenu([$0])) == "BA" })
+          [info(main, nil), info(main, level(five: 13, week: 96), address: nil), info(main, level(five: 13, week: 96), problem: .stopped),
+           info(main, level(five: 13, week: 96), problem: .signedOut)].allSatisfy { rshape(resetMenu([$0])) == "BA" })
     let two = resetMenu([hot, cool, info(main2, level(five: 20, week: 100), address: "ultra-3@example.com")])
     check("reset menu: per profile (two offer it, one doesn't), each under its own bars", rshape(two) == "BURA-BA-BUA", rshape(two))
     check("reset menu: the item is a plain one: a title, an action, enabled, no submenu and no view (VoiceOver reads the title)",
@@ -1159,45 +1164,16 @@ do {
         func gb(_ features: String, at: Int? = ms) -> String {
             #"{"cachedGrowthBookFeatures":\#(features)"# + (at.map { #","cachedGrowthBookFeaturesAt":\#($0)"# } ?? "") + "}"
         }
-        func flags(_ features: String, at: Int? = ms) -> String {
-            #"{"cachedFeatureFlags":\#(features)"# + (at.map { #","cachedFeatureFlagsAt":\#($0)"# } ?? "") + "}"
-        }
         let cedarOn = #"{"tengu_cedar_ember":{"enabled":true,"version":1}}"#
         let on = gb(cedarOn)
+        // (what the features and the stamp must look like is the kit's, WeekReset.flags / .on: its checks have the cases; here
+        // only that the app's gate reads a profile's own config file and says yes or no through them)
         let cases: [(String, String?, Bool)] = [
             ("enabled in cachedGrowthBookFeatures", on, true),
-            ("enabled in cachedFeatureFlags, a file with no cachedGrowthBookFeatures", flags(#"{"tengu_cedar_ember":{"enabled":true}}"#), true),
-            ("enabled in cachedFeatureFlags, cachedGrowthBookFeatures null",
-             #"{"cachedGrowthBookFeatures":null,"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}},"cachedFeatureFlagsAt":\#(ms)}"#, true),
-            ("other keys beside it", #"{"oauthAccount":{"emailAddress":"x@example.com"},"cachedGrowthBookFeatures":{"a":1,"tengu_cedar_ember":{"enabled":true,"autoContinue":false}},"cachedGrowthBookFeaturesAt":\#(ms)}"#, true),
-            ("enabled in cachedFeatureFlags but cachedGrowthBookFeatures there without it (Claude Code reads one object whole)",
-             #"{"cachedGrowthBookFeatures":{"a":1},"cachedGrowthBookFeaturesAt":\#(ms),"cachedFeatureFlags":{"tengu_cedar_ember":{"enabled":true}},"cachedFeatureFlagsAt":\#(ms)}"#, false),
-            ("feature absent", gb(#"{"tengu_cedar_halo":false}"#), false),
-            ("no feature object at all", #"{"oauthAccount":{}}"#, false),
             ("feature false", gb(#"{"tengu_cedar_ember":false}"#), false),
-            ("feature an empty object", gb(#"{"tengu_cedar_ember":{}}"#), false),
-            ("enabled false", gb(#"{"tengu_cedar_ember":{"enabled":false}}"#), false),
-            ("enabled 1 (not the boolean true)", gb(#"{"tengu_cedar_ember":{"enabled":1}}"#), false),
-            ("enabled \"true\" (a string)", gb(#"{"tengu_cedar_ember":{"enabled":"true"}}"#), false),
-            ("the feature's value true itself (not an object)", gb(#"{"tengu_cedar_ember":true}"#), false),
-            ("features not an object", gb(#""tengu_cedar_ember""#), false),
-            ("tengu_nifty_lemur enabled, cedar_ember absent (the old 5-hour path claims with no question)",
+            ("tengu_nifty_lemur alone (the old 5-hour path claims with no question)",
              gb(#"{"tengu_nifty_lemur":{"enabled":true,"version":1}}"#), false),
-            ("tengu_nifty_lemur enabled, cedar_ember off", gb(#"{"tengu_nifty_lemur":{"enabled":true},"tengu_cedar_ember":{"enabled":false}}"#), false),
-            ("tengu_nifty_lemur enabled in cachedFeatureFlags only", flags(#"{"tengu_nifty_lemur":{"enabled":true}}"#), false),
-            ("tengu_nifty_lemur enabled beside cedar_ember enabled (a flipped cache would claim the 5-hour reset with no question)",
-             gb(#"{"tengu_cedar_ember":{"enabled":true},"tengu_nifty_lemur":{"enabled":true}}"#), false),
-            ("tengu_nifty_lemur present and off beside cedar_ember enabled", gb(#"{"tengu_cedar_ember":{"enabled":true},"tengu_nifty_lemur":{"enabled":false,"version":0}}"#), true),
-            ("the cache fetched 23 hours ago", gb(cedarOn, at: ms - 23 * hour), true),
             ("the cache fetched 25 hours ago (Claude Code stopped refreshing it)", gb(cedarOn, at: ms - 25 * hour), false),
-            ("no stamp beside the features", gb(cedarOn, at: nil), false),
-            ("the stamp of the other object (cachedFeatureFlagsAt beside cachedGrowthBookFeatures)",
-             #"{"cachedGrowthBookFeatures":\#(cedarOn),"cachedFeatureFlagsAt":\#(ms)}"#, false),
-            ("a stamp that is not a number", #"{"cachedGrowthBookFeatures":\#(cedarOn),"cachedGrowthBookFeaturesAt":"now"}"#, false),
-            ("a stamp that is a boolean", #"{"cachedGrowthBookFeatures":\#(cedarOn),"cachedGrowthBookFeaturesAt":true}"#, false),
-            ("malformed JSON", #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":true"#, false),
-            ("not an object", "[true]", false),
-            ("an empty file", "", false),
             ("no file", nil, false),
         ]
         var profiles: [String: Profile] = [:]
@@ -1210,46 +1186,15 @@ do {
             profiles[name] = p
             check("gate: \(name): \(want ? "the item" : "no item")", QCResetGate.isOn(p) == want)
         }
-        let folderAsFile = home + "/.claude-gatedir"
-        try? FileManager.default.createDirectory(atPath: folderAsFile + "/.claude.json", withIntermediateDirectories: true)
-        check("gate: a folder where the file should be: no item", !QCResetGate.isOn(Profile(id: "gatedir", name: "Dir", folder: folderAsFile)))
         check("gate: the file is the profile's own (the folder's .claude.json; the home folder's for the default folder)",
-              ClaudeFolder.json("~/.claude") == expand("~/.claude.json") && ClaudeFolder.json(home + "/.claude-gate0") == home + "/.claude-gate0/.claude.json")
+              QCResetGate.folder("~/.claude").recordPath == expand("~/.claude.json")
+              && QCResetGate.folder(home + "/.claude-gate0").recordPath == home + "/.claude-gate0/.claude.json")
 
-        // the file is opened without blocking, and only a plain file is taken (a link to one is followed on the way)
-        let fifoDir = home + "/.claude-gatefifo", linkDir = home + "/.claude-gatelink"
-        for d in [fifoDir, linkDir] { try? FileManager.default.removeItem(atPath: d); try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
-        check("gate: a FIFO where the file should be is not waited for: no item", mkfifo(fifoDir + "/.claude.json", 0o600) == 0
-              && !QCResetGate.isOn(Profile(id: "gatefifo", name: "Fifo", folder: fifoDir)))
-        try? on.write(toFile: home + "/gate-target.json", atomically: true, encoding: .utf8)
-        try? FileManager.default.createSymbolicLink(atPath: linkDir + "/.claude.json", withDestinationPath: home + "/gate-target.json")
-        check("gate: a link to a plain file (a dotfiles setup) is followed", QCResetGate.isOn(Profile(id: "gatelink", name: "Link", folder: linkDir)))
-
-        // the answer follows the file (read again when it changed, kept while it didn't)
+        // the cache is an account's: after cl_quick signed the folder in to another account, a stamp older than that says
+        // nothing (the last sign-in time is cl_quick's own; the kit's gate takes it as `notBefore`)
         let live = home + "/.claude-gatelive"
         try? FileManager.default.createDirectory(atPath: live, withIntermediateDirectories: true)
         let liveP = Profile(id: "gatelive", name: "Live", folder: live)
-        try? on.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
-        check("gate: a file that turns it on is seen", QCResetGate.isOn(liveP) && QCResetGate.isOn(liveP))
-        check("gate: …and the same file a day and an hour later says nothing (the age is judged at each look, not kept)",
-              QCResetGate.enabled(inFile: live + "/.claude.json", now: Date().addingTimeInterval(25 * 3600)) == false && QCResetGate.isOn(liveP))
-        try? #"{"cachedGrowthBookFeatures":{"tengu_cedar_ember":{"enabled":false,"version":2}}}"#.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
-        check("gate: …and one that turns it off", !QCResetGate.isOn(liveP))
-        try? FileManager.default.removeItem(atPath: live + "/.claude.json")
-        try? on.write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
-        check("gate: …and on again", QCResetGate.isOn(liveP))
-        try? FileManager.default.removeItem(atPath: live + "/.claude.json")
-        check("gate: …and the file gone", !QCResetGate.isOn(liveP))
-
-        // a stamp from the future (a wrong clock, a copied file) says nothing
-        try? gb(cedarOn, at: ms + 4 * 60 * 1000).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
-        check("gate: a stamp 4 minutes ahead of the clock is accepted", QCResetGate.isOn(liveP))
-        try? gb(cedarOn, at: ms + 6 * 60 * 1000).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
-        check("gate: a stamp 6 minutes ahead of the clock is not", !QCResetGate.isOn(liveP))
-        try? gb(cedarOn, at: ms + 3 * hour).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
-        check("gate: …nor one 3 hours ahead", !QCResetGate.isOn(liveP))
-
-        // the cache is an account's: after cl_quick signed the folder in to another account, a stamp older than that says nothing
         QCResetGate.forgetSwitches()
         try? gb(cedarOn, at: ms - 2 * hour).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
         check("gate: no switch known: the stamp's own age rules (2 hours old: the item)", QCResetGate.isOn(liveP))
@@ -1268,19 +1213,19 @@ do {
         QCResetGate.forgetSwitches()
         try? FileManager.default.removeItem(atPath: live + "/.claude.json")
 
-        // in the menu: the real gate on top of the 80% rule
+        // in the menu: the real gate on top of the 95% rule
         func gated(_ p: Profile, _ l: QuickChatLevel?) -> String { rshape(resetMenu([info(p, l)], rows: false)) }
-        let gateOn = profiles["enabled in cachedGrowthBookFeatures"]!, nifty = profiles["tengu_nifty_lemur enabled, cedar_ember absent (the old 5-hour path claims with no question)"]!
+        let gateOn = profiles["enabled in cachedGrowthBookFeatures"]!, nifty = profiles["tengu_nifty_lemur alone (the old 5-hour path claims with no question)"]!
         let gateOff = profiles["feature false"]!, gateNone = profiles["no file"]!
-        check("gate menu: enabled and the week at 88%: the item", gated(gateOn, level(five: 13, week: 88)) == "BU")
-        check("gate menu: enabled but the week at 79%: none (the 80% rule stays)", gated(gateOn, level(five: 13, week: 79)) == "B")
+        check("gate menu: enabled and the week at 96%: the item", gated(gateOn, level(five: 13, week: 96)) == "BU")
+        check("gate menu: enabled but the week at 94%: none (the 95% rule stays)", gated(gateOn, level(five: 13, week: 94)) == "B")
         check("gate menu: enabled, no numbers: none", gated(gateOn, nil) == "B")
         check("gate menu: enabled, a full 5-hour limit and the week at 40%: none (a weekly reset doesn't clear the 5-hour window)", gated(gateOn, level(five: 100, week: 40)) == "B")
         check("gate menu: enabled, a full 5-hour limit and the week full: the item", gated(gateOn, level(five: 100, week: 100)) == "BU")
-        check("gate menu: not enabled, the week at 88% or full: none", gated(gateOff, level(five: 13, week: 88)) == "B" && gated(gateOff, level(five: 13, week: 100)) == "B")
-        check("gate menu: tengu_nifty_lemur alone, the week at 88%: none", gated(nifty, level(five: 13, week: 88)) == "B")
-        check("gate menu: no config file: none", gated(gateNone, level(five: 13, week: 88)) == "B")
-        let mixed = resetMenu([info(gateOn, level(five: 13, week: 88)), info(gateOff, level(five: 13, week: 88)), info(nifty, level(five: 13, week: 95))], rows: false)
+        check("gate menu: not enabled, the week at 96% or full: none", gated(gateOff, level(five: 13, week: 96)) == "B" && gated(gateOff, level(five: 13, week: 100)) == "B")
+        check("gate menu: tengu_nifty_lemur alone, the week at 96%: none", gated(nifty, level(five: 13, week: 96)) == "B")
+        check("gate menu: no config file: none", gated(gateNone, level(five: 13, week: 96)) == "B")
+        let mixed = resetMenu([info(gateOn, level(five: 13, week: 96)), info(gateOff, level(five: 13, week: 96)), info(nifty, level(five: 13, week: 97))], rows: false)
         check("gate menu: per profile: only the one whose Claude Code has the resets on", rshape(mixed) == "BU-B-B", rshape(mixed))
     }
 
@@ -1325,20 +1270,8 @@ do {
           storeHas?.id == "alpha" && storeHas?.folder == pa.folder && QCStatusMenu.currentProfile(Profile(id: "nobody", name: "N", folder: "~/.claude-n")) == nil, "\(String(describing: storeHas))")
 
     // the script Claude Code is started from, and the way it is opened (stand-ins: no Terminal, no real claude, nothing outside build/)
-    let customFolder = AuthFolder(path: home + "/.claude-sample-main", isDefault: false, home: home)
-    let defaultFolder = AuthFolder(path: home + "/.claude", home: home)
-    let custom = QCLimitReset.scriptLines(claude: "/opt/sample/claude", folder: customFolder, shown: "~/.claude-sample-main")
-    let plain = QCLimitReset.scriptLines(claude: "/opt/sample/claude", folder: defaultFolder, shown: "~/.claude")
-    check("script: starts the login shell, removes its own file, runs Claude Code's /limit-reset weekly as its first prompt",
-          custom.first == "#!/bin/zsh -l" && custom[1] == "rm -f -- \"$0\"" && custom.last == "'/opt/sample/claude' '/limit-reset weekly'"
-          && QCLimitReset.command == "/limit-reset weekly", "\(custom)")
-    check("script: a custom folder is CLAUDE_CONFIG_DIR, the default one has it unset",
-          custom.contains("export CLAUDE_CONFIG_DIR='\(customFolder.path)'") && !custom.contains("unset CLAUDE_CONFIG_DIR")
-          && plain.contains("unset CLAUDE_CONFIG_DIR") && !plain.contains { $0.hasPrefix("export CLAUDE_CONFIG_DIR") })
-    check("script: a key or another provider from the login shell is unset first", custom.contains("unset " + AuthFolder.providerVariables.joined(separator: " ")))
-    check("script: no AppleScript, no keystroke, no other program than claude", !custom.joined().contains("osascript") && !custom.joined().contains("System Events")
-          && !custom.joined().contains("keystroke") && custom.filter { !$0.hasPrefix("print") && !$0.hasPrefix("unset") && !$0.hasPrefix("export") && !$0.hasPrefix("#!") && $0 != "clear" && !$0.hasPrefix("rm ") }.count == 1)
-    check("script: a path with a quote is closed, escaped and opened again", QCLimitReset.scriptLines(claude: "/opt/it's/claude", folder: customFolder, shown: "x").last == "'/opt/it'\\''s/claude' '/limit-reset weekly'")
+    // (the script's own lines, quoting, folder re-check and the command are the kit's WeekReset: its checks have them; here
+    // only what cl_quick asks of it: the command, removing itself, the title, and that Terminal is handed the file)
 
     let resetWork = work + "/limit-reset"
     try? FileManager.default.removeItem(atPath: resetWork)
@@ -1362,6 +1295,10 @@ do {
     let script = terminalFiles.first ?? ""
     check("open: the script names the profile's folder and runs /limit-reset weekly on the claude found",
           script.contains("export CLAUDE_CONFIG_DIR='\(sampleFolder)'") && script.hasSuffix("'/opt/sample/claude' '/limit-reset weekly'\n") && !script.contains("example.com"), script)
+    check("open: the script removes its own file first and names the folder and the command in its window's first line",
+          script.hasPrefix("#!/bin/zsh -l\nrm -f -- \"$0\"\n") && script.contains("print -r -- 'Claude Code for \(tilde(sampleFolder)): /limit-reset weekly'\n")
+          && WeekReset.command == "/limit-reset weekly", script)
+    check("open: no AppleScript, no keystroke, no other program than claude", !script.contains("osascript") && !script.contains("System Events") && !script.contains("keystroke"))
     // a sign-in's own files stay apart: ClaudeSignIn's sweep and its watch look only at sign-in-*.command in its folder
     check("open: the script is not a sign-in's (no `auth login`)", !script.contains("auth login") && !terminals[0].hasPrefix("sign-in-"))
 
