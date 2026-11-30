@@ -4,6 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A camera key in the bar.** It hides the chat, lets macOS's own picker take an area or a window (Esc cancels) and attaches
+  the picture like a paste; the file macOS writes sits in a private folder only until it is read into memory.
 - **Click a picture to see it big, zoom it and draw on it.** A thumbnail, over the field or above a sent message, opens
   the picture in a window beside the chat (floating only when there is no room), at the size that is sent; Esc or ⌘W closes it
   and another thumbnail swaps the picture in the same window. Its toolbar has − and + (25 to 400 %, also ⌘− ⌘+, and a pinch),

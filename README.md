@@ -347,6 +347,11 @@ too, and reads nothing of its own.
   message too. Each is scaled down in memory to 1568 px on its long side and sent as PNG (JPEG for a large photo) in
   the same connection as the text, so it stays incognito: no file is made for it, and the chat shows it only as a
   thumbnail until it ends. A file you drop is read, never copied; a picture file over 256 MB is refused unread.
+  The camera key in the bar takes a screenshot: the chat steps aside, macOS's own picker comes up (drag an area, Space
+  for a window, Esc to cancel, which attaches nothing) and the picture attaches like a paste. The first time, macOS may
+  ask for Screen Recording (cl_quick, in System Settings ▸ Privacy & Security ▸ Screen Recording). `screencapture` can
+  only write a file, so it writes into a private folder of cl_quick's own and the picture is read into memory and the
+  file deleted at once (a crash's leftover goes at the next launch); the clipboard is never touched.
 - **Files.** The same two ways take a PDF or a text file: drop files from Finder on the bar or the chat window, or copy
   them in Finder and press ⌘V. A PDF (up to 15 MB and 100 pages) and any text or code file (txt, Markdown, CSV, JSON,
   YAML, XML, HTML, logs, Swift, Python, JavaScript/TypeScript, Go, Rust, Java, C, Ruby, shell, SQL, TOML, CSS and the
