@@ -82,9 +82,15 @@ enum QCImageEdit {
         let drawn = strokes.filter { !$0.points.isEmpty }
         guard !drawn.isEmpty, let cg = decode(image) else { return nil }
         let w = cg.width, h = cg.height
+        // a picture with no alpha channel stays without one (as QCImages.resized keeps it)
+        let alpha: Bool
+        switch cg.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: alpha = false
+        default: alpha = true
+        }
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                                  bitmapInfo: (alpha ? CGImageAlphaInfo.premultipliedLast : CGImageAlphaInfo.noneSkipLast).rawValue) else { return nil }
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         let width = QCStroke.width(forPixels: CGSize(width: w, height: h))
         let color = CGColor(srgbRed: ink.r, green: ink.g, blue: ink.b, alpha: 1)
