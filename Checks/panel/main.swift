@@ -3897,7 +3897,8 @@ do {
     print("  files: \(passed - passedBefore) of \(passed + failed - passedBefore - failedBefore) checks passed")
 }
 
-// Return (or an automatic send: after an account switch, Ask on …) while pictures are being read sends once they are in
+// Return (or an automatic send: after an account switch, Ask on …) while pictures are being read takes the message at once
+// (queued, its bubble is there); it is asked once they are in. More queue checks: Checks/panel/sendqueue.swift.
 do {
     let slow = noisyPNG(3000, 3000)
     let c = imageFixChat("images-ready"), m = c.m
@@ -3909,11 +3910,13 @@ do {
     m.field = "go"
     m.attach(QCImages.Found(sources: [.data(slow)]))
     m.send()
-    check("ready: Return while preparing sends nothing yet and waits", m.turns.isEmpty && m.preparing == 1 && m.sendWhenReady && m.field == "go", "\(m.turns.count) \(m.preparing) \(m.sendWhenReady)")
+    check("ready: Return while preparing takes the message at once (field empty, queued, nothing asked yet)",
+          m.turns.isEmpty && m.preparing == 0 && m.field.isEmpty && m.queued.count == 1 && m.queued[0].question == "go" && !m.queued[0].isReady && m.isWindow,
+          "\(m.turns.count) \(m.preparing) \(m.queued.count)")
     waitLanded { m.turns.count == 1 && m.turns[0].phase == .done }
-    check("ready: …and sends once the picture is in, once, with the text and the picture",
-          m.turns.count == 1 && m.turns[0].question == "go" && m.turns[0].images.count == 1 && m.images.isEmpty && m.field.isEmpty && !m.sendWhenReady,
-          "\(m.turns.count) \(m.images.count) \(m.sendWhenReady)")
+    check("ready: …and asks it once the picture is in, once, with the text and the picture",
+          m.turns.count == 1 && m.turns[0].question == "go" && m.turns[0].images.count == 1 && m.images.isEmpty && m.field.isEmpty && m.queued.isEmpty,
+          "\(m.turns.count) \(m.images.count) \(m.queued.count)")
     check("ready: the stand-in got exactly one line, with one picture", c.lines.count == 1 && c.imageBlocks(c.lines[0]) == 1, "\(c.lines.count)")
     // a picture alone is a message too
     m.attach(QCImages.Found(sources: [.data(slow)]))
@@ -3924,7 +3927,7 @@ do {
     m.field = "again"
     m.attach(QCImages.Found(sources: [.data(slow)]))
     m.continueSwitched(note: QCWords("Moved."))
-    check("ready: an automatic resend waits for the picture", m.sendWhenReady && m.turns.isEmpty, "\(m.sendWhenReady) \(m.turns.count)")
+    check("ready: an automatic resend waits for the picture", m.queued.count == 1 && m.turns.isEmpty, "\(m.queued.count) \(m.turns.count)")
     waitLanded { m.turns.count == 1 && m.turns[0].phase == .done }
     check("ready: …and goes with it", m.turns.count == 1 && m.turns[0].question == "again" && m.turns[0].images.count == 1, "\(m.turns.count)")
     // ⌘N while it waits forgets it; so does hiding the panel
@@ -3935,7 +3938,7 @@ do {
     m.newChat()
     waitLanded { m.preparing == 0 }
     spin(0.3)
-    check("ready: ⌘N while waiting forgets the send: nothing sent, field empty", c.lines.count == before && m.turns.isEmpty && m.images.isEmpty && m.field.isEmpty && !m.sendWhenReady, "\(c.lines.count) \(before)")
+    check("ready: ⌘N while waiting forgets the send: nothing sent, field empty, nothing queued", c.lines.count == before && m.turns.isEmpty && m.images.isEmpty && m.field.isEmpty && m.queued.isEmpty, "\(c.lines.count) \(before)")
     // an old batch that finishes after the new chat's batch must not lose the waiting send
     let beforeOrder = c.lines.count
     m.attach(QCImages.Found(sources: [.data(slow), .data(slow)]))
@@ -3944,23 +3947,13 @@ do {
     m.attach(QCImages.Found(sources: [.data(noisyPNG(8, 8))]))
     m.send()
     // (the old chat's two are no longer counted: ⌘N cleared the count, and only the new chat's own batch holds Send)
-    check("ready: Return while an old and a new batch are preparing waits for the new one", m.turns.isEmpty && m.preparing == 1 && m.sendWhenReady, "\(m.turns.count) \(m.preparing) \(m.sendWhenReady)")
-    waitLanded { m.preparing == 0 }
+    check("ready: Return while an old and a new batch are preparing waits for the new one only", m.turns.isEmpty && m.preparing == 0 && m.queued.count == 1 && m.queued[0].reading.count == 1, "\(m.turns.count) \(m.preparing) \(m.queued.count)")
+    waitLanded { m.queued.isEmpty && m.turns.count == 1 }
     waitLanded { m.turns.count == 1 && m.turns[0].phase == .done }
-    check("ready: the old batch finishing last still sends the message, once, with the new picture",
-          m.turns.count == 1 && m.turns[0].question == "order" && m.turns[0].images.count == 1 && !m.sendWhenReady && c.lines.count == beforeOrder + 1,
-          "\(m.turns.count) \(m.sendWhenReady) \(c.lines.count - beforeOrder)")
+    check("ready: the old batch finishing last still asks the message, once, with the new picture",
+          m.turns.count == 1 && m.turns[0].question == "order" && m.turns[0].images.count == 1 && m.queued.isEmpty && c.lines.count == beforeOrder + 1,
+          "\(m.turns.count) \(m.queued.count) \(c.lines.count - beforeOrder)")
     m.newChat()
-    let cm = chat.model
-    cm.field = "hidden"
-    cm.attach(QCImages.Found(sources: [.data(slow)]))
-    cm.send()
-    let flagged = cm.sendWhenReady
-    chat.hide()
-    check("ready: hiding the panel forgets the waiting send", flagged && !cm.sendWhenReady, "\(flagged) \(cm.sendWhenReady)")
-    waitLanded { cm.preparing == 0 }
-    check("ready: …and nothing was sent", cm.turns.isEmpty && cm.images.count == 1, "\(cm.turns.count) \(cm.images.count)")
-    cm.newChat()
     m.shutdown()
     try? FileManager.default.removeItem(at: c.dir)
 }
@@ -5650,12 +5643,14 @@ func quickActionChecks() {
     check("quick: a follow-up goes at once, as a message of its own; the field's draft is left alone",
           m.followUp(Q.message(.explain, "some words")!) && m.turns.count == 2 && m.turns[1].question == "> some words\n\nExplain this." && m.field == "my draft",
           "\(m.turns.count) \(m.turns.last?.question ?? "") \(m.field)")
-    check("quick: none while an answer is running (the new turn is waiting or failed)", { () -> Bool in
+    check("quick: while an answer is running a follow-up is queued, not refused (no new turn yet)", { () -> Bool in
         m.turns[m.turns.count - 1].phase = .streaming
         let n = m.turns.count
-        return !m.followUp("> x\n\nExplain this.") && m.turns.count == n
+        return m.followUp("> x\n\nExplain this.") && m.turns.count == n && m.queued.count == 1 && m.queued[0].question == "> x\n\nExplain this." && m.field == "my draft"
     }())
     m.turns[m.turns.count - 1].phase = .done
+    m.removeQueued(m.queued[0].id)
+    m.field = "my draft"
     m.field = ""
     m.quoteIntoField("quoted text")
     check("quick: Ask about this puts the quote into the field and takes the keyboard there", m.field == "> quoted text\n\n", m.field)
@@ -5664,6 +5659,9 @@ func quickActionChecks() {
     chat.hide(); spin(0.2)
 }
 quickActionChecks()
+
+// ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
+sendQueueChecks()
 
 CheckQuiet.verify("at the end")
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
