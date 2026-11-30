@@ -1241,6 +1241,33 @@ do {
         try? FileManager.default.removeItem(atPath: live + "/.claude.json")
         check("gate: …and the file gone", !QCResetGate.isOn(liveP))
 
+        // a stamp from the future (a wrong clock, a copied file) says nothing
+        try? gb(cedarOn, at: ms + 4 * 60 * 1000).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: a stamp 4 minutes ahead of the clock is accepted", QCResetGate.isOn(liveP))
+        try? gb(cedarOn, at: ms + 6 * 60 * 1000).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: a stamp 6 minutes ahead of the clock is not", !QCResetGate.isOn(liveP))
+        try? gb(cedarOn, at: ms + 3 * hour).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: …nor one 3 hours ahead", !QCResetGate.isOn(liveP))
+
+        // the cache is an account's: after cl_quick signed the folder in to another account, a stamp older than that says nothing
+        QCResetGate.forgetSwitches()
+        try? gb(cedarOn, at: ms - 2 * hour).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        check("gate: no switch known: the stamp's own age rules (2 hours old: the item)", QCResetGate.isOn(liveP))
+        QCResetGate.noteSwitch(folder: live, at: Date().addingTimeInterval(-3600))
+        check("gate: a switch an hour ago, the cache fetched 2 hours ago (the earlier account's): no item", !QCResetGate.isOn(liveP))
+        QCResetGate.noteSwitch(folder: live, at: Date().addingTimeInterval(-3 * 3600))
+        check("gate: a switch 3 hours ago, the cache fetched 2 hours ago (after it): the item", QCResetGate.isOn(liveP))
+        try? gb(cedarOn, at: ms - 30 * 60 * 1000).write(toFile: live + "/.claude.json", atomically: true, encoding: .utf8)
+        QCResetGate.noteSwitch(folder: live, at: Date().addingTimeInterval(-3600))
+        check("gate: …and the cache Claude Code fetched again after the switch (30 minutes ago, the switch an hour ago): the item", QCResetGate.isOn(liveP))
+        check("gate: the switch time is that folder's own (another folder's cache is not held back)",
+              QCResetGate.isOn(Profile(id: "gate0b", name: "Gate0", folder: home + "/.claude-gate0")))
+        check("gate: the switch is noted by the config file's path (the default folder's is ~/.claude.json)",
+              { () -> Bool in QCResetGate.forgetSwitches(); QCResetGate.noteSwitch(folder: "~/.claude", at: Date()); defer { QCResetGate.forgetSwitches() }
+                return QCResetGate.switchedAt[expand("~/.claude.json")] != nil && QCResetGate.switchedAt[live + "/.claude.json"] == nil }())
+        QCResetGate.forgetSwitches()
+        try? FileManager.default.removeItem(atPath: live + "/.claude.json")
+
         // in the menu: the real gate on top of the 80% rule
         func gated(_ p: Profile, _ l: QuickChatLevel?) -> String { rshape(resetMenu([info(p, l)], rows: false)) }
         let gateOn = profiles["enabled in cachedGrowthBookFeatures"]!, nifty = profiles["tengu_nifty_lemur enabled, cedar_ember absent (the old 5-hour path claims with no question)"]!
@@ -1271,11 +1298,21 @@ do {
     check("click: and marks that one", shared.readsAgain("main2"))
     // the profile as the store has it at the click (its folder may have changed since the menu was built)
     var openedFolders: [String] = []
+    let renamed = Profile(id: "main", name: "Renamed", folder: main.folder)
+    QCStatusMenu.currentProfile = { _ in renamed }
+    click(QCStatusMenu.resetItem(main, refresher: QCMenuUsageRefresher()) { openedFolders.append($0.name) })
+    check("click: the opener gets the profile as the store has it now (renamed), the folder being the same", openedFolders == ["Renamed"], "\(openedFolders)")
     let moved = Profile(id: "main", name: "Main", folder: "~/.claude-sample-moved")
     QCStatusMenu.currentProfile = { _ in moved }
-    let movedItem = QCStatusMenu.resetItem(main, refresher: QCMenuUsageRefresher()) { openedFolders.append($0.folder) }
-    click(movedItem)
-    check("click: the opener gets the profile as the store has it now, not the one the menu was built with", openedFolders == ["~/.claude-sample-moved"], "\(openedFolders)")
+    let movedRefresher = QCMenuUsageRefresher()
+    openedFolders = []
+    click(QCStatusMenu.resetItem(main, refresher: movedRefresher) { openedFolders.append($0.folder) })
+    check("click: a profile moved to another folder since the menu was built does nothing (no opener, no mark)",
+          openedFolders.isEmpty && !movedRefresher.readsAgain("main"), "\(openedFolders)")
+    let spelled = Profile(id: "main", name: "Main", folder: expand(main.folder))
+    QCStatusMenu.currentProfile = { _ in spelled }
+    click(QCStatusMenu.resetItem(main, refresher: QCMenuUsageRefresher()) { openedFolders.append($0.folder) })
+    check("click: the same folder spelled with ~ or in full is the same folder", openedFolders == [expand(main.folder)], "\(openedFolders)")
     QCStatusMenu.currentProfile = { _ in nil }
     let gone = QCMenuUsageRefresher()
     opened = []
