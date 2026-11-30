@@ -2920,7 +2920,7 @@ do {
     check("images: …and inserts no text", tv.string.isEmpty && m0.field.isEmpty, "\(tv.string.debugDescription)")
     check("images: the thumbnail is a real picture", m0.images.first.map { $0.thumbnail.size.width > 0 && $0.thumbnail.size.height > 0 } == true)
     let tall1 = p.frame.height
-    check("images: the bar grew to hold the thumbnail row, by a tile and its gap", tall1 > tall0 + 40 && tall1 < tall0 + 60, "\(tall0) → \(tall1)")
+    check("images: the bar grew to hold the card row, by its height and its gap", abs((tall1 - tall0) - (QCAttachRow.height + 8)) < 3, "\(tall0) → \(tall1)")
     putI { $0.setData(NSBitmapImageRep(data: png(100, 100))?.tiffRepresentation ?? Data(), forType: .tiff) }
     _ = cmdV(); waitImages(2); spin(0.4)
     check("images: ⌘V with TIFF data adds a second", m0.images.count == 2, "\(m0.images.count)")
@@ -3321,6 +3321,7 @@ for chatWindow in [false, true] {
     if chatWindow { m.turns = [oneTurn()] }           // a chat on screen: the field box with its picture row, under the answer
     c.attach([.data(noisyPNG(40, 40)), .data(noisyPNG(48, 48))])
     let ids = m.images.map(\.id)
+    QCAttachHover.forced = true           // the ✕ shows with no pointer here (it is there only while a card is hovered)
     let win = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 760, height: chatWindow ? 580 : 262), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
     win.titleVisibility = .hidden
     win.titlebarAppearsTransparent = true
@@ -3335,8 +3336,8 @@ for chatWindow in [false, true] {
     func targets() -> [NSView] {
         var all: [NSView] = []
         marks(win.contentView!, &all)
-        // (a chat's answer has 24 pt action buttons too: the ✕ are those lowest in the window, the field box being at the bottom)
-        let small = all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == 24 && r.height == 24 }
+        // (a chat's answer has 24 pt action buttons too, and the ✕ is 28: the ✕ are the 28 pt ones lowest in the window)
+        let small = all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }
         let low = small.map { $0.convert($0.bounds, to: nil).minY }.min() ?? 0
         return small.filter { abs($0.convert($0.bounds, to: nil).minY - low) < 1 }.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
     }
@@ -3348,7 +3349,7 @@ for chatWindow in [false, true] {
         win.sendEvent(ev(.leftMouseDown)); spin(0.05); win.sendEvent(ev(.leftMouseUp)); spin(0.3)
     }
     var xs = targets()
-    check("✕ (\(mode)): one 24 pt target for each attached picture", xs.count == 2, "\(xs.count)")
+    check("✕ (\(mode)): one 28 pt target for each attached picture", xs.count == 2, "\(xs.count)")
     var moves = 0
     let oldDrag = QCDragView.drag
     QCDragView.drag = { _, _ in moves += 1 }          // a press that reached a drag surface would start a move
@@ -3356,7 +3357,7 @@ for chatWindow in [false, true] {
         let r = first.convert(first.bounds, to: nil)
         // a click near the corner of the target, not only its middle
         click(NSPoint(x: r.minX + 2, y: r.minY + 2))
-        check("✕ (\(mode)): a click near the corner of its 24 pt target removes that picture (the first)", m.images.map(\.id) == Array(ids.dropFirst()), "\(m.images.count)")
+        check("✕ (\(mode)): a click near the corner of its 28 pt target removes that picture (the first)", m.images.map(\.id) == Array(ids.dropFirst()), "\(m.images.count)")
     }
     xs = targets()
     if let only = xs.first {
@@ -3367,8 +3368,9 @@ for chatWindow in [false, true] {
     QCDragView.drag = oldDrag
     check("✕ (\(mode)): neither click started a window move", moves == 0, "\(moves)")
     win.orderOut(nil)
+    QCAttachHover.forced = nil
     // the same, on the real panel (it is click-through here, so only where a press would land is looked at): every point of
-    // the ✕'s 24 pt target, and of its whole tile, is the hosting view's, never a drag surface
+    // a card (it opens the picture on a press), is the hosting view's, never a drag surface; the ✕ is only there while hovered
     if !chatWindow, let pw = panel() {
         let cm = chat.model
         chat.open(); spin(0.3)
@@ -3379,8 +3381,9 @@ for chatWindow in [false, true] {
         spin(0.6)
         var rm: [NSView] = []
         marks(pw.contentView!, &rm)
-        let rx = rm.filter { let r = $0.convert($0.bounds, to: nil); return r.width == 24 && r.height == 24 }
-        check("✕ (panel): one 24 pt target for each picture", rx.count == 2, "\(rx.count)")
+        let rx = rm.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCAttachRow.tile && r.height == QCAttachRow.tile }
+        check("✕ (panel): one 112 pt card for each picture, and no ✕ while nothing is hovered", rx.count == 2
+              && !rm.contains { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }, "\(rx.count)")
         if let first = rx.first {
             let r = first.convert(first.bounds, to: nil)
             func wrong(_ rect: NSRect, step: CGFloat) -> Int {
@@ -3391,9 +3394,7 @@ for chatWindow in [false, true] {
                 } }
                 return n
             }
-            check("✕ (panel): no point of its 24 pt target is a drag surface or outside the card", wrong(r, step: 1) == 0, "\(wrong(r, step: 1))")
-            // the tile is 44 pt, the ✕ in its top-right corner
-            check("✕ (panel): no point of the 44 pt tile moves the window", wrong(NSRect(x: r.maxX - 44, y: r.maxY - 44, width: 44, height: 44), step: 2) == 0)
+            check("✕ (panel): no point of the 112 pt card is a drag surface or outside the panel", wrong(r, step: 2) == 0, "\(wrong(r, step: 2))")
         }
         cm.newChat()
     }
@@ -3625,6 +3626,7 @@ do {
         if chatWindow { var t = oneTurn(); t.files = [ok(QCFiles.prepare(pdfFile))!, ok(QCFiles.prepare(csvFile))!]; t.question = "What is in these?"; mx.turns = [t] }
         cx.attach([], files: [pdfFile, csvFile])
         let names = mx.files.map(\.name)
+        QCAttachHover.forced = true           // the ✕ shows with no pointer here
         let win = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 760, height: chatWindow ? 580 : 262), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -3637,7 +3639,7 @@ do {
         func targets() -> [NSView] {
             var all: [NSView] = []
             marks(win.contentView!, &all)
-            let small = all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == 24 && r.height == 24 }
+            let small = all.filter { let r = $0.convert($0.bounds, to: nil); return r.width == QCRemoveImageButton.side && r.height == QCRemoveImageButton.side }
             let low = small.map { $0.convert($0.bounds, to: nil).minY }.min() ?? 0
             return small.filter { abs($0.convert($0.bounds, to: nil).minY - low) < 1 }.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
         }
@@ -3662,14 +3664,14 @@ do {
             check("files (chat window): the chips draw 44 pt high, side by side, at most 200 pt each", size.height == 44 && size.width > 160 && size.width <= 404, "\(size)")
         }
         var xs = targets()
-        check("✕ (\(mode), files): one 24 pt target for each chip", xs.count == 2, "\(xs.count)")
+        check("✕ (\(mode), files): one 28 pt target for each file card", xs.count == 2, "\(xs.count)")
         var moves = 0
         let oldDrag = QCDragView.drag
         QCDragView.drag = { _, _ in moves += 1 }
         if let first = xs.first {
             let r = first.convert(first.bounds, to: nil)
             click(NSPoint(x: r.minX + 2, y: r.minY + 2))
-            check("✕ (\(mode), files): a click near the corner of its 24 pt target removes that chip (the first)", mx.files.map(\.name) == Array(names.dropFirst()), "\(mx.files.map(\.name))")
+            check("✕ (\(mode), files): a click near the corner of its 28 pt target removes that card (the first)", mx.files.map(\.name) == Array(names.dropFirst()), "\(mx.files.map(\.name))")
         }
         xs = targets()
         if let only = xs.first {
@@ -3680,6 +3682,7 @@ do {
         QCDragView.drag = oldDrag
         check("✕ (\(mode), files): neither click started a window move", moves == 0, "\(moves)")
         win.orderOut(nil)
+        QCAttachHover.forced = nil
         mx.shutdown()
         try? FileManager.default.removeItem(at: cx.dir)
     }
@@ -5509,6 +5512,9 @@ inlinePageChecks()
 
 // ── the image viewer: zoom, fit, the window's size, the pencil flattened into the picture (Checks/panel/pictureviewer.swift) ─────
 imageViewerChecks()
+
+// ── the attach row: 112 pt cards, one row height, the ✕ only while hovered, "Remove" for VoiceOver (Checks/panel/attachrow.swift) ─
+MainActor.assumeIsolated { attachRowChecks() }
 
 // ── the chat tools: ↑ recalls your last message (Checks/panel/toolsa.swift) ─────────────────────────────────────────────────────
 recallChecks()
