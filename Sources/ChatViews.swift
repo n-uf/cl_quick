@@ -1716,6 +1716,7 @@ final class QCStepTargets {
     private func watchScrolls() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
             guard let self, let w = e.window as? QuickChatPanel, w.isVisible, let cv = w.contentView else { return e }
+            if QCImageViewer.shared.overlay?.window === w { return e }          // the picture viewer's lightbox is over the controls: its canvas pans
             var p = cv.convert(e.locationInWindow, from: nil)
             if !cv.isFlipped { p.y = cv.bounds.height - p.y }
             let inverted: CGFloat = e.isDirectionInvertedFromDevice ? -1 : 1

@@ -1034,7 +1034,10 @@ final class QuickChatModel: ObservableObject {
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
         }
         // (the chat moved: what is queued waits for the user's Return, nothing goes to the new profile on its own)
-        else if !queued.isEmpty { queueHeld = true }
+        else {
+            QCImageViewer.shared.close()          // the lightbox is over the old chat: it goes, its marks kept in their pictures
+            if !queued.isEmpty { queueHeld = true }
+        }
         barProblem = nil
         accountNote = nil
         if dropsSwitch { dropSwitch() }
@@ -1904,6 +1907,7 @@ final class QuickChat {
     }
 
     func hide() {
+        QCImageViewer.shared.close()            // the picture viewer's lightbox goes with the panel (its marks are kept in their pictures)
         shotHid = false         // hidden by hand during a screenshot: it stays hidden
         model.find.close()                      // the find bar and its text go with the panel (memory only)
         model.quick.hideBar()
@@ -2202,7 +2206,7 @@ final class QuickChat {
     /// its content, and what the user gave it beyond that, barExtra, is left as it is); in the chat both do, and the
     /// chat's height is remembered (chatHeight) like a hand-made one. The width is the frame's own, for both.
     func resize(to size: QCPanelSize) {
-        guard let p = panel, p.isVisible, p.isIdle, lightboxFrame == nil, let vis = visibleFrame(of: p) else { return }
+        guard let p = panel, p.isVisible, p.isIdle, !QCImageViewer.shared.isOpen, let vis = visibleFrame(of: p) else { return }
         let chat = model.isWindow
         let t = size.target(current: p.frame.size, in: vis)
         // the place by the frame's edges (a big panel flush at a corner is at that corner); the last ⌃ place only settles an
@@ -2287,6 +2291,7 @@ final class QuickChat {
             p.setFrame(old, display: true)
             host.layoutSubtreeIfNeeded()
             host.fitting = false
+            keepOnScreen(p)                      // a screen that changed meanwhile (no change when it is still on one)
             p.invalidateShadow()
             fit()
         }
@@ -2436,8 +2441,9 @@ final class QuickChatPanel: NSPanel {
     /// cl_quick has no menu bar of its own, so the Edit keys are handled here: cut, copy, paste, select all, undo and
     /// redo go to whatever has the keyboard (the field, or a selected answer); ⌘N starts a new chat, ⌘W hides.
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
-        // the picture viewer's lightbox, while it is up in this panel: Esc, ⌘W, ⌘Z, ⌘+ ⌘− ⌘0 are its (ImageViewer.swift)
-        if QCImageViewer.shared.handle(e, in: self) { return true }
+        // the picture viewer's lightbox, while it is up in this panel: Esc, ⌘W, ⌘Z, ⌘+ ⌘− ⌘0 are its (ImageViewer.swift), and
+        // no other key is for what is behind the dim (⌘F, ⌘J, ⌘[ ⌘], ⌘D, the digit keys, a key a view behind would answer)
+        if let o = QCImageViewer.shared.overlay, o.window === self { return QCImageViewer.shared.handle(e, in: self) }
         // the digit keys (QCDigitKeys), by key code: no ⌘ digit is a text edit, and the key is taken at any step. Only while the
         // panel is the key window: ⌘1 typed in Settings is Settings', never the chat's size.
         if isKeyWindow, let action = QCDigitKeys.action(for: e) {
@@ -2674,6 +2680,18 @@ final class QuickChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape() }
+
+    /// While the picture viewer's lightbox is up in this panel it keeps the keyboard: whatever outside it is handed the
+    /// keyboard (the field on opening, its focus tick, ⌘F, a model choice) is remembered as where it goes back to when the
+    /// lightbox closes (QCViewerOverlay.remember), and nothing else changes.
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if let o = QCImageViewer.shared.overlay, o.window === self {
+            if let v = responder as? NSView, v === o || v.isDescendant(of: o) { return super.makeFirstResponder(responder) }
+            o.remember(responder)
+            return true
+        }
+        return super.makeFirstResponder(responder)
+    }
 }
 
 /// The panel's content. It doesn't drag by itself (its SwiftUI views catch the mouse): QCDragSurface does, behind them.
@@ -2717,6 +2735,24 @@ final class QuickChatHostingView: NSHostingView<QuickChatRoot> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // This view covers the whole panel: nothing here may let the window server start a move.
     override var mouseDownCanMoveWindow: Bool { false }
+
+    /// The picture viewer's lightbox (a subview, QCViewerOverlay) stays the topmost one: a view SwiftUI adds to this one
+    /// later goes below it. A total order by the present one, so no other view changes its place; nothing is removed, so
+    /// the keyboard stays where it is.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        guard !(subview is QCViewerOverlay), subviews.contains(where: { $0 is QCViewerOverlay }), !(subviews.last is QCViewerOverlay) else { return }
+        var order: [ObjectIdentifier: Int] = [:]
+        for (i, v) in subviews.enumerated() { order[ObjectIdentifier(v)] = v is QCViewerOverlay ? Int.max : i }
+        withUnsafeMutablePointer(to: &order) { ptr in
+            sortSubviews({ a, b, ctx in
+                guard let ctx else { return .orderedSame }
+                let o = ctx.assumingMemoryBound(to: [ObjectIdentifier: Int].self).pointee
+                let x = o[ObjectIdentifier(a)] ?? 0, y = o[ObjectIdentifier(b)] ?? 0
+                return x < y ? .orderedAscending : x > y ? .orderedDescending : .orderedSame
+            }, context: ptr)
+        }
+    }
 
     /// Called (once per turn of the run loop) when the content's ideal size changed (a line more in the field, say), and
     /// when its size constraints did: the least height macOS holds the window to. Should SwiftUI change that least height

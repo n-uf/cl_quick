@@ -54,8 +54,13 @@ final class QCViewerOverlay: NSView {
 
     /// A click on the dimmed area (the picture, the column and the card take their own).
     override func mouseDown(with event: NSEvent) { viewer.close() }
-    /// Nothing typed goes to the field behind the dim.
-    override func keyDown(with event: NSEvent) {}
+    /// Esc closes it, and so does Return (✕ carries the keyboard's focus ring: it is the button Return presses); nothing else
+    /// typed goes to the field behind the dim.
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty
+        if plain, [53, 36, 76].contains(event.keyCode) { viewer.close() }
+    }
+    override func cancelOperation(_ sender: Any?) { viewer.close() }
     override func accessibilityPerformCancel() -> Bool { viewer.close(); return true }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -105,6 +110,10 @@ final class QCViewerOverlay: NSView {
             }
         }
     }
+
+    /// Something outside the lightbox was handed the keyboard while it is up (the panel's makeFirstResponder says so: the
+    /// field's focus tick, ⌘F, a choice): it is where the keyboard goes back to when the lightbox goes.
+    func remember(_ responder: NSResponder?) { previous = responder }
 
     /// Gone: out of the panel, the keyboard back where it was.
     func tearDown() {
