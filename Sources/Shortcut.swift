@@ -37,7 +37,11 @@ struct QuickChatShortcut: Codable, Equatable, Hashable, Identifiable {
 
     /// A plain word about a preset worth knowing before it's picked, or nil.
     var info: String? {
-        self == .optionSpace ? "⌥Space normally types a non-breaking space; with this shortcut it opens cl_quick instead." : nil
+        switch self {
+        case .optionSpace: return "⌥Space normally types a non-breaking space; with this shortcut it opens cl_quick instead."
+        case .shiftCommandSpace: return "On macOS 27 with Siri's AI on, ⇧⌘Space may ask Siri about the window instead; pick another if it does."
+        default: return nil
+        }
     }
 
     private var has: (control: Bool, option: Bool, shift: Bool, command: Bool) {

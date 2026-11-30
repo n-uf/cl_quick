@@ -2717,8 +2717,10 @@ do {
     check("clash: ⌃Space switched off in macOS is not flagged, and ⌘Space moved to another key is not either",
           S.controlSpace.clash(symbolic: symbolic("60", mods: 1 << 18, on: false)) == nil && S.commandSpace.clash(symbolic: symbolic("64", mods: 1 << 20 | 1 << 17)) == nil)
     check("clash: ⌃⇧Space, ⇧⌘Space and ⌥Space clash with nothing as macOS ships", S.presets.allSatisfy { $0.clash(symbolic: [:]) == nil })
-    check("only ⌥Space has a note, the non-breaking space line",
-          S.optionSpace.info == "⌥Space normally types a non-breaking space; with this shortcut it opens cl_quick instead." && S.controlShiftSpace.info == nil && S.shiftCommandSpace.info == nil && S.controlSpace.info == nil)
+    check("only ⌥Space and ⇧⌘Space have a note: the non-breaking space line, and the Siri line",
+          S.optionSpace.info == "⌥Space normally types a non-breaking space; with this shortcut it opens cl_quick instead."
+          && S.shiftCommandSpace.info == "On macOS 27 with Siri's AI on, ⇧⌘Space may ask Siri about the window instead; pick another if it does."
+          && S.controlShiftSpace.info == nil && S.controlSpace.info == nil)
     check("none of the presets is refused", S.presets.allSatisfy { $0.refused == nil })
 }
 
