@@ -350,6 +350,10 @@ final class QuickChatModel: ObservableObject {
     @Published var files: [QCFile] = []
     /// Images and files being read (a placeholder tile each); a message waits for them.
     @Published var preparing = 0
+    /// The camera key (Screenshot.swift): a picture is being taken. `shotWindow(false)` takes the panel off the screen
+    /// for it, `(true)` brings it back if it was up.
+    @Published var shooting = false
+    var shotWindow: (Bool) -> Void = { _ in }
     /// Counts the attachments landed, so images and files keep the order they came in.
     private var attachOrder = 0
     /// Counts the times the attachments were cleared (a new chat): images still being read for an earlier count are dropped.
@@ -1675,6 +1679,7 @@ final class QuickChat {
         AddressPrivacy.shared.apply(settings)
         model.resolveClaude = { [weak self] done in self?.resolveClaude(done) ?? done(nil) }
         model.hide = { [weak self] in self?.hide() }
+        model.shotWindow = { [weak self] show in self?.shotWindow(show) }
         model.find.turns = { [weak self] in self?.model.turns ?? [] }
         model.find.onClosed = { [weak self] in self?.panel?.focusField() }
         model.quick.model = model
@@ -1897,6 +1902,19 @@ final class QuickChat {
         if model.dictation != .off { dictate(false) }     // Dictation doesn't go on into a hidden field
         panel?.orderOut(nil)
         QCInlinePages.shared.update()           // no page is in view now: the live one is photographed and let go
+    }
+
+    private var shotHid = false
+    /// The camera key: the panel off the screen while the picture is taken (not `hide()`: the chat stays as it is), and
+    /// back after it, if it was up and nobody has opened it since.
+    private func shotWindow(_ show: Bool) {
+        guard let p = panel else { return }
+        if !show { shotHid = p.isVisible; if shotHid { p.orderOut(nil) }; return }
+        guard shotHid else { return }
+        shotHid = false
+        p.orderFrontRegardless()
+        p.makeKey()
+        p.focusField()
     }
 
     /// Whether the mic button has told this run that Dictation is off (it says so once).

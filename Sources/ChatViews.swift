@@ -1056,6 +1056,8 @@ struct QCControls: View {
                     Color.clear.frame(width: QCUsageView.width(usage), height: 4).padding(.trailing, 4)
                 }
             }
+            QCIconButton(symbol: "camera", help: "Screenshot", enabled: model.canShoot) { model.takeScreenshot() }
+                .qcPointingHand().padding(.trailing, 2)
             QCMicButton(model: model).padding(.trailing, 4)
             // images or files alone are a message; so are ones still being read (they go with it)
             let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty
