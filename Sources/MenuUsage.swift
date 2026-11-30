@@ -516,13 +516,15 @@ enum QCStatusMenu {
     /// may have changed too). A seam: the checks replace it.
     static var currentProfile: (Profile) -> Profile? = { ProfileStore.shared.profile($0.id) }
 
-    /// Use a week reset…, a plain menu item under a profile's bars: it hands the profile, as the store has it at the click, to
-    /// `open` (Claude Code's own `/limit-reset`, in Terminal on the profile's folder: QCLimitReset) and has the next menu
+    /// Use a week reset…, a plain menu item under a profile's bars: it hands the profile, as the store has it at the click
+    /// (when its folder is still the one the menu was built with), to `open` (Claude Code's own `/limit-reset`, in Terminal on the profile's folder: QCLimitReset) and has the next menu
     /// opens read that profile's numbers again, whatever their age (`refresher`). Nothing else happens here: no count, no
     /// claim, no retry. A profile removed since the menu was built does nothing.
     static func resetItem(_ p: Profile, refresher: QCMenuUsageRefresher = .shared, open: @escaping (Profile) -> Void) -> NSMenuItem {
         let item = QCMenuAction.item(resetTitle) {
-            guard let now = currentProfile(p) else { return }
+            // only on the folder the menu was built with (the gate and the numbers were that folder's): a profile that has
+            // moved to another folder since, or was removed, does nothing
+            guard let now = currentProfile(p), expand(now.folder) == expand(p.folder) else { return }
             open(now)
             refresher.readAgain(now.id)
         }
