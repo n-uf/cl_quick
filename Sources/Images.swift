@@ -48,7 +48,10 @@ enum QCImages {
     /// A picture of more pixels than this (width × height) is refused unread.
     static let maxPixels = 100_000_000
     static let jpegQuality = 0.85
-    static let thumbnailPixels = 168
+    /// A thumbnail's long side in pixels. A card over the field is 112 pt (224 px on Retina) and the picture is filled into it,
+    /// cropped, so the short side of a wide picture is what must reach that: 448 gives a 16:9 screenshot 252. In memory only:
+    /// at most 448 × 448 × 4 bytes (0.8 MB) a picture, 4 MB for the five a message holds.
+    static let thumbnailPixels = 448
 
     // MARK: what a pasteboard holds
 
