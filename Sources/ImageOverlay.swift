@@ -155,19 +155,19 @@ final class QCViewerOverlay: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let w = window, held !== w else { return }
-        held?.enableCursorRects()
-        w.disableCursorRects()
+        if let old = held { QCCursorRects.release(old, by: self) }
+        QCCursorRects.hold(w, by: self)
         held = w
         refreshCursor()
     }
 
-    /// The chat's pointer back: its cursor rectangles on and rebuilt, and the pointer the chat has where it is now.
+    /// The chat's pointer back: its cursor rectangles on and rebuilt (unless the usage card still holds them,
+    /// QCCursorRects), and the pointer the chat has where it is now.
     private func releaseCursor() {
         guard let w = held else { return }
         held = nil
-        w.enableCursorRects()
-        w.resetCursorRects()
-        if let c = QCDragView.cursor(at: w.mouseLocationOutsideOfEventStream, in: w) { Self.applyCursor(c) }
+        QCCursorRects.release(w, by: self)
+        if Self.underPointer(w), let c = QCDragView.cursor(at: w.mouseLocationOutsideOfEventStream, in: w) { Self.applyCursor(c) }
     }
 
     /// Esc closes it, and so does Return (✕ carries the keyboard's focus ring: it is the button Return presses); nothing else

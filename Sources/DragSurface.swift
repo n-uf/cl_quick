@@ -196,6 +196,32 @@ extension View {
     func qcPointingHand() -> some View { modifier(QCPointingHand()) }
 }
 
+/// Who holds a window's cursor rectangles off: the usage card or the keys list over the panel (QCFloatHost), the picture
+/// viewer's lightbox in it (QCViewerOverlay). AppKit's switch is a flag, not a count (off twice, on once: on again), so the
+/// holders are kept here: the rectangles are off while anyone holds them, and on again, rebuilt, when the last lets go.
+enum QCCursorRects {
+    private static var holders: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+
+    static func hold(_ w: NSWindow, by holder: AnyObject) {
+        holders[ObjectIdentifier(w), default: []].insert(ObjectIdentifier(holder))
+        w.disableCursorRects()
+    }
+
+    /// This holder lets go; true when it was the last one (the rectangles are on again).
+    @discardableResult static func release(_ w: NSWindow, by holder: AnyObject) -> Bool {
+        let key = ObjectIdentifier(w)
+        guard var set = holders[key], set.remove(ObjectIdentifier(holder)) != nil else { return false }
+        holders[key] = set.isEmpty ? nil : set
+        guard set.isEmpty else { return false }
+        w.enableCursorRects()
+        w.resetCursorRects()
+        return true
+    }
+
+    /// How many hold this window's cursor rectangles off (checks read it).
+    static func count(_ w: NSWindow) -> Int { holders[ObjectIdentifier(w)]?.count ?? 0 }
+}
+
 final class QCCursorView: NSView {
     /// The pointer is on one of these (the drag surfaces' arrow must not undo the hand).
     static var hovered = false

@@ -1402,19 +1402,20 @@ final class QCFloatHost: NSHostingView<AnyView> {
     func holdPanel() {
         guard !holdingPanel, let panel = window?.parent else { return }
         holdingPanel = true
-        panel.disableCursorRects()
+        heldPanel = panel
+        QCCursorRects.hold(panel, by: self)
     }
 
-    /// Back on: rebuilt, so the panel's own pointer (the I-beam over its field) returns at the pointer's next move.
+    /// Back on, rebuilt (so the panel's own pointer, the I-beam over its field, returns at the pointer's next move), unless
+    /// someone else holds them off too (the picture viewer's lightbox): then when that one lets go (QCCursorRects).
     func releasePanel() {
         guard holdingPanel else { return }
         holdingPanel = false
-        // (the picture viewer's lightbox holds them off too, while it is up: it gives them back itself)
-        if let panel = window?.parent, QCImageViewer.shared.overlay?.window !== panel {
-            panel.enableCursorRects()
-            panel.resetCursorRects()
-        }
+        if let panel = heldPanel { QCCursorRects.release(panel, by: self) }
+        heldPanel = nil
     }
+    /// The panel held (the float may be taken off it before the pointer leaves).
+    private weak var heldPanel: NSWindow?
 }
 
 /// A small window of its own just above a part of the row (the usage card, the keys list): it draws over the field (an
