@@ -2164,6 +2164,7 @@ final class QuickChat {
             return [i]
         }
         p.onKeyLost = { [weak self] in self?.keyLost() }
+        p.delegate = resizeGuard
         p.onStep = { [weak self] model, by in
             guard let m = self?.model else { return }
             if model { m.stepModel(by) } else { m.stepThinking(by) }
@@ -2171,6 +2172,10 @@ final class QuickChat {
         p.onDigit = { [weak self] action in self?.digit(action) }
         p.onResized = { [weak self] in
             guard let self, let p = self.panel, let host = self.host else { return }
+            // the lightbox opened while the user was sizing it: its room once the user's size is taken (it grows from that)
+            let pending = self.pendingLightbox
+            self.pendingLightbox = nil
+            defer { if let pending, QCImageViewer.shared.isOpen { self.lightbox(true, need: pending) } }
             if self.lightboxFrame != nil { self.keepOnScreen(p); return }       // the picture viewer's room is not the user's size
             // the user finished sizing it (macOS's live resize): the chat keeps its height; the bar keeps the height it
             // was given beyond its content's; both keep the width (the frame's own)
@@ -2332,15 +2337,25 @@ final class QuickChat {
     /// The panel's frame as it was before the lightbox grew it (nil: it did not, or none is up). While it is set fit() leaves
     /// the size alone, so the bar's own rule does not take the room back.
     private(set) var lightboxFrame: NSRect?
+    /// The height the lightbox asked for while the user was sizing the panel: it is grown to it when the resize ends.
+    private(set) var pendingLightbox: ((CGFloat) -> CGFloat)?
+    /// Holds a live resize to the least the lightbox's layout needs while it is up (the panel's delegate).
+    private let resizeGuard = QCLightboxResizeGuard()
 
     /// The lightbox opens (`open`) or closes. Opening: a panel narrower than `lightboxLeast` or shorter than the picture
     /// needs (`need`: the height asked for at a width, held to `lightboxLeast`'s) grows to that, about its middle with its
     /// top edge kept, and is held on the screen (keepOnScreen); one that is big enough is left as it is. Opening again
-    /// (another picture while it is up) sizes it afresh from the frame it had. Closing: the panel goes back to exactly the
-    /// frame it had, and fit() looks at the content once more.
+    /// (another picture while it is up) sizes it afresh from the frame it had. While the user is sizing the panel (a live
+    /// resize) it waits, and sizes it when that ends (onResized). Closing: the panel goes back to exactly the frame it had,
+    /// and fit() looks at the content once more.
+    /// While the lightbox is up the user may size the panel by hand, down to the least the layout needs
+    /// (QCLightboxResizeGuard). On a panel it grew that size is the lightbox's, as its growth is: closing gives the frame it
+    /// had back exactly. On a panel it did not grow (the chat) the size is the user's own, kept as any other.
     func lightbox(_ open: Bool, need: ((CGFloat) -> CGFloat)? = nil) {
         guard let p = panel, let host else { return }
         if open {
+            if !p.isIdle { pendingLightbox = need ?? { _ in Self.lightboxLeast.height }; return }
+            pendingLightbox = nil
             let old = lightboxFrame ?? p.frame
             let w = max(old.width, Self.lightboxLeast.width)
             let want = min(need?(w) ?? Self.lightboxLeast.height, Self.lightboxLeast.height)
@@ -2359,8 +2374,11 @@ final class QuickChat {
             host.fitting = false
             keepOnScreen(p)
             p.invalidateShadow()
+        } else if pendingLightbox != nil, lightboxFrame == nil {
+            pendingLightbox = nil                // closed before the user's resize ended: nothing was grown
         } else if let old = lightboxFrame {
             lightboxFrame = nil
+            pendingLightbox = nil
             host.fitting = true
             p.setFrame(old, display: true)
             host.layoutSubtreeIfNeeded()
@@ -2442,6 +2460,18 @@ enum QCQuiet {
 
 /// A floating panel that takes the keyboard without bringing cl_quick (or anything else) forward, on every Space and
 /// over full-screen apps.
+/// The chat panel's delegate, for one thing: while the picture viewer's lightbox is up, a live resize by the user stops at
+/// the least size its layout needs (QCViewerLayout.least: the longest toolbar and the ✕ across, a toolbar with room for
+/// the colour card down), so the toolbar never runs under the ✕ or off the panel. A delegate rather than the window's
+/// minSize: the hosting view owns that (the content's least size) and sets it again when the chat's content changes.
+/// The frames the app sets itself (setFrame(_:display:)) never come here.
+final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard let least = QCImageViewer.shared.leastPanel else { return frameSize }
+        return NSSize(width: max(frameSize.width, least.width), height: max(frameSize.height, least.height))
+    }
+}
+
 final class QuickChatPanel: NSPanel {
     var onEscape: () -> Void = {}
     /// The panel gave up the keyboard.

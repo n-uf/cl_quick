@@ -60,6 +60,11 @@ final class QCImageViewer: NSObject, ObservableObject {
         }
     }
 
+    /// The least size the chat panel may be sized to by hand while the lightbox is up (nil: none is up).
+    var leastPanel: NSSize? {
+        overlay == nil ? nil : QCViewerLayout.least(for: pictureSize, editable: editable)
+    }
+
     /// The picture's size in points at 100 % on this screen: what the layout places.
     var pictureSize: CGSize {
         guard let image = current else { return .zero }

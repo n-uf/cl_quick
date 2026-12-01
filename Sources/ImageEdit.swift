@@ -164,6 +164,21 @@ enum QCViewerLayout {
         return CGSize(width: max(fit.width, min(box.width, leastSide)), height: max(fit.height, min(box.height, leastSide)))
     }
 
+    /// The least panel the lightbox lays out in for a picture (a user's live resize stops there while it is up): across,
+    /// the longest toolbar and the ✕ with their edges; down, a toolbar row with room for the colour card under it, or a
+    /// side toolbar starting below the ✕.
+    static func least(for picture: CGSize, editable: Bool) -> CGSize {
+        func longest(_ vertical: Bool) -> CGFloat {
+            QCViewerBar.length(QCViewerBar.zoom, vertical: vertical)
+                + (editable ? QCViewerBar.between + QCViewerBar.length(QCViewerBar.draw(editable: true, pencil: true), vertical: vertical) : 0)
+        }
+        let width = edge + longest(false) + edge + closeSide + inset
+        switch side(of: picture) {
+        case .top: return CGSize(width: width, height: editable ? cardReach : row + margin + 60)
+        case .right: return CGSize(width: width, height: inset + closeSide + edge + longest(true) + edge)
+        }
+    }
+
     /// From the top of a top toolbar's row to the bottom of the colour card dropped from it, with the edge below (164 pt).
     static var cardReach: CGFloat {
         ((row - QCViewerBar.thickness) / 2).rounded() + QCViewerBar.thickness + cardGap + QCPenCard.size.height + edge
