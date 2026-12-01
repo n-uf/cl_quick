@@ -186,7 +186,9 @@ func imageViewerChecks() {
         + QCTool.allCases.map(\.symbol) {
         check("viewer: the symbol \(name) exists", NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
     }
-    guard let panel = QCViewerOverlay.panel(), let host = panel.contentView else { check("viewer: the check panel exists", false); return }
+    guard let panel = QCViewerOverlay.panel(), let host = panel.contentView, let slot = QCViewerOverlay.slot(in: panel) else {
+        check("viewer: the check panel exists, with the lightbox's slot over its content", false); return
+    }
     let v = QCImageViewer.shared
     let windowsBefore = NSApp.windows.count
     let defaultsBefore = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
@@ -196,6 +198,105 @@ func imageViewerChecks() {
     check("viewer: nothing exists before a thumbnail is pressed", v.overlay == nil && !v.isOpen)
     guard let p1 = solid(400, 300), let p2 = solid(1568, 980) else { check("viewer: fixtures", false); return }
     p1.order = 3
+
+    // ── a card pressed, as the pointer does: the lightbox is DRAWN in the panel ─────────────────────────────────────────
+    // The hosting view's layers are SwiftUI's: a view added to it straight is in the view tree (it hit-tests and takes the
+    // keyboard) but in no layer tree, so nothing of it was drawn (the panel grew, the card stayed, no dim). Here the press is
+    // a real SwiftUI press on the card (events handed to a window that never takes the keyboard and shows the panel's own
+    // root on the same model: the panel itself would make this program active), and what is looked at is the panel's
+    // layers as the window server is given them, composited here.
+    /// The panel's layers composited (1 pt a pixel), and the colour at a point of the window (bottom-left origin).
+    func composite() -> ((NSPoint) -> (Int, Int, Int)?)? {
+        guard let root = host.superview?.layer ?? host.layer else { return nil }
+        let w = Int(root.bounds.width), h = Int(root.bounds.height)
+        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: srgb,
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let img = { root.render(in: ctx); return ctx.makeImage() }(),
+              let data = img.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
+        let copy = Data(bytes: bytes, count: img.bytesPerRow * h), stride = img.bytesPerRow
+        return { p in
+            let x = Int(p.x), row = h - 1 - Int(p.y)              // the image's first row is the window's top
+            guard x >= 0, x < w, row >= 0, row < h else { return nil }
+            let i = row * stride + x * 4
+            return (Int(copy[i]), Int(copy[i + 1]), Int(copy[i + 2]))
+        }
+    }
+    /// The window's 112 pt card squares (their control marks), in window coordinates.
+    func cardRects(_ root: NSView) -> [NSRect] {
+        var all: [NSView] = []
+        func walk(_ v: NSView) { if v is QCControlMarkView { all.append(v) }; v.subviews.forEach(walk) }
+        walk(root)
+        return all.map { $0.convert($0.bounds, to: nil) }.filter { $0.width == QCAttachRow.tile && $0.height == QCAttachRow.tile }
+    }
+    if let blue = solid(400, 300, (40, 110, 200)) {
+        let wasVisible = panel.isVisible          // (the panel on screen, as the user has it; put back as it was after)
+        if !wasVisible { chat.open(); spin(0.4) }
+        m.newChat(); m.field = ""
+        m.images = [blue]
+        spinQuiet(panel)
+        // (the colour sampled where the card is, closed: the composite is read the right way up)
+        let barCard = cardRects(host).first
+        let closedLook = composite()
+        check("viewer (press): the card is drawn in the bar, blue", barCard.flatMap { r in closedLook?(NSPoint(x: r.midX, y: r.midY)) }.map { $0.2 > 150 && $0.0 < 90 } == true,
+              "\(String(describing: barCard)) \(String(describing: barCard.flatMap { r in closedLook?(NSPoint(x: r.midX, y: r.midY)) }))")
+        check("viewer (press): closed, the slot over the content is nothing to a press: the card's place goes to the hosting view, the field's to the field",
+              barCard.map { r in QCDragView.hit(at: NSPoint(x: r.midX, y: r.midY), in: panel) === host } == true
+              && QCDragView.hit(at: NSPoint(x: 200, y: barCard.map { $0.minY - 20 } ?? 0), in: panel) is QCTextView,
+              "\(String(describing: barCard.map { r in QCDragView.hit(at: NSPoint(x: r.midX, y: r.midY), in: panel) }))")
+        autoreleasepool {
+            let copy = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: panel.frame.width, height: panel.frame.height),
+                                       styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
+            copy.isReleasedWhenClosed = false
+            copy.titleVisibility = .hidden
+            copy.titlebarAppearsTransparent = true
+            copy.contentView = QuickChatHostingView(rootView: QuickChatRoot(model: m))
+            copy.alphaValue = 0.01
+            copy.orderFrontRegardless()
+            copy.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            spin(0.6)
+            if let r = cardRects(copy.contentView!).first {
+                func ev(_ t: NSEvent.EventType) -> NSEvent {
+                    NSEvent.mouseEvent(with: t, location: NSPoint(x: r.midX, y: r.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: copy.windowNumber, context: nil, eventNumber: 31, clickCount: 1, pressure: 1)!
+                }
+                copy.sendEvent(ev(.leftMouseDown)); spin(0.05); copy.sendEvent(ev(.leftMouseUp)); spin(0.5)
+            } else { check("viewer (press): the card is there to press", false) }
+            copy.orderOut(nil)
+            copy.contentView = nil
+            copy.close()
+        }
+        if let o = v.overlay {
+            check("viewer (press): a press on the card opens it on that picture, in the panel on screen",
+                  v.current?.id == blue.id && v.editable && o.window === panel && panel.isVisible,
+                  "\(String(describing: v.current?.id)) \(blue.id) editable \(v.editable) window \(o.window === panel) visible \(panel.isVisible)")
+            check("viewer (press): …in the panel's view tree, in the slot over the content", o.superview === slot && slot.isDescendant(of: host))
+            check("viewer (press): …with the panel's content size, not hidden, alpha 1",
+                  o.frame.size == host.bounds.size && o.frame.origin == .zero && !o.isHiddenOrHasHiddenAncestor && o.alphaValue == 1 && o.layer?.opacity == 1,
+                  "\(o.frame) \(host.bounds) \(o.isHiddenOrHasHiddenAncestor) \(o.alphaValue)")
+            var chain: [CALayer] = []
+            var l = o.layer
+            while let x = l { chain.append(x); l = x.superlayer }
+            check("viewer (press): …and its layer is in the window's layer tree (a view in the hosting view straight is in none)",
+                  chain.contains { $0 === (host.superview?.layer ?? host.layer) } && chain.allSatisfy { !$0.isHidden && $0.opacity > 0 },
+                  "\(chain.map { String(describing: type(of: $0.delegate)) })")
+            let look = composite()
+            let card = cardRects(host).first
+            let dimAt = NSPoint(x: 30, y: host.bounds.midY)
+            check("viewer (press): the dim is drawn: near-black where the bare card was",
+                  look?(dimAt).map { max($0.0, $0.1, $0.2) <= 32 } == true, "\(String(describing: look?(dimAt)))")
+            check("viewer (press): …over the card too (the dim is above the chat's content)",
+                  card.flatMap { r in look?(NSPoint(x: r.midX, y: r.midY)) }.map { $0.2 < 80 } == true,
+                  "\(String(describing: card)) \(String(describing: card.flatMap { r in look?(NSPoint(x: r.midX, y: r.midY)) }))")
+            let centre = o.convert(NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY), to: nil)
+            check("viewer (press): …and the picture is drawn in the middle, as it is", look?(centre).map { $0.2 > 150 && $0.0 < 90 } == true,
+                  "\(String(describing: look?(centre)))")
+            check("viewer (press): a press on the dim, on the card's place or on the field's goes to the lightbox, never to what is behind it",
+                  [dimAt, card.map { NSPoint(x: $0.midX, y: $0.midY) } ?? dimAt, NSPoint(x: host.bounds.midX, y: 30)].allSatisfy { QCDragView.hit(at: $0, in: panel) === o })
+        } else { check("viewer (press): a press on the card opens the lightbox", false) }
+        v.close(); spin(0.2)
+        check("viewer (press): the press window is gone again", NSApp.windows.count == windowsBefore, "\(NSApp.windows.count) \(windowsBefore)")
+        m.images = []; m.newChat(); spinQuiet(panel)
+        if !wasVisible { chat.hide(); spin(0.2) }
+    } else { check("viewer: fixtures (blue)", false) }
 
     // the panel's room: a bar (about 140 pt tall) is grown for the lightbox and given back exactly; a panel big enough is left alone
     m.newChat(); spin(0.4)
@@ -232,7 +333,8 @@ func imageViewerChecks() {
     autoreleasepool { v.show(p1, edit: take) }
     v.overlay?.frame = NSRect(origin: .zero, size: panelSize)          // the chat at its first size
     if let o = v.overlay {
-        check("viewer: the lightbox is a view inside the chat panel, not a window of its own", o.superview === host && o.window === panel && NSApp.windows.count == windowsBefore)
+        check("viewer: the lightbox is a view inside the chat panel, not a window of its own",
+              o.superview === slot && slot.isDescendant(of: host) && o.window === panel && NSApp.windows.count == windowsBefore)
         check("viewer: …it covers the panel's whole content", o.frame == NSRect(origin: .zero, size: panelSize) && o.autoresizingMask == [.width, .height])
         let dim = o.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
         check("viewer: …it dims what is behind it: near-black at 85 %", dim.map { $0.alphaComponent > 0.84 && $0.alphaComponent < 0.86 && $0.redComponent < 0.1 && $0.greenComponent < 0.1 } == true,
@@ -503,15 +605,14 @@ func imageViewerChecks() {
     autoreleasepool { v.show(p1, edit: take) }
     v.overlay?.keyDown(with: key("a", 0, [])!)
     check("viewer: a letter typed is swallowed (it stays open, nothing reaches the field)", v.overlay != nil && m.field.isEmpty)
-    // a view added to the panel's content after it opened goes below it
+    // the content changing under it (a note shows over the field) leaves it on top: a press anywhere is still its
     if let o = v.overlay {
-        let before = host.subviews.filter { $0 !== o }
-        let late = NSView(frame: .zero)
-        host.addSubview(late)
-        let order = host.subviews
-        check("viewer: a view added behind its back stays below the lightbox, and the others keep their order",
-              order.last === o && order.filter { $0 !== o && $0 !== late } == before && order.firstIndex(of: late) != nil, "\(order.count)")
-        late.removeFromSuperview()
+        m.imageNote = "A note over the field"; spin(0.3)
+        let mid = NSPoint(x: host.bounds.midX, y: 30)
+        check("viewer: content that changes behind it stays below the lightbox",
+              o.superview === slot && QCDragView.hit(at: mid, in: panel).map { $0 === o || $0.isDescendant(of: o) } == true,
+              "\(String(describing: QCDragView.hit(at: mid, in: panel)))")
+        m.imageNote = nil
     }
     m.newChat(keepField: true)
     check("viewer: a new chat that keeps the field closes the lightbox too", v.overlay == nil)
