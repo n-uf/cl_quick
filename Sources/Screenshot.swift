@@ -4,6 +4,8 @@
 // nothing and says nothing. Without Screen Recording permission (macOS would refuse the picker and the key would do
 // nothing) the press instead asks macOS once per run and shows a note in the panel (`screenAccessNote`, beside any other
 // notice, never in place of one) with a key to System Settings, which hides the panel first; the panel stays on a press.
+// The note's Verify key tries a one-pixel capture for real (see `probe`): it works, and the note goes with a short "on"
+// line; it doesn't, and the note says so and offers Reopen cl_quick (a new instance, then this one quits normally).
 //
 // Incognito: the picture lives only in memory, but `screencapture` can only write a file (its manual documents no pipe as
 // an output, and `-c` would overwrite the clipboard, which is not ours to touch). So it writes into a private folder (0700,
@@ -26,9 +28,27 @@ enum QCScreenshot {
     /// Asks macOS for the permission: it shows its own prompt only the first time ever, later it just answers no. A seam too.
     static var request: () -> Void = { _ = CGRequestScreenCaptureAccess() }
 
+    /// The line that shows briefly when Verify finds the permission on.
+    static let onWords = "Screenshots are on."
+
     /// Opens System Settings at Screen & System Audio Recording. A seam too.
     static var openSettings: () -> Void = {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+    }
+
+    /// Whether a capture works right now, for the Verify key: it runs for real, off the main thread, without any UI.
+    /// `done` runs on the main thread. A seam: checks put a stand-in here, so the real tool never starts in them.
+    static var verify: (@escaping (Bool) -> Void) -> Void = systemVerify
+
+    /// Starts a new instance of this app and ends this one the way a quit does (the Reopen key). A seam too.
+    static var reopen: () -> Void = {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+            // only once the new one is up: a failed start leaves this one (and its note) where it is
+            guard error == nil else { return }
+            DispatchQueue.main.async { NSApp.terminate(nil) }          // applicationWillTerminate: the chat shuts down as on a quit
+        }
     }
 
     /// The permission was asked for in this run (once per run is enough: macOS asks only the first time ever).
@@ -65,6 +85,43 @@ enum QCScreenshot {
     /// Runs `tool` (a stand-in in checks) with the picture's private path as its last argument; the bytes, or nil. The
     /// folder is gone when this returns.
     static func shoot(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Data? {
+        run(tool: tool, arguments: ["-i", "-x", "-t", "png"], parent: parent)       // -x: no shutter sound
+    }
+
+    // Verify: does a capture work now, with no relaunch? One pixel at the screen's corner, silent (-x), non-interactive (-R
+    // takes the area from the arguments: no picker), into the same private folder, deleted at once like a real picture.
+    //
+    // How a refusal shows (not run while this was written; `screencapture`'s manual lists no exit statuses, and which of
+    // these happens depends on the macOS version):
+    //   - macOS 15 and later: the tool fails ("could not create image from rect", a non-zero exit) and writes no file;
+    //     the system log has "The user declined TCCs for application, window, display capture" (tccd, for cl_quick as
+    //     the responsible app, since the tool runs as our child).
+    //   - older macOS: the tool exits 0 and writes a picture of the desktop wallpaper only (other apps' windows left out).
+    // One pixel can't tell a wallpaper pixel from a real one, so the tool's result alone is not enough. The deciding
+    // signal is the pair: the tool made a readable picture (exit 0, a non-empty file that decodes) AND
+    // CGPreflightScreenCaptureAccess() says yes. That is also exactly what the camera key itself needs on the next press
+    // (it asks `hasAccess` first), so a Verify that says "on" never leaves the key refused. A tool that works while
+    // preflight still says no is the "reopen" case (macOS keeps what an app was allowed at launch for its own calls).
+    static func probe(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Bool {
+        guard let data = run(tool: tool, arguments: ["-x", "-R0,0,1,1", "-t", "png"], parent: parent),
+              let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width > 0, image.height > 0 else { return false }
+        return true
+    }
+
+    /// The whole answer: the tool's picture and the preflight (a seam), with a stand-in tool in checks.
+    static func verifyNow(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Bool {
+        probe(tool: tool, parent: parent) && hasAccess()
+    }
+
+    private static func systemVerify(_ done: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = verifyNow()
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    private static func run(tool: String, arguments: [String], parent: URL) -> Data? {
         let fm = FileManager.default
         // one picture at a time: a folder already here is an earlier run's leftover
         for n in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] { try? fm.removeItem(at: parent.appendingPathComponent(n)) }
@@ -75,7 +132,7 @@ enum QCScreenshot {
         let file = folder.appendingPathComponent(UUID().uuidString + ".png")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = ["-i", "-x", "-t", "png", file.path]       // -x: no shutter sound
+        p.arguments = arguments + [file.path]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
@@ -90,6 +147,25 @@ enum QCScreenshot {
 extension QuickChatModel {
     /// The key works: no picture is being taken, and one more attachment would fit.
     var canShoot: Bool { !shooting && images.count + files.count + preparing < QCImages.maxCount }
+
+    /// The note's Verify key: a real one-pixel capture (off the main thread, no UI). Works: the note goes and a short line
+    /// says so; the next camera press captures. Refused: the note stays, with its "still not allowed" line and Reopen.
+    func verifyScreenAccess() {
+        guard screenAccessNote, !verifyingScreenAccess, !shooting else { return }
+        verifyingScreenAccess = true
+        let chat = chatGeneration
+        QCScreenshot.verify { [weak self] ok in
+            guard let self else { return }
+            self.verifyingScreenAccess = false
+            // the note went meanwhile (a send, a new chat, a profile switch): nothing more to say about it
+            guard self.screenAccessNote, chat == self.chatGeneration else { return }
+            if ok { self.screenAccessNote = false; self.say(QCScreenshot.onWords) }
+            else { self.screenAccessRefused = true }
+        }
+    }
+
+    /// The note's Reopen cl_quick key.
+    func reopenApp() { QCScreenshot.reopen() }
 
     /// The camera key.
     func takeScreenshot() {

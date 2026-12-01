@@ -272,7 +272,14 @@ final class QuickChatModel: ObservableObject {
     @Published var barProblem: QuickChatProblem?
     /// The camera key was pressed without Screen Recording permission: a note of its own (like imageNote), so it never
     /// replaces another notice. It goes with the next send, a new chat, a profile switch, or a press that finds access.
-    @Published var screenAccessNote = false
+    @Published var screenAccessNote = false {
+        // the note's own state goes with it
+        didSet { if !screenAccessNote { screenAccessRefused = false } }
+    }
+    /// Verify found the capture still refused: the note says so and offers Reopen cl_quick.
+    @Published var screenAccessRefused = false
+    /// A Verify capture is running (one at a time).
+    var verifyingScreenAccess = false
     @Published var target: QuickChatTarget?
     @Published var choice: QuickChatModelChoice = .haiku
     @Published var thinking: QuickChatThinking = .off

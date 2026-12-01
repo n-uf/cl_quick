@@ -28,7 +28,8 @@
 //                                       switching-stale; the mic button: dictating, dictation-starting, dictation-off;
 //                                       the camera key without Screen Recording permission: noscreenaccess (in the bar),
 //                                       noscreenaccess-chat (over a chat window's field), noscreenaccess-profile (beside
-//                                       the no-profile notice)
+//                                       the no-profile notice), noscreenaccess-stillrefused (Verify found it refused:
+//                                       the muted line and Reopen cl_quick), noscreenaccess-on (Verify found it on)
 //   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, accounts-one,
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,
 //                                       accounts-timedout, accounts-declined, accounts-unverified, accounts-failed,
