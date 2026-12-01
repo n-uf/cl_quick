@@ -211,7 +211,6 @@ final class QCViewerOverlay: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let w = window, held !== w else { return }
-        w.ignoresMouseEvents = false          // the strip takes the press (with its fill), whatever the panel was set to
         if let old = held { QCCursorRects.release(old, by: self) }
         QCCursorRects.hold(w, by: self)
         held = w

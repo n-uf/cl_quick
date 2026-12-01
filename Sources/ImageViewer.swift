@@ -432,7 +432,6 @@ final class QCImageViewer: NSObject, ObservableObject {
     private func makeOverlay(in slot: QCLightboxSlotView?) -> QCViewerOverlay {
         QCLightboxState.shared.up = true              // the chat's own content is hidden under it (the strip and the corners are clear)
         QuickChat.shared.flushContent()               // …before the panel is sized, so the chat is never drawn stretched for a frame
-        QCViewerOverlay.panel()?.ignoresMouseEvents = false
         sizePanel()                                 // the panel follows the picture (its frame is given back when it closes)
         let o = QCViewerOverlay(viewer: self, frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }

@@ -2365,6 +2365,14 @@ final class QuickChat {
         else if let pending = pendingLightbox, QCImageViewer.shared.isOpen { lightbox(true, ask: pending) }
     }
 
+    /// The panel's own `ignoresMouseEvents` from before the lightbox set it false (nil: none is up).
+    private var lightboxMouseIgnored: Bool?
+    private func restoreLightboxMouse(_ p: NSPanel) {
+        guard let was = lightboxMouseIgnored else { return }
+        lightboxMouseIgnored = nil
+        p.ignoresMouseEvents = was
+    }
+
     /// The content laid out as it is now (a state change that hides the chat is taken before the panel is sized).
     func flushContent() { host?.layoutSubtreeIfNeeded() }
 
@@ -2383,6 +2391,10 @@ final class QuickChat {
         guard let p = panel, let host else { return }
         if open {
             pendingClose = false
+            // the strip must take the press (a non-opaque window passes it to the window behind where it is transparent, and
+            // the strip's fill is all that is there): the panel's own setting is kept and given back when the lightbox goes
+            if lightboxMouseIgnored == nil { lightboxMouseIgnored = p.ignoresMouseEvents }
+            p.ignoresMouseEvents = false
             if !p.isIdle { pendingLightbox = ask; return }
             pendingLightbox = nil
             guard let vis = visibleFrame(of: p) else { return }
@@ -2391,11 +2403,11 @@ final class QuickChat {
             lightboxFrame = saved
             let anchor = lightboxAnchor ?? (saved.maxY, saved.midX)
             let a = ask?() ?? QCViewerAsk(zoomed: .zero, editable: false)
-            // never shorter than the chat's own content lays out in (so AppKit has nothing to adjust), never past the screen
-            let least = max(p.minSize.height, host.fittingSize.height)
-            var size = QCViewerLayout.panelSize(zoomed: a.zoomed, savedWidth: saved.width, editable: a.editable, cap: QCViewerLayout.cap(of: vis),
-                                                leastHeight: least)
-            size.height = min(size.height, vis.height)
+            var size = QCViewerLayout.panelSize(zoomed: a.zoomed, savedWidth: saved.width, editable: a.editable, cap: QCViewerLayout.cap(of: vis))
+            // never shorter than the chat's own content lays out in at the width it will have (a long draft wraps there), so
+            // AppKit has nothing to adjust; never past the screen
+            let least = max(p.minSize.height, host.sizeThatFits(in: NSSize(width: size.width, height: .greatestFiniteMagnitude)).height)
+            size.height = min(max(size.height, least), vis.height)
             let f = QCViewerLayout.frame(size: size, top: anchor.top, midX: anchor.midX, visible: vis)
             lightboxApplied = f
             guard f != p.frame else { return }
@@ -2407,10 +2419,13 @@ final class QuickChat {
             p.invalidateShadow()
         } else if pendingLightbox != nil, lightboxFrame == nil {
             pendingLightbox = nil                // closed before the user's resize ended: nothing was grown
+            restoreLightboxMouse(p)
         } else if lightboxFrame != nil, !p.isIdle {
             pendingClose = true                  // closed while the user moves or sizes the panel: it goes back when that ends
             pendingLightbox = nil
+            restoreLightboxMouse(p)              // (the lightbox is gone: the panel's own setting is back now)
         } else if let old = lightboxFrame {
+            restoreLightboxMouse(p)
             lightboxFrame = nil
             lightboxAnchor = nil
             lightboxApplied = nil
