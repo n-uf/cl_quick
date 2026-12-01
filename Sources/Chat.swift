@@ -2414,7 +2414,9 @@ final class QuickChat {
                 host.layoutSubtreeIfNeeded()
                 host.fitting = false
             }
-            let least = max(p.minSize.height, host.fittingSize.height)
+            // (fittingSize is the ideal width's; a bar's own height at this width is its intrinsic one, as fit() reads it)
+            var least = max(p.minSize.height, host.fittingSize.height)
+            if !model.isWindow { least = max(least, host.intrinsicContentSize.height) }
             size.height = min(max(size.height, least), vis.height)
             let f = QCViewerLayout.frame(size: size, top: anchor.top, midX: anchor.midX, visible: vis)
             lightboxApplied = f

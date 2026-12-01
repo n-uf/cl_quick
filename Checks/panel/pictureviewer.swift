@@ -820,11 +820,12 @@ func imageViewerChecks() {
     m.field = String(repeating: "a long draft that wraps over several lines of the field ", count: 40)
     spinQuiet(panel); spin(0.4)
     let tallBar = panel.frame
-    let leastAtBar = max(panel.minSize.height, host.fittingSize.height)          // (the content laid out at the bar's width)
+    // (the bar's own height at the width it is laid out in: its intrinsic one, as QuickChat.fit reads it)
+    let leastAtBar = max(panel.minSize.height, host.fittingSize.height, host.intrinsicContentSize.height)
     if let narrowPic = solid(200, 300) {
         autoreleasepool { v.show(narrowPic, edit: take) }
         let tallOpen = panel.frame
-        let leastAtPanel = max(panel.minSize.height, host.fittingSize.height)          // (…and at the panel's own width, as it is now)
+        let leastAtPanel = max(panel.minSize.height, host.fittingSize.height, host.intrinsicContentSize.height)          // (…and at the panel's own width, as it is now)
         spin(0.4)
         check("viewer (growth): a tall bar (an attachment, a long wrapping draft) is never set shorter than its content lays out in at the panel's own width: the portrait picture's panel (\(Int(tallOpen.width)) wide, not the bar's \(Int(tallBar.width))) wraps the draft further, \(Int(leastAtBar)) → \(Int(leastAtPanel)) pt, and is that tall, not the 244 the picture needs; AppKit leaves it alone",
               tallOpen.width < tallBar.width && leastAtPanel > leastAtBar + 1 && leastAtPanel > 244 && tallOpen.height >= leastAtPanel - 0.5 && panel.frame == tallOpen
