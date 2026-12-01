@@ -59,6 +59,7 @@ struct QuickChatRoot: View {
     static let minWindowHeight: CGFloat = 180 + QCSpace.header
     static let margin: CGFloat = 0             // none: the card's edges are the window's, where macOS's resize zones are
     @ObservedObject var model: QuickChatModel
+    @ObservedObject private var lightbox = QCLightboxState.shared
     @Environment(\.qcRendering) private var rendering
 
     var body: some View {
@@ -68,6 +69,11 @@ struct QuickChatRoot: View {
         .frame(minWidth: Self.minWidth, maxWidth: .infinity,
                minHeight: model.isWindow ? Self.minWindowHeight : nil, maxHeight: .infinity, alignment: .top)
         .padding(rendering ? 0 : Self.margin)
+        // under the picture viewer's lightbox the card is not drawn at all: the lightbox's strip is clear, and so are its
+        // surface's rounded corners (the content stays laid out, and is back as it was when the lightbox closes)
+        .opacity(lightbox.up ? 0 : 1)
+        .allowsHitTesting(!lightbox.up)
+        .accessibilityHidden(lightbox.up)
         // the picture viewer's lightbox lies in this, over everything (ImageOverlay.swift; a picture draws none)
         .overlay { if !rendering { QCLightboxSlot() } }
         .ignoresSafeArea()

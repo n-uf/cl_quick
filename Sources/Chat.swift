@@ -2172,10 +2172,11 @@ final class QuickChat {
         p.onDigit = { [weak self] action in self?.digit(action) }
         p.onResized = { [weak self] in
             guard let self, let p = self.panel, let host = self.host else { return }
-            // the lightbox opened while the user was sizing it: its room once the user's size is taken (it grows from that)
+            // the lightbox opened (or zoomed) while the user was sizing it: its room once the user's size is taken (it is
+            // sized from that)
             let pending = self.pendingLightbox
             self.pendingLightbox = nil
-            defer { if let pending, QCImageViewer.shared.isOpen { self.lightbox(true, need: pending) } }
+            defer { if let pending, QCImageViewer.shared.isOpen { self.lightbox(true, ask: pending) } }
             if self.lightboxFrame != nil { self.keepOnScreen(p); return }       // the picture viewer's room is not the user's size
             // the user finished sizing it (macOS's live resize): the chat keeps its height; the bar keeps the height it
             // was given beyond its content's; both keep the width (the frame's own)
@@ -2330,49 +2331,41 @@ final class QuickChat {
         if f != p.frame { p.setFrame(f, display: true); p.invalidateShadow() }
     }
 
-    /// The most the picture viewer's lightbox (ImageViewer.swift) grows the panel to: it covers the whole panel, so a bar
-    /// (about 140 pt tall) grows while it is up, to this width and only as tall as the picture and its toolbar need
-    /// (QCViewerLayout.height), at most this. The chat's own first size (520 × 580) is already enough and keeps its size.
-    static let lightboxLeast = NSSize(width: 520, height: 520)
-    /// The panel's frame as it was before the lightbox grew it (nil: it did not, or none is up). While it is set fit() leaves
-    /// the size alone, so the bar's own rule does not take the room back.
+    /// The panel's frame as it was before the lightbox sized it (nil: none is up). While it is set fit() leaves the size
+    /// alone, so the bar's own rule does not take the room back; closing gives it back exactly.
     private(set) var lightboxFrame: NSRect?
-    /// The height the lightbox asked for while the user was sizing the panel: it is grown to it when the resize ends.
-    private(set) var pendingLightbox: ((CGFloat) -> CGFloat)?
+    /// What the lightbox asked while the user was sizing the panel: it is sized to it when the resize ends.
+    private(set) var pendingLightbox: (() -> QCViewerAsk)?
     /// Holds a live resize to the least the lightbox's layout needs while it is up (the panel's delegate).
     private let resizeGuard = QCLightboxResizeGuard()
 
-    /// The lightbox opens (`open`) or closes. Opening: a panel narrower than `lightboxLeast` or shorter than the picture
-    /// needs (`need`: the height asked for at a width, held to `lightboxLeast`'s) grows to that, about its middle with its
-    /// top edge kept, and is held on the screen (keepOnScreen); one that is big enough is left as it is. Opening again
-    /// (another picture while it is up) sizes it afresh from the frame it had. While the user is sizing the panel (a live
-    /// resize) it waits, and sizes it when that ends (onResized). Closing: the panel goes back to exactly the frame it had,
-    /// and fit() looks at the content once more.
+    /// The visible frame of the screen the panel is on, while a lightbox could be sized in it (nil: no panel).
+    var lightboxVisible: NSRect? { panel.flatMap { visibleFrame(of: $0) } }
+
+    /// The lightbox opens (`open`) or closes. Open (and again at each zoom step, or for another picture while it is up): the
+    /// panel's frame follows the picture as `ask` says it is shown now (QCViewerLayout.panelSize, frame): from the frame the
+    /// panel had before the first call (kept in lightboxFrame), its top edge plus the strip is the new top, it grows sideways
+    /// around the middle, the cap is 85 % of the screen the panel is on, and it is slid inside that screen's visible frame.
+    /// While the user is sizing the panel (a live resize) it waits, and sizes it when that ends (onResized). Closing: the
+    /// panel goes back to exactly the frame it had, and fit() looks at the content once more.
     /// While the lightbox is up the user may size the panel by hand, down to the least the layout needs
-    /// (QCLightboxResizeGuard). On a panel it grew that size is the lightbox's, as its growth is: closing gives the frame it
-    /// had back exactly. On a panel it did not grow (the chat) the size is the user's own, kept as any other.
-    func lightbox(_ open: Bool, need: ((CGFloat) -> CGFloat)? = nil) {
+    /// (QCLightboxResizeGuard); the next zoom step sizes it again by the rule above.
+    func lightbox(_ open: Bool, ask: (() -> QCViewerAsk)? = nil) {
         guard let p = panel, let host else { return }
         if open {
-            if !p.isIdle { pendingLightbox = need ?? { _ in Self.lightboxLeast.height }; return }
+            if !p.isIdle { pendingLightbox = ask; return }
             pendingLightbox = nil
-            let old = lightboxFrame ?? p.frame
-            let w = max(old.width, Self.lightboxLeast.width)
-            let want = min(need?(w) ?? Self.lightboxLeast.height, Self.lightboxLeast.height)
-            let h = max(old.height, want.rounded(.up))
-            if lightboxFrame == nil {
-                guard w - old.width > 0.5 || h - old.height > 0.5 else { return }
-                lightboxFrame = old
-            }
-            var f = old
-            f.size = NSSize(width: w, height: h)
-            f.origin.x = old.minX - (w - old.width) / 2
-            f.origin.y = old.maxY - h
+            guard let vis = visibleFrame(of: p) else { return }
+            let saved = lightboxFrame ?? p.frame
+            lightboxFrame = saved
+            let a = ask?() ?? QCViewerAsk(zoomed: .zero, editable: false)
+            let size = QCViewerLayout.panelSize(zoomed: a.zoomed, savedWidth: saved.width, editable: a.editable, cap: QCViewerLayout.cap(of: vis))
+            let f = QCViewerLayout.frame(size: size, saved: saved, visible: vis)
+            guard f != p.frame else { return }
             host.fitting = true                  // the constraint updates of this change are ours, not news
             p.setFrame(f, display: true)
             host.layoutSubtreeIfNeeded()
             host.fitting = false
-            keepOnScreen(p)
             p.invalidateShadow()
         } else if pendingLightbox != nil, lightboxFrame == nil {
             pendingLightbox = nil                // closed before the user's resize ended: nothing was grown
