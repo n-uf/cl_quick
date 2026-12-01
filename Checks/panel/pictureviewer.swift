@@ -35,6 +35,10 @@ func imageViewerChecks() {
         return abs(a.0 - b.0) <= tol && abs(a.1 - b.1) <= tol && abs(a.2 - b.2) <= tol
     }
     let clay = (0xEF, 0x44, 0x44), grey = (230, 230, 230)          // (the pen's red, as it opens)
+    // (the geometry checks below use small pictures that stay at 100 % as they open; the section on small pictures at the end
+    // turns the enlargement on, and it is on again for everything after)
+    QCImageViewer.enlargesSmall = false
+    defer { QCImageViewer.enlargesSmall = true }
 
     // ── the zoom steps ──────────────────────────────────────────────────────────────────────────────────────────────
     check("viewer: the steps are 25, 50, 75, 100, 150, 200, 300, 400 %", QCZoom.steps == [25, 50, 75, 100, 150, 200, 300, 400])
@@ -755,6 +759,9 @@ func imageViewerChecks() {
               "\(panel.frame) \(dragged) \(o.canvas.display) \(o.canvas.bounds)")
         v.fit()
         check("viewer (resize): Fit (⌘0) is still the fit at the size it opens at: 100 % and the opening frame's size", v.fitting && v.percent == 100 && panel.frame.size == grown.size, "\(v.percent) \(panel.frame)")
+        v.close(); spin(0.2)          // (the resize moved the anchor to where the user left the panel: closed and opened again it starts from the bar)
+        check("viewer (restore): closed after a resize, the bar's exact frame comes back", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(bar0)")
+        autoreleasepool { v.show(p2, edit: take) }
     }
     if let tallPic = solid(600, 1400) {
         autoreleasepool { v.show(tallPic, edit: take) }
@@ -1025,7 +1032,53 @@ func imageViewerChecks() {
               "pencil \(accentPixels(.pencil)) pen \(accentPixels(.tool(.pen))) \(String(describing: pencil)) \(String(describing: plain))")
         check("viewer (look): …no two filled shapes touch: the lit square's neighbours (the pencil before it, the highlighter after it) are not filled",
               at(.pencil, 25, 14).map { abs($0.r - (plain?.r ?? -99)) <= 4 } == true && at(.tool(.highlighter), 25, 14).map { abs($0.r - (plain?.r ?? -99)) <= 4 } == true)
+        // every tool in turn, the freehand pen and the highlighter too: the toggle (pencil) is told from the chosen tool by hue:
+        // the toggle's icon is the accent's, the chosen tool is a neutral highlight with a white icon, no accent anywhere on it
+        var notRight: [String] = []
+        for t in QCTool.allCases {
+            v.pen.tool = t
+            spin(0.25)
+            o.capsule.cacheDisplay(in: o.capsule.bounds, to: rep)
+            let neighbour = QCTool.allCases.first { $0 != t } ?? .pen
+            let chosen = at(.tool(t), 3.5, 14), other = at(.tool(neighbour), 3.5, 14)
+            let neutral = chosen.map { c in c.r - (other?.r ?? 0) >= 20 && abs(c.r - c.g) <= 3 && abs(c.g - c.b) <= 3 } == true
+            let noAccentInTools = QCTool.allCases.allSatisfy { accentPixels(.tool($0)) == 0 }
+            if !(neutral && noAccentInTools && accentPixels(.pencil) >= 8) { notRight.append("\(t.name): neutral \(neutral) accentInTools \(!noAccentInTools) pencil \(accentPixels(.pencil))") }
+        }
+        v.pen.tool = .pen
+        check("viewer (look): each tool chosen in turn (pen, highlighter, box, arrow) is a neutral white highlight with no accent-hued pixel in any tool key, while the pencil's icon (the toggle, on) has them",
+              notRight.isEmpty, "\(notRight)")
     } else { check("viewer (look): the capsule can be drawn to look at", false) }
+    // the ✕ is the chat's own close button: its fills are the chat's (QCCornerButton), on the chat's darker capsule
+    check("viewer (spec pin): the chat's corner button fills: hover #4A4944, press #3A3935, the capsule behind it #1C1C1A; the ✕'s square is its 28 pt row",
+          [QCCornerButton.hoverFill, QCCornerButton.pressFill, QCCornerButton.capsuleFill].map { c -> [Int] in
+              guard let n = NSColor(c).usingColorSpace(.sRGB) else { return [] }
+              return [Int((n.redComponent * 255).rounded()), Int((n.greenComponent * 255).rounded()), Int((n.blueComponent * 255).rounded())] }
+          == [[0x4A, 0x49, 0x44], [0x3A, 0x39, 0x35], [0x1C, 0x1C, 0x1A]] && QCViewerLayout.closeSide == QCSpace.row && QCCornerButton.radius == QCSpace.corner - QCSpace.cornerInset)
+    if let o = v.overlay, let rep = o.closeKey.bitmapImageRepForCachingDisplay(in: o.closeKey.bounds) {
+        spin(0.3)
+        o.closeKey.cacheDisplay(in: o.closeKey.bounds, to: rep)
+        let k = CGFloat(rep.pixelsWide) / o.closeKey.bounds.width
+        func px(_ x: CGFloat, _ y: CGFloat) -> (Int, Int, Int, Double)? {
+            guard let c = rep.colorAt(x: Int((x * k).rounded()), y: Int((y * k).rounded()))?.usingColorSpace(.sRGB) else { return nil }
+            return (Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()), Double(c.alphaComponent))
+        }
+        // (a point inside the capsule's rounded square, off the glyph: the chat's capsule fill, opaque; its corner is clear)
+        let inside = px(4, 14), corner = px(0.3, 0.3)
+        // (the colour as this drawing path gives it: a reference square of the chat's capsule fill, drawn the same way)
+        let reference = NSHostingView(rootView: Rectangle().fill(QCCornerButton.capsuleFill).frame(width: 28, height: 28))
+        reference.frame = NSRect(x: 0, y: 0, width: 28, height: 28)
+        var ref: (Int, Int, Int, Double)?
+        if let rrep = reference.bitmapImageRepForCachingDisplay(in: reference.bounds) {
+            reference.cacheDisplay(in: reference.bounds, to: rrep)
+            if let c = rrep.colorAt(x: Int((4 * k).rounded()), y: Int((14 * k).rounded()))?.usingColorSpace(.sRGB) {
+                ref = (Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()), Double(c.alphaComponent))
+            }
+        }
+        check("viewer: the ✕ is drawn on the chat's capsule (the same fill as the chat's header, opaque, no border), its corners the window's radius less the inset (11 pt): a corner pixel is clear",
+              inside != nil && ref != nil && inside.map { i in abs(i.0 - ref!.0) <= 2 && abs(i.1 - ref!.1) <= 2 && abs(i.2 - ref!.2) <= 2 && i.3 > 0.99 } == true && corner.map { $0.3 < 0.2 } == true,
+              "\(String(describing: inside)) \(String(describing: ref)) \(String(describing: corner))")
+    } else { check("viewer: the ✕ can be drawn to look at", false) }
     v.strokes = [line, QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 9, y: 9)])]
     check("viewer: two strokes drawn", v.strokeCount == 2)
     check("viewer: ⌘Z takes the last one back", press(key("z", 6, .command)) && v.strokeCount == 1 && v.strokes == [line])
@@ -1459,6 +1512,49 @@ func imageViewerChecks() {
             check("viewer: …whatever the mark (pen, highlighter, box, arrow)", every)
         } else { check("viewer: the opaque fixture is made", false) }
     }
+    // ── small pictures use the room: they open enlarged to fill the bar's width, as a resize does ─────────────────────────────
+    // (190 × 150 points is 380 × 300 pixels on the checks' 2x screen; a 40-pixel icon is 20 points)
+    QCImageViewer.enlargesSmall = true
+    m.newChat(); m.images = []; spin(0.4)
+    let barSmall = panel.frame
+    if let s190 = solid(380, 300), let s40 = solid(40, 40), let s100 = solid(200, 150) {
+        autoreleasepool { v.show(s190, edit: take) }
+        let opened = panel.frame, z190 = v.percent
+        let want190 = 520.0 * 2 / 380 * 100
+        check("viewer (small): a 190 × 150 pt picture opens above 100 %, at the most that fills the bar's width (274 %: 520 pt of picture), fitted",
+              z190 > 100 && abs(z190 - want190) < 0.01 && v.fitting && v.overlay.map { abs($0.canvas.display.width - barSmall.width) < 0.5 } == true, "\(z190) \(want190) \(String(describing: v.overlay?.canvas.display))")
+        check("viewer (small): …the panel hugs it as at any fit: the bar's width, the aspect's height (410.5 pt of picture and the strip: 455), the bar's top edge plus the strip",
+              opened.size == CGSize(width: barSmall.width, height: 455) && opened.maxY == barSmall.maxY + QCViewerLayout.strip && v.overlay?.canvas.pannable == false, "\(opened) \(barSmall)")
+        v.zoomIn(); v.zoomIn()
+        check("viewer (small): the steps go on from there (300, 400 %)", v.percent == 400 && !v.fitting)
+        check("viewer (small): ⌘0 returns to the opening zoom and the opening frame", press(key("0", 29, .command)) && v.fitting && abs(v.percent - want190) < 0.01 && panel.frame == opened, "\(v.percent) \(panel.frame) \(opened)")
+        v.zoomOut(); v.zoomOut(); v.fit()
+        check("viewer (small): …and so does the Fit key", v.fitting && abs(v.percent - want190) < 0.01 && panel.frame == opened)
+        // a picture of 20 pt: enlarged to the top step and no further, centred in its surface with even margins
+        autoreleasepool { v.show(s40, edit: take) }
+        let p40 = panel.frame
+        check("viewer (small): a 40 × 40 pixel picture stops at 400 % (80 × 80 pt): the panel is the bar's width and the surface's 200 pt floor",
+              v.percent == 400 && v.fitting && v.overlay?.canvas.display == CGSize(width: 80, height: 80) && p40.size == CGSize(width: barSmall.width, height: 244), "\(v.percent) \(p40) \(String(describing: v.overlay?.canvas.display))")
+        check("viewer (small): …and it sits in the middle of the surface, the margins even on each axis",
+              v.overlay.map { o in o.canvas.offset == CGPoint(x: (o.canvas.bounds.width - 80) / 2, y: (o.canvas.bounds.height - 80) / 2) && o.canvas.bounds.height == 200 } == true,
+              "\(String(describing: v.overlay.map { ($0.canvas.offset, $0.canvas.bounds) }))")
+        v.zoomOut(); v.zoomIn()
+        check("viewer (small): ⌘0 on it goes back to 400 % and the same frame", press(key("0", 29, .command)) && v.percent == 400 && panel.frame == p40)
+        // a picture that is large already is not touched (it opens at 100 %, the panel growing past the bar as before), and
+        // a 100 pt wide one is enlarged to the bar's width (520/100 pt: 400 %, capped)
+        autoreleasepool { v.show(p2, edit: take) }
+        check("viewer (small): a large picture (784 pt wide) opens at 100 % as before, the panel as wide as it", v.percent == 100 && panel.frame.width == 784, "\(v.percent) \(panel.frame)")
+        autoreleasepool { v.show(s100, edit: take) }
+        check("viewer (small): a 100 × 75 pt picture is enlarged to the top step (400 %), not to the bar's width: 400 × 300 pt centred", v.percent == 400
+              && v.overlay?.canvas.display == CGSize(width: 400, height: 300), "\(v.percent) \(String(describing: v.overlay?.canvas.display))")
+        // scaling: whole multiples of the screen's pixels repeat the pixels, any other scale is filtered (see QCCanvasView.quality)
+        check("viewer (small): above 100 % the picture's pixels are repeated at 200, 300 and 400 % (crisp text), filtered at 274 % and 150 %, and at 100 % and below",
+              QCCanvasView.quality(screenPixelsPerPixel: 2) == .none && QCCanvasView.quality(screenPixelsPerPixel: 3) == .none && QCCanvasView.quality(screenPixelsPerPixel: 4) == .none
+              && QCCanvasView.quality(screenPixelsPerPixel: 2.7368) == .high && QCCanvasView.quality(screenPixelsPerPixel: 1.5) == .high
+              && QCCanvasView.quality(screenPixelsPerPixel: 1) == .high && QCCanvasView.quality(screenPixelsPerPixel: 0.5) == .high)
+        v.close(); spin(0.2)
+        check("viewer (small): closed, the bar's exact frame is back", panel.frame == barSmall, "\(panel.frame) \(barSmall)")
+    } else { check("viewer (small): fixtures", false) }
     if let dir = ProcessInfo.processInfo.environment["QC_OVERLAY_PNG_DIR"] { overlayPictures(into: dir, take: take) }
     m.target = target
     m.newChat()
