@@ -246,6 +246,7 @@ final class QCViewerOverlay: NSView {
             let dot = CGRect(x: p.capsule.minX + along, y: p.capsule.minY + QCViewerBar.pad, width: QCViewerBar.key, height: QCViewerBar.key)
             card.frame = QCViewerLayout.card(QCPenCard.size, dot: dot, in: size)
         }
+        window?.invalidateShadow()          // the window's shadow is that of what is drawn: the capsule, the ✕ and the surface
     }
 
     /// The lightbox takes the keyboard from the field while it is up (nothing typed lands behind the dim), and takes it

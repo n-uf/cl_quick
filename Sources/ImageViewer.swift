@@ -398,6 +398,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         // the panel back to its frame first, then the pointer handed back where it is over the chat as it is now
         if o != nil { QCLightboxState.shared.up = false; QuickChat.shared.lightbox(false) }
         o?.tearDown()
+        if o != nil { DispatchQueue.main.async { QCViewerOverlay.panel()?.invalidateShadow() } }     // (the chat is drawn again a turn later)
     }
 
     /// A key the viewer takes (read from the chat panel's `performKeyEquivalent`, which asks first); true when it did.
@@ -433,6 +434,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }
         slot?.addSubview(o)
         o.takeKeyboard()
+        DispatchQueue.main.async { QCViewerOverlay.panel()?.invalidateShadow() }          // (the chat is hidden a turn later)
         return o
     }
 }

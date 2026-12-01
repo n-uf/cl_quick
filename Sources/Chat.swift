@@ -2454,8 +2454,8 @@ enum QCQuiet {
 /// A floating panel that takes the keyboard without bringing cl_quick (or anything else) forward, on every Space and
 /// over full-screen apps.
 /// The chat panel's delegate, for one thing: while the picture viewer's lightbox is up, a live resize by the user stops at
-/// the least size its layout needs (QCViewerLayout.least: the longest toolbar and the ✕ across, a toolbar with room for
-/// the colour card down), so the toolbar never runs under the ✕ or off the panel. A delegate rather than the window's
+/// the least size its layout needs (QCViewerLayout.least: the longest capsule and the ✕ across, the strip with room for
+/// the colour card down), so the capsule never runs under the ✕ or off the panel. A delegate rather than the window's
 /// minSize: the hosting view owns that (the content's least size) and sets it again when the chat's content changes.
 /// The frames the app sets itself (setFrame(_:display:)) never come here.
 final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
