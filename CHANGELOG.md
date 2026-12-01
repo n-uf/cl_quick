@@ -5,7 +5,7 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 ## Unreleased
 
 - **The camera key says so when Screen Recording is off.** Without the permission macOS refused the picker and the key did
-  nothing; now the bar says what to turn on, with an Open Settings key, and the chat stays where it is.
+  nothing; now the bar says what to turn on, with an Open System Settings key (it hides the panel first), and the chat stays where it is.
 
 ## 26.11.2 — 2026-11-30
 
