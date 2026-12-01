@@ -2555,8 +2555,9 @@ final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
         // the zoom that fills the surface (QCImageViewer.fillSurface) is one the panel keeps when the drag ends
         if let vis = QuickChat.shared.lightboxVisible {
             let cap = QCViewerLayout.cap(of: vis)
-            size.width = min(size.width, max(cap.width, least.width))
-            size.height = min(size.height, max(cap.height, least.height))
+            // (never under what the panel's own content needs either: a tall bar, a long draft, on a small screen)
+            size.width = min(size.width, max(cap.width, least.width, sender.minSize.width))
+            size.height = min(size.height, max(cap.height, least.height, sender.minSize.height))
         }
         return size
     }
