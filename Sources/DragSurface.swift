@@ -209,15 +209,18 @@ enum QCCursorRects {
         holders[key, default: []].insert(ObjectIdentifier(holder))
         w.disableCursorRects()
         if closing[key] == nil {
-            closing[key] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: nil) { _ in
-                forget(key)
+            closing[key] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: nil) { [weak w] _ in
+                forget(key, w)
             }
         }
     }
 
-    private static func forget(_ key: ObjectIdentifier) {
+    /// No one holds this window's rectangles any more: its entry goes, and they are on again (a window that closes while
+    /// held is not left with them off, should it be shown again).
+    private static func forget(_ key: ObjectIdentifier, _ w: NSWindow?) {
         holders[key] = nil
         if let o = closing.removeValue(forKey: key) { NotificationCenter.default.removeObserver(o) }
+        w?.enableCursorRects()
     }
 
     /// This holder lets go; true when it was the last one (the rectangles are on again).
@@ -226,8 +229,7 @@ enum QCCursorRects {
         guard var set = holders[key], set.remove(ObjectIdentifier(holder)) != nil else { return false }
         holders[key] = set
         guard set.isEmpty else { return false }
-        forget(key)
-        w.enableCursorRects()
+        forget(key, w)
         w.resetCursorRects()
         return true
     }
