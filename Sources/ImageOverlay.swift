@@ -376,6 +376,8 @@ final class QCCanvasView: NSView {
         if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
         layer?.borderColor = Self.hairline.cgColor
         layer?.borderWidth = 0.5
+        // the frame round a small picture (QCViewerLayout.leastSide) and behind a transparent one: a dark ground, not the dim
+        layer?.backgroundColor = NSColor(QCColor.code).cgColor
     }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()

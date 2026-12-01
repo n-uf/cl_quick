@@ -114,8 +114,16 @@ func imageViewerChecks() {
     check("viewer (C): a side toolbar that would stand under the ✕ starts below it", nearSquare.zoomBar.minY >= nearSquare.close.maxY + QCViewerLayout.edge
           && !nearSquare.zoomBar.intersects(nearSquare.close) && nearSquare.drawBar.maxY <= 520 - QCViewerLayout.edge, "\(nearSquare)")
     let small = QCViewerLayout.place(picture: CGSize(width: 200, height: 150), in: panelSize, editable: true, pencil: false)
-    check("viewer: a small picture stays its size (never past 100 %), with its toolbar, in the middle",
-          small.picture.size == CGSize(width: 200, height: 150) && small.picture.midX == 260 && small.zoomBar.minY == small.picture.minY - 38, "\(small)")
+    check("viewer: a small picture's frame is at least 160 pt each way (it stays its size, never past 100 %, in the frame's middle), with its toolbar, in the middle",
+          small.picture.size == CGSize(width: 200, height: 160) && small.picture.midX == 260 && small.zoomBar.minY == small.picture.minY - 38, "\(small)")
+    check("viewer: …a tiny one (16 × 16 px, 8 pt) and a strip (100 × 50 pt) get a 160 × 160 frame, room to zoom in and draw",
+          QCViewerLayout.place(picture: CGSize(width: 8, height: 8), in: panelSize, editable: true, pencil: false).picture.size == CGSize(width: 160, height: 160)
+          && QCViewerLayout.place(picture: CGSize(width: 100, height: 50), in: panelSize, editable: true, pencil: false).picture.size == CGSize(width: 160, height: 160))
+    check("viewer: …never more than the room, and a large picture's frame is its fitted size",
+          QCViewerLayout.frame(CGSize(width: 8, height: 8), in: CGSize(width: 120, height: 90)) == CGSize(width: 120, height: 90)
+          && QCViewerLayout.frame(landscape, in: CGSize(width: 500, height: 464)) == QCViewerLayout.fitted(landscape, in: CGSize(width: 500, height: 464)))
+    check("viewer: …and a strip's bar grows for its frame (46 + 160 + 10)",
+          QCViewerLayout.height(for: CGSize(width: 250, height: 50), width: 520, limit: 520, editable: false) == 216)
     check("viewer: the room the picture may fill is the panel less the toolbar and the margins",
           QCViewerLayout.box(.top, in: bar520) == CGRect(x: 10, y: 46, width: 500, height: 464)
           && QCViewerLayout.box(.right, in: bar520) == CGRect(x: 10, y: 10, width: 462, height: 500))
@@ -586,8 +594,9 @@ func imageViewerChecks() {
                   && o.canvas.frame.minY == 10 && o.closeKey.frame == QCViewerLayout.close(in: o.bounds.size) } == true,
               "\(String(describing: v.overlay.map { ($0.canvas.frame, $0.zoomBar.frame) }))")
         autoreleasepool { v.show(p1, edit: take) }
-        check("viewer (A3): …and a small one after it (206 pt): the bar is as it was for that, never shorter than its own frame, not the larger one before",
-              panel.frame.height == max(bar0.height, 206) && panel.frame.width == 520 && panel.frame.maxY == bar0.maxY && !v.vertical, "\(panel.frame) \(bar0)")
+        let smallNeed = QCViewerLayout.height(for: CGSize(width: 200, height: 150), width: 520, limit: 520, editable: true)
+        check("viewer (A3): …and a small one after it: the bar is as tall as that one needs (never shorter than its own frame), not the larger one before",
+              panel.frame.height == max(bar0.height, smallNeed) && panel.frame.width == 520 && panel.frame.maxY == bar0.maxY && !v.vertical, "\(panel.frame) \(bar0) \(smallNeed)")
     } else { check("viewer: fixtures (tall)", false) }
     v.close(); spin(0.2)
     check("viewer: closed, the panel is back to exactly the frame it had", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(bar0)")
@@ -635,6 +644,9 @@ func imageViewerChecks() {
         check("viewer: the settings card is not out", o.card.isHidden && !v.settingsOpen)
     } else { check("viewer: the lightbox exists after a press", false) }
     check("viewer: it opens fitted; a small picture shows at 100 %", v.fitting && v.percent == 100 && abs(v.magnification - 1 / v.backing) < 0.001, "\(v.percent) \(v.magnification)")
+    check("viewer: …in the middle of its 160 pt tall frame, on a dark ground", v.overlay.map { o in o.canvas.display == CGSize(width: 200, height: 150)
+              && o.canvas.offset == CGPoint(x: 0, y: 5) && !o.canvas.pannable && o.canvas.layer?.backgroundColor != nil } == true,
+          "\(String(describing: v.overlay.map { ($0.canvas.display, $0.canvas.offset) }))")
     check("viewer: a picture not sent yet can be drawn on", v.editable)
     let fittedFrame = v.overlay?.canvas.frame, barsBefore = v.overlay.map { [$0.zoomBar.frame, $0.drawBar.frame, $0.closeKey.frame] }
     v.zoomIn()
@@ -694,7 +706,7 @@ func imageViewerChecks() {
                      want.isSubset(of: said), "missing \(want.subtracting(said))") }
     }
     check("viewer: …the pill grew with them, the pencil where it was, the zoom's pill and the picture unmoved",
-          v.overlay.map { $0.drawBar.frame.width == 221 && $0.drawBar.frame.minX == $0.zoomBar.frame.maxX + 6 && $0.canvas.frame.size == CGSize(width: 200, height: 150) } == true)
+          v.overlay.map { $0.drawBar.frame.width == 221 && $0.drawBar.frame.minX == $0.zoomBar.frame.maxX + 6 && $0.canvas.frame.size == CGSize(width: 200, height: 160) } == true)
     v.strokes = [line, QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 9, y: 9)])]
     check("viewer: two strokes drawn", v.strokeCount == 2)
     check("viewer: ⌘Z takes the last one back", press(key("z", 6, .command)) && v.strokeCount == 1 && v.strokes == [line])

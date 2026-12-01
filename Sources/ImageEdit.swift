@@ -155,9 +155,19 @@ enum QCViewerLayout {
         return CGSize(width: max(picture.width * k, 1), height: max(picture.height * k, 1))
     }
 
+    /// The least side of the picture's frame (never more than the room): a small picture sits in the middle of it at its
+    /// fit (100 %), and zoomed in it has room to be looked at and drawn on.
+    static let leastSide: CGFloat = 160
+    /// The picture's frame in `box`: its fitted size, at least `leastSide` (or the room) each way.
+    static func frame(_ picture: CGSize, in box: CGSize) -> CGSize {
+        let fit = fitted(picture, in: box)
+        return CGSize(width: max(fit.width, min(box.width, leastSide)), height: max(fit.height, min(box.height, leastSide)))
+    }
+
     struct Placed: Equatable {
         var side: Side
-        /// The picture's frame: its fitted size, wherever the zoom is.
+        /// The picture's frame: its fitted size (at least `leastSide` each way, the picture in its middle), wherever the
+        /// zoom is.
         var picture: CGRect
         var zoomBar: CGRect
         /// .zero: no drawing pill (a sent picture).
@@ -172,7 +182,7 @@ enum QCViewerLayout {
         let side = side(of: picture)
         let vertical = side == .right
         let x = close(in: size)
-        let fit = fitted(picture, in: box(side, in: size).size)
+        let fit = frame(picture, in: box(side, in: size).size)
         let zl = QCViewerBar.length(QCViewerBar.zoom, vertical: vertical)
         let dl = QCViewerBar.length(QCViewerBar.draw(editable: editable, pencil: pencil), vertical: vertical)
         let longestDraw = QCViewerBar.length(QCViewerBar.draw(editable: editable, pencil: true), vertical: vertical)
@@ -207,15 +217,16 @@ enum QCViewerLayout {
     }
 
     /// How tall the bar grows for a picture while the viewer is up (A3: it hugs the block, so no dim is left above or
-    /// below): the toolbar's row, the fitted picture and the margin, or a portrait picture with its margins and room for
+    /// below): the toolbar's row, the picture's frame and the margin, or a portrait picture with its margins and room for
     /// the drawing toolbar down its side; never more than `limit`.
     static func height(for picture: CGSize, width: CGFloat, limit: CGFloat, editable: Bool) -> CGFloat {
         let size = CGSize(width: width, height: limit)
         let side = side(of: picture)
-        let fit = fitted(picture, in: box(side, in: size).size)
+        let fit = frame(picture, in: box(side, in: size).size)
         switch side {
         case .top:
-            return min(limit, (row + fit.height + margin).rounded(.up))
+            let block = row + fit.height + margin
+            return min(limit, block.rounded(.up))
         case .right:
             let need = (fit.height + 2 * margin).rounded(.up)
             let longest = QCViewerBar.length(QCViewerBar.zoom, vertical: true)
