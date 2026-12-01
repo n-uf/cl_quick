@@ -236,6 +236,14 @@ func scenario(_ name: String, families: [QuickChatModelChoice]) {
     // (and ⇧End, ⇧Home) step nothing either
     m.choose(families[0]); m.choose(QuickChatThinking.off); spin(0.2)
     let atStart = (m.resolvedModel.family, m.effectiveThinking)
+    // A key the panel doesn't take goes on to the first responder, and the field beeps at most of these (no text binding:
+    // NSBeep, 82 alert sounds a layout, 1,476 a run, on the operator's Mac). What is checked here is only that the panel's
+    // sendEvent steps nothing, so while they are sent a silent stand-in (Checks/quiet.swift) has the keyboard; the field
+    // gets it back after.
+    let field = p.firstResponder
+    let sink = SilentKeySink(frame: .zero)
+    p.contentView?.addSubview(sink)
+    check("\(name): the silent stand-in takes the keyboard for the keys that aren't ours", p.makeFirstResponder(sink) && p.firstResponder === sink)
     for f in [NSEvent.ModifierFlags.command, [.command, .option], [.command, .shift], [.command, .control], [.command, .control, .option], [.command, .option, .shift], [.control], [.option], []] {
         for (k, c) in [arrowRight, arrowLeft, arrowUp, arrowDown] { key(k, c, f.union(.function)); key(k, c, f) }
     }
@@ -248,6 +256,10 @@ func scenario(_ name: String, families: [QuickChatModelChoice]) {
     // ⇧fn↑ ⇧fn↓ scroll the answers (the panel check's), and never step
     key(up.0, up.1, [.shift, .function, .numericPad]); key(down.0, down.1, [.shift])
     check("\(name): ⇧fn↑ and ⇧fn↓ step neither model nor thinking", (m.resolvedModel.family, m.effectiveThinking) == atStart, "\(m.resolvedModel.family) \(m.effectiveThinking)")
+    // 130 never ours, and ⇧fn↑ ⇧fn↓ too where there are no answers to scroll
+    check("\(name): every key that wasn't ours reached the silent stand-in", (130...132).contains(sink.keys), "\(sink.keys)")
+    _ = p.makeFirstResponder(field); sink.removeFromSuperview()
+    check("\(name): the field has the keyboard back", p.firstResponder === field)
     m.choose(top); m.choose(QuickChatThinking.high); spin(0.3)
     // the window's own hit test, at the real coordinates: a press on any bar or label never starts a move, and the
     // empty gap after the controls does (so the frames are where the window sees them)
