@@ -757,11 +757,56 @@ func imageViewerChecks() {
               panel.frame.size == CGSize(width: 1000, height: 669) && panel.frame.maxY == dragged.maxY && abs(panel.frame.midX - dragged.midX) <= 0.5
               && abs(o.canvas.display.height - o.canvas.bounds.height) < 1.5 && abs(o.canvas.display.width - o.canvas.bounds.width) < 1 && abs(v.percent - 127.55) < 0.2,
               "\(panel.frame) \(dragged) \(o.canvas.display) \(o.canvas.bounds)")
+        // dragged under the bar's width (but over the least the guard allows): the panel hugs the picture at that size, it does
+        // not spring back to the bar's 520 with bands
+        v.fit()
+        userSize(450, 400)
+        panel.endResize(); spin(0.15)
+        check("viewer (resize): a landscape dragged to 450 pt wide (under the bar's 520, over the 419 least) hugs the picture when it ends: 450 wide, no band on either axis (±1 pt), not sprung back to the bar's width",
+              panel.frame.width == 450 && abs(o.canvas.display.width - o.canvas.bounds.width) <= 1 && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01 && !o.canvas.pannable,
+              "\(panel.frame) \(o.canvas.display) \(o.canvas.bounds)")
+        // dragged past the cap: the guard stops the drag at 85 % of the screen, so the zoom that filled the surface is the one
+        // the panel keeps when it ends (no shrink after release that would crop the picture)
+        let roomyScreen2 = QCQuiet.screen
+        v.fit()
+        QCQuiet.screen = NSRect(x: start.minX - 50, y: start.maxY - 900, width: 1100, height: 950)
+        let capNow = QCViewerLayout.cap(of: QCQuiet.screen)
+        let asked = panel.delegate?.windowWillResize?(panel, to: NSSize(width: 2000, height: 1500))
+        check("viewer (resize): the guard stops a drag past 85 % of the screen (935 × 807 on this one) and keeps the least on the other side", asked == NSSize(width: capNow.width, height: capNow.height)
+              && panel.delegate?.windowWillResize?(panel, to: NSSize(width: 300, height: 100)) == NSSize(width: 419, height: 168), "\(String(describing: asked)) \(capNow)")
+        userSize(asked?.width ?? 0, asked?.height ?? 0)
+        panel.endResize(); spin(0.15)
+        check("viewer (resize): …so after release the panel is within the cap, there is no jump, and the picture is whole: zoom × picture fits the surface, nothing cropped",
+              panel.frame.width <= capNow.width && panel.frame.height <= capNow.height && o.canvas.display.width <= o.canvas.bounds.width + 0.5
+              && o.canvas.display.height <= o.canvas.bounds.height + 0.5 && !o.canvas.pannable && QCQuiet.screen.contains(panel.frame),
+              "\(panel.frame) \(capNow) \(o.canvas.display) \(o.canvas.bounds)")
+        QCQuiet.screen = roomyScreen2
         v.fit()
         check("viewer (resize): Fit (⌘0) is still the fit at the size it opens at: 100 % and the opening frame's size", v.fitting && v.percent == 100 && panel.frame.size == grown.size, "\(v.percent) \(panel.frame)")
         v.close(); spin(0.2)          // (the resize moved the anchor to where the user left the panel: closed and opened again it starts from the bar)
         check("viewer (restore): closed after a resize, the bar's exact frame comes back", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(bar0)")
         autoreleasepool { v.show(p2, edit: take) }
+    }
+    // zoom steps where the width changes (150 % and 75 %), the panel near the screen's right edge, where the middle is slid in
+    // and rounded: our own width-first frame is no move of the user's, so the anchor does not drift and the frame comes back
+    if v.overlay != nil {
+        let screenWas = QCQuiet.screen
+        QCQuiet.screen = NSRect(x: screenWas.minX, y: screenWas.minY, width: panel.frame.maxX + 10 - screenWas.minX, height: screenWas.height)
+        v.fit()
+        let beforeEdge = panel.frame
+        v.zoomIn()
+        let wideEdge = panel.frame
+        v.zoomOut()
+        let backEdge = panel.frame
+        v.zoomOut()
+        let narrowEdge = panel.frame
+        v.zoomIn()
+        check("viewer (anchor): near the screen's right edge a zoom step that changes the width (150 %: slid in; 75 %: narrower) and its opposite bring the very same frame back, the anchor not drifting",
+              wideEdge.width > beforeEdge.width && wideEdge.maxX == QCQuiet.screen.maxX && narrowEdge.width < beforeEdge.width && backEdge == beforeEdge && panel.frame == beforeEdge
+              && QuickChat.shared.lightboxAnchor.map { $0.midX == beforeEdge.midX && $0.top == beforeEdge.maxY - QCViewerLayout.strip } == true,
+              "\(beforeEdge) \(wideEdge) \(backEdge) \(narrowEdge) \(panel.frame) \(String(describing: QuickChat.shared.lightboxAnchor))")
+        QCQuiet.screen = screenWas
+        v.fit()
     }
     if let tallPic = solid(600, 1400) {
         autoreleasepool { v.show(tallPic, edit: take) }
@@ -1533,6 +1578,18 @@ func imageViewerChecks() {
         check("viewer (small): ⌘0 returns to the opening zoom and the opening frame", press(key("0", 29, .command)) && v.fitting && abs(v.percent - want190) < 0.01 && panel.frame == opened, "\(v.percent) \(panel.frame) \(opened)")
         v.zoomOut(); v.zoomOut(); v.fit()
         check("viewer (small): …and so does the Fit key", v.fitting && abs(v.percent - want190) < 0.01 && panel.frame == opened)
+        // what a live canvas draws with (not only the rule): 274 % is filtered, 200 % repeats the pixels
+        func drawnWith() -> CGInterpolationQuality? {
+            guard let c = v.overlay?.canvas, let rep = c.bitmapImageRepForCachingDisplay(in: c.bounds) else { return nil }
+            c.cacheDisplay(in: c.bounds, to: rep)
+            return c.drewWith
+        }
+        let at274 = drawnWith()
+        v.zoomOut()
+        let at200 = drawnWith()
+        check("viewer (small): a live canvas draws a 274 % picture filtered (.high) and a 200 % one with its pixels repeated (.none)",
+              v.percent == 200 && at274 == .high && at200 == CGInterpolationQuality.none, "\(String(describing: at274)) \(String(describing: at200)) \(v.percent)")
+        v.fit()
         // a picture of 20 pt: enlarged to the top step and no further, centred in its surface with even margins
         autoreleasepool { v.show(s40, edit: take) }
         let p40 = panel.frame
