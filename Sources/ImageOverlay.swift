@@ -12,6 +12,18 @@ import SwiftUI
 final class QCViewerOverlay: NSView {
     unowned let viewer: QCImageViewer
     let canvas = QCCanvasView(frame: .zero)
+    /// The soft shadow under the picture (the canvas clips to its corners, so its own layer can cast none): with the
+    /// canvas's hairline it shows where a dark picture ends on the dim.
+    let edge: NSView = {
+        let v = NSView(frame: .zero)
+        v.wantsLayer = true
+        let s = NSShadow()                         // (AppKit keeps a view's layer shadow as the view's `shadow` says)
+        s.shadowColor = NSColor.black.withAlphaComponent(0.55)
+        s.shadowBlurRadius = 10
+        s.shadowOffset = NSSize(width: 0, height: -2)
+        v.shadow = s
+        return v
+    }()
     let column: QCViewerHost<QCViewerColumn>
     let card: QCViewerHost<QCPenCard>
     /// Who had the keyboard before the lightbox took it (the field, mostly), given back when it goes.
@@ -51,6 +63,7 @@ final class QCViewerOverlay: NSView {
         layer?.masksToBounds = true
         if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
         canvas.viewer = viewer
+        addSubview(edge)
         addSubview(canvas)
         addSubview(column)
         addSubview(card)
@@ -66,8 +79,19 @@ final class QCViewerOverlay: NSView {
     // a press here never starts a move of the panel
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// A click on the dimmed area (the picture, the column and the card take their own).
-    override func mouseDown(with event: NSEvent) { viewer.close() }
+    /// How far around the picture a press on the dim is a near miss, not a close.
+    static let nearPicture: CGFloat = 16
+    /// Whether a press on the dim at `p` closes the lightbox: never while drawing (only ✕, Esc and ⌘W close then), and not
+    /// just outside the picture, where a press meant for its edge lands.
+    static func pressCloses(at p: CGPoint, picture: CGRect, pencil: Bool) -> Bool {
+        !pencil && !picture.insetBy(dx: -nearPicture, dy: -nearPicture).contains(p)
+    }
+    /// A click on the dimmed area (the picture, the column and the card take their own). Marks drawn are kept when it
+    /// closes: they go into the picture, as on ✕.
+    override func mouseDown(with event: NSEvent) {
+        guard Self.pressCloses(at: convert(event.locationInWindow, from: nil), picture: canvas.frame, pencil: viewer.pencil) else { return }
+        viewer.close()
+    }
 
     /// Esc closes it, and so does Return (✕ carries the keyboard's focus ring: it is the button Return presses); nothing else
     /// typed goes to the field behind the dim.
@@ -95,6 +119,8 @@ final class QCViewerOverlay: NSView {
         let size = bounds.size
         let rect = QCViewerLayout.picture(displayed: canvas.display, in: size)
         canvas.frame = rect
+        edge.frame = rect
+        edge.layer?.shadowPath = CGPath(roundedRect: edge.bounds, cornerWidth: QCViewerLayout.corner, cornerHeight: QCViewerLayout.corner, transform: nil)
         canvas.clampCentre()
         canvas.needsDisplay = true
         let items = QCViewerColumn.items(fitting: viewer.fitting, editable: viewer.editable, pencil: viewer.pencil)
@@ -201,12 +227,22 @@ final class QCCanvasView: NSView {
     /// The picture is larger than its box: a drag pans it.
     var pannable: Bool { display.width > bounds.width + 0.5 || display.height > bounds.height + 0.5 }
 
+    /// The picture's edge: a light hairline (one screen pixel) at its rounded corners, so a dark picture doesn't melt into
+    /// the dim.
+    static let hairline = NSColor(white: 1, alpha: 0.28)
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = QCViewerLayout.corner
         layer?.masksToBounds = true
         if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
+        layer?.borderColor = Self.hairline.cgColor
+        layer?.borderWidth = 0.5
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        layer?.borderWidth = 1 / max(window?.backingScaleFactor ?? 2, 1)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
