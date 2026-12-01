@@ -4,17 +4,19 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
-- **The picture viewer is cleaner to use.** The picture has a light hairline edge and a soft shadow, so a dark screenshot
-  no longer melts into the dim. While drawing, a click on the dim no longer closes the viewer (✕, Esc and ⌘W do), and a
-  click just outside the picture never does; a click further out with marks on it keeps them, drawn into the picture as on ✕.
-  The picture now takes the room: the full width less a 10 pt margin, under one toolbar row (a portrait picture gets
-  the toolbar down its right side), and the bar grows only as tall as the picture needs. The ✕ stands alone in the top
-  right corner. The toolbar is two groups: zoom (−, the percent, +, Fit, greyed while fitted) and drawing (the pencil;
-  while drawing also pen, highlighter, box, arrow, the colour, undo and Reset all). The colour card drops over the picture.
-  A zoomed picture moves inside its frame; the toolbar and the ✕ never move. Clear is now **Reset all**: every mark off and
+- **The picture viewer is one window that follows the picture.** The window is the chat panel itself, with a clear 44 pt strip
+  on top and the picture under it, edge to edge with rounded corners: no dim, no frame, nothing of the chat behind it. In
+  the strip is one translucent capsule, centred (zoom: −, the percent, +, Fit, greyed while fitted; a divider; drawing: the
+  pencil, and while drawing pen, highlighter, box, arrow, the colour, undo and Reset all) and the round ✕ at its right end;
+  a press anywhere else in the strip drags the window. The window grows with the zoom: as tall as the picture plus the
+  strip (at least 200 pt of picture), never narrower than the bar was, at most 85 % of the screen; past that the picture
+  moves inside it. The strip rises from where the bar's top was, the window grows sideways around its middle and is slid
+  back inside the screen when it would leave it; zooming out shrinks it again and closing gives back the exact frame it had.
+  The chosen drawing tool has a quiet neutral highlight, the pencil is on when its icon turns the app's orange, and the
+  colour card drops down over the picture, its chosen thickness lit the same way. Clear is **Reset all**: every mark off and
   the whole picture again, with ⌘Z to bring the marks back. While the viewer is open the pointer is its own: a ring the
-  size of the mark for the pen and highlighter, a crosshair for the box and arrow, an open hand over a zoomed picture, a
-  pointing hand on the keys (the arrow on a greyed one), never the field's I-beam from behind the dim.
+  size of the mark for the pen and highlighter, a crosshair for the box and arrow, an open hand over a picture larger than
+  the window, a pointing hand on the keys (the arrow on a greyed one), never the field's I-beam from behind it.
 - **The camera key says so when Screen Recording is off.** Without the permission macOS refused the picker and the key did
   nothing; now the bar says what to turn on, with an Open System Settings key (it hides the panel first), and the chat stays where it is.
   The steps cover cl_quick missing from the list (click + and choose it in Applications; remove it with − and add it again
