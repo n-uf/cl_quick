@@ -182,7 +182,7 @@ func imageViewerChecks() {
     m.newChat()
 
     // ── the lightbox, the column's state, the keys ───────────────────────────────────────────────────────────────────
-    for name in ["minus.magnifyingglass", "plus.magnifyingglass", "arrow.up.left.and.down.right.magnifyingglass", "pencil", "arrow.uturn.backward", "trash", "xmark"]
+    for name in ["minus.magnifyingglass", "plus.magnifyingglass", "arrow.up.left.and.down.right.magnifyingglass", "pencil", "arrow.uturn.backward", "arrow.counterclockwise", "xmark"]
         + QCTool.allCases.map(\.symbol) {
         check("viewer: the symbol \(name) exists", NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
     }
@@ -291,8 +291,41 @@ func imageViewerChecks() {
                   "\(String(describing: look?(centre)))")
             check("viewer (press): a press on the dim, on the card's place or on the field's goes to the lightbox, never to what is behind it",
                   [dimAt, card.map { NSPoint(x: $0.midX, y: $0.midY) } ?? dimAt, NSPoint(x: host.bounds.midX, y: 30)].allSatisfy { QCDragView.hit(at: $0, in: panel) === o })
+
+            // the pointer is the lightbox's alone while it is up (no cursor is put on the real pointer here: applyCursor)
+            var applied: [NSCursor] = []
+            let apply = QCViewerOverlay.applyCursor
+            QCViewerOverlay.applyCursor = { applied.append($0) }
+            var field: QCTextView?
+            func findField(_ v: NSView) { if field == nil { if let t = v as? QCTextView { field = t } else { v.subviews.forEach(findField) } } }
+            findField(host)
+            check("viewer (pointer): the chat's cursor rectangles are off while it is up (the field's I-beam)", !panel.areCursorRectsEnabled)
+            check("viewer (pointer): the chat's own pointers stand back under it (the field, the hosting view, a drag surface), the lightbox's don't",
+                  field.map { QCImageViewer.shared.covers($0) } == true && QCImageViewer.shared.covers(host)
+                  && !QCImageViewer.shared.covers(o.canvas) && !QCImageViewer.shared.covers(o.column)
+                  && QCDragView.cursor(at: dimAt, in: panel) == nil && QCDragView.cursor(at: NSPoint(x: host.bounds.midX, y: 30), in: panel) == nil)
+            let inO = { (p: NSPoint) in o.convert(p, from: nil) }
+            spin(0.2)
+            let key = NSPoint(x: o.column.frame.midX, y: o.column.frame.minY + QCViewerLayout.columnWidth / 2)
+            check("viewer (pointer): the arrow on the dim, the arrow on a fitted picture, the pointing hand on a key of the column",
+                  o.cursor(at: inO(dimAt)) === NSCursor.arrow && o.cursor(at: inO(centre)) === NSCursor.arrow && o.cursor(at: key) === NSCursor.pointingHand,
+                  "\(o.cursor(at: key)) \(o.column.frame)")
+            v.togglePencil()
+            check("viewer (pointer): drawing, the crosshair on the picture; the dim stays the arrow",
+                  o.cursor(at: inO(centre)) === NSCursor.crosshair && o.cursor(at: inO(dimAt)) === NSCursor.arrow)
+            o.cursorUpdate(with: NSEvent.mouseEvent(with: .mouseMoved, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+            check("viewer (pointer): a cursor update over the picture puts the crosshair on", applied.last === NSCursor.crosshair, "\(applied)")
+            v.togglePencil()
+            v.zoomIn(); v.zoomIn(); v.zoomIn()
+            check("viewer (pointer): zoomed past its box, the open hand on the picture (a drag pans it)",
+                  o.canvas.pannable && o.cursor(at: NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === NSCursor.openHand)
+            v.fit()
+            QCViewerOverlay.applyCursor = apply
         } else { check("viewer (press): a press on the card opens the lightbox", false) }
         v.close(); spin(0.2)
+        check("viewer (pointer): closed, the chat's cursor rectangles are back on and its pointers its own again",
+              panel.areCursorRectsEnabled && !QCImageViewer.shared.covers(host))
         check("viewer (press): the press window is gone again", NSApp.windows.count == windowsBefore, "\(NSApp.windows.count) \(windowsBefore)")
         m.images = []; m.newChat(); spinQuiet(panel)
         check("viewer (slot): the slot is found from the hosting view's last subviews: one of them or in one",
@@ -370,7 +403,10 @@ func imageViewerChecks() {
               "\(o.column.frame) \(frame)")
         check("viewer: …and lies in the panel", NSRect(origin: .zero, size: panelSize).contains(o.column.frame))
         check("viewer: …fitted, it holds ✕, − +, and the pencil: no Fit, no percent",
-              items == [.close, .gap(0), .zoomIn, .zoomOut, .gap(1), .pencil], "\(items)")
+              items == [.close, .zoomIn, .zoomOut, .gap(1), .pencil], "\(items)")
+        check("viewer: the column is compact: its keys touch (one even step), one 6 pt gap before the drawing's keys, 4 pt from the picture",
+              QCViewerColumn.spacing == 0 && QCViewerColumn.gapHeight == 6 && QCViewerLayout.gap == 4
+              && o.column.frame.height == 4 * QCViewerLayout.columnWidth + 6, "\(o.column.frame)")
         check("viewer: the settings card is not out", o.card.isHidden && !v.settingsOpen)
     } else { check("viewer: the lightbox exists after a press", false) }
     check("viewer: it opens fitted; a small picture shows at 100 %", v.fitting && v.percent == 100 && abs(v.magnification - 1 / v.backing) < 0.001, "\(v.percent) \(v.magnification)")
@@ -378,7 +414,7 @@ func imageViewerChecks() {
     v.zoomIn()
     check("viewer: + goes to 150 % and leaves the fit", v.percent == 150 && !v.fitting && abs(v.magnification - 1.5 / v.backing) < 0.001, "\(v.percent)")
     check("viewer: …and the column then has Fit and the percent, under − and +",
-          QCViewerColumn.items(fitting: v.fitting, editable: v.editable, pencil: v.pencil) == [.close, .gap(0), .zoomIn, .zoomOut, .fit, .percent, .gap(1), .pencil])
+          QCViewerColumn.items(fitting: v.fitting, editable: v.editable, pencil: v.pencil) == [.close, .zoomIn, .zoomOut, .fit, .percent, .gap(1), .pencil])
     check("viewer: …and its frame is as tall as its rows",
           v.overlay.map { $0.column.frame.height == QCViewerColumn.height(of: QCViewerColumn.items(fitting: false, editable: true, pencil: false)) } == true)
     v.zoomIn(); v.zoomIn(); v.zoomIn(); v.zoomIn(); v.zoomIn()
@@ -413,8 +449,8 @@ func imageViewerChecks() {
     // the pencil
     v.togglePencil()
     check("viewer: the pencil toggles on", v.pencil)
-    check("viewer: …and the column then has the four tools, the colour, undo and clear under it",
-          QCViewerColumn.items(fitting: true, editable: true, pencil: true) == [.close, .gap(0), .zoomIn, .zoomOut, .gap(1), .pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .undo, .clear])
+    check("viewer: …and the column then has the four tools, the colour, undo and Reset all under it",
+          QCViewerColumn.items(fitting: true, editable: true, pencil: true) == [.close, .zoomIn, .zoomOut, .gap(1), .pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .undo, .reset])
     check("viewer: …the column grew with them", v.overlay.map { $0.column.frame.height == QCViewerColumn.height(of: QCViewerColumn.items(fitting: true, editable: true, pencil: true)) } == true)
     v.strokes = [line, QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 9, y: 9)])]
     check("viewer: two strokes drawn", v.strokeCount == 2)
@@ -428,9 +464,28 @@ func imageViewerChecks() {
     v.undo()
     check("viewer: undo takes the last mark of any kind (an arrow), then the box, then the highlighter",
           v.strokes == [line, hlMark, boxM] && { v.undo(); return v.strokes == [line, hlMark] }() && { v.undo(); return v.strokes == [line] }() && v.strokeCount == 1)
+    // Reset all: every mark off and the fit again; the pen as it was; undo brings the marks back as one step
     v.strokes = [line, hlMark, boxM, arrowM]
-    v.clear()
-    check("viewer: Clear takes every mark away", v.strokeCount == 0 && v.strokes.isEmpty)
+    v.pen = QCPen(tool: .box, ink: .blue, thickness: .thick)
+    v.zoomIn(); v.zoomIn()
+    check("viewer: (zoomed, with four marks: Reset all can be pressed)", !v.fitting && v.canReset && v.canUndo)
+    v.resetAll()
+    check("viewer: Reset all takes every mark away and fits the picture again", v.strokeCount == 0 && v.strokes.isEmpty && v.fitting && v.percent == 100,
+          "\(v.strokeCount) \(v.fitting) \(v.percent)")
+    check("viewer: …the pen's tool, colour and thickness stay, and so does the pencil",
+          v.pen == QCPen(tool: .box, ink: .blue, thickness: .thick) && v.pencil)
+    check("viewer: …fitted with no mark, there is nothing to reset", !v.canReset)
+    check("viewer: …and undo can bring the marks back", v.canUndo)
+    check("viewer: ⌘Z after Reset all brings every mark back, as one step", press(key("z", 6, .command)) && v.strokes == [line, hlMark, boxM, arrowM] && v.strokeCount == 4)
+    v.resetAll()
+    v.strokes = [hlMark]                              // a mark drawn after the reset
+    v.undo()
+    check("viewer: a mark drawn after Reset all is undone first", v.strokes.isEmpty && v.canUndo)
+    v.undo()
+    check("viewer: …then the reset", v.strokes == [line, hlMark, boxM, arrowM])
+    v.undo(); v.undo(); v.undo(); v.undo()
+    check("viewer: …and with every mark undone there is nothing more to undo", v.strokes.isEmpty && !v.canUndo, "\(v.strokes.count)")
+    v.pen = QCPen()
 
     // the pen's marks by the mouse (events handed straight to the view; the pen's settings are the viewer's)
     func viewPoint(_ px: CGFloat, _ py: CGFloat) -> NSPoint {
@@ -479,7 +534,7 @@ func imageViewerChecks() {
     handed.removeAll()
     v.undo()
     check("viewer: after a flush the marks are in the picture, so there is nothing to undo", v.strokeCount == 0 && v.pencil)
-    v.clear()
+    v.resetAll()
     check("viewer: with no mark, closing hands nothing on (nothing changes)", { v.close(); return handed.isEmpty && v.overlay == nil && v.current == nil }())
 
     // closing with a stroke hands the flattened picture on; Esc closes
@@ -503,11 +558,11 @@ func imageViewerChecks() {
     spinUntil(10) { handed.count == 2 }
     check("viewer: …and the strokes on the first were kept first", handed.count == 2 && handed[1].id == p1.id)
     check("viewer: a sent picture is view and zoom only: no pencil, no strokes", !v.editable && !v.pencil && v.strokeCount == 0)
-    v.togglePencil(); v.toggleSettings(); v.strokes = []; v.undo(); v.clear()
+    v.togglePencil(); v.toggleSettings(); v.strokes = []; v.undo(); v.resetAll()
     check("viewer: …the pencil does nothing there", !v.pencil && !v.settingsOpen)
     let sentItems = QCViewerColumn.items(fitting: v.fitting, editable: v.editable, pencil: v.pencil)
-    check("viewer: …and the column has no pencil, nor undo, nor clear (✕, − + and, zoomed, Fit and the percent only)",
-          !sentItems.contains(.pencil) && !sentItems.contains(.undo) && !sentItems.contains(.clear) && sentItems == [.close, .gap(0), .zoomIn, .zoomOut], "\(sentItems)")
+    check("viewer: …and the column has no pencil, nor undo, nor Reset all (✕, − + and, zoomed, Fit and the percent only)",
+          !sentItems.contains(.pencil) && !sentItems.contains(.undo) && !sentItems.contains(.reset) && sentItems == [.close, .zoomIn, .zoomOut], "\(sentItems)")
     if let o = v.overlay {
         let want = QCViewerLayout.box(in: panelSize).size
         check("viewer: a large picture opens fitted, whole in the panel, with its margin",
@@ -539,6 +594,50 @@ func imageViewerChecks() {
         check("viewer: a click on the dimmed area closes it", v.overlay == nil && o.superview == nil)
     } else { check("viewer: the lightbox opens again", false) }
     check("viewer: …and nothing handed on (no mark)", handed.count == 2)
+
+    // a press on the dim never closes while drawing, nor just outside the picture; with marks (pencil off) it closes and keeps them
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        o.frame = NSRect(origin: .zero, size: panelSize)
+        let pic = o.canvas.frame
+        func dimPress(_ p: NSPoint) { o.mouseDown(with: mouse(.leftMouseDown, o.convert(p, to: nil))) }
+        check("viewer: the rule: drawing, no dim press closes; else a press within 16 pt of the picture doesn't, one further out does",
+              !QCViewerOverlay.pressCloses(at: CGPoint(x: 5, y: 5), picture: pic, pencil: true)
+              && !QCViewerOverlay.pressCloses(at: CGPoint(x: pic.maxX + 10, y: pic.midY), picture: pic, pencil: false)
+              && !QCViewerOverlay.pressCloses(at: CGPoint(x: pic.midX, y: pic.minY - 15), picture: pic, pencil: false)
+              && QCViewerOverlay.pressCloses(at: CGPoint(x: pic.minX - 20, y: pic.midY), picture: pic, pencil: false))
+        v.togglePencil()
+        dimPress(NSPoint(x: 10, y: 10))
+        dimPress(NSPoint(x: pic.minX - 4, y: pic.midY))
+        check("viewer: while drawing, a press on the dim (far out, or just outside the picture) leaves it open", v.overlay === o && v.pencil)
+        check("viewer: …and draws nothing", v.strokeCount == 0)
+        v.togglePencil()
+        dimPress(NSPoint(x: pic.maxX + 8, y: pic.maxY + 8))
+        check("viewer: pencil off, a press just outside the picture's corner leaves it open", v.overlay === o)
+        v.strokes = [QCStroke(points: [CGPoint(x: 10, y: 150), CGPoint(x: 390, y: 150)])]
+        let before = handed.count
+        dimPress(NSPoint(x: 10, y: 10))
+        check("viewer: pencil off with marks, a press far out on the dim closes it", v.overlay == nil)
+        spinUntil(10) { handed.count == before + 1 }
+        check("viewer: …and the marks are kept: drawn into the picture, which takes the attachment's place",
+              handed.count == before + 1 && handed.last?.id == p1.id && near(pixel(handed[handed.count - 1], 200, 150), clay), "\(handed.count) \(before)")
+    } else { check("viewer: the lightbox opens again (dim presses)", false) }
+
+    // the picture's edge: a light hairline at its corners and a soft shadow under it, so a dark picture shows where it ends
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        o.frame = NSRect(origin: .zero, size: panelSize)
+        let edgeColour = o.canvas.layer?.borderColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
+        check("viewer: the picture has a hairline edge: white at about 28 %, one screen pixel or less",
+              edgeColour.map { $0.redComponent > 0.95 && $0.alphaComponent > 0.24 && $0.alphaComponent < 0.32 } == true
+              && (o.canvas.layer?.borderWidth ?? 0) > 0 && (o.canvas.layer?.borderWidth ?? 9) <= 1, "\(String(describing: edgeColour)) \(o.canvas.layer?.borderWidth ?? -1)")
+        check("viewer: …and a soft shadow under it, at its rounded corners, below the picture",
+              o.edge.frame == o.canvas.frame && (o.edge.shadow?.shadowBlurRadius ?? 0) > 4 && (o.edge.shadow?.shadowColor?.alphaComponent ?? 0) > 0.3
+              && o.edge.layer?.shadowPath != nil
+              && (o.subviews.firstIndex(of: o.edge) ?? 99) < (o.subviews.firstIndex(of: o.canvas) ?? -1),
+              "\(o.edge.frame) \(o.canvas.frame) \(String(describing: o.edge.shadow)) \(String(describing: o.edge.layer?.shadowPath)) \(o.subviews.firstIndex(of: o.edge) ?? -1)")
+        v.close()
+    }
 
     // the pen's settings: the card beside the column; the last tool, colour and thickness are kept for the run, in memory only
     autoreleasepool { v.show(p1, edit: take) }
