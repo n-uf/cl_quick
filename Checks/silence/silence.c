@@ -15,11 +15,13 @@
 // loaded image's import sections hold a real function, and (AppKit loaded) that the slots NSBeep's own calls go through
 // (decoded from its code: the shared cache keeps them in a GOT region outside AppKit's sections) hold the stubs. If not,
 // the program stops (exit 6) before any check can sound (on a GitHub runner it only warns). At exit, if anything was
-// swallowed, it prints each one (what, and the last check the suite had named) and the program fails (exit 5): a check
-// that would have beeped is a bug to read in text, not to hear. QC_SILENCE_PROBE=1 reports instead of stopping.
+// swallowed, it prints each one (what, and the last check the suite had named) and the program fails (exit 5, or the
+// nonzero code it was already exiting with; exit() is interposed to know it): a check that would have beeped is a bug to
+// read in text, not to hear. QC_SILENCE_PROBE=1 reports instead of stopping.
 //
 // API (found with dlsym, so a program without this library simply doesn't find it):
 //   int  qc_silence_armed(void)                1 when the guard holds
+//   int  qc_silence_interposed(void)           1 when interposing is on (the program's own calls reach the stubs)
 //   int  qc_silence_count(void)                what was swallowed so far
 //   void qc_silence_reset(void)                forget it (the self-test only)
 //   void qc_silence_region(const char *name)   the check that just ran, for the report
@@ -32,6 +34,7 @@
 #include <mach-o/loader.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <os/lock.h>
 #include <ptrauth.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -51,27 +54,36 @@ extern int CGDisplayVisualBell(void);   // its arguments are unknown and unused 
 static _Atomic int qc_count;
 static struct { const char *what; unsigned int sound; char region[200]; } qc_seen[QC_MAX];
 static char qc_region_now[200] = "(before the first check)";
-static int qc_armed_ok;
+static os_unfair_lock qc_region_lock = OS_UNFAIR_LOCK_INIT;   // the region is set on the main thread, read by any
+static int qc_armed_ok, qc_interposed_ok;
 
 void qc_silence_region(const char *name) {
     if (!name) return;
+    os_unfair_lock_lock(&qc_region_lock);
     strlcpy(qc_region_now, name, sizeof qc_region_now);
+    os_unfair_lock_unlock(&qc_region_lock);
 }
 
 int qc_silence_count(void) { return atomic_load(&qc_count); }
 void qc_silence_reset(void) { atomic_store(&qc_count, 0); }
 int qc_silence_armed(void) { return qc_armed_ok; }
+/// 1 when dyld interposing is on (this program's own calls reach the stubs), whether or not NSBeep's path was proven
+int qc_silence_interposed(void) { return qc_interposed_ok; }
 
 static void qc_swallow(const char *what, unsigned int sound) {
+    char region[200];
+    os_unfair_lock_lock(&qc_region_lock);
+    strlcpy(region, qc_region_now, sizeof region);
+    os_unfair_lock_unlock(&qc_region_lock);
     int n = atomic_fetch_add(&qc_count, 1);
     if (n < QC_MAX) {
         qc_seen[n].what = what;
         qc_seen[n].sound = sound;
-        strlcpy(qc_seen[n].region, qc_region_now, sizeof qc_seen[n].region);
+        strlcpy(qc_seen[n].region, region, sizeof qc_seen[n].region);
     }
     // in the suite's own output, in order (Swift's print writes to this same stdout)
     fflush(stdout);
-    fprintf(stdout, "SILENCED %s (sound %u), swallow #%d, after check: %s\n", what, sound, n + 1, qc_region_now);
+    fprintf(stdout, "SILENCED %s (sound %u), swallow #%d, after check: %s\n", what, sound, n + 1, region);
     fflush(stdout);
 }
 
@@ -87,7 +99,11 @@ static void qc_PlaySystemSoundWithCompletion(SystemSoundID s, void (^done)(void)
     qc_swallow("AudioServicesPlaySystemSoundWithCompletion", s);
     if (done) dispatch_async(dispatch_get_main_queue(), done);
 }
-static void qc_PlaySystemSoundWithOptions(SystemSoundID s) { qc_swallow("AudioServicesPlaySystemSoundWithOptions", s); }
+static void qc_PlaySystemSoundWithOptions(SystemSoundID s, CFDictionaryRef options, void (^done)(void)) {
+    (void)options;
+    qc_swallow("AudioServicesPlaySystemSoundWithOptions", s);
+    if (done) dispatch_async(dispatch_get_main_queue(), done);
+}
 static void qc_StartSystemSound(SystemSoundID s) { qc_swallow("AudioServicesStartSystemSound", s); }
 static int qc_DefaultVisualBell(void) { qc_swallow("SLDisplayDefaultVisualBell (screen flash)", 0); return 0; }
 static int qc_VisualBell(void) { qc_swallow("SLDisplayVisualBell (screen flash)", 0); return 0; }
@@ -95,6 +111,14 @@ static int qc_VisualBell(void) { qc_swallow("SLDisplayVisualBell (screen flash)"
 // AudioServicesPlaySystemSoundWithOptions isn't in the SDK headers; its address is all the tuple needs
 extern void AudioServicesPlaySystemSoundWithOptions(SystemSoundID, CFDictionaryRef, void (^)(void));
 extern void AudioServicesStartSystemSound(SystemSoundID);
+
+// The exit status the program asked for, so the report keeps a failure the run already had (exit() is interposed too:
+// this image's own call reaches the real one)
+static _Atomic int qc_exit_status;
+static void qc_exit(int status) {
+    atomic_store(&qc_exit_status, status);
+    exit(status);
+}
 
 #define QC_INTERPOSE(stub, real) \
     __attribute__((used)) static const struct { const void *replacement; const void *replacee; } qc_tuple_##real \
@@ -108,6 +132,7 @@ QC_INTERPOSE(qc_PlaySystemSoundWithOptions, AudioServicesPlaySystemSoundWithOpti
 QC_INTERPOSE(qc_StartSystemSound, AudioServicesStartSystemSound)
 QC_INTERPOSE(qc_DefaultVisualBell, CGDisplayDefaultVisualBell)
 QC_INTERPOSE(qc_VisualBell, CGDisplayVisualBell)
+QC_INTERPOSE(qc_exit, exit)
 
 // ── Objective-C: NSSound -play, -noResponderFor: ──
 
@@ -250,11 +275,12 @@ static int qc_check(char *why, size_t whyLen) {
         }
     }
     // NSBeep's own path (when AppKit is loaded): the slots its calls go through hold the stubs, never the real
-    // functions, and one of them is the alert-sound stub. Read, never called.
+    // functions, and one of them is an audio stub (whichever AudioServices call this macOS's NSBeep makes). Read, never
+    // called.
     const void *beep = dlsym(RTLD_DEFAULT, "NSBeep");
     if (beep) {
         const void *slots[16];
-        int found = qc_callSlots(beep, slots, 16, 64), alert = 0;
+        int found = qc_callSlots(beep, slots, 16, 64), audio = 0;
         for (int s = 0; s < found; s++) {
             const void *v = qc_strip(*(const void *const *)slots[s]);
             for (size_t j = 0; j < n; j++) {
@@ -262,11 +288,11 @@ static int qc_check(char *why, size_t whyLen) {
                     snprintf(why, whyLen, "NSBeep still calls the real %s (slot %p)", pairs[j].name, slots[s]);
                     return 0;
                 }
+                if (v == pairs[j].stub && j < 6) audio++;   // pairs 0-5 are the AudioServices calls
             }
-            if (v == pairs[0].stub) alert++;
         }
-        if (alert == 0) {
-            snprintf(why, whyLen, "none of NSBeep's %d call slots holds the alert-sound stub (has NSBeep changed?)", found);
+        if (audio == 0) {
+            snprintf(why, whyLen, "none of NSBeep's %d call slots holds an AudioServices stub (has NSBeep changed?)", found);
             return 0;
         }
     }
@@ -284,7 +310,8 @@ static void qc_report(void) {
         printf("  #%d %s (sound %u), after check: %s\n", i + 1, qc_seen[i].what, qc_seen[i].sound, qc_seen[i].region);
     if (n > QC_MAX) printf("  ... and %d more\n", n - QC_MAX);
     fflush(stdout);
-    _exit(5);
+    int status = atomic_load(&qc_exit_status);
+    _exit(status != 0 ? status : 5);    // a run that already failed keeps its own code
 }
 
 __attribute__((constructor)) static void qc_start(void) {
@@ -292,6 +319,8 @@ __attribute__((constructor)) static void qc_start(void) {
     if (dladdr((const void *)&qc_start, &info)) qc_self = (const struct mach_header_64 *)info.dli_fbase;
     qc_patchObjC();
     char why[512] = "";
+    void *viaDlsym = dlsym(RTLD_DEFAULT, "AudioServicesPlayAlertSound");
+    qc_interposed_ok = viaDlsym && qc_strip(viaDlsym) == qc_strip((const void *)&qc_PlayAlertSound);
     qc_armed_ok = qc_check(why, sizeof why);
     atexit(qc_report);
     if (qc_armed_ok) return;
@@ -301,8 +330,15 @@ __attribute__((constructor)) static void qc_start(void) {
         fprintf(stderr, "silence: not armed (%s)\n", why);
         return;
     }
-    fprintf(stderr, "GUARD FAIL silence: the alert-sound silencer is not active (%s); stopping before any check runs\n", why);
-    printf("GUARD FAIL silence: the alert-sound silencer is not active (%s)\n", why);
+    const char *msg =
+        "GUARD FAIL silence: this check program could play the alert sound, so it stopped before any check ran (nothing\n"
+        "  was sent, nothing sounded). Why: %s.\n"
+        "  What to do: run Checks/silence.sh, which says the same and checks the silencer alone. If interposing is off, the\n"
+        "  binary isn't linking libqcsilence.dylib as a needed library (Checks/silence/build.sh, silence_link) or runs with\n"
+        "  DYLD restrictions (hardened runtime, a restricted entitlement). If NSBeep's slots are named, a new macOS changed\n"
+        "  NSBeep: see what it calls (lldb, disassemble -n NSBeep, without calling it) and update Checks/silence/silence.c.\n";
+    fprintf(stderr, msg, why);
+    printf(msg, why);
     fflush(stdout);
     _exit(6);
 }
