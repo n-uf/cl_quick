@@ -1074,17 +1074,19 @@ struct QCControls: View {
             .background(RoundedRectangle(cornerRadius: QCSpace.keyCorner + 2, style: .continuous).fill(QCColor.hex(0x2B2B29)))
             .overlay(RoundedRectangle(cornerRadius: QCSpace.keyCorner + 2, style: .continuous).strokeBorder(QCColor.line))
             .padding(.leading, 2)
-            Spacer(minLength: 2)
+            Spacer(minLength: 0)
+            // the usage indicator, the camera, the mic and Send sit 2 pt apart (the row's spacing): their 28 pt keys have air
+            // of their own around the glyph, and the camera key's width is what the profile's name has to keep room for at 440
             if inBar {
                 if let l = model.level, l.current().binding != nil {
-                    QCUsageView(level: l, says: usage).padding(.trailing, 4)
+                    QCUsageView(level: l, says: usage)
                 } else {
-                    Color.clear.frame(width: QCUsageView.width(usage), height: 4).padding(.trailing, 4)
+                    Color.clear.frame(width: QCUsageView.width(usage), height: 4)
                 }
             }
             QCIconButton(symbol: "camera", help: "Screenshot", enabled: model.canShoot) { model.takeScreenshot() }
                 .qcPointingHand()
-            QCMicButton(model: model).padding(.trailing, 4)
+            QCMicButton(model: model)
             // images or files alone are a message; so are ones still being read (they go with it)
             let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty
                 && model.preparing == 0
