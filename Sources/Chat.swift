@@ -2368,6 +2368,10 @@ final class QuickChat {
         else if let pending = pendingLightbox, QCImageViewer.shared.isOpen { lightbox(true, ask: pending) }
     }
 
+    /// The bar's width the lightbox opens from (the saved frame's, or the panel's now when none is up): a small picture is
+    /// enlarged to fill it.
+    var lightboxBarWidth: CGFloat? { lightboxFrame?.width ?? panel?.frame.width }
+
     /// What the viewer last asked (the picture at its zoom): the panel hugs it again when the user's resize ends.
     private var lightboxAsk: (() -> QCViewerAsk)?
 

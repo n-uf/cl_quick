@@ -191,12 +191,22 @@ final class QCImageViewer: NSObject, ObservableObject {
     func zoomIn() { setPercent(QCZoom.zoomIn(from: percent), fit: false) }
     func zoomOut() { setPercent(QCZoom.zoomOut(from: percent), fit: false) }
 
-    /// The percent at which the whole picture is in the biggest the panel may be (85 % of the screen less the strip), never
-    /// past 100: the panel then follows the picture, so what fits there shows whole.
+    /// Whether a small picture opens (and Fit goes back to) larger than 100 %: a picture that does not fill the bar's width at
+    /// 100 % is enlarged to fill it (not past the top step), so it uses the room as a resize does. (A check turns it off to
+    /// look at the other geometry with small pictures that stay as they are.)
+    static var enlargesSmall = true
+
+    /// The opening zoom, which Fit (⌘0 and the key) goes back to. A picture larger than the biggest the panel may be (85 % of
+    /// the screen less the strip) shows whole at the percent that fits there, never past 100: the panel then follows the
+    /// picture. A smaller one is enlarged to the most the bar's width and that room allow, even past 100 %, but at most the top
+    /// step (400 %: a 40-pixel icon stops there); the panel then hugs it (width never under the bar's, height by its shape).
     private var fitPercent: Double? {
         guard let image = current else { return nil }
         let room = QCViewerLayout.room(cap: QCViewerLayout.cap(of: visibleFrame))
-        return QCZoom.fit(pixels: image.pixels, viewport: room, backing: backing)
+        let whole = QCZoom.fit(pixels: image.pixels, viewport: room, backing: backing)
+        guard Self.enlargesSmall else { return whole }
+        let bar = QuickChat.shared.lightboxBarWidth.map { min($0, room.width) } ?? room.width
+        return max(whole, QCZoom.fill(pixels: image.pixels, viewport: CGSize(width: bar, height: room.height), backing: backing))
     }
 
     /// The whole picture, at most as big as the panel may be.
