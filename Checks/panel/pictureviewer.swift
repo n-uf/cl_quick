@@ -1,5 +1,6 @@
 // The image viewer's checks (Sources/ImageViewer.swift, ImageOverlay.swift, ImageEdit.swift): the zoom steps and the fit, where
-// the picture and the column of buttons lie, the pen's marks (pen, highlighter, box, arrow) flattened into the picture, the
+// the picture, the ✕ and the toolbar's pills lie (and how far the bar grows), the pointer in every region of the lightbox,
+// the pen's marks (pen, highlighter, box, arrow) flattened into the picture, the
 // attachment replaced in its place, a sent picture with no pencil, the pen's settings, and the keys. The lightbox is a view
 // inside the check panel (which is never on a screen and never key): no window of its own, no posted event (the mouse is
 // events handed straight to a view); nothing is written anywhere. With QC_OVERLAY_PNG_DIR set it also draws the lightbox
@@ -56,25 +57,104 @@ func imageViewerChecks() {
           && QCZoom.fit(pixels: CGSize(width: 10, height: 10), viewport: .zero, backing: 2) == 100)
 
     // ── where things lie in the panel ────────────────────────────────────────────────────────────────────────────────
+    // (QCViewerLayout is a pure function of the panel's size and the picture's size in points; the sketch's numbers:
+    // docs/design/picture-viewer-layout-sketch.html, option A, C for a portrait picture, E for the card)
     let panelSize = CGSize(width: 520, height: 580)
-    let box = QCViewerLayout.box(in: panelSize)
-    check("viewer: the picture's box is the panel but a margin at each side and more air above and below",
-          box == CGRect(x: 36, y: 24, width: 448, height: 532), "\(box)")
-    let pic = QCViewerLayout.picture(displayed: CGSize(width: 1000, height: 300), in: panelSize)
-    check("viewer: a picture wider than the box is held to it, in the middle", pic == CGRect(x: 36, y: 140, width: 448, height: 300), "\(pic)")
-    let smallPic = QCViewerLayout.picture(displayed: CGSize(width: 200, height: 150), in: panelSize)
-    check("viewer: a small one stays its size, in the middle", smallPic == CGRect(x: 160, y: 215, width: 200, height: 150), "\(smallPic)")
-    let col = QCViewerLayout.column(picture: pic, height: 100, in: panelSize)
-    check("viewer: the column stands just outside the picture's top right corner",
-          !col.inside && col.frame.minX == pic.maxX + QCViewerLayout.gap && col.frame.minY == pic.minY && col.frame.maxX <= panelSize.width - 4, "\(col)")
-    let wide = QCViewerLayout.picture(displayed: CGSize(width: 1000, height: 1000), in: CGSize(width: 520, height: 580))
-    let tall = QCViewerLayout.column(picture: wide, height: 700, in: panelSize)
-    check("viewer: a column taller than the panel is held to it", tall.frame.height == 580 - 2 * QCViewerLayout.edge && tall.frame.minY == QCViewerLayout.edge, "\(tall)")
-    let low = QCViewerLayout.column(picture: CGRect(x: 36, y: 400, width: 448, height: 150), height: 200, in: panelSize)
-    check("viewer: …and one that would run off the bottom is lifted", low.frame.maxY == 580 - QCViewerLayout.edge, "\(low)")
-    let cramped = QCViewerLayout.column(picture: CGRect(x: 8, y: 30, width: 300, height: 200), height: 100, in: CGSize(width: 320, height: 300))
-    check("viewer: with no room outside the column goes inside the panel, over the picture's corner",
-          cramped.inside && cramped.frame.maxX <= 320 - 4 && cramped.frame.maxX <= 300 + 8 && cramped.frame.minY > 30, "\(cramped)")
+    let bar520 = CGSize(width: 520, height: 520)
+    let landscape = CGSize(width: 700, height: 450), portrait = CGSize(width: 585, height: 1266), squarePic = CGSize(width: 600, height: 600)
+    check("viewer: wider than tall or square, the toolbar is on top; taller than wide, at the right",
+          QCViewerLayout.side(of: landscape) == .top && QCViewerLayout.side(of: squarePic) == .top && QCViewerLayout.side(of: portrait) == .right)
+    check("viewer: the toolbar's pills: the zoom's 124 pt (− % + Fit), the drawing's 30 (the pencil) or 221 drawing; 30 across",
+          QCViewerBar.length(QCViewerBar.zoom, vertical: false) == 124 && QCViewerBar.length(QCViewerBar.draw(editable: true, pencil: false), vertical: false) == 30
+          && QCViewerBar.length(QCViewerBar.draw(editable: true, pencil: true), vertical: false) == 221 && QCViewerBar.thickness == 30
+          && QCViewerBar.length(QCViewerBar.zoom, vertical: true) == 100 && QCViewerBar.draw(editable: false, pencil: true).isEmpty)
+    check("viewer: the zoom's pill is − % + Fit; the drawing's the pencil, the tools, the colour, a divider, undo and Reset all",
+          QCViewerBar.zoom == [.zoomOut, .percent, .zoomIn, .fit]
+          && QCViewerBar.draw(editable: true, pencil: true) == [.pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .divider, .undo, .reset]
+          && QCViewerBar.draw(editable: true, pencil: false) == [.pencil])
+    let A1 = QCViewerLayout.place(picture: landscape, in: bar520, editable: true, pencil: true)
+    check("viewer (A): a landscape picture fills the width, 10 pt from each side, under the toolbar's 46 pt row; the block centred (A1: 500 × 321 at 10, 117)",
+          A1.side == .top && A1.picture.minX == 10 && A1.picture.width == 500 && abs(A1.picture.height - 321.43) < 0.01 && A1.picture.minY == 117
+          && A1.zoomBar.minY == A1.picture.minY - QCViewerLayout.row + 8, "\(A1)")
+    check("viewer (A): the two pills on one row, 6 pt apart, the whole drawing toolbar centred (85 to 436)",
+          A1.zoomBar == CGRect(x: 85, y: 79, width: 124, height: 30) && A1.drawBar == CGRect(x: 215, y: 79, width: 221, height: 30), "\(A1.zoomBar) \(A1.drawBar)")
+    check("viewer: the ✕ alone in the panel's top right corner, 30 pt, 8 pt from the edges", A1.close == CGRect(x: 482, y: 8, width: 30, height: 30), "\(A1.close)")
+    let A1view = QCViewerLayout.place(picture: landscape, in: bar520, editable: true, pencil: false)
+    check("viewer (A): the pencil does not move when drawing starts (the toolbar is placed for its longest state); nothing else moves",
+          A1view.zoomBar == A1.zoomBar && A1view.drawBar.origin == A1.drawBar.origin && A1view.drawBar.width == 30 && A1view.picture == A1.picture)
+    let sentA = QCViewerLayout.place(picture: landscape, in: bar520, editable: false, pencil: false)
+    check("viewer: a sent picture has the zoom's pill alone, centred", sentA.drawBar == .zero && sentA.zoomBar.midX == 260, "\(sentA.zoomBar)")
+    let hug = QCViewerLayout.height(for: landscape, width: 520, limit: 520, editable: true)
+    check("viewer (A3): the bar grows only as tall as a landscape picture needs: its row, the picture and the margin (377.4 up to 378)", hug == 378, "\(hug)")
+    let A3 = QCViewerLayout.place(picture: landscape, in: CGSize(width: 520, height: hug), editable: true, pencil: true)
+    check("viewer (A3): …so there is no dim above or below: the toolbar on the ✕'s row, the picture 46 pt down, 10 pt or so from the bottom",
+          A3.zoomBar.minY == 8 && A3.picture.minY == 46 && hug - A3.picture.maxY >= 10 && hug - A3.picture.maxY < 11
+          && A3.drawBar.maxX <= A3.close.minX - QCViewerLayout.edge, "\(A3)")
+    let A2 = QCViewerLayout.place(picture: landscape, in: CGSize(width: 520, height: 680), editable: true, pencil: false)
+    check("viewer (A2): in the chat window the same block, centred; the ✕ in its corner", A2.picture.size == A1.picture.size && A2.picture.minY == 197
+          && A2.zoomBar.minY == 159 && A2.close == CGRect(x: 482, y: 8, width: 30, height: 30), "\(A2)")
+    let D1 = QCViewerLayout.place(picture: squarePic, in: bar520, editable: true, pencil: true)
+    check("viewer (D1): a square picture takes the top toolbar: 464 × 464, 28 pt from each side, the block exactly 520 tall",
+          D1.side == .top && D1.picture == CGRect(x: 28, y: 46, width: 464, height: 464)
+          && QCViewerLayout.height(for: squarePic, width: 520, limit: 520, editable: true) == 520, "\(D1)")
+    let D2 = QCViewerLayout.place(picture: squarePic, in: CGSize(width: 520, height: 680), editable: true, pencil: false)
+    check("viewer (D2): …500 × 500 in the chat window, 10 pt each side", D2.picture.size == CGSize(width: 500, height: 500) && D2.picture.minX == 10, "\(D2)")
+    let C1 = QCViewerLayout.place(picture: portrait, in: bar520, editable: true, pencil: true)
+    check("viewer (C1): a portrait picture: 10 pt above and below it, its toolbar down its right edge 8 pt off, top-aligned, the block centred",
+          C1.side == .right && C1.picture.minY == 10 && C1.picture.maxY == 510 && abs(C1.picture.width - 231.04) < 0.01 && C1.picture.minX == 125
+          && C1.zoomBar == CGRect(x: 364, y: 10, width: 30, height: 100) && C1.drawBar == CGRect(x: 364, y: 116, width: 30, height: 221), "\(C1)")
+    check("viewer (C1): …and the ✕ alone in the corner, apart from it", C1.close == A1.close && !C1.close.intersects(C1.zoomBar.union(C1.drawBar)))
+    check("viewer (C): the bar grows to the limit for a tall portrait picture", QCViewerLayout.height(for: portrait, width: 520, limit: 520, editable: true) == 520)
+    let smallPortrait = CGSize(width: 150, height: 300)
+    check("viewer (C): …and for a small one to the picture and its margins, or room for the drawing toolbar down its side when that is longer",
+          QCViewerLayout.height(for: smallPortrait, width: 520, limit: 520, editable: true) == 345
+          && QCViewerLayout.height(for: smallPortrait, width: 520, limit: 520, editable: false) == 320
+          && QCViewerLayout.height(for: CGSize(width: 200, height: 400), width: 520, limit: 520, editable: true) == 420)
+    let nearSquare = QCViewerLayout.place(picture: CGSize(width: 480, height: 500), in: bar520, editable: true, pencil: true)
+    check("viewer (C): a side toolbar that would stand under the ✕ starts below it", nearSquare.zoomBar.minY >= nearSquare.close.maxY + QCViewerLayout.edge
+          && !nearSquare.zoomBar.intersects(nearSquare.close) && nearSquare.drawBar.maxY <= 520 - QCViewerLayout.edge, "\(nearSquare)")
+    let small = QCViewerLayout.place(picture: CGSize(width: 200, height: 150), in: panelSize, editable: true, pencil: false)
+    check("viewer: a small picture stays its size (never past 100 %), with its toolbar, in the middle",
+          small.picture.size == CGSize(width: 200, height: 150) && small.picture.midX == 260 && small.zoomBar.minY == small.picture.minY - 38, "\(small)")
+    check("viewer: the room the picture may fill is the panel less the toolbar and the margins",
+          QCViewerLayout.box(.top, in: bar520) == CGRect(x: 10, y: 46, width: 500, height: 464)
+          && QCViewerLayout.box(.right, in: bar520) == CGRect(x: 10, y: 10, width: 462, height: 500))
+    // a key of a pill, its padding, the step between two keys, the divider
+    let zItems = QCViewerBar.zoom, dItems = QCViewerBar.draw(editable: true, pencil: true)
+    check("viewer: a pill's keys: − on its square, the percent, Fit; nothing on the padding (all round)",
+          QCViewerBar.item(at: CGPoint(x: 15, y: 15), in: zItems, vertical: false) == .zoomOut
+          && QCViewerBar.item(at: CGPoint(x: 49, y: 15), in: zItems, vertical: false) == .percent
+          && QCViewerBar.item(at: CGPoint(x: 110, y: 15), in: zItems, vertical: false) == .fit
+          && QCViewerBar.item(at: CGPoint(x: 1, y: 15), in: zItems, vertical: false) == nil
+          && QCViewerBar.item(at: CGPoint(x: 15, y: 1), in: zItems, vertical: false) == nil
+          && QCViewerBar.item(at: CGPoint(x: 15, y: 28), in: zItems, vertical: false) == nil
+          && QCViewerBar.item(at: CGPoint(x: 122, y: 15), in: zItems, vertical: false) == nil)
+    check("viewer: …the step between two keys is theirs, half each (no flicker from key to key)",
+          QCViewerBar.item(at: CGPoint(x: 27.5, y: 15), in: zItems, vertical: false) == .zoomOut
+          && QCViewerBar.item(at: CGPoint(x: 28.5, y: 15), in: zItems, vertical: false) == .percent)
+    let divAt = (QCViewerBar.offset(of: .divider, in: dItems, vertical: false) ?? 0) + 3
+    check("viewer: …the divider is no key", QCViewerBar.item(at: CGPoint(x: divAt, y: 15), in: dItems, vertical: false) == nil
+          && QCViewerBar.item(at: CGPoint(x: 15, y: divAt), in: dItems, vertical: true) == nil)
+    check("viewer: …down a column the same, the percent a 16 pt line",
+          QCViewerBar.item(at: CGPoint(x: 15, y: 37), in: zItems, vertical: true) == .percent && QCViewerBar.item(at: CGPoint(x: 15, y: 60), in: zItems, vertical: true) == .zoomIn)
+    // the card (E): dropped from a top toolbar, to the left of a side one, over the picture, inside the panel
+    let colourAt = QCViewerBar.offset(of: .colour, in: dItems, vertical: false) ?? 0
+    let dotA = CGRect(x: A1.drawBar.minX + colourAt, y: A1.drawBar.minY + 3, width: 24, height: 24)
+    let cardA = QCViewerLayout.card(QCPenCard.size, dot: dotA, bar: A1.drawBar, vertical: false, in: bar520)
+    check("viewer (E1): from a top toolbar the card drops 6 pt below it, centred on the colour dot, over the picture",
+          cardA.minY == A1.drawBar.maxY + 6 && abs(cardA.midX - dotA.midX) <= 0.5 && cardA.size == QCPenCard.size && cardA.intersects(A1.picture), "\(cardA)")
+    let dotC = CGRect(x: C1.drawBar.minX + 3, y: C1.drawBar.minY + (QCViewerBar.offset(of: .colour, in: dItems, vertical: true) ?? 0), width: 24, height: 24)
+    let cardC = QCViewerLayout.card(QCPenCard.size, dot: dotC, bar: C1.drawBar, vertical: true, in: bar520)
+    check("viewer (E3): from a side toolbar it opens to the left, 6 pt off, level with the dot, over the picture",
+          cardC.maxX == C1.drawBar.minX - 6 && cardC.minY == dotC.minY && cardC.intersects(C1.picture), "\(cardC)")
+    let lowDot = CGRect(x: 400, y: 480, width: 24, height: 24)
+    let cardLow = QCViewerLayout.card(QCPenCard.size, dot: lowDot, bar: CGRect(x: 400, y: 100, width: 30, height: 400), vertical: true, in: bar520)
+    check("viewer (E3): …moved up when it would pass the bottom edge", cardLow.maxY == 520 - QCViewerLayout.edge, "\(cardLow)")
+    check("viewer: the card's choices: thicknesses and swatches; nothing on its padding or labels",
+          QCPenCard.key(at: CGPoint(x: 20, y: 40)) == .thickness(.thin) && QCPenCard.key(at: CGPoint(x: 130, y: 40)) == .thickness(.thick)
+          && QCPenCard.key(at: CGPoint(x: 21, y: 91)) == .ink(.red) && QCPenCard.key(at: CGPoint(x: 161, y: 91)) == .ink(.white)
+          && QCPenCard.key(at: CGPoint(x: 3, y: 3)) == nil && QCPenCard.key(at: CGPoint(x: 30, y: 15)) == nil && QCPenCard.key(at: CGPoint(x: 30, y: 67)) == nil
+          && QCPenCard.key(at: CGPoint(x: 64, y: 40)) == nil)
 
     // ── the marks, flattened into the picture ────────────────────────────────────────────────────────────────────────
     let redRGB = clay
@@ -182,7 +262,7 @@ func imageViewerChecks() {
     m.imageCap = QCImages.chatCap
     m.newChat()
 
-    // ── the lightbox, the column's state, the keys ───────────────────────────────────────────────────────────────────
+    // ── the lightbox, the toolbar's state, the keys ──────────────────────────────────────────────────────────────────
     for name in ["minus.magnifyingglass", "plus.magnifyingglass", "arrow.up.left.and.down.right.magnifyingglass", "pencil", "arrow.uturn.backward", "eraser", "xmark"]
         + QCTool.allCases.map(\.symbol) {
         check("viewer: the symbol \(name) exists", NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
@@ -303,32 +383,110 @@ func imageViewerChecks() {
             check("viewer (pointer): the chat's cursor rectangles are off while it is up (the field's I-beam)", !panel.areCursorRectsEnabled)
             check("viewer (pointer): the chat's own pointers stand back under it (the field, the hosting view, a drag surface), the lightbox's don't",
                   field.map { QCImageViewer.shared.covers($0) } == true && QCImageViewer.shared.covers(host)
-                  && !QCImageViewer.shared.covers(o.canvas) && !QCImageViewer.shared.covers(o.column)
+                  && !QCImageViewer.shared.covers(o.canvas) && !QCImageViewer.shared.covers(o.zoomBar) && !QCImageViewer.shared.covers(o.closeKey)
                   && QCDragView.cursor(at: dimAt, in: panel) == nil && QCDragView.cursor(at: NSPoint(x: host.bounds.midX, y: 30), in: panel) == nil)
             let inO = { (p: NSPoint) in o.convert(p, from: nil) }
             spin(0.2)
-            let key = NSPoint(x: o.column.frame.midX, y: o.column.frame.minY + QCViewerLayout.columnWidth / 2)
-            check("viewer (pointer): the arrow on the dim, the arrow on a fitted picture, the pointing hand on a key of the column",
-                  o.cursor(at: inO(dimAt)) === NSCursor.arrow && o.cursor(at: inO(centre)) === NSCursor.arrow && o.cursor(at: key) === NSCursor.pointingHand,
-                  "\(o.cursor(at: key)) \(o.column.frame)")
+            // every region of the lightbox and its pointer (points of the overlay: flipped, from its top left)
+            let pic = o.canvas.frame, zb = o.zoomBar.frame, db = o.drawBar.frame, x = o.closeKey.frame
+            func at(_ bar: CGRect, _ item: QCViewerBar.Item, _ items: [QCViewerBar.Item]) -> NSPoint {
+                let along = (QCViewerBar.offset(of: item, in: items, vertical: v.vertical) ?? 0) + 4
+                return v.vertical ? NSPoint(x: bar.midX, y: bar.minY + along) : NSPoint(x: bar.minX + along, y: bar.midY)
+            }
+            let zi = QCViewerBar.zoom
+            let arrow = NSCursor.arrow, hand = NSCursor.pointingHand
+            check("viewer (pointer): the dim, far out and in the 16 pt band round the picture: the arrow",
+                  o.cursor(at: inO(dimAt)) === arrow && o.cursor(at: NSPoint(x: pic.midX, y: pic.maxY + 6)) === arrow
+                  && o.cursor(at: NSPoint(x: pic.minX - 8, y: pic.midY)) === arrow)
+            check("viewer (pointer): a fitted picture, not drawing: the arrow, its hairline and its rounded corners too",
+                  o.cursor(at: inO(centre)) === arrow && o.cursor(at: NSPoint(x: pic.minX + 0.5, y: pic.midY)) === arrow && o.cursor(at: NSPoint(x: pic.minX + 1, y: pic.minY + 1)) === arrow)
+            check("viewer (pointer): the ✕: the pointing hand, all of it", o.cursor(at: NSPoint(x: x.midX, y: x.midY)) === hand
+                  && o.cursor(at: NSPoint(x: x.minX + 1, y: x.minY + 1)) === hand && o.cursor(at: NSPoint(x: x.minX - 1, y: x.midY)) === arrow)
+            check("viewer (pointer): the zoom's keys and the percent: the pointing hand; Fit greyed (fitted): the arrow",
+                  v.fitting && o.cursor(at: at(zb, .zoomOut, zi)) === hand && o.cursor(at: at(zb, .percent, zi)) === hand
+                  && o.cursor(at: at(zb, .zoomIn, zi)) === hand && o.cursor(at: at(zb, .fit, zi)) === arrow,
+                  "\(o.cursor(at: at(zb, .fit, zi)))")
+            check("viewer (pointer): a pill's padding and the gap between the two pills: the arrow, never the crosshair",
+                  o.cursor(at: NSPoint(x: zb.minX + 1, y: zb.midY)) === arrow && o.cursor(at: NSPoint(x: zb.midX, y: zb.minY + 1)) === arrow
+                  && o.cursor(at: NSPoint(x: zb.maxX + 3, y: zb.midY)) === arrow && o.cursor(at: NSPoint(x: db.maxX - 1, y: db.midY)) === arrow)
+            check("viewer (pointer): the pencil: the pointing hand", o.cursor(at: at(db, .pencil, [.pencil])) === hand)
             v.togglePencil()
-            check("viewer (pointer): drawing, the crosshair on the picture; the dim stays the arrow",
-                  o.cursor(at: inO(centre)) === NSCursor.crosshair && o.cursor(at: inO(dimAt)) === NSCursor.arrow)
+            let di = QCViewerBar.draw(editable: true, pencil: true)
+            let db2 = o.drawBar.frame
+            check("viewer (pointer): drawing, the tools and the colour dot: the pointing hand; undo and Reset all with nothing to undo or reset: the arrow; the divider: the arrow",
+                  o.cursor(at: at(db2, .tool(.box), di)) === hand && o.cursor(at: at(db2, .colour, di)) === hand
+                  && o.cursor(at: at(db2, .undo, di)) === arrow && o.cursor(at: at(db2, .reset, di)) === arrow && o.cursor(at: at(db2, .divider, di)) === arrow)
+            v.strokes = [QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 90, y: 5)])]
+            check("viewer (pointer): …with a mark, undo and Reset all: the pointing hand",
+                  o.cursor(at: at(db2, .undo, di)) === hand && o.cursor(at: at(db2, .reset, di)) === hand)
+            v.strokes = []
+            v.pen = QCPen(tool: .box, ink: .red, thickness: .medium)
+            check("viewer (pointer): drawing a box (or an arrow), the crosshair on the picture, its hairline and corners; the dim and the margin under the toolbar stay the arrow",
+                  o.cursor(at: inO(centre)) === NSCursor.crosshair && o.cursor(at: NSPoint(x: pic.minX + 1, y: pic.minY + 1)) === NSCursor.crosshair
+                  && o.cursor(at: inO(dimAt)) === arrow && o.cursor(at: NSPoint(x: zb.midX, y: zb.maxY + 4)) === arrow)
+            v.pen.tool = .arrow
+            check("viewer (pointer): …the arrow tool the crosshair too", o.cursor(at: inO(centre)) === NSCursor.crosshair)
+            v.pen = QCPen(tool: .pen, ink: .red, thickness: .thick)
+            let penW = QCStroke(points: [], tool: .pen, thickness: .thick).width(forPixels: o.canvas.pixels) * o.canvas.scale
+            check("viewer (pointer): the pen: a ring the width of its mark on the screen (at least 6 pt)",
+                  o.cursor(at: inO(centre)) === QCViewerOverlay.ring(diameter: penW) && QCViewerOverlay.ring(diameter: penW) !== NSCursor.crosshair
+                  && QCViewerOverlay.ring(diameter: 2).image.size.width == 10 && QCViewerOverlay.ring(diameter: 20).image.size.width == 24,
+                  "\(penW) \(QCViewerOverlay.ring(diameter: 2).image.size)")
+            v.pen.tool = .highlighter
+            let hlW = QCStroke(points: [], tool: .highlighter, thickness: .thick).width(forPixels: o.canvas.pixels) * o.canvas.scale
+            check("viewer (pointer): the highlighter: a wider ring (three times the pen's)", o.cursor(at: inO(centre)) === QCViewerOverlay.ring(diameter: hlW) && hlW > penW)
+            v.pen = QCPen()
+            v.toggleSettings()
+            let cf = o.card.frame
+            check("viewer (pointer): the card out: the pointing hand on a thickness and a swatch, the arrow on its padding and labels",
+                  !o.card.isHidden && o.cursor(at: NSPoint(x: cf.minX + 30, y: cf.minY + 40)) === hand && o.cursor(at: NSPoint(x: cf.minX + 21, y: cf.minY + 91)) === hand
+                  && o.cursor(at: NSPoint(x: cf.minX + 3, y: cf.minY + 3)) === arrow && o.cursor(at: NSPoint(x: cf.minX + 30, y: cf.minY + 15)) === arrow,
+                  "\(cf)")
+            v.toggleSettings()
             let move = NSEvent.mouseEvent(with: .mouseMoved, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
                                           context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
-            let under = QCViewerOverlay.underPointer
+            o.cursorUpdate(with: move)
+            check("viewer (pointer): a cursor update or a move over the picture puts the pen's pointer on (an event comes from the window under the pointer)",
+                  applied.last === o.penCursor, "\(applied)")
+            o.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: o.convert(NSPoint(x: zb.minX + 1, y: zb.midY), to: nil), modifierFlags: [], timestamp: 0,
+                                                  windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+            check("viewer (pointer): …and a move onto a pill's padding the arrow", applied.last === arrow)
+            let under = QCViewerOverlay.underPointer, pointer = QCViewerOverlay.pointer
+            QCViewerOverlay.pointer = { _ in centre }
+            applied.removeAll()
             QCViewerOverlay.underPointer = { _ in false }
-            o.cursorUpdate(with: move)
-            check("viewer (pointer): with another window under the pointer (Settings, another app's), a cursor update sets nothing", applied.isEmpty, "\(applied)")
+            o.refreshCursor()
+            check("viewer (pointer): with another window under the pointer (Settings, another app's), the lightbox sets nothing on its own", applied.isEmpty, "\(applied)")
             QCViewerOverlay.underPointer = { $0 === panel }
-            o.cursorUpdate(with: move)
-            check("viewer (pointer): with the panel under it, a cursor update over the picture puts the crosshair on", applied.last === NSCursor.crosshair, "\(applied)")
-            QCViewerOverlay.underPointer = under
+            o.refreshCursor()
+            check("viewer (pointer): with the panel under it, it does", applied.last === o.penCursor, "\(applied)")
             v.togglePencil()
+            check("viewer (pointer): the pencil off under the pointer: the arrow at once", applied.last === arrow)
             v.zoomIn(); v.zoomIn(); v.zoomIn()
-            check("viewer (pointer): zoomed past its box, the open hand on the picture (a drag pans it)",
-                  o.canvas.pannable && o.cursor(at: NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === NSCursor.openHand)
+            check("viewer (pointer): zoomed past its frame: the open hand on the picture at once (a drag pans it)",
+                  o.canvas.pannable && o.cursor(at: NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === NSCursor.openHand && applied.last === NSCursor.openHand)
+            check("viewer (pointer): …the frame kept its size and place, and Fit is a key again", o.canvas.frame == pic && o.cursor(at: at(zb, .fit, zi)) === hand)
+            let c = o.canvas
+            c.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            check("viewer (pointer): a press on it closes the hand, and it stays closed wherever the drag goes",
+                  applied.last === NSCursor.closedHand && o.cursor(at: inO(centre)) === NSCursor.closedHand && o.cursor(at: inO(dimAt)) === NSCursor.closedHand)
+            c.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            check("viewer (pointer): let go, the open hand again", applied.last === NSCursor.openHand && o.cursor(at: inO(centre)) === NSCursor.openHand)
             v.fit()
+            check("viewer (pointer): fitted again, the arrow", applied.last === arrow)
+            // closed with the pointer over the field: its I-beam at once
+            if let f = field {
+                QCViewerOverlay.pointer = { _ in f.convert(NSPoint(x: f.bounds.midX, y: f.bounds.midY), to: nil) }      // where the field is when it is asked
+                v.close(); spin(0.1)
+                let fp = f.convert(NSPoint(x: f.bounds.midX, y: f.bounds.midY), to: nil)
+                check("viewer (pointer): closed with the pointer over the field, its I-beam at once, and the chat's rectangles back on",
+                      applied.last === NSCursor.iBeam && panel.areCursorRectsEnabled && QCDragView.cursor(at: fp, in: panel) === NSCursor.iBeam, "\(applied)")
+                autoreleasepool { v.show(blue, edit: take) }
+            } else { check("viewer (pointer): the field is found", false) }
+            QCViewerOverlay.underPointer = under
+            QCViewerOverlay.pointer = pointer
             QCViewerOverlay.applyCursor = apply
 
             // the usage card (a float over the panel) and the lightbox both hold the panel's cursor rectangles off: AppKit's
@@ -361,6 +519,14 @@ func imageViewerChecks() {
                 fw.orderOut(nil)
                 fw.contentView = nil
                 fw.close()
+                // a window that closes while held takes its entry with it
+                let tw = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
+                tw.isReleasedWhenClosed = false
+                let holder = NSObject()
+                QCCursorRects.hold(tw, by: holder)
+                let heldBefore = QCCursorRects.count(tw)
+                tw.close()
+                check("viewer (pointer): a window closed while its rectangles are held leaves no entry behind", heldBefore == 1 && QCCursorRects.count(tw) == 0)
             }
             autoreleasepool { v.show(blue, edit: take) }
         } else { check("viewer (press): a press on the card opens the lightbox", false) }
@@ -392,18 +558,37 @@ func imageViewerChecks() {
         if !wasVisible { chat.hide(); spin(0.2) }
     } else { check("viewer: fixtures (blue)", false) }
 
-    // the panel's room: a bar (about 140 pt tall) is grown for the lightbox and given back exactly; a panel big enough is left alone
+    // the panel's room: a bar (about 140 pt tall) grows for the lightbox only as tall as the picture and its toolbar need
+    // (A3: no dim left above or below), at most 520, and is given back exactly; a panel big enough is left alone
     m.newChat(); spin(0.4)
     let bar0 = panel.frame
-    check("viewer: (the check panel is the bar here, shorter than the lightbox needs)", !m.isWindow && bar0.height < QuickChat.lightboxLeast.height, "\(bar0)")
-    autoreleasepool { v.show(p1, edit: take) }
+    check("viewer: (the check panel is the bar here, shorter than the wide picture needs)", !m.isWindow && bar0.height < 369, "\(bar0)")
+    autoreleasepool { v.show(p2, edit: take) }
     let grown = panel.frame
-    check("viewer: opened on the bar, the panel grows to room enough (520 × 520 at least)", grown.width >= 520 && grown.height >= 520 && QuickChat.shared.lightboxFrame == bar0, "\(grown) \(bar0)")
-    check("viewer: …about its middle, and held on the screen", abs(grown.midX - bar0.midX) < 1 && QCQuiet.screen.contains(grown), "\(grown) \(QCQuiet.screen)")
-    check("viewer: …the lightbox covers all of it, so the picture has the room",
-          v.overlay.map { $0.frame.size == host.bounds.size && $0.bounds.height >= 520 && QCViewerLayout.box(in: $0.bounds.size).height >= 472 } == true, "\(String(describing: v.overlay?.frame)) \(host.bounds)")
+    let wantWide = QCViewerLayout.height(for: CGSize(width: 784, height: 490), width: 520, limit: 520, editable: true)
+    check("viewer (A3): opened on the bar with a wide picture, the panel grows to 520 wide and only as tall as the row, the picture and its margin (369)",
+          grown.width == 520 && grown.height == wantWide && wantWide == 369 && QuickChat.shared.lightboxFrame == bar0, "\(grown) \(bar0) \(wantWide)")
+    check("viewer: …about its middle, its top edge kept, and held on the screen",
+          abs(grown.midX - bar0.midX) < 1 && grown.maxY == bar0.maxY && QCQuiet.screen.contains(grown), "\(grown) \(QCQuiet.screen)")
+    check("viewer (A3): …the lightbox covers all of it, the toolbar on the ✕'s row and the picture under it to 10 pt from the bottom: no dim above or below",
+          v.overlay.map { o in o.frame.size == host.bounds.size && o.zoomBar.frame.minY == 8 && o.closeKey.frame.minY == 8 && o.canvas.frame.minY == 46
+              && o.bounds.height - o.canvas.frame.maxY >= 10 && o.bounds.height - o.canvas.frame.maxY < 11 && o.canvas.frame.width == 500 } == true,
+          "\(String(describing: v.overlay?.frame)) \(String(describing: v.overlay?.canvas.frame)) \(host.bounds)")
     chat.fit()
     check("viewer: …the bar's own sizing leaves it alone while the lightbox is up", panel.frame == grown)
+    if let tallPic = solid(600, 1400) {
+        autoreleasepool { v.show(tallPic, edit: take) }
+        check("viewer (C): another picture pressed, a portrait one: the bar grows to the limit for it (520), from the frame it had",
+              panel.frame.height == 520 && panel.frame.width == 520 && panel.frame.maxY == bar0.maxY && QuickChat.shared.lightboxFrame == bar0 && v.vertical,
+              "\(panel.frame)")
+        check("viewer (C): …its toolbar down its right edge, the ✕ alone in the corner",
+              v.overlay.map { o in o.zoomBar.frame.minX == (o.canvas.frame.maxX + 8).rounded() && o.zoomBar.frame.minY == o.canvas.frame.minY
+                  && o.canvas.frame.minY == 10 && o.closeKey.frame == QCViewerLayout.close(in: o.bounds.size) } == true,
+              "\(String(describing: v.overlay.map { ($0.canvas.frame, $0.zoomBar.frame) }))")
+        autoreleasepool { v.show(p1, edit: take) }
+        check("viewer (A3): …and a small one after it (206 pt): the bar is as it was for that, never shorter than its own frame, not the larger one before",
+              panel.frame.height == max(bar0.height, 206) && panel.frame.width == 520 && panel.frame.maxY == bar0.maxY && !v.vertical, "\(panel.frame) \(bar0)")
+    } else { check("viewer: fixtures (tall)", false) }
     v.close(); spin(0.2)
     check("viewer: closed, the panel is back to exactly the frame it had", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(bar0)")
     v.close()
@@ -435,40 +620,38 @@ func imageViewerChecks() {
               "\(String(describing: dim))")
         check("viewer: …and takes the keyboard from the field while it is up", panel.firstResponder === o)
         let frame = o.canvas.frame
-        let shown = QCViewerLayout.picture(displayed: CGSize(width: 200, height: 150), in: panelSize)
-        check("viewer: the picture is centred, with its margin", frame == shown && frame.midX == panelSize.width / 2 && frame.midY == panelSize.height / 2, "\(frame)")
+        let want = QCViewerLayout.place(picture: CGSize(width: 200, height: 150), in: panelSize, editable: true, pencil: false)
+        check("viewer: the overlay puts everything where the layout says: the picture, the ✕, the two pills",
+              frame == want.picture && o.closeKey.frame == want.close && o.zoomBar.frame == want.zoomBar && o.drawBar.frame == want.drawBar && !o.drawBar.isHidden,
+              "\(frame) \(o.zoomBar.frame) \(o.drawBar.frame) \(want)")
+        check("viewer: …the picture centred across, its block (row and picture) centred down", frame.midX == panelSize.width / 2
+              && abs((frame.minY - QCViewerLayout.row) - (panelSize.height - frame.maxY - QCViewerLayout.margin)) <= 1, "\(frame)")
         check("viewer: …with rounded corners", o.canvas.layer?.cornerRadius == QCViewerLayout.corner && o.canvas.layer?.masksToBounds == true)
-        let items = QCViewerColumn.items(fitting: v.fitting, editable: v.editable, pencil: v.pencil)
-        let col = QCViewerLayout.column(picture: frame, height: QCViewerColumn.height(of: items), in: panelSize)
-        check("viewer: the column is just outside the picture's top right corner", o.column.frame == col.frame && !v.columnInside && o.column.frame.minX >= frame.maxX && o.column.frame.minY == frame.minY,
-              "\(o.column.frame) \(frame)")
-        check("viewer: …and lies in the panel", NSRect(origin: .zero, size: panelSize).contains(o.column.frame))
-        check("viewer: …fitted, it holds ✕, − +, and the pencil: no Fit, no percent",
-              items == [.close, .zoomIn, .zoomOut, .gap(1), .pencil], "\(items)")
-        check("viewer: the column is compact: its keys touch (one even step), one 6 pt gap before the drawing's keys, 4 pt from the picture",
-              QCViewerColumn.spacing == 0 && QCViewerColumn.gapHeight == 6 && QCViewerLayout.gap == 4
-              && o.column.frame.height == 4 * QCViewerLayout.columnWidth + 6, "\(o.column.frame)")
+        check("viewer: …the ✕ apart from the tools, the pills 6 pt apart, all inside the panel",
+              !o.closeKey.frame.intersects(o.zoomBar.frame.union(o.drawBar.frame)) && o.drawBar.frame.minX - o.zoomBar.frame.maxX == 6
+              && NSRect(origin: .zero, size: panelSize).contains(o.zoomBar.frame.union(o.drawBar.frame).union(o.closeKey.frame)))
+        check("viewer: …fitted, Fit is there but greyed, the drawing's pill holds the pencil alone",
+              !v.enabled(.fit) && v.enabled(.zoomIn) && o.drawBar.frame.width == 30 && o.zoomBar.frame.width == 124)
         check("viewer: the settings card is not out", o.card.isHidden && !v.settingsOpen)
     } else { check("viewer: the lightbox exists after a press", false) }
     check("viewer: it opens fitted; a small picture shows at 100 %", v.fitting && v.percent == 100 && abs(v.magnification - 1 / v.backing) < 0.001, "\(v.percent) \(v.magnification)")
     check("viewer: a picture not sent yet can be drawn on", v.editable)
+    let fittedFrame = v.overlay?.canvas.frame, barsBefore = v.overlay.map { [$0.zoomBar.frame, $0.drawBar.frame, $0.closeKey.frame] }
     v.zoomIn()
     check("viewer: + goes to 150 % and leaves the fit", v.percent == 150 && !v.fitting && abs(v.magnification - 1.5 / v.backing) < 0.001, "\(v.percent)")
-    check("viewer: …and the column then has Fit and the percent, under − and +",
-          QCViewerColumn.items(fitting: v.fitting, editable: v.editable, pencil: v.pencil) == [.close, .zoomIn, .zoomOut, .fit, .percent, .gap(1), .pencil])
-    check("viewer: …and its frame is as tall as its rows",
-          v.overlay.map { $0.column.frame.height == QCViewerColumn.height(of: QCViewerColumn.items(fitting: false, editable: true, pencil: false)) } == true)
+    check("viewer: …and Fit is a key again; the toolbar keeps its length", v.enabled(.fit) && v.overlay?.zoomBar.frame.width == 124)
     v.zoomIn(); v.zoomIn(); v.zoomIn(); v.zoomIn(); v.zoomIn()
     if let o = v.overlay {
-        check("viewer: zoomed past the box, the picture keeps to it and scrolls inside it", v.percent == 400 && o.canvas.frame == QCViewerLayout.box(in: panelSize)
-              && o.canvas.display.width == 800 && o.canvas.display.height == 600 && o.canvas.frame.height < 600,
+        check("viewer: zoomed to 400 %, the picture's frame keeps its fitted size and place; the picture moves inside it",
+              v.percent == 400 && o.canvas.frame == fittedFrame && o.canvas.display.width == 800 && o.canvas.display.height == 600 && o.canvas.pannable,
               "\(o.canvas.frame) \(o.canvas.display)")
+        check("viewer: …clipped to the frame's rounded corners", o.canvas.layer?.masksToBounds == true && o.canvas.layer?.cornerRadius == QCViewerLayout.corner)
         let before = o.canvas.offset
         o.canvas.pan(byPoints: CGPoint(x: -60, y: 0))
         check("viewer: …a pan moves it, and never past its edges", o.canvas.offset.x < before.x && o.canvas.offset.x >= o.canvas.bounds.width - o.canvas.display.width - 0.01)
         o.canvas.pan(byPoints: CGPoint(x: 100000, y: 100000))
         check("viewer: …to its top left corner at the most", o.canvas.offset == .zero)
-        check("viewer: …and the column stays by the box's right edge", o.column.frame.minX == o.canvas.frame.maxX + QCViewerLayout.gap && !v.columnInside)
+        check("viewer: …and the toolbar and the ✕ never move", [o.zoomBar.frame, o.drawBar.frame, o.closeKey.frame] == barsBefore && o.canvas.frame == fittedFrame)
     }
     v.zoomOut(); v.zoomOut(); v.zoomOut(); v.zoomOut(); v.zoomOut(); v.zoomOut(); v.zoomOut(); v.zoomOut()
     check("viewer: − stops at 25 %", v.percent == 25, "\(v.percent)")
@@ -490,9 +673,28 @@ func imageViewerChecks() {
     // the pencil
     v.togglePencil()
     check("viewer: the pencil toggles on", v.pencil)
-    check("viewer: …and the column then has the four tools, the colour, undo and, a gap apart, Reset all under it",
-          QCViewerColumn.items(fitting: true, editable: true, pencil: true) == [.close, .zoomIn, .zoomOut, .gap(1), .pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .undo, .gap(2), .reset])
-    check("viewer: …the column grew with them", v.overlay.map { $0.column.frame.height == QCViewerColumn.height(of: QCViewerColumn.items(fitting: true, editable: true, pencil: true)) } == true)
+    check("viewer: …and the drawing's pill then has the four tools, the colour, and past a divider undo and Reset all",
+          QCViewerBar.items(.draw, editable: v.editable, pencil: v.pencil) == [.pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .divider, .undo, .reset])
+    // VoiceOver: every key of the ✕ and the two pills says what it is (the tree is built only for an accessibility client;
+    // with none, as headless, it is said and not looked for)
+    if let o = v.overlay {
+        func labels(of element: Any, depth: Int = 0) -> [String] {
+            guard depth < 14, let e = element as? NSAccessibilityProtocol else { return [] }
+            var out: [String] = []
+            if let l = e.accessibilityLabel(), !l.isEmpty { out.append(l) }
+            for c in (e.accessibilityChildren() ?? []) { out += labels(of: c, depth: depth + 1) }
+            return out
+        }
+        spin(0.2)
+        let said = Set([o.closeKey, o.zoomBar, o.drawBar].flatMap { labels(of: $0 as NSView) })
+        let want: Set<String> = ["Close", "Zoom out", "Zoom 100 %", "Zoom in", "Fit", "Pencil", "Pen", "Highlighter", "Box", "Arrow",
+                                 "Pen colour and thickness", "Undo", "Reset all"]
+        if said.isEmpty { print("NOTE viewer: no accessibility tree is built without a client; the keys' VoiceOver labels are not looked for here") }
+        else { check("viewer: VoiceOver has a label for every key: ✕, the zoom's, the percent, the pencil, the tools, the colour, undo, Reset all",
+                     want.isSubset(of: said), "missing \(want.subtracting(said))") }
+    }
+    check("viewer: …the pill grew with them, the pencil where it was, the zoom's pill and the picture unmoved",
+          v.overlay.map { $0.drawBar.frame.width == 221 && $0.drawBar.frame.minX == $0.zoomBar.frame.maxX + 6 && $0.canvas.frame.size == CGSize(width: 200, height: 150) } == true)
     v.strokes = [line, QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 9, y: 9)])]
     check("viewer: two strokes drawn", v.strokeCount == 2)
     check("viewer: ⌘Z takes the last one back", press(key("z", 6, .command)) && v.strokeCount == 1 && v.strokes == [line])
@@ -601,34 +803,35 @@ func imageViewerChecks() {
     check("viewer: a sent picture is view and zoom only: no pencil, no strokes", !v.editable && !v.pencil && v.strokeCount == 0)
     v.togglePencil(); v.toggleSettings(); v.strokes = []; v.undo(); v.resetAll()
     check("viewer: …the pencil does nothing there", !v.pencil && !v.settingsOpen)
-    let sentItems = QCViewerColumn.items(fitting: v.fitting, editable: v.editable, pencil: v.pencil)
-    check("viewer: …and the column has no pencil, nor undo, nor Reset all (✕, − + and, zoomed, Fit and the percent only)",
-          !sentItems.contains(.pencil) && !sentItems.contains(.undo) && !sentItems.contains(.reset) && sentItems == [.close, .zoomIn, .zoomOut], "\(sentItems)")
+    check("viewer: …and the toolbar has no drawing pill (no pencil, no undo, no Reset all): the zoom's alone, centred",
+          QCViewerBar.items(.draw, editable: v.editable, pencil: v.pencil).isEmpty
+          && v.overlay.map { $0.drawBar.isHidden && $0.zoomBar.frame.midX == $0.bounds.midX } == true)
     if let o = v.overlay {
-        let want = QCViewerLayout.box(in: panelSize).size
-        check("viewer: a large picture opens fitted, whole in the panel, with its margin",
-              v.fitting && v.percent < 100 && o.canvas.frame.width <= want.width + 0.5 && o.canvas.frame.height <= want.height + 0.5
-              && o.canvas.frame.minX >= QCViewerLayout.side && o.canvas.frame.minY >= QCViewerLayout.air, "\(v.percent) \(o.canvas.frame)")
+        check("viewer: a large picture opens fitted, the full width less 10 pt each side, under the toolbar's row",
+              v.fitting && v.percent < 100 && o.canvas.frame.minX == 10 && o.canvas.frame.width == 500 && abs(o.canvas.frame.height - 312.5) < 0.01
+              && o.canvas.frame.minY >= o.zoomBar.frame.maxY + 8, "\(v.percent) \(o.canvas.frame)")
         check("viewer: …never past 100 % (the small picture of before was not enlarged either)", v.percent <= 100)
-        check("viewer: …the column's frame is as tall as the sent picture's rows", o.column.frame.height == QCViewerColumn.height(of: sentItems))
         let narrow = NSRect(x: 0, y: 0, width: 320, height: 400)
         o.frame = narrow
-        let fitW = QCZoom.fit(pixels: p2.pixels, viewport: QCViewerLayout.box(in: narrow.size).size, backing: v.backing)
-        check("viewer: a panel resized takes the picture with it while it is fitted", v.fitting && abs(v.percent - fitW) < 0.001 && o.canvas.frame.maxX + QCViewerLayout.gap + QCViewerLayout.columnWidth <= 320,
-              "\(v.percent) \(fitW) \(o.canvas.frame)")
+        let fitW = QCZoom.fit(pixels: p2.pixels, viewport: QCViewerLayout.box(.top, in: narrow.size).size, backing: v.backing)
+        check("viewer: a panel resized takes the picture with it while it is fitted, 10 pt from each side, the toolbar and the ✕ inside it",
+              v.fitting && abs(v.percent - fitW) < 0.001 && o.canvas.frame.minX == 10 && o.canvas.frame.maxX == 310
+              && narrow.contains(o.zoomBar.frame) && o.closeKey.frame == CGRect(x: 282, y: 8, width: 30, height: 30), "\(v.percent) \(fitW) \(o.canvas.frame)")
         o.frame = NSRect(origin: .zero, size: panelSize)
     }
     check("viewer: ⌘W closes it", press(key("w", 13, .command)) && v.overlay == nil)
     check("viewer: …and a sent picture's close hands nothing on", handed.count == 2)
 
-    // a click on the dimmed area closes it; a click on the picture or the column does not
+    // a click on the dimmed area closes it; a click on the picture, the ✕ or a pill does not
     autoreleasepool { v.show(p1, edit: take) }
     if let o = v.overlay {
         o.frame = NSRect(origin: .zero, size: panelSize)
         func hit(_ p: NSPoint) -> NSView? { o.hitTest(o.convert(p, to: o.superview)) }
-        check("viewer: the dimmed area is the lightbox itself to a press; the picture and the column are their own",
+        check("viewer: the dimmed area is the lightbox itself to a press; the picture, the ✕ and the pills are their own",
               hit(NSPoint(x: 10, y: 10)) === o && hit(NSPoint(x: 260, y: 570)) === o && hit(NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === o.canvas
-              && hit(NSPoint(x: o.column.frame.midX, y: o.column.frame.minY + 8)).map { $0 !== o } == true)
+              && hit(NSPoint(x: o.zoomBar.frame.midX, y: o.zoomBar.frame.midY)).map { $0 !== o } == true
+              && hit(NSPoint(x: o.drawBar.frame.midX, y: o.drawBar.frame.midY)).map { $0 !== o } == true
+              && hit(NSPoint(x: o.closeKey.frame.midX, y: o.closeKey.frame.midY)).map { $0 !== o } == true)
         o.canvas.mouseDown(with: mouse(.leftMouseDown, o.canvas.convert(NSPoint(x: 100, y: 75), to: nil)))
         check("viewer: a press on the picture (pencil off) leaves it open", v.overlay === o && v.strokeCount == 0)
         o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 10, y: 10), to: nil)))
@@ -647,6 +850,14 @@ func imageViewerChecks() {
               && !QCViewerOverlay.pressCloses(at: CGPoint(x: pic.maxX + 10, y: pic.midY), picture: pic, pencil: false)
               && !QCViewerOverlay.pressCloses(at: CGPoint(x: pic.midX, y: pic.minY - 15), picture: pic, pencil: false)
               && QCViewerOverlay.pressCloses(at: CGPoint(x: pic.minX - 20, y: pic.midY), picture: pic, pencil: false))
+        let span = o.toolbarSpan
+        check("viewer: …nor on the toolbar's span: the gap between its pills, and 16 pt round it",
+              span == o.zoomBar.frame.union(o.drawBar.frame)
+              && !QCViewerOverlay.pressCloses(at: CGPoint(x: o.zoomBar.frame.maxX + 3, y: o.zoomBar.frame.minY + 2), picture: pic, toolbar: span, pencil: false)
+              && !QCViewerOverlay.pressCloses(at: CGPoint(x: span.minX - 10, y: span.minY - 6), picture: pic, toolbar: span, pencil: false)
+              && QCViewerOverlay.pressCloses(at: CGPoint(x: span.minX - 30, y: span.midY), picture: pic, toolbar: span, pencil: false))
+        dimPress(NSPoint(x: o.zoomBar.frame.maxX + 3, y: o.zoomBar.frame.minY + 2))
+        check("viewer: …a press in the gap between the pills leaves it open", v.overlay === o)
         v.togglePencil()
         dimPress(NSPoint(x: 10, y: 10))
         dimPress(NSPoint(x: pic.minX - 4, y: pic.midY))
@@ -687,9 +898,11 @@ func imageViewerChecks() {
         v.toggleSettings()
         check("viewer: the settings card opens only while drawing", !v.settingsOpen && o.card.isHidden)
         v.togglePencil(); v.toggleSettings()
-        check("viewer: …then it is out, beside the column, in the panel",
-              v.settingsOpen && !o.card.isHidden && o.card.frame.maxX <= o.column.frame.minX && NSRect(origin: .zero, size: panelSize).contains(o.card.frame)
-              && o.card.frame.size == QCPenCard.size, "\(o.card.frame) \(o.column.frame)")
+        check("viewer: …then it is out: dropped 6 pt below the toolbar, under the colour dot, over the picture, in the panel",
+              v.settingsOpen && !o.card.isHidden && o.card.frame.minY == o.drawBar.frame.maxY + 6 && o.card.frame.intersects(o.canvas.frame)
+              && o.card.frame.minX <= o.drawBar.frame.minX + (QCViewerBar.offset(of: .colour, in: QCViewerBar.draw(editable: true, pencil: true), vertical: false) ?? 0)
+              && NSRect(origin: .zero, size: panelSize).contains(o.card.frame) && o.card.frame.size == QCPenCard.size, "\(o.card.frame) \(o.drawBar.frame)")
+        check("viewer: …the toolbar and the picture did not move for it", o.canvas.frame == QCViewerLayout.place(picture: v.pictureSize, in: panelSize, editable: true, pencil: true).picture)
         v.pen.tool = .arrow; v.pen.ink = .blue; v.pen.thickness = .thick
         check("viewer: the choices are the viewer's pen", v.pen == QCPen(tool: .arrow, ink: .blue, thickness: .thick))
         let c = o.canvas
@@ -745,11 +958,11 @@ func imageViewerChecks() {
         m.find.close()
         panel.quietKey = false
     } else { check("viewer: the lightbox opens in the chat", false) }
-    // the keyboard in one of the lightbox's own views (a column button): closing gives it back to the field
+    // the keyboard in one of the lightbox's own views (a toolbar button): closing gives it back to the field
     autoreleasepool { v.show(p1, edit: take) }
     if let o = v.overlay {
         let button = ViewerKeyView(frame: .zero)
-        o.column.addSubview(button)
+        o.zoomBar.addSubview(button)
         check("viewer: a view inside the lightbox can hold the keyboard", panel.makeFirstResponder(button) && panel.firstResponder === button)
         v.close()
         check("viewer: …and closing then gives the keyboard to the field", !(panel.firstResponder is ViewerKeyView) && panel.firstResponder is QCTextView, "\(String(describing: panel.firstResponder))")
