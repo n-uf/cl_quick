@@ -723,6 +723,39 @@ func imageViewerChecks() {
               && panel.frame.height > grown.height && v.overlay?.canvas.pannable == false, "\(panel.frame) \(v.percent)")
         v.fit()
     }
+    // a resize by the user sets the zoom to the largest that fills the picture's surface (above 100 % too: the most room
+    // wins), the % following; when it ends the panel hugs the picture from the anchor the resized frame gives
+    if let o = v.overlay {
+        let start = panel.frame
+        func userSize(_ w: CGFloat, _ h: CGFloat) {
+            panel.beginResize()
+            panel.setFrame(NSRect(x: start.minX, y: start.maxY - h, width: w, height: h), display: true)
+            spin(0.15)
+        }
+        let before = v.percent
+        userSize(1176, 779)
+        let wider = v.percent
+        check("viewer (resize): the panel dragged wider and taller: the zoom goes up to fill it (100 → 150 %, above the 100 % it opened at), the picture fills the surface's width, nothing to pan",
+              before == 100 && abs(wider - 150) < 0.5 && abs(o.canvas.display.width - o.canvas.bounds.width) < 1 && abs(o.canvas.display.height - o.canvas.bounds.height) < 1
+              && !o.canvas.pannable && o.canvas.frame == QCViewerLayout.surface(in: o.bounds.size), "\(before) \(wider) \(o.canvas.display) \(o.canvas.bounds)")
+        check("viewer (resize): …the % label follows, and the panel is the user's while the drag lasts (the lightbox does not size it)", abs(v.magnification * v.backing * 100 - wider) < 0.01
+              && panel.frame.size == CGSize(width: 1176, height: 779) && !v.fitting && v.enabled(.fit))
+        userSize(600, 344)
+        check("viewer (resize): dragged narrower: the zoom goes down (to 61 %: the surface's height, 300 pt, limits it)",
+              v.percent < wider && abs(v.percent - 61.2) < 0.5 && abs(o.canvas.display.height - o.canvas.bounds.height) < 1 && o.canvas.display.width <= o.canvas.bounds.width + 1,
+              "\(v.percent) \(o.canvas.display) \(o.canvas.bounds)")
+        userSize(1000, 700)
+        let dragged = panel.frame
+        check("viewer (resize): a size that is not the picture's shape: the width limits (128 %), the picture fills the width and leaves a band under it, while the drag lasts",
+              abs(v.percent - 127.55) < 0.2 && abs(o.canvas.display.width - o.canvas.bounds.width) < 1 && o.canvas.bounds.height - o.canvas.display.height > 20, "\(v.percent) \(o.canvas.display) \(o.canvas.bounds)")
+        panel.endResize(); spin(0.15)
+        check("viewer (resize): …and when it ends the panel hugs the picture: the side with room to spare shrinks to its shape (1000 × 669: the height), no band left, the top edge and the middle where the drag left them",
+              panel.frame.size == CGSize(width: 1000, height: 669) && panel.frame.maxY == dragged.maxY && abs(panel.frame.midX - dragged.midX) <= 0.5
+              && abs(o.canvas.display.height - o.canvas.bounds.height) < 1.5 && abs(o.canvas.display.width - o.canvas.bounds.width) < 1 && abs(v.percent - 127.55) < 0.2,
+              "\(panel.frame) \(dragged) \(o.canvas.display) \(o.canvas.bounds)")
+        v.fit()
+        check("viewer (resize): Fit (⌘0) is still the fit at the size it opens at: 100 % and the opening frame's size", v.fitting && v.percent == 100 && panel.frame.size == grown.size, "\(v.percent) \(panel.frame)")
+    }
     if let tallPic = solid(600, 1400) {
         autoreleasepool { v.show(tallPic, edit: take) }
         check("viewer (growth): another picture pressed, a portrait one (300 × 700 pt): the panel hugs its width (419: the drawing capsule's least) and the strip, from the frame the bar had",
@@ -826,11 +859,17 @@ func imageViewerChecks() {
     if let narrowPic = solid(200, 300) {
         autoreleasepool { v.show(narrowPic, edit: take) }
         let tallOpen = panel.frame
-        let leastAtPanel = max(panel.minSize.height, host.fittingSize.height, host.intrinsicContentSize.height)          // (…and at the panel's own width, as it is now)
         spin(0.4)
-        check("viewer (growth): a tall bar (an attachment, a long wrapping draft) is never set shorter than its content lays out in at the panel's own width: the portrait picture's panel (\(Int(tallOpen.width)) wide, not the bar's \(Int(tallBar.width))) wraps the draft further, \(Int(leastAtBar)) → \(Int(leastAtPanel)) pt, and is that tall, not the 244 the picture needs; AppKit leaves it alone",
-              tallOpen.width < tallBar.width && leastAtPanel > leastAtBar + 1 && leastAtPanel > 244 && tallOpen.height >= leastAtPanel - 0.5 && panel.frame == tallOpen
-              && tallOpen.height <= QCQuiet.screen.height, "\(leastAtBar) \(leastAtPanel) \(tallOpen) \(panel.frame) \(tallBar)")
+        let settled = panel.frame
+        // (the content reports its new least height a turn of the run loop after its width changes: what it needs at the
+        // panel's own width is read once it has settled)
+        let leastAtPanel = max(panel.minSize.height, host.fittingSize.height, host.intrinsicContentSize.height)
+        spin(0.3)
+        check("viewer (growth): a tall bar (an attachment, a long wrapping draft) is set no shorter than its content needs at the width the panel is given (the bar's own at the least: \(Int(leastAtBar)) pt, never the 244 the picture needs), kept by its top edge",
+              tallOpen.width < tallBar.width && tallOpen.height >= leastAtBar - 0.5 && tallOpen.height > 244 && settled.maxY == tallOpen.maxY && tallOpen.height <= QCQuiet.screen.height,
+              "\(leastAtBar) \(tallOpen) \(settled)")
+        check("viewer (growth): …the portrait picture's panel (\(Int(tallOpen.width)) wide, not the bar's \(Int(tallBar.width))) wraps the draft further (\(Int(leastAtBar)) → \(Int(leastAtPanel)) pt), the settled panel is that tall at the least and stays as it is",
+              leastAtPanel > leastAtBar + 1 && settled.height >= leastAtPanel - 0.5 && panel.frame == settled, "\(leastAtBar) \(leastAtPanel) \(tallOpen) \(settled) \(panel.frame)")
     } else { check("viewer: fixtures (narrow)", false) }
     v.close(); spin(0.3)
     check("viewer (restore): …and closed, the tall bar is exactly as it was", panel.frame == tallBar, "\(panel.frame) \(tallBar)")
@@ -906,6 +945,17 @@ func imageViewerChecks() {
     check("viewer: ⌘= does too", press(key("=", 24, .command)) && v.percent == 200)
     check("viewer: ⌘− zooms out", press(key("-", 27, .command)) && v.percent == 150)
     check("viewer: ⌘0 is the fit", press(key("0", 29, .command)) && v.fitting && v.percent == 100)
+    // zoom pushes the frame out and in, both ways: in grows it, out shrinks it, down to the floor, and back to the same frame
+    let at100 = panel.frame
+    let grewIn = press(key("+", 24, [.command, .shift])) && panel.frame.height > at100.height && panel.frame.maxY == at100.maxY
+    let in150 = panel.frame
+    check("viewer (growth): ⌘+ grows the panel (150 %: 225 pt of picture and the strip, 269 tall) and ⌘− brings the very same frame back",
+          grewIn && in150.height == 269 && press(key("-", 27, .command)) && panel.frame == at100, "\(in150) \(panel.frame) \(at100)")
+    check("viewer (growth): ⌘− on down (75, 50, 25 %) shrinks it to the 200 pt surface and the bar's width, and no further; ⌘+ then ⌘− twice is the same again",
+          press(key("-", 27, .command)) && press(key("-", 27, .command)) && press(key("-", 27, .command)) && v.percent == 25
+          && panel.frame.size == CGSize(width: at100.width, height: 244) && panel.frame.maxY == at100.maxY && panel.frame == at100
+          && press(key("+", 24, [.command, .shift])) && press(key("-", 27, .command)) && panel.frame == at100, "\(panel.frame) \(at100)")
+    check("viewer: (⌘0 again)", press(key("0", 29, .command)) && v.fitting && panel.frame == at100)
     check("viewer: a key it doesn't take goes on", !v.handle(key("q", 12, .command)!, in: panel) && !v.handle(key("a", 0, [])!, in: panel))
 
     // the pencil
