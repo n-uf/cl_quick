@@ -765,6 +765,15 @@ func imageViewerChecks() {
         check("viewer (resize): a landscape dragged to 450 pt wide (under the bar's 520, over the 419 least) hugs the picture when it ends: 450 wide, no band on either axis (±1 pt), not sprung back to the bar's width",
               panel.frame.width == 450 && abs(o.canvas.display.width - o.canvas.bounds.width) <= 1 && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01 && !o.canvas.pannable,
               "\(panel.frame) \(o.canvas.display) \(o.canvas.bounds)")
+        // a zoom step asked during the drag is sized after the re-fit by the same floors, the user's: down to 50 % the picture is
+        // 392 pt wide, which the bar's 520 would pad with bands; the guard's least (419) is the floor
+        v.fit()
+        userSize(450, 400)
+        v.zoomOut()
+        panel.endResize(); spin(0.15)
+        check("viewer (resize): a zoom step (57 → 50 %) during a drag to 450 pt, then release: the panel is sized by the user's floors (419 wide, the least, not the bar's 520) and 289 tall, the height without a band",
+              abs(v.percent - 50) < 0.01 && panel.frame.size == CGSize(width: 419, height: 289) && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01,
+              "\(v.percent) \(panel.frame) \(o.canvas.display) \(o.canvas.bounds)")
         // dragged past the cap: the guard stops the drag at 85 % of the screen, so the zoom that filled the surface is the one
         // the panel keeps when it ends (no shrink after release that would crop the picture)
         let roomyScreen2 = QCQuiet.screen
@@ -922,6 +931,16 @@ func imageViewerChecks() {
               "\(leastAtBar) \(tallOpen) \(settled)")
         check("viewer (growth): …the portrait picture's panel (\(Int(tallOpen.width)) wide, not the bar's \(Int(tallBar.width))) wraps the draft further (\(Int(leastAtBar)) → \(Int(leastAtPanel)) pt), the settled panel is that tall at the least and stays as it is",
               leastAtPanel > leastAtBar + 1 && settled.height >= leastAtPanel - 0.5 && panel.frame == settled, "\(leastAtBar) \(leastAtPanel) \(tallOpen) \(settled) \(panel.frame)")
+        // on a screen so small that 85 % of it is less than the bar's content needs, the drag guard does not cap the panel under
+        // what its content lays out in
+        let screenTall = QCQuiet.screen
+        QCQuiet.screen = NSRect(x: settled.minX - 100, y: settled.minY - 10, width: 1200, height: settled.height + 20)
+        let capTall = QCViewerLayout.cap(of: QCQuiet.screen)
+        let askedTall = panel.delegate?.windowWillResize?(panel, to: NSSize(width: 3000, height: 3000))
+        check("viewer (resize): a tall bar on a small screen: the cap (\(Int(capTall.height)) pt) is under the content's least (\(Int(panel.minSize.height)) pt): the drag guard holds the panel to the content's, not under it",
+              capTall.height < panel.minSize.height && askedTall.map { $0.height >= panel.minSize.height && $0.width <= max(capTall.width, panel.minSize.width) } == true,
+              "\(capTall) \(panel.minSize) \(String(describing: askedTall))")
+        QCQuiet.screen = screenTall
     } else { check("viewer: fixtures (narrow)", false) }
     v.close(); spin(0.3)
     check("viewer (restore): …and closed, the tall bar is exactly as it was", panel.frame == tallBar, "\(panel.frame) \(tallBar)")
