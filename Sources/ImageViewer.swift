@@ -65,6 +65,14 @@ final class QCImageViewer: NSObject, ObservableObject {
             if edit != nil { onEdit = edit }
             return
         }
+        // where a new lightbox goes: the panel's slot. A panel without one (its content not laid out yet) would get a lightbox
+        // that is never drawn, over a panel grown for nothing: the press opens nothing, and the next one tries again.
+        var slot: QCLightboxSlotView?
+        if overlay == nil {
+            let panel = QCViewerOverlay.panel()
+            slot = QCViewerOverlay.findSlot(panel)
+            if panel != nil, slot == nil { return }
+        }
         if let job = take() { start(job) }           // another picture pressed: the marks on this one are kept first
         current = image
         onEdit = edit
@@ -72,7 +80,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         pencil = false
         settingsOpen = false
         strokeCount = 0
-        let o = overlay ?? makeOverlay()
+        let o = overlay ?? makeOverlay(in: slot)
         overlay = o
         backing = Self.backingScale()
         o.canvas.load(image)
@@ -319,11 +327,10 @@ final class QCImageViewer: NSObject, ObservableObject {
     }
 
     /// The lightbox, over the chat panel's whole content: in its slot (QCLightboxSlot), never in the hosting view itself,
-    /// where it would not be drawn. (A panel that is not made yet, as in a check without one, gets a panel-sized stand-in
-    /// that is attached to nothing.)
-    private func makeOverlay() -> QCViewerOverlay {
+    /// where it would not be drawn (`show` found it, and opens nothing in a panel without one). (No panel made yet, as in a
+    /// check without one: a panel-sized stand-in that is attached to nothing.)
+    private func makeOverlay(in slot: QCLightboxSlotView?) -> QCViewerOverlay {
         QuickChat.shared.lightbox(true)               // a bar is grown to room enough for it (given back when it closes)
-        let slot = QCViewerOverlay.slot(in: QCViewerOverlay.panel())
         let o = QCViewerOverlay(viewer: self, frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }
         slot?.addSubview(o)
