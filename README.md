@@ -348,9 +348,10 @@ too, and reads nothing of its own.
   the same connection as the text, so it stays incognito: no file is made for it, and the chat shows it only as a
   thumbnail until it ends. A file you drop is read, never copied; a picture file over 256 MB is refused unread.
   The camera key in the bar takes a screenshot: the chat steps aside, macOS's own picker comes up (drag an area, Space
-  for a window, Esc to cancel, which attaches nothing) and the picture attaches like a paste. The first time, macOS may
-  ask for Screen Recording (cl_quick, in System Settings ▸ Privacy & Security ▸ Screen Recording); without it the
-  picture shows only the wallpaper and cl_quick's own windows, and until cl_quick has a Developer ID signature the
+  for a window, Esc to cancel, which attaches nothing) and the picture attaches like a paste. It needs Screen Recording
+  (cl_quick, in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording): the first press without it asks macOS
+  once per run, and the bar says "Screenshots need Screen Recording permission" with an Open Settings key (the chat
+  stays, no picker comes up; after turning it on, reopen cl_quick). Until cl_quick has a Developer ID signature the
   permission may have to be granted again after an update. `screencapture` writes a file or the clipboard, and cl_quick
   never uses the clipboard: it writes into a private folder of its own, the picture is read into memory and the file
   deleted at once (a crash's leftover goes at the next launch, and quitting cl_quick ends a picker still up and clears
