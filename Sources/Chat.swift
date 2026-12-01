@@ -2185,7 +2185,7 @@ final class QuickChat {
                 self.lightboxApplied = p.frame
                 // the zoom followed the user's size (QCImageViewer.fillSurface): the panel hugs the picture now, as at a zoom
                 // step, from the anchor just taken: the side with room to spare shrinks to the picture's shape, no bands left
-                if QCImageViewer.shared.isOpen, let ask = self.lightboxAsk { self.lightbox(true, ask: ask) }
+                if QCImageViewer.shared.isOpen, let ask = self.lightboxAsk { self.lightbox(true, ask: ask, userSized: true) }
                 return
             }
             // the user finished sizing it (macOS's live resize): the chat keeps its height; the bar keeps the height it
@@ -2397,13 +2397,15 @@ final class QuickChat {
     /// panel goes back to exactly the frame it had, and fit() looks at the content once more.
     /// While the lightbox is up the user may size the panel by hand, down to the least the layout needs
     /// (QCLightboxResizeGuard); the next zoom step sizes it again by the rule above.
-    func lightbox(_ open: Bool, ask: (() -> QCViewerAsk)? = nil) {
+    func lightbox(_ open: Bool, ask: (() -> QCViewerAsk)? = nil, userSized: Bool = false) {
         guard let p = panel, let host else { return }
         if open {
             pendingClose = false
             if let ask { lightboxAsk = ask }
             // the strip must take the press (a non-opaque window passes it to the window behind where it is transparent, and
-            // the strip's fill is all that is there): the panel's own setting is kept and given back when the lightbox goes
+            // the strip's fill is all that is there): the panel's own setting is kept and given back when the lightbox goes.
+            // (Giving back `false` is only the flag: AppKit's own click-through on fully transparent pixels is the window
+            // server's, and nothing here can bring it back or take it away.)
             if lightboxMouseIgnored == nil { lightboxMouseIgnored = p.ignoresMouseEvents }
             p.ignoresMouseEvents = false
             if !p.isIdle { pendingLightbox = ask; return }
@@ -2414,12 +2416,14 @@ final class QuickChat {
             lightboxFrame = saved
             let anchor = lightboxAnchor ?? (saved.maxY, saved.midX)
             let a = ask?() ?? QCViewerAsk(zoomed: .zero, editable: false)
-            var size = QCViewerLayout.panelSize(zoomed: a.zoomed, savedWidth: saved.width, editable: a.editable, cap: QCViewerLayout.cap(of: vis))
+            var size = QCViewerLayout.panelSize(zoomed: a.zoomed, savedWidth: saved.width, editable: a.editable, cap: QCViewerLayout.cap(of: vis),
+                                                userSized: userSized)
             // never shorter than the chat's own content lays out in at the width it will have (a long draft wraps there), so
             // AppKit has nothing to adjust; never past the screen. The content measures at the width it is given, so the
             // panel takes its new width first (no height change, nothing drawn) and the content is laid out in it.
             if abs(size.width - p.frame.width) > 0.5 {
                 let widthOnly = QCViewerLayout.frame(size: CGSize(width: size.width, height: p.frame.height), top: anchor.top, midX: anchor.midX, visible: vis)
+                lightboxApplied = widthOnly          // (our own frame: its windowDidMove must not re-anchor from a slid or rounded middle)
                 host.fitting = true
                 p.setFrame(widthOnly, display: false)
                 host.layoutSubtreeIfNeeded()
@@ -2459,6 +2463,8 @@ final class QuickChat {
             keepOnScreen(p)                      // a screen that changed meanwhile (no change when it is still on one)
             p.invalidateShadow()
             fit()
+        } else {
+            restoreLightboxMouse(p)              // nothing was sized (no visible frame when it opened): the panel's setting still comes back
         }
     }
 
@@ -2541,7 +2547,15 @@ enum QCQuiet {
 final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         guard let least = QCImageViewer.shared.leastPanel else { return frameSize }
-        return NSSize(width: max(frameSize.width, least.width), height: max(frameSize.height, least.height))
+        var size = NSSize(width: max(frameSize.width, least.width), height: max(frameSize.height, least.height))
+        // not past what the lightbox lets the panel be (85 % of the screen, strip included): the user's drag stops there, so
+        // the zoom that fills the surface (QCImageViewer.fillSurface) is one the panel keeps when the drag ends
+        if let vis = QuickChat.shared.lightboxVisible {
+            let cap = QCViewerLayout.cap(of: vis)
+            size.width = min(size.width, max(cap.width, least.width))
+            size.height = min(size.height, max(cap.height, least.height))
+        }
+        return size
     }
     /// The panel was moved while the lightbox is up (a drag by its strip, or the window server's): the lightbox grows it from
     /// where it is now, on the screen it is on (QuickChat.lightboxMoved). A frame the lightbox set itself is no move.

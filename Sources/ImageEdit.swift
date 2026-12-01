@@ -175,11 +175,15 @@ enum QCViewerLayout {
     /// narrower than the bar (a portrait picture: than 300 pt, or the chat's least width), at most the cap. Never shorter than
     /// `leastHeight`, the least the chat's own content lays out in (a bar with an attachment row and a long draft), so the
     /// frame set is one AppKit does not adjust afterwards.
-    static func panelSize(zoomed: CGSize, savedWidth: CGFloat, editable: Bool, cap: CGSize, leastHeight: CGFloat = 0) -> CGSize {
+    /// `userSized`: the panel hugs a picture the user's resize zoomed to fill the surface: the floors are then the least the
+    /// resize guard allows (`least`), not the bar's width, the portrait width or the 200 pt surface, so the size the user
+    /// dragged to is not sprung back to something larger with bands.
+    static func panelSize(zoomed: CGSize, savedWidth: CGFloat, editable: Bool, cap: CGSize, leastHeight: CGFloat = 0, userSized: Bool = false) -> CGSize {
         let least = leastWidth(editable: editable)
-        let floorW = isPortrait(zoomed) ? max(portraitFloor, QuickChatRoot.minWidth, least) : max(savedWidth, least)
+        let floorW = userSized ? least : isPortrait(zoomed) ? max(portraitFloor, QuickChatRoot.minWidth, least) : max(savedWidth, least)
         let w = min(max(zoomed.width, floorW), max(cap.width, least))
-        let h = max(min(strip + max(zoomed.height, surfaceFloor), cap.height), leastHeight)
+        let leastH = userSized ? Self.least(editable: editable).height : 0
+        let h = max(min(strip + max(zoomed.height, userSized ? 0 : surfaceFloor), cap.height), leastHeight, leastH)
         return CGSize(width: w.rounded(.up), height: h.rounded(.up))
     }
 
