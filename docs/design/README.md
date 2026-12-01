@@ -7,6 +7,12 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [waiting-on-you-sketch.html](waiting-on-you-sketch.html): "Waiting on you", the Claude Code sessions on this Mac that
+  wait for you (a permission, a question, a finished turn), in cl_audit's approved words and the same cl_kit 26.11.12
+  feature. Shared pieces (the row's words, the Allow dialog and its blocked answers, Settings ▸ the profile) and three
+  placements at real size: A, a section in each profile's menu plus an amber count on the menu-bar icon (recommended);
+  B, a slim strip in the chat that opens a small list; C, its own key opening a floating list (later). Each with empty,
+  one, several and first-run states. Proposed 2026-11-30, not approved yet.
 - [limit-resets-sketch.html](limit-resets-sketch.html): week resets in cl_quick, in cl_audit's decided words. R1 (works
   now, no token): from 80 % of the week (95 % since cl_kit 26.11.11, one threshold with cl_audit) a "Use a week reset…"
   item opens Claude Code's own `/limit-reset` in Terminal, with no count. R2 (later): ↺2 after the bubble, "· 2 resets" on the Week line, "Use a week reset (2 left)…" and the
