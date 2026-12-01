@@ -184,7 +184,8 @@ enum QCViewerLayout {
         let w = min(max(zoomed.width, floorW), max(cap.width, least))
         let leastH = userSized ? Self.least(editable: editable).height : 0
         let h = max(min(strip + max(zoomed.height, userSized ? 0 : surfaceFloor), cap.height), leastHeight, leastH)
-        return CGSize(width: w.rounded(.up), height: h.rounded(.up))
+        // up to the whole point, but a hair over one (450.00000000000006 from the zoom's arithmetic) is not a point more
+        return CGSize(width: (w - 0.01).rounded(.up), height: (h - 0.01).rounded(.up))
     }
 
     /// The panel's frame (screen coordinates: y grows upward): the bar's top edge plus the strip is its top, so the picture
