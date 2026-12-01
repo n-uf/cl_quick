@@ -6,8 +6,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 - **The camera key says so when Screen Recording is off.** Without the permission macOS refused the picker and the key did
   nothing; now the bar says what to turn on, with an Open System Settings key (it hides the panel first), and the chat stays where it is.
-  The steps cover cl_quick missing from the list (click + and choose it in Applications), and a Verify key tries a real
-  one-pixel capture: it works and the note goes ("Screenshots are on."), it doesn't and the note says so with a Reopen cl_quick key.
+  The steps cover cl_quick missing from the list (click + and choose it in Applications; remove it with − and add it again
+  if it is on already), and a Verify key tries a real one-pixel capture: it works and the note goes ("Screenshots are
+  on."); it doesn't and the note says so ("Still not allowed", or "It's on" when only this running copy has to be
+  reopened) with a Reopen cl_quick key. Reopen lets the Quick chat shortcut go first, and the new copy takes it once the old one has quit.
 
 ## 26.11.2 — 2026-11-30
 
