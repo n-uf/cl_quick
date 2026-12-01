@@ -1066,10 +1066,10 @@ func imageViewerChecks() {
         // (a point inside the capsule's rounded square, off the glyph: the chat's capsule fill, opaque; its corner is clear)
         let inside = px(4, 14), corner = px(0.3, 0.3)
         // (the colour as this drawing path gives it: a reference square of the chat's capsule fill, drawn the same way)
-        let reference = NSHostingView(rootView: Rectangle().fill(QCCornerButton.capsuleFill).frame(width: 28, height: 28))
-        reference.frame = NSRect(x: 0, y: 0, width: 28, height: 28)
-        o.addSubview(reference)          // (in the same window: the colour is read in the same colour space)
-        spin(0.2)
+        let reference = QCViewerHost(rootView: Rectangle().fill(QCCornerButton.capsuleFill).frame(width: 28, height: 28).environment(\.colorScheme, .dark).ignoresSafeArea())
+        reference.frame = NSRect(x: 100, y: 100, width: 28, height: 28)
+        o.addSubview(reference)          // (in the same window, as the ✕ is: the colour is read the same way)
+        spin(0.4)
         defer { reference.removeFromSuperview() }
         var ref: (Int, Int, Int, Double)?
         if let rrep = reference.bitmapImageRepForCachingDisplay(in: reference.bounds) {
