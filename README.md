@@ -359,8 +359,9 @@ too, and reads nothing of its own.
   private folder, deleted at once, no window, no relaunch) and checks that macOS now allows it: it works, and the note
   goes with a short "Screenshots are on." (the next press captures; the key reads "Checking…" and is off meanwhile). If
   the capture failed, the note says "Still not allowed"; if it worked but macOS still answers no to this running copy,
-  "It's on. Reopen cl_quick to use it." (on macOS 13 and 14 a refused capture can look the same, as it still draws the
-  wallpaper). Both come with a Reopen cl_quick key ("this chat closes" when a chat, a draft or queued messages would be lost):
+  "It's on. Reopen cl_quick to use it." (macOS 15 and later only: on 13 and 14 a refused capture still draws the
+  wallpaper and can't be told from a grant, so there it says "Still not allowed"; a capture that hangs is ended after
+  5 s and counts as refused). Both come with a Reopen cl_quick key ("this chat closes" when a chat, a draft or queued messages would be lost):
   it lets the Quick chat shortcut go, starts a new copy of the app and quits this one the way a quit does; the new copy waits
   until the old one has gone before taking the shortcut and sweeping its private folders. If the new copy can't start, the
   note says to quit and open cl_quick again. Until cl_quick has a Developer ID signature the

@@ -5876,11 +5876,16 @@ func screenshotChecks() {
     check("verify, refused: Reopen cl_quick lets the shortcut go first, then asks for the new copy", reopens == 1 && order == ["release", "reopen"], "\(reopens) \(order)")
     reopenAnswers.removeFirst()(true)
     check("reopen: a started copy leaves the shortcut to it (not taken again here)", order == ["release", "reopen"] && v.screenAccessLine == .stillRefused, "\(order)")
+    check("reopen: while it starts the key is off (\"Reopening…\")", v.reopening)
+    v.reopenApp(); v.reopenApp()
+    check("reopen: a second press (a double click) does nothing: one new copy only", reopens == 1 && order == ["release", "reopen"] && reopenAnswers.isEmpty, "\(reopens) \(order)")
+    v.reopening = false          // (a real copy that started is quitting; the stand-in goes on)
     order = []
     v.reopenApp()
     reopenAnswers.removeFirst()(false)
     check("reopen: a copy that can't start gives the shortcut back, and the note says so",
           order == ["release", "reopen", "restore"] && v.screenAccessLine == .reopenFailed && v.screenAccessNote, "\(order) \(String(describing: v.screenAccessLine))")
+    check("reopen: …and the key is free again after a failed start", !v.reopening)
     check("reopen: …in its words", v.screenAccessLine?.words == "Couldn't reopen. Quit cl_quick and open it again.")
     v.field = "a draft"
     check("reopen: a draft counts as a chat that would close", v.reopenLosesChat)
@@ -5959,8 +5964,17 @@ func screenshotChecks() {
     check("verify file: it asks for one silent pixel, never the picker: -x, -R0,0,1,1, png, then the private path",
           tried.count == 5 && tried[0] == "-x" && tried[1] == "-R0,0,1,1" && tried[2] == "-t" && tried[3] == "png" && !tried.contains("-i")
           && tried[4].hasPrefix(parent.path) && tried[4].hasSuffix(".png"), "\(tried)")
-    check("verify file: a picture that arrives while macOS still says no to this copy (a grant a new copy picks up; on macOS 13/14 also a wallpaper-only picture) is needsReopen, not on",
-          QCScreenshot.verifyNow(access: false, tool: good, parent: parent) == .needsReopen && left().isEmpty)
+    check("verify file: a picture that arrives while macOS still says no to this copy (a grant a new copy picks up) is needsReopen on macOS 15+, not on",
+          QCScreenshot.verifyNow(access: false, reopenable: true, tool: good, parent: parent) == .needsReopen && left().isEmpty)
+    check("verify file: on macOS 13/14 the same pair (a refused capture draws the wallpaper) is refused: it can't be told from a grant",
+          QCScreenshot.verifyNow(access: false, reopenable: false, tool: good, parent: parent) == .refused
+          && QCScreenshot.verifyNow(access: true, reopenable: false, tool: good, parent: parent) == .on && left().isEmpty)
+    // a capture that hangs: ended at the deadline (its own process), refused, the queue free, nothing left on disk
+    let hung = tool("probe-hang", "exec sleep 30")
+    let began = Date()
+    let hungVerdict = QCScreenshot.verifyNow(access: true, deadline: 0.4, tool: hung, parent: parent)
+    check("verify file: a hung capture is ended at the deadline and refused, without waiting for it",
+          hungVerdict == .refused && Date().timeIntervalSince(began) < 5 && left().isEmpty, "\(hungVerdict) \(Date().timeIntervalSince(began))")
     check("verify file: a tool that fails and writes nothing (macOS 15's refusal) is refused, preflight or not",
           QCScreenshot.verifyNow(access: true, tool: tool("probe-fail", "exit 1"), parent: parent) == .refused
           && QCScreenshot.verifyNow(access: false, tool: tool("probe-fail", "exit 1"), parent: parent) == .refused && left().isEmpty)
