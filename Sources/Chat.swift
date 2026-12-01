@@ -2404,8 +2404,8 @@ final class QuickChat {
             if let ask { lightboxAsk = ask }
             // the strip must take the press (a non-opaque window passes it to the window behind where it is transparent, and
             // the strip's fill is all that is there): the panel's own setting is kept and given back when the lightbox goes.
-            // (Giving back `false` is only the flag: AppKit's own click-through on fully transparent pixels is the window
-            // server's, and nothing here can bring it back or take it away.)
+            // (Setting `false` explicitly turns AppKit's click-through on transparent pixels off, and nothing can return the
+            // window to "not set": so giving back `false` keeps click-through off, and only a saved `true` round-trips exactly.)
             if lightboxMouseIgnored == nil { lightboxMouseIgnored = p.ignoresMouseEvents }
             p.ignoresMouseEvents = false
             if !p.isIdle { pendingLightbox = ask; return }
