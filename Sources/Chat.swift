@@ -2405,8 +2405,16 @@ final class QuickChat {
             let a = ask?() ?? QCViewerAsk(zoomed: .zero, editable: false)
             var size = QCViewerLayout.panelSize(zoomed: a.zoomed, savedWidth: saved.width, editable: a.editable, cap: QCViewerLayout.cap(of: vis))
             // never shorter than the chat's own content lays out in at the width it will have (a long draft wraps there), so
-            // AppKit has nothing to adjust; never past the screen
-            let least = max(p.minSize.height, host.sizeThatFits(in: NSSize(width: size.width, height: .greatestFiniteMagnitude)).height)
+            // AppKit has nothing to adjust; never past the screen. The content measures at the width it is given, so the
+            // panel takes its new width first (no height change, nothing drawn) and the content is laid out in it.
+            if abs(size.width - p.frame.width) > 0.5 {
+                let widthOnly = QCViewerLayout.frame(size: CGSize(width: size.width, height: p.frame.height), top: anchor.top, midX: anchor.midX, visible: vis)
+                host.fitting = true
+                p.setFrame(widthOnly, display: false)
+                host.layoutSubtreeIfNeeded()
+                host.fitting = false
+            }
+            let least = max(p.minSize.height, host.fittingSize.height)
             size.height = min(max(size.height, least), vis.height)
             let f = QCViewerLayout.frame(size: size, top: anchor.top, midX: anchor.midX, visible: vis)
             lightboxApplied = f
