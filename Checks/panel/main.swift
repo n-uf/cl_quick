@@ -5739,7 +5739,13 @@ func screenshotChecks() {
     }
     func settle(_ m: QuickChatModel, _ n: Int) { spinUntil(6) { !m.shooting && m.preparing == 0 && m.images.count == n } }
     let savedCapture = QCScreenshot.capture
-    defer { QCScreenshot.capture = savedCapture }
+    let savedAccess = QCScreenshot.hasAccess, savedRequest = QCScreenshot.request, savedRequested = QCScreenshot.requested
+    defer { QCScreenshot.capture = savedCapture; QCScreenshot.hasAccess = savedAccess; QCScreenshot.request = savedRequest; QCScreenshot.requested = savedRequested }
+    // the permission is a stand-in: the real preflight and the real prompt are never asked
+    var access = true, requests = 0
+    QCScreenshot.hasAccess = { access }
+    QCScreenshot.request = { requests += 1 }
+    QCScreenshot.requested = false
     let m = QuickChatModel()
     var events: [String] = [], pending: [(Data?) -> Void] = []
     m.shotWindow = { events.append($0 ? "show" : "hide") }
@@ -5762,6 +5768,26 @@ func screenshotChecks() {
     check("shot: the key is off at the attachment limit, and a press then does nothing", !m.canShoot, "")
     m.takeScreenshot()
     check("shot: …no picker was run", events.count == before && !m.shooting)
+    // without Screen Recording permission: a notice, the panel stays, no picker; granted later, it works again
+    let n = QuickChatModel()
+    var nEvents: [String] = []
+    n.shotWindow = { nEvents.append($0 ? "show" : "hide") }
+    QCScreenshot.capture = { nEvents.append("capture"); pending.append($0) }
+    access = false
+    n.takeScreenshot()
+    check("shot, no permission: the notice shows, the panel stays and no picker runs",
+          n.barProblem == .noScreenAccess && nEvents.isEmpty && !n.shooting, "\(String(describing: n.barProblem)) \(nEvents)")
+    n.takeScreenshot(); n.takeScreenshot()
+    check("shot, no permission: macOS is asked once per run, however many presses", requests == 1, "\(requests)")
+    check("shot, no permission: nothing is held back (the key stays usable), and nothing was attached", n.canShoot && n.images.isEmpty)
+    n.newChat()
+    check("shot, no permission: a new chat clears the notice like any other", n.barProblem == nil, "\(String(describing: n.barProblem))")
+    n.takeScreenshot()
+    access = true
+    n.takeScreenshot()
+    check("shot, permission granted later: the notice goes and the picture is taken as before",
+          n.barProblem == nil && nEvents == ["hide", "capture"] && n.shooting, "\(String(describing: n.barProblem)) \(nEvents)")
+    pending.removeFirst()(nil); spin(0.2)
     // the private file and its folder, with stand-in tools
     let work = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("shot-check")
     try? FileManager.default.removeItem(at: work)
