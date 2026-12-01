@@ -817,7 +817,8 @@ func imageViewerChecks() {
     // and it is given back as it was
     m.newChat(); spin(0.4)
     m.images = [a]
-    m.field = String(repeating: "a long draft that wraps over several lines of the field ", count: 40)
+    // (one paragraph of about 300 characters: under the field's own cap at both widths, so what differs is the wrapping)
+    m.field = String(repeating: "a long draft that wraps over several lines of the field ", count: 5)
     spinQuiet(panel); spin(0.4)
     let tallBar = panel.frame
     // (the bar's own height at the width it is laid out in: its intrinsic one, as QuickChat.fit reads it)
