@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en" class="dot-home dot-work"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>cl_quick chat navigation</title>
+<link rel="stylesheet" href="cl-audit-ui/app.css">
+<link rel="stylesheet" href="cl-audit-ui/faces.css">
+<style>
+/* ── the page: dark only, as the app is ── */
+:root { color-scheme: dark; --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --p-bg: #121211; --p-text: #faf9f5; --p-soft: #c2c0b6; --p-muted: #a9a79f; --p-line: rgba(255,255,255,.1); --p-panel: rgba(255,255,255,.045);
+  --p-acc: #ff9a66; --p-ok: #7ee2a0; --p-chip: rgba(255,255,255,.09); }
+html, body { height: auto !important; overflow: auto !important; margin: 0; }
+body { background: var(--p-bg); color: var(--p-text); font: 14px/1.5 var(--font); }
+[hidden] { display: none !important; }
+.sk { max-width: 1240px; margin: 0 auto; padding: 24px 16px 72px; }
+.sk h1 { font-size: 21px; margin: 0 0 6px; }
+.sk h2.sec { font: 700 11px var(--mono); letter-spacing: .1em; color: var(--p-muted); margin: 38px 0 14px; padding-top: 16px; border-top: 1px solid var(--p-line); }
+.sk .lede { color: var(--p-muted); font-size: 14px; max-width: 104ch; margin: 0 0 12px; }
+.sk code { font: 11.5px var(--mono); background: var(--p-chip); padding: 0 4px; border-radius: 3px; }
+.decided { max-width: 118ch; padding: 12px 14px 10px; border-radius: 8px; background: var(--p-panel); }
+.decided h2 { margin: 0 0 6px; font: 700 11px var(--mono); letter-spacing: .1em; color: var(--p-ok); }
+.decided ul { margin: 0; padding: 0 0 0 18px; font-size: 13px; color: var(--p-soft); }
+.decided li { margin: 4px 0; } .decided b { color: var(--p-text); }
+
+/* the grid of figures: fixed-width panels, wrapping as whole figures; a narrow page scrolls sideways inside it, never reflows a panel */
+.grid { display: flex; flex-wrap: wrap; gap: 34px 32px; align-items: flex-start; }
+.fig { flex: none; margin: 0; }
+.fig.w320 { width: 320px; } .fig.w520 { width: 520px; } .fig.w640 { width: 640px; }
+.fig .t { font: 700 11px var(--mono); letter-spacing: .1em; color: var(--p-acc); margin: 0 0 8px; }
+.fig .t span { color: var(--p-muted); font-weight: 600; margin-left: 6px; }
+.fig .cp { font-size: 12.5px; color: var(--p-soft); margin: 10px 0 0; line-height: 1.45; }
+.fig .cp b { color: var(--p-text); }
+
+/* ───────────────────────── the chat panel (the app's own: 520 × 580 pt, dark) ───────────────────────── */
+.cw { --bg: #262624; --surface: #30302e; --bubble: #141413; --code: #1f1e1d; --line: rgba(222,220,209,.15); --line2: rgba(222,220,209,.10);
+  --text: #faf9f5; --soft: #c2c0b6; --muted: #9c9a92; --accent: #d97757; --ember: #e8875f; --amber: #f59e0b; --hover: rgba(250,249,245,.08);
+  position: relative; width: 520px; height: 580px; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font);
+  border-radius: 20px; box-shadow: 0 0 0 1px rgba(222,220,209,.18), 0 18px 48px rgba(0,0,0,.5); }
+.cw * { box-sizing: border-box; }
+.c-hd { position: relative; z-index: 3; flex: none; height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0 9px 0 10px; }
+.c-lv { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.c-lv b { font-weight: 600; color: var(--amber); font-variant-numeric: tabular-nums; }
+.c-m { display: inline-block; width: 24px; height: 4px; border-radius: 2px; background: rgba(250,249,245,.13); overflow: hidden; }
+.c-m i { display: block; height: 100%; border-radius: 2px; background: var(--amber); }
+.c-cap { display: inline-flex; height: 28px; border-radius: 11px; background: #1c1c1b; }
+.c-cap .c-ib { width: 28px; height: 28px; color: var(--soft); }
+.c-ib { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); }
+.c-ib svg { width: 14px; height: 14px; display: block; }
+.c-ib.hv { background: var(--hover); color: var(--text); }
+
+.c-bdw { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.c-mask { position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 28px; background: linear-gradient(var(--bg) 20%, rgba(38,38,36,0)); pointer-events: none; }
+.c-col { position: absolute; left: 18px; right: 18px; bottom: 12px; display: flex; flex-direction: column; }
+.c-col > * { flex: none; }
+.c-u { align-self: flex-end; max-width: 82%; margin-top: 24px; padding: 8px 12px; border-radius: 16px; background: var(--bubble); font-size: 14px; line-height: 20px; }
+.c-u.first { margin-top: 0; }
+.c-u.flash { background: #3b3a37; }
+.c-a { margin-top: 10px; font: 14px/21px var(--font); color: var(--text); }
+.c-a p { margin: 0 0 10px; } .c-a p:last-child { margin-bottom: 0; }
+.c-a b { font-weight: 600; }
+.c-ic { font: 12.5px var(--mono); color: #eba48b; background: rgba(250,249,245,.06); padding: 0 4px; border-radius: 4px; }
+.c-cb { margin: 2px 0 10px; border-radius: 8px; background: var(--code); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; }
+.c-cb .h { height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 12px; font: 11.5px var(--font); color: var(--muted); border-bottom: 1px solid var(--line2); }
+.c-cb pre { margin: 0; padding: 8px 12px 10px; font: 12.5px/18px var(--mono); color: #e9e7df; white-space: pre; overflow: hidden; }
+.c-ul { margin: 0 0 10px; padding: 0; list-style: none; }
+.c-ul li { position: relative; padding-left: 20px; }
+.c-ul li::before { content: "•"; position: absolute; left: 2px; color: var(--muted); }
+.c-pulse { margin-top: 10px; height: 20px; display: flex; align-items: center; }
+.c-pulse i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); opacity: .85; }
+.c-meta { height: 24px; margin: 4px 0 0 -5px; display: flex; align-items: center; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.c-meta > span:last-child { margin-left: 4px; }
+.c-meta.ghost { opacity: 0; }
+.c-meta + .c-u { margin-top: 8px; }
+.c-meta.ghost + .c-u { margin-top: 0; }
+
+/* the field box */
+.c-ft { position: relative; flex: none; margin: 0 10px 10px; padding: 10px 12px 8px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.c-fx { font-size: 15px; line-height: 22px; color: var(--muted); }
+.c-cr { margin-top: 8px; height: 28px; display: flex; align-items: center; gap: 2px; }
+.c-ch { flex: none; height: 28px; margin-left: -8px; padding: 0 8px; border-radius: 7px; display: inline-flex; align-items: center; gap: 5px; font: 500 13px var(--font); color: var(--soft); white-space: nowrap; }
+.c-ch i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.c-ch svg { width: 9px; height: 9px; opacity: .7; }
+.c-trk { flex: none; height: 28px; margin-left: 6px; display: inline-flex; align-items: center; padding: 0 6px 0 9px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line); font: 500 13px var(--font); color: var(--soft); white-space: nowrap; }
+.c-trk .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; margin: 0 9px 0 8px; position: relative; }
+.c-trk .bars i { width: 3px; border-radius: 1px; background: rgba(250,249,245,.14); }
+.c-trk .bars i.on { background: rgba(250,249,245,.85); }
+.c-trk .bars i.cur::after { content: ""; position: absolute; bottom: -4px; width: 3px; height: 3px; border-radius: 50%; background: var(--text); margin-left: 0; }
+.c-trk .vs { width: 1px; height: 16px; background: var(--line); margin: 0 9px 0 0; }
+.c-trk .c-ib { width: 22px; height: 22px; margin-left: -2px; }
+.c-sp { flex: 1; }
+.c-send { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(250,249,245,.1); color: rgba(250,249,245,.45); }
+.c-send svg { width: 14px; height: 14px; }
+.c-cr .c-ib { width: 28px; height: 28px; }
+.c-cr .c-ib svg { width: 15px; height: 15px; }
+
+/* the new controls ─────────────────────────────────────────── */
+/* the floating controls: an edge handle at rest (a thin rounded pill inset 3 pt from the answers area's edge). Pointing at it (after a short rest in the app)
+   or focusing it opens a vertical stack BESIDE it, 6 pt inward, centred on the handle's height, never under the pointer; the handle stays and lights up.
+   CSS only, no script. .c-nav is the right edge, .c-fl the left; the wrapper has no size of its own */
+.c-nav, .c-fl { position: absolute; z-index: 4; bottom: 42px; width: 0; height: 0; }
+.c-nav { right: 0; } .c-fl { left: 0; }
+.c-nav .c-hit, .c-fl .c-hit { position: absolute; bottom: 0; width: 14px; height: 44px; outline: none; cursor: default; }      /* the hit zone: 14 × 44 pt, along the edge, in the text's gutter */
+.c-nav .c-hit { right: 0; } .c-fl .c-hit { left: 0; }
+.c-nav .c-grab, .c-fl .c-grab { position: absolute; top: 7px; width: 3px; height: 30px; border-radius: 2px; background: var(--muted); }
+.c-nav .c-grab { right: 4px; } .c-fl .c-grab { left: 4px; }
+/* reached: the handle takes the text colour (New keeps the accent) */
+.c-nav:hover .c-grab, .c-nav:focus-within .c-grab, .c-nav.ex .c-grab, .c-fl:hover .c-grab, .c-fl:focus-within .c-grab, .c-fl.ex .c-grab { background: var(--text); }
+.c-nav .c-hit.new .c-grab { background: var(--accent); }
+.c-nav .c-stk, .c-fl .c-stk { position: absolute; bottom: 22px; transform: translateY(50%); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0; padding: 4px; border-radius: 10px; width: 32px; box-sizing: border-box;
+  background: #353533; box-shadow: 0 0 0 1px rgba(222,220,209,.34), 0 6px 18px rgba(0,0,0,.6);
+  visibility: hidden; }      /* the stack is either there or not */
+.c-nav .c-stk { right: 13px; } .c-fl .c-stk { left: 13px; }      /* 6 pt clear of the handle (the handle's inner edge is 6 pt from the edge) */
+.c-nav .c-hit:hover ~ .c-stk, .c-nav .c-hit:focus ~ .c-stk, .c-nav .c-stk:hover, .c-nav:focus-within .c-stk, .c-nav.ex .c-stk,
+.c-fl .c-hit:hover ~ .c-stk, .c-fl .c-hit:focus ~ .c-stk, .c-fl .c-stk:hover, .c-fl:focus-within .c-stk, .c-fl.ex .c-stk { visibility: visible; }
+/* a pointer arrow drawn on the handle where the mouse is (the sketch's own mark; the right edge's is mirrored so the tip touches the handle from inside) */
+.c-ptr { position: absolute; z-index: 5; width: 8px; height: 13px; bottom: 9px; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+.c-nav .c-ptr { right: 4px; transform: scaleX(-1); } .c-fl .c-ptr { left: 4px; }
+.nb .c-ptr.in { left: 13px; top: 13px; right: auto; bottom: auto; transform: none; }
+.c-nav .nb, .c-fl .nb { position: relative; flex: none; display: flex; align-items: center; justify-content: center; height: 24px; width: 24px; border-radius: 6px; color: var(--soft); outline: none; }
+.c-nav .nb svg, .c-fl .nb svg { width: 14px; height: 14px; display: block; }
+.c-nav .nb.hv, .c-nav .nb:hover, .c-fl .nb:hover, .c-fl .nb.hv { background: var(--hover); color: var(--text); }
+.c-nav .nb:focus-visible, .c-fl .nb:focus-visible, .c-nav .c-hit:focus-visible .c-grab, .c-fl .c-hit:focus-visible .c-grab { box-shadow: 0 0 0 2px rgba(217,119,87,.7); }
+.c-nav .nb.off { opacity: .4; }
+.c-nav .sep { flex: none; width: 14px; height: 1px; margin: 3px 0; background: var(--line); }
+.c-nav .nb.latest { color: var(--text); }
+.c-nav .nb.new::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #30302e; }
+/* the narrowest panel (320 pt): the field's controls drop to a dot and letters, as the app's do */
+.cw.nr { width: 320px; }
+.cw.nr .c-ch { padding: 0 8px; } .cw.nr .c-trk { margin-left: 2px; }
+.cw.nr .c-lv { gap: 5px; }
+
+/* the keys popover (in the app a small window above the keys button; here it floats over the panel) */
+.c-keys { position: absolute; z-index: 6; right: 10px; bottom: 92px; width: 432px; height: 204px; padding: 10px 12px; border-radius: 10px; background: #2b2b29; box-shadow: 0 0 0 1px rgba(222,220,209,.2), 0 12px 32px rgba(0,0,0,.55);
+  font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+.c-keys .etrack { margin: 0 0 9px; }
+.c-keys .ek { height: 20px; padding: 0 11px; font-size: 9.5px; cursor: default; }
+.c-kr { display: grid; grid-template-columns: 124px auto; gap: 0 10px; padding: 2px 6px; margin: 0 -6px; line-height: 15px; border-radius: 5px; }
+.c-kr + .c-kr { margin-top: 3px; }
+.c-kr b { font-weight: 600; color: var(--text); white-space: pre; }
+.c-kr span { color: var(--muted); }
+.c-kr .new { font-style: normal; margin-left: 8px; padding: 0 5px; border-radius: 4px; background: rgba(217,119,87,.22); color: #f4b49a; font: 600 10px/14px var(--font); letter-spacing: .04em; text-transform: uppercase; align-self: center; }
+
+/* the close-up of a handle: a slice of the panel's edge at 2×, so the 3 pt handle can be seen */
+.cus { display: flex; flex-wrap: wrap; gap: 22px 18px; }
+.cu { width: 160px; } .cu .cl { font-size: 12px; color: var(--p-soft); margin: 8px 0 0; line-height: 1.4; } .cu .cl b { color: var(--p-text); }
+.cuf { position: relative; width: 160px; height: 248px; overflow: hidden; border-radius: 10px; box-shadow: 0 0 0 1px rgba(222,220,209,.18); }
+.cuin { position: absolute; left: 0; top: 0; width: 80px; height: 124px; transform: scale(2); transform-origin: 0 0; background: #262624; --bg: #262624; --surface: #30302e; --line: rgba(222,220,209,.15); --text: #faf9f5; --soft: #c2c0b6; --muted: #9c9a92; --accent: #d97757; --hover: rgba(250,249,245,.08); }
+.cuin .ln { position: absolute; left: 18px; right: 18px; height: 5px; border-radius: 2px; background: rgba(250,249,245,.14); }
+.cuin .ft { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #30302e; }
+/* the keys track at 2× */
+.trz { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+.trf { position: relative; width: 830px; height: 90px; overflow: hidden; border-radius: 10px; background: #2b2b29; box-shadow: 0 0 0 1px rgba(222,220,209,.2); }
+.trin { position: absolute; left: 0; top: 0; width: 415px; height: 45px; padding: 10px 12px; transform: scale(2); transform-origin: 0 0; box-sizing: border-box; }
+.trin .etrack { margin: 0; } .trin .ek { height: 20px; padding: 0 11px; font-size: 9.5px; cursor: default; }
+/* the parts strip */
+.parts { display: grid; grid-template-columns: repeat(auto-fill, 240px); gap: 22px 26px; justify-content: start; }
+.part { width: 240px; }
+.part .pl { font-size: 12px; color: var(--p-soft); margin: 8px 0 0; line-height: 1.4; }
+.part .pl b { color: var(--p-text); }
+.pbox { --text: #faf9f5; --soft: #c2c0b6; --muted: #9c9a92; --accent: #d97757; --hover: rgba(250,249,245,.08); --line: rgba(222,220,209,.15); height: 124px; display: flex; align-items: center; justify-content: flex-end; padding: 0 14px; border-radius: 12px; background: #262624; box-shadow: 0 0 0 1px rgba(222,220,209,.18); position: relative; }
+.pbox.fl { justify-content: flex-start; padding-left: 14px; }
+.pbox.foot { justify-content: flex-start; padding-left: 10px; align-items: flex-end; padding-bottom: 14px; }
+.pbox .c-meta { margin: 0; --muted: #9c9a92; }
+.pbox .tipw { position: absolute; left: 30px; bottom: 30px; }
+.ptip { padding: 5px 8px; border-radius: 7px; background: #1c1c1b; box-shadow: 0 0 0 1px var(--line), 0 6px 18px rgba(0,0,0,.5); font: 12px/1.3 var(--font); color: #c2c0b6; white-space: nowrap; --line: rgba(222,220,209,.15); }
+.pbox .c-meta { --hover: rgba(250,249,245,.08); --text: #faf9f5; --soft: #c2c0b6; }
+
+/* ───────────────────────── the settings window (the existing sketch's CSS, reused) ───────────────────────── */
+.q-fit { width: 100%; min-width: 0; position: relative; }
+.q-theme { width: 640px; transform-origin: 0 0; }
+.q-win { --v1h: 81px; position: relative !important; inset: auto !important; top: auto !important; bottom: auto !important; width: 640px; max-width: none; border-radius: 12px !important;
+  box-shadow: 0 0 0 1px #000, 0 0 0 2px rgba(255,255,255,.06), 0 24px 60px rgba(0,0,0,.4) !important; overflow: hidden; color: var(--text); --dim: #9a9aa0; }
+.q-tb { position: relative; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; flex: none;
+  background: linear-gradient(180deg, #343437, #2a2a2d); box-shadow: inset 0 -1px 0 rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08); }
+.q-tb i { width: 11px; height: 11px; border-radius: 50%; background: #4b4b4e; box-shadow: inset 0 1px 1px rgba(0,0,0,.5); }
+.q-tb span { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; font-weight: 600; color: #a6a6ac; pointer-events: none; }
+.q-win .settings { color: var(--text); }
+.q-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; min-height: var(--pane-h, 0); color: var(--text); }
+.q-body > .q-data, .dr-page > .q-data { margin-top: auto; }
+.q-win .settings .strip { margin-bottom: 0; padding: 9px; gap: 8px; flex-wrap: nowrap; }
+.q-win .card h4 { margin-bottom: 4px; }
+.q-win .card { padding: 10px 14px 10px; }
+.q-win .tile { min-height: 42px; padding: 0 12px; gap: 8px; flex: 0 1 auto; min-width: 0; align-items: center; }
+.q-win .tile:has(.qlp) { padding-left: 10px; }
+.q-win .tile .tile-text { min-width: 0; display: grid; gap: 2px; line-height: 1.2; }
+.q-win .tile b { font-size: 10.5px; letter-spacing: 1px; }
+.q-win .tile.sel { padding-top: 3px; }
+.q-win .tile .sub { font-size: 10.5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-win .tile.tile-plus { width: 38px; height: 42px; min-height: 42px; flex: none; padding: 0 !important; }
+.q-win .switch { padding: 4px 4px; gap: 2px; flex-wrap: nowrap; }
+.q-win .switch button { text-transform: none; letter-spacing: 0; font: 600 12px/1 var(--font); height: 24px; padding: 0 8px; flex: none; }
+.q-ph { display: flex; align-items: center; gap: 12px; padding: 0 2px; }
+.q-ph b { font: 600 16px/1.2 var(--font); color: var(--text); }
+.q-win p.q-line { font-size: 12px; color: var(--muted); margin: -2px 0 4px; }
+
+.key.sc { text-transform: none; letter-spacing: 0; font: 600 12px/1 var(--font); height: 24px; padding: 0 10px; white-space: nowrap; }
+.key.sc.dz { color: #ffd9d9; }
+.q-keys { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: center; }
+.qlp { flex: 0 0 8px; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3a3532; box-shadow: inset 0 1px 1px rgba(0,0,0,.6); }
+.qlp.g { background: #3ddc6a; box-shadow: 0 0 6px rgba(61,220,106,.75); }
+
+/* the label / value grid */
+.q-grid { display: grid; grid-template-columns: 114px minmax(0, 1fr); }
+.q-gl, .q-gv { padding: 8px 0; border-top: 1px solid rgba(0,0,0,.45); box-shadow: inset 0 1px 0 rgba(255,255,255,.035); min-width: 0; }
+.q-gl:first-child, .q-gl:first-child + .q-gv { border-top: 0; box-shadow: none; }
+.q-gl { font-size: 12.5px; color: var(--text); line-height: 26px; padding-right: 10px; }
+.q-gv { display: grid; gap: 5px; justify-items: start; align-content: center; }
+.q-note { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.q-data { display: flex; align-items: center; gap: 8px 10px; padding: 8px 12px; border-radius: 8px; font-size: 11.5px; color: var(--muted); background: rgba(0,0,0,.16); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+.q-data > span:first-child { flex: 1 1 auto; min-width: 0; }
+
+/* ── the tray: the app's metrics (9 pt padding, 42 pt tiles, 8 pt gaps; Parts.swift TileKey / TileText) ── */
+.q-win { --ring: #2e2e2c; --hl: rgba(255,255,255,.2); --subc: rgba(241,241,240,.65); --plate: linear-gradient(180deg, #5a5a54, #66665f); --hpface: linear-gradient(180deg, #70706a, #5a5a54); --tabc: rgba(241,241,240,.84); --tabon: #f1f1f0; --ind: #ff7a3d; }
+.q-win .tile .sub { color: var(--subc); }
+.q-win .qlp { flex: 0 0 7px; width: 7px; height: 7px; }
+.trayw { display: block; }
+.tr-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.q-win .tile { cursor: default; }
+
+/* Option E, track with a raised key: cl_audit's PillPicker (Style.swift): Well track, 2 pt spacing, semibold caps, tracking 1; sized to its content here, equal segments */
+.q-win .settings .strip.te, .q-win .settings .strip.tf { display: grid; gap: 8px; align-content: center; }
+.q-win .settings .strip.te { min-height: 93px; justify-items: start; }
+.q-win .settings .strip.tf { min-height: 92px; }
+.etrack { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: max-content; gap: 2px; padding: 2px; border-radius: 5px; background: rgba(0,0,0,.3); box-shadow: inset 0 1px 3px rgba(0,0,0,.7), 0 1px 0 rgba(255,255,255,.05); }
+.ek { appearance: none; min-width: 0; height: 21px; padding: 0 16px; border: 0; border-radius: 3px; cursor: pointer; background: none;
+  font: 600 10.5px/1 var(--font); letter-spacing: 1px; text-transform: uppercase; white-space: nowrap; color: #9a9aa0; transition: color .12s; }
+.ek.on { color: var(--legend); background: var(--alu); box-shadow: var(--key-up); text-shadow: 0 -1px 0 rgba(0,0,0,.35); }
+.q-theme { width: 640px; }
+.q-win .settings .strip.te { justify-items: start; }
+</style></head><body><div class="sk">
+
+<h1>cl_quick: chat navigation</h1>
+<p class="lede">New ways to move around a long chat, drawn at the panel's real size (520 × 580 pt) and the real look: the app's own render, redrawn here so each state can be shown. ▲ ▼ ↓ ⤒ in the text are drawn as the app's chevron and arrow icons. Sample text only. Nothing is built.</p>
+
+<div class="decided">
+  <h2>PROPOSED</h2>
+  <ul>
+    <li><b>No forced scrolling.</b> While an answer streams in, the view follows new text only when you are at the bottom. After any scroll up, new text never moves the view.</li>
+    <li><b>Edge handles instead of floating buttons.</b> At rest, a slim rounded handle (3 × 30 pt, muted, inset 3 pt) sits on each edge of the answers, near the bottom, in the text's gutter, so nothing covers the text. Its hit zone is a 14 × 44 pt strip along the edge.</li>
+    <li><b>Right edge: navigation.</b> Resting the pointer on the handle (about 0.15 s, so a pass-by opens nothing), or focusing it by keyboard, opens a vertical stack <b>beside</b> it, 6 pt inward and centred on the handle, never under the pointer; the handle stays and lights up. The stack: <b>▲</b> the previous message of mine, <b>▼</b> the next, <b>↓</b> jump to latest (only when not at the bottom). ▲ is dimmed at my first message and ▼ at my last; both are hidden with fewer than two. With new text below, the handle takes the accent colour. A jump moves there at once and the message gets a plain lighter background for about a second, then it is removed. Nothing on the page moves.</li>
+    <li><b>Left edge: this answer's pair.</b> The same handle, while you read the middle of an answer taller than the view with its footer out of sight; resting on it opens ⤒ and copy beside it, to its right. When the footer comes into view the handle goes. Ask again never floats.</li>
+    <li><b>Collapse:</b> in the app the stack waits about 0.5 s after the pointer leaves, then closes at once. The sketch draws the open and closed states only: the two short pauses are not drawn.</li>
+    <li><b>Each answer's footer</b> reads <b>⤒ copy ↻</b> then who answered and how long: ⤒ (Go to the start of this answer) comes first and is drawn only while that answer's start is scrolled off the top.</li>
+    <li><b>New keys.</b> ⌘J jump to latest (and resume following). ⇧⌘J start of this answer. ⌘[ and ⌘] my previous and next message. ⇧⌘C copies the answer in view once scrolled, otherwise the last one. Page Up, Page Down and End work in the answers. Tooltips carry the keys.</li>
+    <li><b>The keys popover has pages,</b> so it does not grow: a recessed track at its top, MODEL &amp; WINDOW | MOVE | WRITE (MODEL &amp; WINDOW is shown first), the active label a raised key (Settings' track). Its size is fixed to the tallest page (7 rows), shorter than today's 12. Thinking and Model move to <b>⌥⌘</b> arrows.</li>
+    <li><b>A real gutter.</b> The answers keep an 18 pt gutter each side so a handle (inset 4 pt) is 11 pt clear of the text. This narrows the answers by 16 pt compared with today. An opened stack is a solid, edged box over the text.</li>
+    <li><b>Settings ▸ General ▸ App ▸ Shortcut</b> gets new presets: ⌃⇧Space, ⇧⌘Space, ⌥Space, Other…, Off. ⌥Space carries a note.</li>
+  </ul>
+</div>
+
+<h2 class="sec">THE STATES</h2>
+<div class="grid" id="states"></div>
+
+<h2 class="sec">THE HANDLES, CLOSE UP</h2>
+<div class="cus" id="cus"></div>
+
+<h2 class="sec">THE KEYS TRACK, CLOSE UP</h2>
+<div class="trz" id="trz"></div>
+
+<h2 class="sec">THE PARTS</h2>
+<div class="parts" id="parts"></div>
+
+</div>
+<script>
+/* ── icons: SF Symbols stand-ins (the app uses chevron.up, chevron.down, arrow.down, arrow.up.to.line) ── */
+const S = (d, w = 1.5) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const IC = {
+  plus: S('<path d="M8 3v10M3 8h10"/>', 1.6), x: S('<path d="M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4"/>', 1.6),
+  copy: S('<rect x="5" y="5" width="8.5" height="9" rx="1.6"/><path d="M3.5 11H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/>', 1.3),
+  retry: S('<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M12 1.8v2.9H9.1"/>', 1.4),
+  up: S('<path d="M3.5 10l4.5-4.5 4.5 4.5"/>', 1.7), down: S('<path d="M3.5 6l4.5 4.5L12.5 6"/>', 1.7),
+  latest: S('<path d="M8 3v9.5M4 8.8l4 4 4-4"/>', 1.6),
+  top: S('<path d="M3.5 2.8h9M8 13.5V5.6M4.4 8.6L8 5l3.6 3.6"/>', 1.4),
+  mic: S('<rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8V14"/>', 1.3),
+  send: S('<path d="M8 13V3M3.8 7.2L8 3l4.2 4.2"/>', 1.8), stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor"/></svg>',
+  kbd: S('<rect x="1.5" y="3.5" width="13" height="9" rx="1.8"/><path d="M4 6.4h.1M6.4 6.4h.1M8.8 6.4h.1M11.2 6.4h.1M4 9.6h8"/>', 1.2),
+  cv: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5l3 3 3-3"/></svg>',
+};
+
+/* ── the sample chat ── */
+const ic = (t) => `<span class="c-ic">${t}</span>`;
+const cb = (lang, code) => `<div class="c-cb"><div class="h">${lang}<span class="c-ib">${IC.copy}</span></div><pre>${code}</pre></div>`;
+const U = (id, t, cls = '') => `<div class="c-u ${cls}" id="${id}">${t}</div>`;
+const meta = (txt, last, o = {}) => `<div class="c-meta${last ? '' : ' ghost'}" id="${o.id || ''}">${o.top ? `<span class="c-ib top" id="${o.id}-top">${IC.top}</span>` : ''}<span class="c-ib">${IC.copy}</span>${last ? `<span class="c-ib">${IC.retry}</span>` : ''}<span>${txt}</span></div>`;
+const A1 = `<div class="c-a" id="a1"><p>Use ${ic('lsof')}:</p>${cb('zsh', 'lsof -nP -iTCP:3000 -sTCP:LISTEN')}<p>The PID column is the process. Stop it with ${ic('kill &lt;PID&gt;')}.</p></div>`;
+const A2 = `<div class="c-a" id="a2"><p>All three can answer it, with different trade-offs on macOS:</p>
+  <p><b>lsof</b> lists open files, and a socket counts as one. It is installed everywhere and names the owning process.</p>
+  ${cb('zsh', 'lsof -nP -iTCP:3000 -sTCP:LISTEN')}
+  <p><b>netstat</b> shows sockets, but on macOS not the process that owns them, so a second step maps the port to a PID.</p>
+  <div id="a2code">${cb('zsh', "netstat -anv -p tcp | grep '\\.3000 '")}</div>
+  <p><b>ss</b> is a Linux tool. It is not on macOS by default, so a script that uses it will not port.</p>
+  <ul class="c-ul"><li>Use lsof when you need the PID.</li><li>Use netstat to see every connection state at a glance.</li><li>Skip ss unless you install it yourself.</li></ul></div>`;
+const A3 = `<div class="c-a" id="a3"><p>On a machine with many open files, ${ic('lsof')} is the slow one, because it walks every process. Narrowing it helps a lot:</p>
+  <ul class="c-ul"><li>${ic('-iTCP:3000')} limits it to one port.</li><li>${ic('-sTCP:LISTEN')} skips connections already made.</li><li>${ic('-n')} and ${ic('-P')} skip name and port lookups, which is usually where the time goes.</li></ul>
+  <p>Measured on a sample machine with about 800 processes:</p>
+  <div id="a3code">${cb('zsh', 'time lsof -nP -iTCP:3000 -sTCP:LISTEN   # 0.09 s\ntime lsof -i :3000                      # 1.40 s')}</div>
+  <p>The second form resolves every host and service name, so it waits on DNS for each connection.</p>
+  <p>When all you need is the PID for a script, ${ic('-t')} prints it bare, and it skips the table the other form builds:</p>
+  ${cb('zsh', 'pid=$(lsof -t -nP -iTCP:3000 -sTCP:LISTEN)')}
+  <p>If you need the PID in a loop, ask once and keep it. Ask again only when the process may have restarted.</p>
+  <p>For a one-off check on a quiet machine the difference does not matter, and the short form is easier to type.</p>
+  <ul class="c-ul"><li>Busy machine, a script: the narrow form.</li><li>Quiet machine, by hand: whichever you remember.</li></ul></div>`;
+const A3stream = `<div class="c-a" id="a3"><p>On a machine with many open files, ${ic('lsof')} is the slow one, because it walks every process. Narrowing it helps a lot:</p>
+  <ul class="c-ul"><li>${ic('-iTCP:3000')} limits it to one port.</li><li>${ic('-sTCP:LISTEN')} skips connections already made.</li></ul>
+  <p>The biggest saving is in the lookups: ${ic('-n')} and ${ic('-P')} skip name</p></div><div class="c-pulse"><i></i></div>`;
+const Q1 = 'How do I find which process is using port 3000 on macOS?', Q2 = 'Compare lsof, netstat and ss for this.', Q3 = 'Which one is fastest on a busy machine?';
+const base = (streaming, flash, top = true) => U('u1', Q1, 'first') + A1 + meta('Haiku 5.5 · 2.4 s', false) + U('u2', Q2, flash === 'u2' ? 'flash' : '') + A2 + meta('Sonnet 5.5 · medium · 3.1 s', false) + U('u3', Q3)
+  + (streaming ? A3stream : A3 + meta('Sonnet 5.5 · medium · 1.8 s', true, { id: 'f3', top }));
+
+/* ── a panel ── */
+const hdr = `<div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:62%"></i></span> <b>62%</b> <span>· resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib">${IC.plus}</span><span class="c-ib">${IC.x}</span></span></div>`;
+const bars = (n, cur) => `<span class="bars">${Array.from({ length: n }, (_, i) => `<i class="${i <= cur ? 'on' : ''}${i === cur ? ' cur' : ''}" style="height:${n === 1 ? 14 : Math.round(5 + 9 * i / (n - 1))}px"></i>`).join('')}</span>`;
+const field = (o = {}) => `<div class="c-ft"><div class="c-fx">Reply…</div><div class="c-cr"><span class="c-ch"><i></i>${o.narrow ? '' : 'Main '}${o.narrow ? '' : IC.cv}</span>
+  <span class="c-trk">${o.narrow ? 'S' : 'Sonnet'}${bars(4, 1)}<span class="vs"></span>${o.narrow ? 'M' : 'Medium'}${bars(5, 2)}<span class="c-ib${o.keys !== undefined ? ' hv' : ''}" id="keysbtn">${IC.kbd}</span></span>
+  <span class="c-sp"></span><span class="c-ib">${IC.mic}</span><span class="c-send">${o.streaming ? IC.stop : IC.send}</span></div></div>`;
+/* nav: { prev:'on'|'off'|null (null hides the pair), next:'on'|'off', latest:''|'plain'|'new', hv:'prev'|… } */
+const PTR = '<svg class="c-ptr" viewBox="0 0 13 19" aria-hidden="true"><path d="M1.2 1.2v14.6l3.7-3.5 2.6 5.8 2.3-1-2.6-5.7h5L1.2 1.2z" fill="#fff" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/></svg>';
+const pair = (o = {}) => `<div class="c-fl edge${o.ex ? ' ex' : ''}"><span class="c-hit" tabindex="0" role="button" aria-label="Show: start of this answer, copy"><i class="c-grab"></i></span><div class="c-stk"><span class="nb${o.hv === 'top' ? ' hv' : ''}" tabindex="0" role="button" aria-label="Go to the start of this answer ⇧⌘J" title="Go to the start of this answer ⇧⌘J">${IC.top}</span><span class="nb" tabindex="0" role="button" aria-label="Copy ⇧⌘C" title="Copy ⇧⌘C">${IC.copy}</span></div>${o.ptr ? PTR : ''}</div>`;
+/* nav: { prev, next: 'on'|'off', latest: ''|'plain'|'new', ex: expanded, hv: 'prev' }; the handle takes the accent colour (and the ↓ a dot) when latest is 'new' */
+const nav = (n) => {
+  if (!n) return '';
+  const pr = n.pair === false ? '' : `<span class="nb${n.prev === 'off' ? ' off' : ''}${n.hv === 'prev' ? ' hv' : ''}" tabindex="0" role="button" aria-label="Previous message of mine ⌘[" title="Previous message of mine ⌘[">${IC.up}${n.ptr === 'prev' ? PTR.replace('class="c-ptr"', 'class="c-ptr in"') : ''}</span><span class="nb${n.next === 'off' ? ' off' : ''}" tabindex="0" role="button" aria-label="Next message of mine ⌘]" title="Next message of mine ⌘]">${IC.down}</span>`;
+  const lat = !n.latest ? '' : `${pr ? '<span class="sep"></span>' : ''}<span class="nb latest${n.latest === 'new' ? ' new' : ''}" tabindex="0" role="button" title="Jump to latest ⌘J" aria-label="Jump to latest ⌘J${n.latest === 'new' ? ', new text below' : ''}">${IC.latest}</span>`;
+  return `<div class="c-nav edge${n.ex ? ' ex' : ''}"><span class="c-hit${n.latest === 'new' ? ' new' : ''}" tabindex="0" role="button" aria-label="Navigation${n.latest === 'new' ? ', new text below' : ''}"><i class="c-grab"></i></span><div class="c-stk">${pr}${lat}</div>${n.ptr === true ? PTR : ''}</div>`;
+};
+const panel = (id, o) => `<div class="cw${o.narrow ? ' nr' : ''}" id="p-${id}" data-anchor="${o.anchor || ''}" data-at="${o.at ?? ''}">${hdr}<div class="c-bdw"><div class="c-mask"></div><div class="c-col">${base(o.streaming, o.flash)}</div>${o.fl ? pair(o.fl) : ''}${nav(o.nav)}</div>${field(o)}${o.keys !== undefined ? keysList(o.keys) : ''}</div>`;
+
+/* ── the keys list: the app's rows (QCKeysView), the two changed ones marked ── */
+const PAGES = [
+  ['MODEL & WINDOW', [['⌥⌘↑  ⌥⌘↓', 'Thinking up, down', 1], ['⌥⌘→  ⌥⌘←', 'Model up, down', 1], ['Click a label', 'Right half: up; left half: down'], ['⌘1 – ⌘5', 'Size: Small, Standard, Large, Tall, Wide'], ['⌃1 – ⌃6', 'Place: bottom row, top row (left, centre, right)']]],
+  ['MOVE', [['⌘J', 'Jump to latest', 1], ['⇧⌘J', 'Start of this answer', 1], ['⌘[  ⌘]', 'My previous / next message', 1], ['Page Up  Page Down', 'Scroll', 1], ['End', 'Latest', 1]]],
+  ['WRITE', [['Return', 'Send'], ['⇧Return', 'New line'], ['⌘N', 'New chat'], ['⌘D', 'Dictation on/off'], ['⇧⌘C', 'Copy the answer'], ['Esc  ⌘W', 'Hide'], ['⌥Space', 'Open cl_quick']]],
+];
+const keysTrack = (on) => `<div class="erow etrack" role="tablist" aria-label="Keys">${PAGES.map(([n], i) => `<button type="button" class="ek${i === on ? ' on' : ''}" role="tab" aria-selected="${i === on}">${n.replace('&', '&amp;')}</button>`).join('')}</div>`;
+const keysList = (on) => `<div class="c-keys" id="keys${on}">${keysTrack(on)}${PAGES[on][1].map(([k, d, c]) => `<div class="c-kr"><b>${k}</b><span>${d}${c ? '<i class="new">new</i>' : ''}</span></div>`).join('')}</div>`;
+
+/* ── the settings window (the existing sketch's helpers) ── */
+const lamp = (c = '') => `<i class="qlp ${c}"></i>`;
+const key = (t, cls = '') => `<button type="button" class="key sc ${cls}">${t}</button>`;
+const sw = (on) => `<button type="button" class="mswitch${on ? ' on' : ''}" aria-label="switch"></button>`;
+const segBar = (opts, on) => `<span class="switch">${opts.map(o => `<button type="button"${o === on ? ' class="on"' : ''}>${o}</button>`).join('')}</span>`;
+const grow = (label, value, note = '') => `<div class="q-gl">${label}</div><div class="q-gv">${value}${note ? `<span class="q-note">${note}</span>` : ''}</div>`;
+const sub = (t) => `<span class="sub">${t}</span>`;
+const tl = (sel, led, name, s) => `<div class="tile${sel ? ' sel' : ''}">${led ? lamp(led) : ''}<span class="tile-text"><b>${name}</b>${sub(s)}</span></div>`;
+const tiles = () => `${tl(true, '', 'General', 'shortcut · new chats')}${tl(false, 'g', 'Main', 'default · alex@example.com')}${tl(false, 'g', 'Work', 'sam@work.example')}<span class="tile tile-plus">+</span>`;
+const trayE = () => `<div class="trayw"><div class="strip te"><div class="tr-row">${tiles()}</div><div class="erow etrack" role="tablist" aria-label="Pages"><button type="button" class="ek on" role="tab" aria-selected="true">App</button><button type="button" class="ek" role="tab" aria-selected="false">Chat</button></div></div></div>`;
+const dataStrip = () => `<div class="q-data"><span>Quick chats are incognito: nothing is saved on this Mac. cl_quick's own settings, 625 bytes.</span><span class="q-keys">${key('Show in Finder')}${key('Remove…', 'dz')}</span></div>`;
+const settingsWin = () => `<div class="q-theme"><div class="appwin q-win"><div class="q-tb"><i></i><i></i><i></i><span>cl_quick Settings</span></div><div class="settings"><div class="q-body">${trayE()}<div class="card"><div class="q-grid">`
+  + grow('Shortcut', segBar(['⌃⇧Space', '⇧⌘Space', '⌥Space', 'Other…', 'Off'], '⌥Space'), '⌥Space normally types a non-breaking space; with this shortcut it opens cl_quick instead.')
+  + grow('Dictation', segBar(['Shows text first', 'Sends at once'], 'Shows text first'), 'Return after dictation shows the text; Return again sends it.')
+  + grow('Blur addresses', sw(true), 'Account addresses stay blurred until the pointer is on them.')
+  + grow('Open at login', sw(true))
+  + grow('Updates', sw(true), 'About once a day, asks GitHub for a newer version; the menu says so. Nothing is downloaded.')
+  + `</div></div>${dataStrip()}</div></div></div></div>`;
+
+/* ── the six figures ── */
+const fig = (w, tag, title, panelHtml, caption) => `<figure class="fig w${w}"><div class="t">${tag}<span>${title}</span></div>${panelHtml}<p class="cp">${caption}</p></figure>`;
+document.getElementById('states').innerHTML =
+  fig(520, 'A', 'At the bottom, streaming', panel('a', { streaming: true, nav: { prev: 'on', next: 'off' } }), 'At the bottom the view follows the text; the right handle is the only one, and no ↓ is offered.')
+  + fig(520, 'B', 'Scrolled up, text arriving', panel('b', { streaming: true, anchor: 'a2code', at: 250, nav: { prev: 'on', next: 'on', latest: 'new' } }), 'Scrolled up while text arrives: the view stays put and the right handle takes the accent colour.')
+  + fig(520, 'C', 'Reading the middle of a long answer', panel('c', { anchor: 'a3code', at: 110, fl: true, nav: { prev: 'on', next: 'off', latest: 'plain' } }), 'Both handles at rest, each in an 18 pt gutter: 11 pt clear of the text column, nothing touches the text.')
+  + fig(520, 'C2', 'The same, new text below', panel('c2', { anchor: 'a3code', at: 110, fl: true, nav: { prev: 'on', next: 'off', latest: 'new' } }), 'New text below: the right handle is accent-filled, with no text.')
+  + fig(520, 'C3', 'Pointer on the left handle', panel('c3', { anchor: 'a3code', at: 110, fl: { ex: true, ptr: true }, nav: { prev: 'on', next: 'off', latest: 'plain' } }), 'Resting on the left handle: it lights up and ⤒ and copy open beside it, to its right, never under the pointer.')
+  + fig(520, 'C4', 'Pointer on the right handle', panel('c4', { anchor: 'a3code', at: 110, fl: true, nav: { prev: 'on', next: 'off', latest: 'plain', ex: true, ptr: true } }), 'Resting on the right handle: ▲ ▼ ↓ open beside it, to its left, centred on its height (▼ dimmed: my last message).')
+  + fig(520, 'C5', 'Passing by', panel('c5b', { anchor: 'a3code', at: 110, fl: true, nav: { prev: 'on', next: 'off', latest: 'plain', ptr: true } }), 'Passing by: the pointer crosses the handle and nothing opens; it opens beside the handle after a short rest.')
+  + fig(520, 'C6', 'The answer\'s end', panel('c5', { nav: { prev: 'on', next: 'off' } }), 'At the end the footer holds ⤒ copy ↻ and the left handle is gone; only the right one stays.')
+  + fig(520, 'D', 'Just after ▲', panel('d', { anchor: 'u2', at: 44, flash: 'u2', nav: { prev: 'on', next: 'on', latest: 'plain', hv: 'prev', ex: true, ptr: 'prev' } }), 'After ▲ the previous message of mine lands at the top at once on a lighter background, removed after about a second; the pointer is on ▲.')
+  + fig(520, 'E1', 'Keys, page MODEL & WINDOW (shown first)', panel('e1', { nav: { prev: 'on', next: 'off' }, keys: 0 }), 'Keys, page MODEL & WINDOW, the first page: Thinking and Model now on ⌥⌘; the rest as they are.')
+  + fig(520, 'E2', 'Keys, page MOVE', panel('e2', { nav: { prev: 'on', next: 'off' }, keys: 1 }), 'Keys, page MOVE: the new navigation keys, each tagged new.')
+  + fig(520, 'E3', 'Keys, page WRITE', panel('e3', { nav: { prev: 'on', next: 'off' }, keys: 2 }), 'Keys, page WRITE: seven rows, the tallest, and the popover has the same size on every page.')
+  + fig(320, 'G', 'The narrowest panel (320 pt)', panel('g', { narrow: true, anchor: 'a3code', at: 150, fl: true, nav: { prev: 'on', next: 'on', latest: 'new' } }), 'At 320 pt both handles at rest, the right one in its New colour; each keeps to its own edge.')
+  + fig(640, 'F', 'Settings ▸ General ▸ App', settingsWin(), 'Shortcut row with the new presets, ⌥Space chosen, and the note that says what it replaces.');
+
+/* ── the close-up ── */
+const cuLines = '<i class="ln" style="top:18px"></i><i class="ln" style="top:30px;right:26px"></i><i class="ln" style="top:42px"></i><i class="ln" style="top:54px;right:34px"></i><i class="ln" style="top:66px"></i><i class="ft"></i>';
+const cu = (inner, label) => `<div class="cu"><div class="cuf"><div class="cuin">${cuLines}${inner}</div></div><p class="cl">${label}</p></div>`;
+document.getElementById('cus').innerHTML =
+  cu(nav({ prev: 'on', next: 'on', latest: 'plain' }), '<b>Right handle at rest:</b> 3 pt wide, 30 tall, inset 3 pt, muted. Hit zone 14 × 44 pt.')
+  + cu(nav({ prev: 'on', next: 'on', latest: 'plain', ptr: true }), '<b>Passing by:</b> the pointer is on the handle; nothing has opened.')
+  + cu(nav({ prev: 'on', next: 'on', latest: 'plain', ex: true, ptr: true }), '<b>Rested on:</b> the handle lights up; ▲ ▼ ↓ open 6 pt to its left.')
+  + cu(nav({ prev: 'on', next: 'on', latest: 'new' }), '<b>New text below:</b> the handle takes the accent colour. No text.')
+  + cu(pair(), '<b>Left handle at rest:</b> the same handle, on the left edge.')
+  + cu(pair({ ex: true, ptr: true }), '<b>Rested on:</b> ⤒ and copy open 6 pt to its right.');
+
+document.getElementById('trz').innerHTML = `<div><div class="trf"><div class="trin">${keysTrack(0)}</div></div><p class="cp" style="margin-top:8px">The track is Settings' APP | CHAT track (a recessed well, the active label a raised key), at 2×. No colour, no stripe.</p></div>`;
+
+/* ── the parts strip ── */
+const pbox = (inner, cls = '') => `<div class="pbox ${cls}">${inner}</div>`;
+const part = (inner, label, cls) => `<div class="part">${pbox(inner, cls)}<p class="pl">${label}</p></div>`;
+const mini = nav;
+const footDemo = (ask, top, tip) => `<div class="c-meta" style="position:relative">${top ? `<span class="c-ib top${tip ? ' hv' : ''}">${IC.top}</span>` : ''}<span class="c-ib">${IC.copy}</span>${ask ? `<span class="c-ib">${IC.retry}</span>` : ''}<span>Sonnet 5.5 · medium · 1.8 s</span>${tip ? '<span class="tipw"><span class="ptip">Go to the start of this answer ⇧⌘J</span></span>' : ''}</div>`;
+document.getElementById('parts').innerHTML =
+  part('<span style="color:#9c9a92;font-size:12px">no handle drawn</span>', '<b>Fewer than two</b> of my messages: no ▲ ▼ at all.')
+  + part(mini({ prev: 'off', next: 'on', latest: 'plain', ex: true, ptr: true }), '<b>At my first message</b> (rested on): ▲ dimmed; ↓ while not at the bottom.')
+  + part(mini({ prev: 'on', next: 'on', latest: 'plain', ex: true, ptr: true }), '<b>In between:</b> both live, ↓ while not at the bottom.')
+  + part(mini({ prev: 'on', next: 'off', ex: true, ptr: true }), '<b>At my last message, at the bottom:</b> ▼ dimmed, no ↓.')
+  + part(mini({ prev: 'on', next: 'on', latest: 'new', ex: true, ptr: true }), '<b>Text arriving below:</b> a dot on ↓ (and the handle is accent at rest).')
+  + part(pair({ ex: true, ptr: true }), '<b>The left stack:</b> ⤒ and copy, only while the footer is out of sight. Never ask again.', 'fl')
+  + part(`${nav({ prev: 'on', next: 'on', latest: 'plain', ex: true })}<span class="ptip" style="position:absolute;right:58px;top:77px">Jump to latest ⌘J</span>`, '<b>Tooltips carry the keys:</b> Jump to latest ⌘J, Previous ⌘[, Next ⌘], Start of this answer ⇧⌘J, Copy ⇧⌘C.')
+  + part(footDemo(true, true, true), '<b>Footer, start scrolled off:</b> ⤒ copy ↻, solid, with the ⤒ hint.', 'foot')
+  + part(footDemo(true, false, false), '<b>Footer, start in view:</b> copy ↻; ⤒ is not drawn.', 'foot')
+  + part(footDemo(false, true, false), '<b>An earlier answer</b> (footer on hover): ⤒ copy; ask again is the last answer\'s only.', 'foot');
+
+/* ── scrolling: place each panel's column so its anchor sits at `at` px from the top of the answers area ── */
+function place() {
+  document.querySelectorAll('.cw[data-anchor]').forEach(p => {
+    const col = p.querySelector('.c-col'), bdw = p.querySelector('.c-bdw');
+    col.style.transform = '';
+    if (!p.dataset.anchor) return;
+    const a = p.querySelector('#' + p.dataset.anchor); if (!a) return;
+    const B = bdw.clientHeight, H = col.offsetHeight, off = a.offsetTop;
+    const y0 = B - 12 - H;                 // the column's top when it is at the bottom
+    const s = Math.max(0, +p.dataset.at - (y0 + off));
+    col.style.transform = `translateY(${s}px)`;
+  });
+}
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(place); place();
+window.addEventListener('load', place);
+</script>
+</body></html>

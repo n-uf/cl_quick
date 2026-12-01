@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en" class="dot-home dot-work"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cl_quick · its own app</title>
+<link rel="stylesheet" href="cl-audit-ui/app.css">
+<link rel="stylesheet" href="cl-audit-ui/faces.css">
+<style>
+html, body { height: auto !important; overflow: auto !important; }
+body { background: #101012; }
+[hidden] { display: none !important; }
+.sk { max-width: 1240px; margin: 0 auto; padding: 22px 16px 60px; }
+.sk h1 { font-size: 20px; margin: 0 0 6px; }
+.sk .lede { color: var(--muted); font-size: 14px; max-width: 110ch; margin: 0 0 12px; }
+.sk .rules { margin: 0 0 6px; padding: 0 0 0 18px; font-size: 13px; color: var(--soft); max-width: 110ch; }
+.sk .rules li { margin: 3px 0; } .sk .rules b { color: var(--text); }
+.sk-step { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 18px; padding: 24px 0; border-top: 1px solid rgba(255,255,255,.07); }
+.sk-step .when .t { font: 600 11px var(--mono); letter-spacing: .1em; color: #ff9a66; }
+.sk-step .when h2 { font-size: 16px; margin: 4px 0 6px; line-height: 1.3; }
+.sk-step .when p { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; }
+@media (max-width: 760px) { .sk-step { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
+.sk-step > * { min-width: 0; }
+.sk-why { font-size: 12.5px; color: var(--soft); padding: 9px 11px; border-radius: 7px; background: rgba(0,0,0,.26); box-shadow: var(--well); }
+.sk-why b { color: var(--text); }
+.sk-picker { margin: 0 0 10px; }
+.sk-picker .switch { flex-wrap: wrap; height: auto; }
+.sk code { font: 11.5px var(--mono); background: var(--chip); padding: 0 4px; border-radius: 3px; }
+.sk-win { position: relative !important; inset: auto !important; top: auto !important; bottom: auto !important; }
+.sk-win .content { overflow: visible; }
+.sk-win .content-inner { grid-template-columns: minmax(0, 1fr); }
+.sk-win .s-cols.one { grid-template-columns: minmax(0, 560px); }
+
+/* ── cl_quick: Claude's dark colours ── */
+.cq { --bg: #262624; --surface: #30302e; --bubble: #141413; --line: rgba(222,220,209,.15); --text: #faf9f5; --soft: #c2c0b6;
+  --muted: #9c9a92; --accent: #d97757; --send: #c6613f; --hover: rgba(250,249,245,.07); font-family: var(--font); color: var(--text); }
+/* before / after */
+.cq-flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 860px) { .cq-flow { grid-template-columns: minmax(0, 1fr); } }
+.cq-col { padding: 12px 14px; border-radius: 10px; background: rgba(0,0,0,.26); box-shadow: var(--well); font-size: 12.5px; color: var(--soft); }
+.cq-col h3 { margin: 0 0 8px; font-size: 13px; color: #ececee; }
+.cq-box { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #232325; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); }
+.cq-box b { color: #ececee; } .cq-box.new { box-shadow: inset 0 0 0 1px rgba(217,119,87,.55); }
+.cq-box small { display: block; color: var(--muted); margin-top: 2px; }
+.cq-arrow { text-align: center; color: rgba(255,255,255,.35); font-size: 12px; }
+/* a window in Claude's colours */
+.cq-win { width: min(620px, 100%); border-radius: 14px; overflow: hidden; background: #262624; box-shadow: 0 0 0 1px rgba(222,220,209,.18), 0 20px 50px rgba(0,0,0,.45); }
+.cq-tb { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-bottom: 1px solid rgba(222,220,209,.1); }
+.cq-tb i { width: 11px; height: 11px; border-radius: 50%; background: #4a4a48; }
+.cq-tb span { flex: 1; text-align: center; font-size: 12.5px; color: #9c9a92; margin-right: 40px; }
+.cq-tabs { display: flex; gap: 2px; padding: 8px 12px 0; flex-wrap: wrap; }
+.cq-tabs button { border: 0; background: none; color: #9c9a92; font: 500 12.5px var(--font); padding: 6px 10px; border-radius: 7px; cursor: pointer; }
+.cq-tabs button.on { background: rgba(250,249,245,.08); color: #faf9f5; }
+.cq-body { padding: 12px 16px 16px; display: grid; gap: 10px; }
+.cq-row { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 12px; align-items: center; font-size: 13px; color: #c2c0b6; padding: 6px 0; border-top: 1px solid rgba(222,220,209,.08); }
+.cq-row:first-child { border-top: 0; }
+@media (max-width: 520px) { .cq-row { grid-template-columns: minmax(0, 1fr); } }
+.cq-row > span:first-child { color: #faf9f5; }
+.cq-row small { grid-column: 2; font-size: 11.5px; color: #9c9a92; }
+@media (max-width: 520px) { .cq-row small { grid-column: 1; } }
+.cq-sel { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 7px; background: #30302e; box-shadow: inset 0 0 0 1px rgba(222,220,209,.15); color: #faf9f5; font-size: 12.5px; justify-self: start; }
+.cq-btn { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(250,249,245,.08); color: #faf9f5; font: 600 12.5px var(--font); cursor: pointer; justify-self: start; }
+.cq-btn.pri { background: #faf9f5; color: #141413; }
+.cq-toggle { width: 30px; height: 18px; border-radius: 9px; background: #d97757; position: relative; justify-self: start; }
+.cq-toggle::after { content: ""; position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.cq-toggle.off { background: #4a4a48; } .cq-toggle.off::after { right: auto; left: 2px; }
+/* profiles list */
+.cq-prof { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 9px 10px; border-radius: 10px; background: #30302e; box-shadow: inset 0 0 0 1px rgba(222,220,209,.12); }
+.cq-prof.off { opacity: .55; }
+.cq-prof .ck { width: 16px; height: 16px; border-radius: 4px; background: #d97757; color: #fff; font: 700 11px/16px var(--font); text-align: center; }
+.cq-prof.off .ck { background: #4a4a48; color: transparent; }
+.cq-prof b { font-size: 13px; color: #faf9f5; }
+.cq-prof b em { font-style: normal; font-weight: 400; color: #9c9a92; margin-left: 6px; font-size: 12px; }
+.cq-prof small { grid-column: 2; font-size: 11.5px; color: #9c9a92; overflow-wrap: anywhere; }
+.cq-prof .lv { grid-column: 3; grid-row: 1 / span 2; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #9c9a92; }
+.cq-meter { width: 38px; height: 4px; border-radius: 2px; background: rgba(250,249,245,.13); overflow: hidden; display: inline-block; }
+.cq-meter i { display: block; height: 100%; }
+.cq-def { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #d97757; margin-left: 6px; }
+/* the bar, with the profile chip */
+.cq-desk { position: relative; border-radius: 12px; overflow: hidden; min-height: 300px; padding: 40px 14px 20px;
+  background: radial-gradient(110% 80% at 25% 0%, #33405e 0%, #1c2236 48%, #0d0f17 100%); box-shadow: 0 0 0 1px #000; display: grid; justify-items: center; align-content: start; gap: 10px; }
+.cq-mb { position: absolute; top: 0; left: 0; right: 0; height: 24px; display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 12px; color: #f2f2f2; background: rgba(18,20,28,.6); }
+.cq-mb .r { margin-left: auto; display: flex; gap: 12px; align-items: center; }
+.cq-mbi { display: inline-grid; place-items: center; width: 22px; height: 18px; border-radius: 4px; font: 800 11px/1 var(--font); }
+.cq-mbi.open { background: rgba(255,255,255,.2); }
+.cq-bar { width: min(480px, 100%); padding: 14px 10px 10px 16px; border-radius: 24px; background: rgba(48,48,46,.97); box-shadow: 0 0 0 1px rgba(222,220,209,.2), 0 20px 50px rgba(0,0,0,.5); }
+.cq-bar .f { color: #faf9f5; font-size: 16px; }
+.cq-bar .f.ph { color: #9c9a92; }
+.cq-bar .row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 12px; }
+.cq-chip { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: 9px; color: #c2c0b6; font: 500 13px var(--font); border: 0; background: none; cursor: pointer; }
+.cq-chip:hover, .cq-chip.open { background: rgba(250,249,245,.07); color: #faf9f5; }
+.cq-chip .dot { width: 7px; height: 7px; border-radius: 50%; }
+.cq-sp { flex: 1; }
+.cq-send { width: 34px; height: 34px; border-radius: 10px; background: rgba(250,249,245,.1); }
+.cq-send.go { background: #c6613f; }
+.cq-pop { width: min(300px, 100%); padding: 6px; border-radius: 12px; background: #30302e; box-shadow: 0 0 0 1px rgba(222,220,209,.15), 0 14px 36px rgba(0,0,0,.5); font-size: 13px; }
+.cq-pop .h { padding: 6px 10px 4px; font-size: 11.5px; color: #9c9a92; }
+.cq-pop .it { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; padding: 6px 10px 6px 8px; border-radius: 8px; color: #faf9f5; }
+.cq-pop .it:hover { background: rgba(250,249,245,.07); }
+.cq-pop .it .c { color: #d97757; }
+.cq-pop .it small { grid-column: 2; font-size: 11.5px; color: #9c9a92; }
+.cq-pop .f { margin-top: 4px; padding: 7px 10px 4px; border-top: 1px solid rgba(222,220,209,.15); font-size: 11.5px; color: #9c9a92; }
+.cq-notice { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 6px 10px; padding: 10px 12px; margin-bottom: 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; color: #c2c0b6;
+  background: rgba(235,68,91,.08); box-shadow: inset 0 0 0 1px rgba(235,68,91,.38); }
+.cq-notice > i { margin-top: 5px; width: 8px; height: 8px; border-radius: 50%; background: #eb445b; }
+.cq-notice b { color: #faf9f5; }
+.cq-notice .a { grid-column: 2; display: flex; gap: 8px; flex-wrap: wrap; }
+/* menu bar menu: macOS's own */
+.cq-menu { position: relative !important; top: auto !important; left: auto !important; width: 270px; max-width: 100%; }
+.cq-menu .mbm-it { display: flex; gap: 8px; } .cq-menu .mbm-it .r { margin-left: auto; opacity: .55; }
+.cq-menu .lv { display: flex; align-items: center; gap: 8px; padding: 3px 8px; font-size: 12px; }
+</style></head>
+<body><div class="sk">
+
+<h1>cl_quick: the quick chat as its own app</h1>
+<p class="lede">Today the quick chat lives inside cl_audit (26.11.3). Here it becomes <b>cl_quick</b>, a small app of its own with its own profiles: it finds the Claude Code folders on this Mac and you pick the ones it chats on. It runs with or without cl_audit. The chat keeps its look and gains a profile picker. Sample profiles and accounts. Nothing is built.</p>
+<ol class="rules">
+  <li><b>Its own app</b>: in the menu bar, a login item, its own settings window, its own repo and releases.</li>
+  <li><b>cl_audit's look</b> for everything but the chat: the same front panel, tiles, account boxes, week bars and keys. The chat keeps Claude's colours, as picked.</li>
+  <li><b>Its own profiles</b>: the Claude Code folders it finds (and any you add), each with the account signed in there. You tick the ones to use, name them, and pick a default.</li>
+  <li><b>Your own Claude Code answers</b>, on the profile's account in use, and it counts against that account's limits. cl_quick never touches the Keychain; the week's level comes from what Claude Code reports after each answer.</li>
+  <li><b>Same as today</b>: no telemetry, no tools, Haiku with thinking off by default, files in known places, one button removes them.</li>
+</ol>
+
+<!-- ============================================================ before / after -->
+<section class="sk-step">
+  <div class="when"><div class="t">WHAT CHANGES</div><h2>From a part of cl_audit to an app of its own</h2></div>
+  <div>
+    <div class="cq-flow">
+      <div class="cq-col"><h3>Now (cl_audit 26.11.3)</h3>
+        <div class="cq-box"><b>cl_audit</b><small>window, Dock icons, settings: General ▸ Quick chat</small></div>
+        <div class="cq-arrow">runs</div>
+        <div class="cq-box"><b>cl_audit's agent</b><small>reads usage, draws the menu bar icons, and runs the quick chat (shortcut, panel, the claude command)</small></div>
+        <div class="cq-arrow">profiles, limits, Switch account…</div>
+        <div class="cq-box"><b>cl_audit's profiles</b><small>accounts.json, the agent's readings, the Switch page</small></div>
+      </div>
+      <div class="cq-col"><h3>Proposed</h3>
+        <div class="cq-box new"><b>cl_quick</b><small>its own menu bar app and login item: the shortcut, the panel, claude, its settings window</small></div>
+        <div class="cq-arrow">its own</div>
+        <div class="cq-box new"><b>cl_quick's profiles</b><small>Claude Code folders found or added, ticked and named; the week from Claude Code's own reports</small></div>
+        <div class="cq-arrow">no link while running</div>
+        <div class="cq-box"><b>cl_audit</b><small>unchanged apart from its quick chat going: General ▸ Quick chat becomes one line pointing to cl_quick</small></div>
+      </div>
+    </div>
+    <p class="sk-why" style="margin-top:10px">The code moves over almost whole: the engine, the panel and the views were written to stand apart (QuickChatEngine, QuickChatViews). What's new is what cl_audit used to give it: a process to live in, profiles, and settings. Repo <code>n-uf/cl_quick</code>, public, under the same licence as cl_audit, signed and notarized the same way.</p>
+  </div>
+</section>
+
+<!-- ============================================================ profiles -->
+<section class="sk-step" id="psec">
+  <div class="when"><div class="t">CL_QUICK'S SETTINGS</div><h2>Its own profile selection, in cl_audit's look</h2><p>The same front panel as cl_audit: a tile per profile, the + tile to add one, General for the rest. Pick a moment.</p></div>
+  <div>
+    <div class="sk-picker"><span class="switch" id="ppick"><button type="button" data-s="first">First run</button><button type="button" data-s="profile">A profile</button><button type="button" data-s="add">+ Add a profile</button><button type="button" data-s="signin">Signing in</button><button type="button" data-s="general">General</button></span></div>
+    <div class="appwin sk-win"><main class="content"><div class="content-inner"><div class="settings" id="pbody"></div></div></main></div>
+    <p class="sk-why" id="pwhy" style="margin-top:10px"></p>
+  </div>
+</section>
+
+<!-- ============================================================ the chat -->
+<section class="sk-step" id="csec">
+  <div class="when"><div class="t">THE CHAT</div><h2>The same bar and window, with a profile picker</h2><p>Pick a moment.</p></div>
+  <div class="cq">
+    <div class="sk-picker"><span class="switch" id="cpick"><button type="button" data-s="bar">Bar</button><button type="button" data-s="pick">Profile picker</button><button type="button" data-s="full">Week full</button><button type="button" data-s="menu">Menu bar</button></span></div>
+    <div class="cq-desk" id="cdesk"></div>
+    <p class="sk-why" id="cwhy" style="margin-top:10px"></p>
+  </div>
+</section>
+
+
+<!-- ============================================================ cl_audit after -->
+<section class="sk-step">
+  <div class="when"><div class="t">CL_AUDIT AFTERWARDS</div><h2>Its quick chat goes</h2><p>In the cl_audit release after cl_quick's first one.</p></div>
+  <div>
+    <div class="appwin sk-win"><main class="content"><div class="content-inner"><div class="settings">
+      <div class="s-cols one"><div class="s-col">
+        <div class="card c-c"><h4>Quick chat <i class="idot">i</i></h4>
+          <div class="srow vcol stk"><span>Moved <i class="idot">i</i></span><div style="display:grid;gap:6px"><span class="v-soft" style="display:block;text-align:left">The quick chat is its own app now, cl_quick, with its own profiles.</span><button type="button" class="key k" style="justify-self:start">Get cl_quick</button></div></div>
+          <div class="srow vcol stk"><span>Old data <i class="idot">i</i></span><span class="ctl-pair"><button type="button" class="key k">Remove old quick chat data…</button></span></div>
+        </div>
+      </div></div>
+    </div></div></main></div>
+    <p class="sk-why" style="margin-top:10px">cl_audit's agent stops hosting the chat, and its shortcut, panel, menu items and the card's controls go in the same release. What stays for a release or two is this card's line and the button that removes cl_audit's own quick chat files. If cl_audit's old quick chat settings are there, cl_quick copies the shortcut, model and thinking once, on its first run; after that the two apps share nothing. Chats stay in Claude Code, as they are.</p>
+  </div>
+</section>
+
+<!-- ============================================================ decisions -->
+<section class="sk-step">
+  <div class="when"><div class="t">YOUR PICK</div><h2>What this needs you to decide</h2><p>Recommended first in each.</p></div>
+  <div class="sk-why" style="max-width:110ch">
+    1. <b>Name and repo</b>: cl_quick, in a public <code>n-uf/cl_quick</code> under cl_audit's licence (recommended), or another name.<br>
+    2. <b>Profiles</b>: the Claude Code folders found, plus Choose a folder… and Sign in another account… (the sign-in runs in Claude Code) (recommended), or only the folders found.<br>
+    3. <b>A full week</b>: offer the profile with the most room (recommended), or only say when it resets.<br>
+    4. <b>Shared look</b>: cl_quick copies cl_audit's design files (Style, Faces, the settings parts) into its repo (recommended: two apps stay independent), or both use one shared package that each pulls in.<br>
+    5. <b>cl_audit</b>: its quick chat goes in the release after cl_quick's first, leaving a line and Remove old quick chat data… (recommended), or both stay for a while.<br>
+    6. <b>Record another…</b> comes with cl_quick's first release (recommended), or later.<br>
+    No "agent isn't running" alert is needed any more: cl_quick is its own process, and its shortcut works only while it runs.
+  </div>
+</section>
+
+</div>
+<script>
+const lv = (p) => p == null ? '<span class="lv">no numbers yet</span>' : `<span class="lv"><span class="cq-meter"><i style="width:${Math.min(100,p)}%;background:${p >= 95 ? '#eb445b' : p >= 80 ? '#ef4444' : p >= 50 ? '#f59e0b' : '#22c55e'}"></i></span>${p >= 100 ? 'full' : p + '%'}</span>`;
+const prof = (on, name, folder, acct, p, def) => `<div class="cq-prof${on ? '' : ' off'}"><span class="ck">✓</span><b>${name}${def ? '<span class="cq-def">default</span>' : ''}<em>${acct}</em></b><small>${folder}</small>${lv(p)}</div>`;
+// cl_audit's own parts: the limits as the app draws them (12 segments), tiles, account boxes, cards
+const seg = (n) => n < 6 ? '#22c55e' : n < 9 ? '#f59e0b' : n < 11 ? '#ef4444' : '#eb445b';
+const pctColor = (p) => Math.round(p) >= 95 ? '#eb445b' : p >= 80 ? '#ef4444' : p >= 50 ? '#f59e0b' : '#22c55e';
+const lims = (sub, p) => { const lit = p > 0 ? Math.max(1, Math.round(p / 100 * 12)) : 0;
+  const segs = Array.from({length: 12}, (_, i) => i < lit ? `<i style="background:${seg(i)};box-shadow:0 0 5px ${seg(i)}80"></i>` : '<i></i>').join('');
+  return `<div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· ${sub}</span><span class="spacer"></span><b class="pn-pct" style="color:${pctColor(p)};font-size:13px">${p}%</b></div><div class="pn-segs" style="height:9px">${segs}</div></div></div>`; };
+const tile = (sel, name, sub, img) => `<div class="tile${sel ? ' sel' : ''}">${img ? `<span class="ico">${img}</span>` : ''}<span class="tile-text"><b>${name}</b><span class="sub">${sub}</span></span></div>`;
+// whole tags, so the inliner turns the icons into data URIs
+const IMG_MAIN = '<img src="cl-audit-ui/img/acc/home-bars-orange.png" alt="" width="34" height="34">';
+const IMG_WORK = '<img src="cl-audit-ui/img/acc/side-statusBar.png" alt="" width="34" height="34">';
+const strip = (sel, extra = '') => `<div class="strip"><div class="tile tile-plain${sel === 'general' ? ' sel' : ''}"><span class="tile-text"><b>General</b><span class="sub">chat · shortcut · files</span></span></div>`
+  + (sel === 'first' ? '' : tile(sel === 'main', 'Main', '~/.claude · default', IMG_MAIN) + tile(false, 'Work', '~/.claude-work', IMG_WORK)) + extra
+  + `<span class="tile tile-plus"${sel === 'add' ? ' style="transform:translateY(1px);background:var(--alu-down);box-shadow:var(--key-down)"' : ''}>+</span></div>`;
+const card = (title, rows) => `<div class="s-cols one"><div class="s-col"><div class="card c-c"><h4>${title} <i class="idot">i</i></h4>${rows}</div></div></div>`;
+const abox = (lit, email, plan, badge, limits, note = '', keys = '') => `<div class="abox${lit ? '' : ' unlit'}"><div class="abox-head"><i class="abox-lamp${lit ? ' on' : ''}"></i><span class="abox-t"><span class="abox-title"><span class="email">${email}</span></span><small>${plan}</small></span>${badge}${keys}</div>${limits}${note ? `<small class="abox-note">${note}</small>` : ''}</div>`;
+const disp = (cls, t) => `<span class="disp xs abox-badge"><span class="${cls}">${t}</span></span>`;
+const dispEm = (t) => `<span class="disp xs abox-badge"><em>${t}</em></span>`;
+const P = {
+  first: [() => strip('first') + card('Profiles found on this Mac', `<div class="srow vcol stk"><span>Claude Code folders <i class="idot">i</i></span><div class="acc-list">
+      ${abox(true, 'u••••••@example.com', 'Max · Personal · ~/.claude', disp('g', 'Use'), '', 'Will be Main, the default.')}
+      ${abox(true, 'y••••••@work.example', 'Team · ~/.claude-work', disp('g', 'Use'), '', 'Will be Work.')}
+      ${abox(false, '~/.claude-old', 'not signed in', dispEm('Skip'), '', 'Not signed in. Sign in with Claude Code in that folder first.')}
+      <div class="add-acc"><button type="button" class="key k" data-go="add">Add a profile <span class="chev">⌄</span></button><button type="button" class="key k" data-go="profile">Done</button></div></div></div>`),
+    "On its first run cl_quick looks for Claude Code folders: ~/.claude and the ~/.claude-* folders, the way cl_audit's Add account does. Each box shows the account signed in there (masked), read from the folder's own Claude Code file, never the Keychain. Click a box's Use or Skip label to switch it; Done makes a profile tile for each folder set to Use, named after the folder (Main for ~/.claude), the first one the default."],
+  profile: [() => strip('main') + card('Profile', `
+      <div class="srow"><span>Name</span><input class="field" value="Main" aria-label="Name"></div>
+      <div class="srow vcol stk"><span>Account <i class="idot">i</i></span><div class="acc-list">${abox(true, 'u••••••@example.com', 'Max · Personal · ~/.claude', disp('g', 'Signed in'), lims('resets Thu 17:30', 62), "From Claude Code's last answer on Main, 2 min ago.")}</div></div>
+      <div class="srow"><span>Default <i class="idot">i</i></span><span class="ctl-pair"><button type="button" class="mswitch on"></button><span class="sw-t">the shortcut chats on Main</span></span></div>
+      <div class="srow"><span>In the chat <i class="idot">i</i></span><span class="ctl-pair"><button type="button" class="mswitch on"></button><span class="sw-t">in the profile picker</span></span></div>
+      <div class="srow end"><button type="button" class="pill small">Show in Finder</button><button type="button" class="pill small">Remove from cl_quick…</button></div>`),
+    "A profile's tile opens its card, as in cl_audit: its name, the account signed in to its folder with the week in the same 12 segments, whether the shortcut chats on it, and whether the chat's picker offers it. The week is what Claude Code reported after the last answer on it; cl_quick reads no usage of its own. Remove from cl_quick forgets the profile; the folder and its sessions stay."],
+  add: [() => strip('add') + `<div class="login-menu sk-lm" style="position:relative;max-width:340px;margin:0 0 0 auto">
+      <div class="lm-cap" style="padding:4px 8px 2px;font-size:10.5px;opacity:.55">Found on this Mac</div>
+      <button type="button" class="lm-row act"><span>~/.claude-lab</span><em>l••••••@example.com · Pro · signed in</em></button>
+      <div class="lm-row dim"><span>~/.claude-old</span><em>not signed in</em></div><hr>
+      <button type="button" class="lm-row act"><span>Choose a folder…</span><em>any folder Claude Code uses</em></button>
+      <button type="button" class="lm-row act" data-go="signin"><span>Sign in another account…</span><em>a new folder, signed in through Claude Code</em></button></div>`,
+    "The + tile pops up the same menu as cl_audit's Add account: the Claude Code folders found and not used yet, Choose a folder… for any other (one set with CLAUDE_CONFIG_DIR elsewhere), and Sign in another account…. One click adds a profile tile."],
+  signin: [() => strip('add', tile(true, 'Personal', '~/.claude-personal')) + card('Profile', `
+      <div class="srow"><span>Name</span><input class="field" value="Personal" aria-label="Name"></div>
+      <div class="srow vcol stk"><span>Account <i class="idot">i</i></span><div class="acc-list">${abox(false, '~/.claude-personal', 'new folder', disp('a', 'Signing in'), '',
+        '', '')}<div class="ap-addr" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 200px;font-size:11.5px;color:#ffb24a">Finish the sign-in in the browser.</span><button type="button" class="pill small">Show Terminal</button></div></div></div>`),
+    "Sign in another account… makes a new folder and runs Claude Code's own sign-in for it in Terminal, as cl_audit does; the browser does the rest. cl_quick never sees a password or a token. The box turns Signed in as soon as Claude Code is."],
+  general: [() => strip('general') + card('Quick chat', `
+      <div class="srow vcol stk"><span>Shortcut <i class="idot">i</i></span><div style="display:grid;gap:6px"><span class="ctl-pair"><button type="button" class="mswitch on"></button><span class="sw-t">⌥Space opens it</span></span><select class="menu" aria-label="Shortcut"><option>⌥Space</option><option>Record another…</option></select><p class="g-note caution" style="margin:0">⌥Space also opens the Claude app's Quick Entry when that's turned on.</p></div></div>
+      <div class="srow"><span>Model <i class="idot">i</i></span><select class="menu" aria-label="Model"><option>Haiku, fast and light on the week</option></select></div>
+      <div class="srow"><span>Thinking <i class="idot">i</i></span><select class="menu" aria-label="Thinking"><option>Off, for faster answers</option></select></div>
+      <div class="srow"><span>Open at login <i class="idot">i</i></span><span class="ctl-pair"><button type="button" class="mswitch on"></button><span class="sw-t">in the menu bar, no Dock icon</span></span></div>`)
+      + card('Files', `
+      <div class="srow vcol stk"><span>Chats <i class="idot">i</i></span><span class="v-soft" style="display:block;text-align:left">Main: 14 chats, 1.2 MB · Work: 3 chats, 90 KB. Claude Code keeps them in each profile's folder under projects/ and deletes them after 30 days by default.</span></div>
+      <div class="srow vcol stk"><span>cl_quick's own <i class="idot">i</i></span><span class="v-soft" style="display:block;text-align:left">~/Library/Application Support/cl_quick/: its profiles, settings and work folders. The login item is the only thing outside it; Remove turns it off too.</span></div>
+      <div class="srow"><span>Remove <i class="idot">i</i></span><button type="button" class="key k">Remove cl_quick data…</button></div>`),
+    "General holds what cl_audit's General ▸ Quick chat card had: the shortcut (with Record another…), the default model and thinking, Open at login, and where its files are with one button to remove them. It sends nothing but your messages, through Claude Code."],
+};
+const showP = (s) => { document.querySelectorAll('#ppick button').forEach(b => b.classList.toggle('on', b.dataset.s === s)); document.getElementById('pbody').innerHTML = P[s][0](); document.getElementById('pwhy').textContent = P[s][1]; };
+document.getElementById('pbody').addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) showP(g.dataset.go); });
+document.querySelectorAll('#ppick button').forEach(b => b.addEventListener('click', () => showP(b.dataset.s)));
+showP('first');
+
+const mb = (open) => `<div class="cq-mb"><b>Notes</b><span class="r"><span class="cq-mbi${open ? ' open' : ''}">✳︎</span><span>Sun 14:05</span></span></div>`;
+const chip = (t, cls = '', dot) => `<button type="button" class="cq-chip ${cls}">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${t} ⌄</button>`;
+const bar = (field, ph, extra = '', open = '', go = false, dot = '#f59e0b') => `<div class="cq-bar">${extra}<div class="f${ph ? ' ph' : ''}">${field}</div><div class="row">${chip('Main', open, dot)}${chip('Haiku 5.5')}${chip('💡 Thinking off')}<span class="cq-sp"></span><span class="cq-send${go ? ' go' : ''}"></span></div></div>`;
+const C = {
+  bar: [() => mb(false) + bar('Ask anything', true), "The bar as shipped, with one more chip first: the profile it chats on, its dot in the week's level colour. The shortcut opens it on the default profile."],
+  pick: [() => mb(false) + bar('How do I find which process is using port 3000?', false, '', 'open', true) + `<div class="cq-pop"><div class="h">Profile</div>
+      <div class="it"><span class="c">✓</span><span>Main</span>${lv(62)}<small>u••••••@example.com</small></div>
+      <div class="it"><span></span><span>Work</span>${lv(18)}<small>y••••••@work.example</small></div>
+      <div class="f">Weeks as last reported. For this chat; a new chat goes back to the default. Add or change profiles in Settings.</div></div>`,
+         "The profile picker lists the ticked profiles with their weeks. Changing it starts the chat over on that profile (a chat's session belongs to one Claude Code folder); what you typed stays."],
+  full: [() => mb(false) + bar('How do I find which process is using port 3000?', false, `<div class="cq-notice"><i></i><span><b>Main's week is full, resets Thu 17:30.</b> Work has room (18% at its last answer).</span><span class="a"><button type="button" class="cq-btn pri">Ask on Work</button></span></div>`, '', false, '#eb445b'),
+         "In place of cl_audit's Switch account…, the profile with the most room is offered: Ask on Work starts the chat on Work and sends what you typed. Nothing about Main changes. If no other profile has room, it only says when Main's week resets."],
+  menu: [() => mb(true) + `<div class="mb-menu cq-menu"><button type="button" class="mbm-it">Quick chat<span class="r">⌥Space</span></button><hr>
+      <div class="lv">Main <span class="cq-meter"><i style="width:62%;background:#f59e0b"></i></span>62%</div><div class="lv">Work <span class="cq-meter"><i style="width:18%;background:#22c55e"></i></span>18%</div><hr>
+      <button type="button" class="mbm-it">Settings…<span class="r">⌘,</span></button><button type="button" class="mbm-it">Quit cl_quick</button></div>`,
+         "cl_quick's own small icon in the menu bar: Quick chat with its shortcut, each profile's week as last reported, Settings… and Quit. It's how the chat opens with no shortcut set, and the one place to quit it."],
+};
+const showC = (s) => { document.querySelectorAll('#cpick button').forEach(b => b.classList.toggle('on', b.dataset.s === s)); document.getElementById('cdesk').innerHTML = C[s][0](); document.getElementById('cwhy').textContent = C[s][1]; };
+document.querySelectorAll('#cpick button').forEach(b => b.addEventListener('click', () => showC(b.dataset.s)));
+showC('pick');
+</script>
+</body></html>

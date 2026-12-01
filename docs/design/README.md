@@ -48,3 +48,14 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 - [settings-rethought-sketch.html](settings-rethought-sketch.html): Settings, re-thought (the tile strip, General
   and profiles).
 - [own-app-sketch.html](own-app-sketch.html): the quick chat as its own app, apart from cl_audit.
+
+## Other pages
+
+- [delivery-analysis.html](delivery-analysis.html): where cl_quick's delivery time went in one day (worker hours, two
+  items from ask to installed, the longest workers, one full suite run, bottlenecks ranked). Written 2026-11-21.
+
+## Sources
+
+[src/](src/) holds the editable source of four sketches whose published file inlines its fonts and pictures:
+chat-navigation, chat-settings-instructions, settings-rethought and own-app. Edit the source, then rebuild the
+published page from it. The other sketches are their own source.

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cl_quick delivery</title>
+<style>
+:root{
+  --bg:#f6f5f2; --card:#fff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e4e2dc;
+  --checks:#d9682f; --code:#3b6fd8; --other:#9a9890; --build:#2f9a6a; --render:#b08acb; --wait:#e2b33c; --review:#7a7ae0; --install:#2f9a6a;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#191918; --card:#232322; --ink:#ecebe7; --muted:#9d9b95; --line:#34332f;
+    --checks:#ef8247; --code:#6b95ee; --other:#77756e; --build:#46b885; --render:#c4a3dc; --wait:#e9c35a; --review:#9898f0; --install:#46b885;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#191918; --card:#232322; --ink:#ecebe7; --muted:#9d9b95; --line:#34332f;
+  --checks:#ef8247; --code:#6b95ee; --other:#77756e; --build:#46b885; --render:#c4a3dc; --wait:#e9c35a; --review:#9898f0; --install:#46b885;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 16px 60px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:17px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 18px 16px;margin:0 0 18px}
+.note{color:var(--muted);font-size:13px;margin:8px 0 0}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 18px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.kpi b{display:block;font-size:24px;line-height:1.2}
+.kpi span{color:var(--muted);font-size:13px}
+@media (max-width:640px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.bar{display:flex;height:30px;border-radius:7px;overflow:hidden;margin:12px 0 8px}
+.bar>div{height:100%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.rows{display:grid;grid-template-columns:minmax(120px,210px) 1fr 52px;gap:7px 10px;align-items:center;margin-top:12px;font-size:13px}
+.rows .lab{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rows .lab small{color:var(--muted)}
+.rows .val{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.track{display:flex;height:16px;border-radius:4px;overflow:hidden;background:transparent}
+.track>div{height:100%}
+.gantt{position:relative;margin-top:10px}
+.axis{display:grid;grid-template-columns:minmax(110px,170px) 1fr;font-size:12px;color:var(--muted)}
+.ticks{position:relative;height:18px}
+.ticks span{position:absolute;transform:translateX(-50%)}
+.lane{display:grid;grid-template-columns:minmax(110px,170px) 1fr;align-items:center;margin:6px 0}
+.lane .lab{font-size:13px}
+.lane .lab small{display:block;color:var(--muted)}
+.lane .tr{position:relative;height:26px;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(100%/7 - 1px),var(--line) calc(100%/7 - 1px),var(--line) calc(100%/7))}
+.seg{position:absolute;top:3px;height:20px;border-radius:4px;font-size:11px;color:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-top:0}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--checks) 18%,transparent);color:var(--checks)}
+.tag.ok{background:color-mix(in srgb,var(--build) 18%,transparent);color:var(--build)}
+.tag.low{background:color-mix(in srgb,var(--other) 22%,transparent);color:var(--muted)}
+.tbl{overflow-x:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>cl_quick delivery: where the time goes</h1>
+<p class="sub">From the transcripts of every cl_quick worker in the last 24 h (2026-11-21, 33 workers), CI run history, the heavy-work queue's notes and the memory-gate log. Minutes are worker wall-clock time.</p>
+
+<div class="kpis">
+  <div class="kpi"><b>62%</b><span>of worker time spent running or waiting on check suites</span></div>
+  <div class="kpi"><b>2 min</b><span>to build and install, the part you actually need</span></div>
+  <div class="kpi"><b>58–92 min</b><span>from your ask to installed, the two items tonight</span></div>
+  <div class="kpi"><b>7 of 17</b><span>CI runs red today; 7.2 h of triage after them</span></div>
+</div>
+
+<section class="card">
+  <h2>1 · Where 35 worker-hours went (24 h)</h2>
+  <div class="bar" role="img" aria-label="Checks 62 percent, coding and reading 27 percent, other tools 7, build 3, renders 1">
+    <div style="width:62.1%;background:var(--checks)">Checks 1,309 min · 62%</div>
+    <div style="width:27.5%;background:var(--code)">Coding, reading 579 · 27%</div>
+    <div style="width:6.5%;background:var(--other)">137</div>
+    <div style="width:2.6%;background:var(--build)"></div>
+    <div style="width:1.3%;background:var(--render)"></div>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--checks)"></i>Check suites: running them, queueing for them, polling their output</span>
+    <span><i style="background:var(--code)"></i>Coding, reading, writing reports</span>
+    <span><i style="background:var(--other)"></i>Other tools (git, grep, files)</span>
+    <span><i style="background:var(--build)"></i>Compile and install · 55 min</span>
+    <span><i style="background:var(--render)"></i>Pictures · 28 min</span>
+  </div>
+  <p class="note">By role: builders 1,182 min · CI-red triage 433 · reviewers 312 · sketches 112 · one-off check runs 61.</p>
+</section>
+
+<section class="card">
+  <h2>2 · Tonight's two items, from your ask to installed</h2>
+  <div class="gantt">
+    <div class="axis"><span></span><div class="ticks">
+      <span style="left:0%">18:50</span><span style="left:14.29%">19:05</span><span style="left:28.57%">19:20</span><span style="left:42.86%">19:35</span><span style="left:57.14%">19:50</span><span style="left:71.43%">20:05</span><span style="left:85.71%">20:20</span><span style="left:100%">20:35</span>
+    </div></div>
+    <!-- scale: 105 min = 100%; x(t) = (t - 18:50) / 105 -->
+    <div class="lane"><div class="lab">Keys list tabs<small>63 min to installed</small></div><div class="tr">
+      <div class="seg" style="left:0%;width:5.1%;background:var(--other)" title="hub: look-up, brief"></div>
+      <div class="seg" style="left:5.4%;width:19.7%;background:var(--code)" title="build round 1: 18:55–19:16">build</div>
+      <div class="seg" style="left:25.4%;width:9.4%;background:var(--review)" title="review 19:16–19:26, mostly a suite run">review</div>
+      <div class="seg" style="left:34.9%;width:23.6%;background:var(--checks)" title="fix round 19:26–19:51: two suites again">fixes + suites</div>
+      <div class="seg" style="left:58.6%;width:1.8%;background:var(--install)" title="install 19:51–19:53"></div>
+    </div></div>
+    <div class="lane"><div class="lab">Page in the chat<small>92 min to installed</small></div><div class="tr">
+      <div class="seg" style="left:9.5%;width:47.4%;background:var(--code)" title="build round 1: 19:00–19:50">build (Opus)</div>
+      <div class="seg" style="left:57.5%;width:13.1%;background:var(--review)" title="review 19:50–20:04 (its own suite ran on to 20:13)">review</div>
+      <div class="seg" style="left:70.8%;width:25.0%;background:var(--checks)" title="fix round 20:04–20:30">fixes + suite</div>
+      <div class="seg" style="left:95.8%;width:1.9%;background:var(--install)" title="install 20:30–20:32"></div>
+    </div></div>
+  </div>
+  <div class="legend" style="margin-top:8px">
+    <span><i style="background:var(--code)"></i>Building (with suite runs inside)</span>
+    <span><i style="background:var(--review)"></i>Review</span>
+    <span><i style="background:var(--checks)"></i>Fix round, suites rerun</span>
+    <span><i style="background:var(--install)"></i>Install (≈2 min)</span>
+  </div>
+  <p class="note">In the keys builder's 46 working minutes, 33 went to check suites and polling them, 17 to code. Nothing reached your Mac until review and a full fix round were done.</p>
+</section>
+
+<section class="card">
+  <h2>3 · The longest workers, by what they did</h2>
+  <div class="rows">
+    <div class="lab">Custom instructions <small>build</small></div><div class="track"><div style="width:61.9%;background:var(--checks)"></div><div style="width:27.6%;background:var(--code)"></div><div style="width:7%;background:var(--render)"></div><div style="width:3.1%;background:var(--other)"></div></div><div class="val">286</div>
+    <div class="lab">HTML Preview window <small>build</small></div><div class="track"><div style="width:69.6%;background:var(--checks)"></div><div style="width:16.1%;background:var(--code)"></div><div style="width:4.2%;background:var(--build)"></div><div style="width:1.7%;background:var(--other)"></div></div><div class="val">262</div>
+    <div class="lab">Chat accounts menu <small>build</small></div><div class="track"><div style="width:63.6%;background:var(--checks)"></div><div style="width:10.8%;background:var(--code)"></div><div style="width:5.2%;background:var(--build)"></div><div style="width:6.3%;background:var(--other)"></div></div><div class="val">245</div>
+    <div class="lab">Sign-in red on CI <small>triage</small></div><div class="track"><div style="width:66.4%;background:var(--checks)"></div><div style="width:7.3%;background:var(--code)"></div><div style="width:1.4%;background:var(--other)"></div></div><div class="val">216</div>
+    <div class="lab">Keys + no forced scroll <small>build</small></div><div class="track"><div style="width:34.6%;background:var(--checks)"></div><div style="width:25.5%;background:var(--code)"></div><div style="width:8.7%;background:var(--other)"></div><div style="width:1.7%;background:var(--build)"></div></div><div class="val">201</div>
+    <div class="lab">Two CI reds <small>triage</small></div><div class="track"><div style="width:37.4%;background:var(--checks)"></div><div style="width:1.7%;background:var(--code)"></div></div><div class="val">114</div>
+    <div class="lab">CI-only red <small>triage</small></div><div class="track"><div style="width:33.2%;background:var(--checks)"></div><div style="width:2.1%;background:var(--code)"></div><div style="width:.7%;background:var(--build)"></div></div><div class="val">104</div>
+    <div class="lab">Page in the chat <small>build</small></div><div class="track"><div style="width:9.1%;background:var(--checks)"></div><div style="width:13.6%;background:var(--code)"></div><div style="width:6.6%;background:var(--other)"></div><div style="width:2.4%;background:var(--build)"></div></div><div class="val">90</div>
+  </div>
+  <p class="note">Bar length is out of 286 minutes; the number is the worker's total minutes. The checks share is 62–70% for the three big builds. Triage time is mostly waiting for CI runs of about 29 minutes each.</p>
+</section>
+
+<section class="card">
+  <h2>4 · One full suite run, as CI times it</h2>
+  <div class="rows">
+    <div class="lab">panel</div><div class="track"><div style="width:100%;background:var(--checks)"></div></div><div class="val">10.7</div>
+    <div class="lab">bars</div><div class="track"><div style="width:77.8%;background:var(--checks)"></div></div><div class="val">8.3</div>
+    <div class="lab">signin</div><div class="track"><div style="width:29.4%;background:var(--checks)"></div></div><div class="val">3.1</div>
+    <div class="lab">build</div><div class="track"><div style="width:18.9%;background:var(--build)"></div></div><div class="val">2.0</div>
+    <div class="lab">vendor</div><div class="track"><div style="width:18.1%;background:var(--checks)"></div></div><div class="val">1.9</div>
+    <div class="lab">menu, service, instructions, run, address privacy</div><div class="track"><div style="width:30.6%;background:var(--checks)"></div></div><div class="val">3.3</div>
+  </div>
+  <p class="note">Minutes per step on the CI runner, about 29 minutes in all. Locally a builder ran panel and bars two or three times per item, the reviewer once more, each through the heavy queue.</p>
+</section>
+
+<section class="card">
+  <h2>5 · Bottlenecks, ranked</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>#</th><th>Where the time goes</th><th>Cost</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><b>Full local suites on every change.</b> Builders ran panel + bars per round, reviewers ran them again.</td><td class="n"><span class="tag">≈ 22 h</span></td><td>None per change. Full suites only before a release.</td></tr>
+      <tr><td>2</td><td><b>Install waits for review and a fix round.</b> The code was ready long before you could see it.</td><td class="n"><span class="tag">35–45 min per item</span></td><td>Install at the first clean compile; review afterwards, fix forward.</td></tr>
+      <tr><td>3</td><td><b>Triage of CI reds right away.</b> 7 of 17 runs red, mostly checks that only fail on the headless runner.</td><td class="n"><span class="tag">7.2 h</span></td><td>CI is an early signal; reds are batched and fixed before a release, not chased per push.</td></tr>
+      <tr><td>4</td><td><b>Queueing for heavy slots.</b> Several workers' suites competing; one review spent 8 of its 10 minutes queued.</td><td class="n"><span class="tag">≥ 2.8 h</span></td><td>Disappears with #1.</td></tr>
+      <tr><td>5</td><td><b>Polling loops.</b> Workers re-checked suite logs in 3-minute loops (62 polls in one build).</td><td class="n"><span class="tag low">tokens, not time</span></td><td>Disappears with #1.</td></tr>
+      <tr><td>6</td><td><b>Pictures every round.</b></td><td class="n"><span class="tag low">28 min</span></td><td>Only when the look changed.</td></tr>
+      <tr><td>7</td><td>Compile and install; memory gate.</td><td class="n"><span class="tag ok">2 min · 16 s</span></td><td>Not a bottleneck.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Projected with these changes: keys list tabs ≈ 25 min instead of 63, the page in the chat ≈ 50 min instead of 92. The rest is the coding itself. Heavy-queue minutes are a lower bound: they count only the waiting notes that reached the transcripts.</p>
+</section>
+</main>
+</body>
+</html>
