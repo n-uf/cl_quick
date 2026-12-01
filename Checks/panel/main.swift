@@ -5830,6 +5830,62 @@ func screenshotChecks() {
     check("shot, no permission: …and so does a new chat after it", !sm.screenAccessNote)
     sm.shutdown()
     access = true
+    // Verify (the note's key): a real capture is tried through a seam, so the tool never runs here
+    let savedVerify = QCScreenshot.verify, savedReopen = QCScreenshot.reopen
+    defer { QCScreenshot.verify = savedVerify; QCScreenshot.reopen = savedReopen }
+    var verifyCalls = 0, verifyDone: [(Bool) -> Void] = [], reopens = 0
+    QCScreenshot.verify = { verifyCalls += 1; verifyDone.append($0) }
+    QCScreenshot.reopen = { reopens += 1 }
+    let v = QuickChatModel()
+    var vEvents: [String] = []
+    v.shotWindow = { vEvents.append($0 ? "show" : "hide") }
+    QCScreenshot.capture = { vEvents.append("capture"); pending.append($0) }
+    v.verifyScreenAccess()
+    check("verify: with no note showing the key does nothing", verifyCalls == 0, "\(verifyCalls)")
+    access = false
+    v.takeScreenshot()
+    check("verify: the note starts without the still-not-allowed line", v.screenAccessNote && !v.screenAccessRefused)
+    v.verifyScreenAccess(); v.verifyScreenAccess()
+    check("verify: one capture is tried at a time, however many presses", verifyCalls == 1, "\(verifyCalls)")
+    verifyDone.removeFirst()(false)
+    check("verify, refused: the note stays and shows the still-not-allowed line (and Reopen); nothing is said as on",
+          v.screenAccessNote && v.screenAccessRefused && v.imageNote == nil && !v.verifyingScreenAccess && vEvents.isEmpty,
+          "\(v.screenAccessNote) \(v.screenAccessRefused) \(String(describing: v.imageNote))")
+    v.takeScreenshot()
+    check("verify, refused: a camera press meanwhile keeps the note as it is (still refused, no picker)", v.screenAccessNote && v.screenAccessRefused && vEvents.isEmpty)
+    v.reopenApp()
+    check("verify, refused: Reopen cl_quick runs the relaunch (a stand-in here)", reopens == 1, "\(reopens)")
+    v.verifyScreenAccess()
+    check("verify: it can be tried again after a refusal", verifyCalls == 2, "\(verifyCalls)")
+    access = true
+    verifyDone.removeFirst()(true)
+    check("verify, works: the note goes, with the line that says screenshots are on (briefly, like other quiet notes)",
+          !v.screenAccessNote && !v.screenAccessRefused && v.imageNote == "Screenshots are on.",
+          "\(v.screenAccessNote) \(v.screenAccessRefused) \(String(describing: v.imageNote))")
+    v.takeScreenshot()
+    check("verify, works: the next camera press captures", vEvents == ["hide", "capture"] && v.shooting, "\(vEvents)")
+    pending.removeFirst()(nil); spin(0.2)
+    // the note went while the capture ran (a new chat): the answer says nothing
+    access = false
+    v.takeScreenshot()
+    v.verifyScreenAccess()
+    v.newChat()
+    verifyDone.removeFirst()(true)
+    check("verify: a note that went meanwhile (a new chat) hears nothing of the answer", !v.screenAccessNote && v.imageNote == nil, "\(String(describing: v.imageNote))")
+    v.takeScreenshot(); v.verifyScreenAccess(); verifyDone.removeFirst()(false)
+    v.newChat()
+    check("verify: a new chat clears the still-not-allowed line with the note", !v.screenAccessNote && !v.screenAccessRefused)
+    // none while a picture is being taken
+    access = true
+    v.takeScreenshot()
+    access = false
+    v.screenAccessNote = true
+    let callsBefore = verifyCalls
+    v.verifyScreenAccess()
+    check("verify: not while a picture is being taken", verifyCalls == callsBefore && v.shooting, "\(verifyCalls)")
+    pending.removeFirst()(nil); spin(0.2)
+    v.screenAccessNote = false; v.shutdown()
+    access = true
     // the private file and its folder, with stand-in tools
     let work = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("shot-check")
     try? FileManager.default.removeItem(at: work)
@@ -5853,6 +5909,28 @@ func screenshotChecks() {
     _ = QCScreenshot.shoot(tool: tool("mode", "stat -f %Lp \"$(dirname \"$f\")\" > \"\(work.path)/mode.txt\""), parent: parent)
     mode = UInt16((try? String(contentsOf: work.appendingPathComponent("mode.txt")))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
     check("shot file: its folder is private (0700)", mode == 700, "\(mode)")
+    // Verify's real capture, with stand-in tools: only a readable picture from a tool that exited 0 counts, the preflight
+    // must agree (the camera key asks it first), and nothing stays on disk
+    try? png(1, 1).write(to: work.appendingPathComponent("one.png"))
+    let args = work.appendingPathComponent("args.txt").path
+    let good = tool("probe-ok", "printf '%s\\n' \"$@\" > \"\(args)\"; cp \"\(work.path)/one.png\" \"$f\"")
+    check("verify file: a picture and the permission: on, and nothing left on disk", QCScreenshot.verifyNow(tool: good, parent: parent) && left().isEmpty, "\(left())")
+    let tried = ((try? String(contentsOfFile: args)) ?? "").split(separator: "\n").map(String.init)
+    check("verify file: it asks for one silent pixel, never the picker: -x, -R0,0,1,1, png, then the private path",
+          tried.count == 5 && tried[0] == "-x" && tried[1] == "-R0,0,1,1" && tried[2] == "-t" && tried[3] == "png" && !tried.contains("-i")
+          && tried[4].hasPrefix(parent.path) && tried[4].hasSuffix(".png"), "\(tried)")
+    QCScreenshot.hasAccess = { false }
+    check("verify file: a picture that arrives while macOS still says no (the old wallpaper-only capture, or a stale grant) is refused",
+          !QCScreenshot.verifyNow(tool: good, parent: parent) && left().isEmpty)
+    QCScreenshot.hasAccess = { true }
+    check("verify file: a tool that fails and writes nothing (macOS 15's refusal) is refused",
+          !QCScreenshot.verifyNow(tool: tool("probe-fail", "exit 1"), parent: parent) && left().isEmpty)
+    check("verify file: a tool that fails after writing a picture is refused, and the file is gone",
+          !QCScreenshot.verifyNow(tool: tool("probe-half", "cp \"\(work.path)/one.png\" \"$f\"; exit 1"), parent: parent) && left().isEmpty)
+    check("verify file: exit 0 with an empty file is refused", !QCScreenshot.verifyNow(tool: tool("probe-empty", ": > \"$f\""), parent: parent) && left().isEmpty)
+    check("verify file: exit 0 with something that is not a picture is refused",
+          !QCScreenshot.verifyNow(tool: tool("probe-junk", "printf 'BYTES' > \"$f\""), parent: parent) && left().isEmpty)
+    check("verify file: a tool that can't start is refused", !QCScreenshot.verifyNow(tool: work.path + "/none", parent: parent) && left().isEmpty)
     // a leftover folder: gone at the start of the next shot, and at launch whatever its age
     func leftover() { try? FileManager.default.createDirectory(at: parent.appendingPathComponent("stale"), withIntermediateDirectories: true)
                       try? Data("old".utf8).write(to: parent.appendingPathComponent("stale/x.png")) }
