@@ -12,6 +12,9 @@ mkdir -p "$out"
 . "$repo/scripts/modules.sh"          # Accounts.swift imports ClaudeAuth and ProfileCore: the shared modules, built first
 build_modules "$out/modules-run" -Onone
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-run")
+. "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
+build_silence "$out"
+while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 chmod +x "$here/stub-claude"
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/checks" \
   "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$repo/Sources/Markdown.swift" "$repo/Sources/Accounts.swift" \

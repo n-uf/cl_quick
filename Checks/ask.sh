@@ -14,6 +14,9 @@ mkdir -p "$out"
 . "$repo/scripts/modules.sh"
 build_modules "$out/modules-ask" -Onone
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-ask")
+. "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
+build_silence "$out"
+while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/ask" "$repo/Sources/ClaudeFinder.swift" "$repo/Sources/ClaudeLimits.swift" "$here/ask/main.swift" "${link[@]}"
 
 # signed in: the folder's record names an account (only that key is looked for; nothing of it is printed)

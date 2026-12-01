@@ -21,6 +21,9 @@ mkdir -p "$config" "$work"
 . "$repo/scripts/modules.sh"          # Engine.swift imports Runs (the environment allow-list, get_usage's reading)
 build_modules "$out/modules-real" -Onone
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-real")
+. "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
+build_silence "$out"
+while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/real" \
   "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$here/real/main.swift" "${link[@]}"
 marker="$out/real-marker"

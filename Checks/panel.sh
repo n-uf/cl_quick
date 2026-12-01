@@ -10,6 +10,9 @@ mkdir -p "$out"
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 build_modules "$out/modules-panel" -Onone
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-panel")
+. "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
+build_silence "$out"
+while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/panel" "${sources[@]}" "$here/quiet.swift" "$here/panel/inline.swift" "$here/panel/toolsa.swift" "$here/panel/pictureviewer.swift" "$here/panel/sendqueue.swift" "$here/panel/attachrow.swift" "$here/panel/main.swift" "${link[@]}" \
