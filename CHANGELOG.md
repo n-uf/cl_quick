@@ -4,6 +4,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+Nothing pending.
+
+## 26.11.2 — 2026-11-30
+
 - **A camera key in the bar.** It hides the chat, lets macOS's own picker take an area or a window (Esc cancels) and attaches
   the picture like a paste; the file macOS writes sits in a private folder only until it is read into memory.
 - **`cl-quick://ask?text=…` for launchers.** Raycast and other apps can open the bar with their text already in the
