@@ -7,6 +7,11 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [picture-viewer-layout-sketch.html](picture-viewer-layout-sketch.html): the picture viewer (lightbox) without the empty
+  margins: the ✕ alone in the panel's top right corner, a horizontal toolbar on top (A, recommended) or at the bottom
+  (B) for a landscape picture, a vertical one on the right for a portrait (C), the rule for a square (D), where the
+  colour card opens (E) and how a zoomed picture pans; each at real size in the 520 × 520 bar and the 520 × 680 chat
+  window. Proposed 2026-11-30, not approved yet.
 - [waiting-on-you-sketch.html](waiting-on-you-sketch.html): "Waiting on you", the Claude Code sessions on this Mac that
   wait for you (a permission, a question, a finished turn), in cl_audit's approved words and the same cl_kit 26.11.12
   feature. Shared pieces (the row's words, the Allow dialog and its blocked answers, Settings ▸ the profile) and three
