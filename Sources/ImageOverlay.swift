@@ -365,6 +365,9 @@ final class QCCanvasView: NSView {
         k > 1.001 && abs(k - k.rounded()) < 0.01 ? .none : .high
     }
 
+    /// The interpolation the last draw used (checks read it: what a live canvas chose, not only the rule).
+    private(set) var drewWith: CGInterpolationQuality?
+
     /// The size the whole picture is shown at.
     var display: CGSize { CGSize(width: pixels.width * scale, height: pixels.height * scale) }
     /// The picture is larger than its box: a drag pans it.
@@ -427,7 +430,9 @@ final class QCCanvasView: NSView {
         ctx.scaleBy(x: scale, y: scale)
         if let picture {
             ctx.saveGState()
-            ctx.interpolationQuality = Self.quality(screenPixelsPerPixel: scale * (viewer?.backing ?? 2))
+            let q = Self.quality(screenPixelsPerPixel: scale * (viewer?.backing ?? 2))
+            ctx.interpolationQuality = q
+            drewWith = q
             ctx.translateBy(x: 0, y: pixels.height)          // an image is drawn upright in a context that grows upward
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(picture, in: CGRect(origin: .zero, size: pixels))
