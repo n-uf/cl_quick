@@ -350,9 +350,14 @@ too, and reads nothing of its own.
   The camera key in the bar takes a screenshot: the chat steps aside, macOS's own picker comes up (drag an area, Space
   for a window, Esc to cancel, which attaches nothing) and the picture attaches like a paste. It needs Screen Recording
   (cl_quick, in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording): the first press without it asks macOS
-  once per run, and the bar says "Screenshots need Screen Recording permission" with an Open System Settings key
-  (a note of its own, beside any other notice; no picker comes up; the key hides the panel so it never covers the switch;
-  after turning it on, reopen cl_quick). Until cl_quick has a Developer ID signature the
+  once per run (macOS lists only apps that asked, so cl_quick may not be in the list: the note says to click + below
+  the list and choose cl_quick in Applications, and to turn it off and on if it is on already), and the bar says "Screenshots
+  need Screen Recording permission" with an Open System Settings key (a note of its own, beside any other notice; no
+  picker comes up; the key hides the panel so it never covers the switch, and the note is still there when the panel
+  comes back) and a Verify key. Verify tries a real one-pixel, silent capture (`screencapture -x -R0,0,1,1` into the same
+  private folder, deleted at once, no window, no relaunch) and checks that macOS now allows it: it works, and the note
+  goes with a short "Screenshots are on." (the next press captures); it doesn't, and the note says "Still not allowed" with
+  a Reopen cl_quick key, which starts a new copy of the app and quits this one the way a quit does. Until cl_quick has a Developer ID signature the
   permission may have to be granted again after an update. `screencapture` writes a file or the clipboard, and cl_quick
   never uses the clipboard: it writes into a private folder of its own, the picture is read into memory and the file
   deleted at once (a crash's leftover goes at the next launch, and quitting cl_quick ends a picker still up and clears
