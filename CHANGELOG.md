@@ -4,6 +4,13 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **The picture viewer is cleaner to use.** The picture has a light hairline edge and a soft shadow, so a dark screenshot
+  no longer melts into the dim. While drawing, a click on the dim no longer closes the viewer (✕, Esc and ⌘W do), and a
+  click just outside the picture never does; a click further out with marks on it keeps them, drawn into the picture as on ✕.
+  The column of icons is compact, with bolder icons and the zoom percent shown whole. Clear is now **Reset all**: every
+  mark off and the whole picture again, with ⌘Z to bring the marks back. While the viewer is open the pointer is its own:
+  a crosshair over the picture while drawing, an open hand over a zoomed picture, a pointing hand on the icons, never the
+  field's I-beam from behind the dim.
 - **The camera key says so when Screen Recording is off.** Without the permission macOS refused the picker and the key did
   nothing; now the bar says what to turn on, with an Open System Settings key (it hides the panel first), and the chat stays where it is.
   The steps cover cl_quick missing from the list (click + and choose it in Applications; remove it with − and add it again

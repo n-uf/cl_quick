@@ -1,7 +1,8 @@
 // ImageOverlay: the picture viewer's lightbox (ImageViewer.swift holds its state). A view over the whole content of the chat
 // panel, inside QuickChatPanel and never a window of its own: it dims what is behind it (near-black at 85 %), shows the
 // picture centred, fitted and rounded, and puts a slim column of borderless buttons just outside the picture's top right
-// corner. A click on the dimmed area closes it. No motion: everything is there or not.
+// corner. A click on the dimmed area closes it, except while drawing or just outside the picture. The picture has a light
+// hairline edge and a soft shadow. While it is up the lightbox alone sets the pointer. No motion: everything is there or not.
 //
 // Layout (QCViewerLayout, ImageEdit.swift) is a pure function of the panel's size, the picture's size and the zoom.
 

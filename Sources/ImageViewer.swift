@@ -2,10 +2,11 @@
 // over the whole chat panel (ImageOverlay.swift: a view inside QuickChatPanel, never a window of its own): the panel's
 // content is dimmed behind it, near-black at 85 %, and the picture is shown centred and fitted, never past 100 %, with
 // rounded corners, drawn from the bytes that are sent (up to 1568 px, already in memory), never from a thumbnail.
-// A click on the dimmed area, Esc or ⌘W closes it. A slim column of borderless buttons stands just outside the picture's
-// top right corner: ✕, − + (steps 25 to 400 %; ⌘− ⌘+ ⌘0; a pinch, and a drag or the trackpad's scroll pan a zoomed picture),
-// Fit and the percent while it is not fitted, and, for a picture not sent yet, a pencil: then pen, highlighter, box and
-// arrow, the pen's colour and thickness (a small card beside the column), undo (⌘Z) and Clear. Marks are in the picture's
+// A click on the dimmed area (not while drawing, nor just outside the picture), Esc or ⌘W closes it. A compact column of
+// borderless buttons stands just outside the picture's top right corner: ✕, − + (steps 25 to 400 %; ⌘− ⌘+ ⌘0; a pinch, and a
+// drag or the trackpad's scroll pan a zoomed picture), Fit and the percent while it is not fitted, and, for a picture not
+// sent yet, a pencil: then pen, highlighter, box and arrow, the pen's colour and thickness (a small card beside the column),
+// undo (⌘Z) and Reset all (every mark off and the fit again; undo brings the marks back). Marks are in the picture's
 // own pixels so they stay put under any zoom. When the lightbox closes (or another thumbnail is pressed) the marks are
 // flattened into the picture, which takes the attachment's place (QCImageEdit.flatten, QuickChatModel.replaceImage).
 // A sent message's picture is view and zoom only.
