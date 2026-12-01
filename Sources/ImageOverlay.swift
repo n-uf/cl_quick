@@ -68,6 +68,7 @@ final class QCViewerOverlay: NSView {
 
     /// A click on the dimmed area (the picture, the column and the card take their own).
     override func mouseDown(with event: NSEvent) { viewer.close() }
+
     /// Esc closes it, and so does Return (✕ carries the keyboard's focus ring: it is the button Return presses); nothing else
     /// typed goes to the field behind the dim.
     override func keyDown(with event: NSEvent) {
@@ -197,6 +198,8 @@ final class QCCanvasView: NSView {
 
     /// The size the whole picture is shown at.
     var display: CGSize { CGSize(width: pixels.width * scale, height: pixels.height * scale) }
+    /// The picture is larger than its box: a drag pans it.
+    var pannable: Bool { display.width > bounds.width + 0.5 || display.height > bounds.height + 0.5 }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -320,21 +323,23 @@ struct QCViewerColumn: View {
 
     enum Item: Hashable {
         case close, zoomOut, zoomIn, fit, percent, pencil
-        case tool(QCTool), colour, undo, clear
+        case tool(QCTool), colour, undo, reset
         case gap(Int)
     }
-    static let spacing: CGFloat = 2
+    /// The keys touch (each is its own 24 pt target): one even step from glyph to glyph, and one small gap between the
+    /// view's keys and the drawing's.
+    static let spacing: CGFloat = 0
     static let gapHeight: CGFloat = 6
     static let labelHeight: CGFloat = 14
 
-    /// What the column holds, top to bottom: ✕; − + and, while not fitted, Fit and the percent; the pencil (a picture not
-    /// sent yet) and, while drawing, the tools, the colour button, undo and clear.
+    /// What the column holds, top to bottom: the view's keys (✕, + −, and while not fitted Fit and the percent), then for a
+    /// picture not sent yet the pencil and, while drawing, the tools, the colour button, undo and Reset all.
     static func items(fitting: Bool, editable: Bool, pencil: Bool) -> [Item] {
-        var list: [Item] = [.close, .gap(0), .zoomIn, .zoomOut]
+        var list: [Item] = [.close, .zoomIn, .zoomOut]
         if !fitting { list += [.fit, .percent] }
         if editable {
             list += [.gap(1), .pencil]
-            if pencil { list += QCTool.allCases.map { Item.tool($0) } + [.colour, .undo, .clear] }
+            if pencil { list += QCTool.allCases.map { Item.tool($0) } + [.colour, .undo, .reset] }
         }
         return list
     }
@@ -371,37 +376,39 @@ struct QCViewerColumn: View {
     @ViewBuilder private func row(_ item: Item) -> some View {
         switch item {
         case .close:
-            QCIconButton(symbol: "xmark", help: "Close (Esc)", small: true, label: "Close") { viewer.close() }
+            QCIconButton(symbol: "xmark", help: "Close (Esc)", small: true, label: "Close", strong: true) { viewer.close() }
                 .qcPointingHand()
                 // the button with the keyboard's focus ring: it is the one Return would press
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(QCColor.soft.opacity(0.7), lineWidth: 1.5))
         case .zoomIn:
             QCIconButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)", small: true, label: "Zoom in",
-                         enabled: viewer.percent < QCZoom.most - 0.5) { viewer.zoomIn() }.qcPointingHand()
+                         enabled: viewer.percent < QCZoom.most - 0.5, strong: true) { viewer.zoomIn() }.qcPointingHand()
         case .zoomOut:
             QCIconButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", small: true, label: "Zoom out",
-                         enabled: viewer.percent > QCZoom.least + 0.5) { viewer.zoomOut() }.qcPointingHand()
+                         enabled: viewer.percent > QCZoom.least + 0.5, strong: true) { viewer.zoomOut() }.qcPointingHand()
         case .fit:
-            QCIconButton(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", small: true, label: "Fit") { viewer.fit() }
+            QCIconButton(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", small: true, label: "Fit", strong: true) { viewer.fit() }
                 .qcPointingHand()
         case .percent:
             Text(QCZoom.label(viewer.percent))
-                .font(.system(size: 10.5, weight: .medium).monospacedDigit()).foregroundColor(QCColor.soft)
+                .font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(QCColor.text)
+                .lineLimit(1).minimumScaleFactor(0.7)            // "100 %" whole in the 24 pt column, never "10…"
                 .frame(height: Self.labelHeight).accessibilityLabel("Zoom \(QCZoom.label(viewer.percent))")
         case .pencil:
-            QCIconButton(symbol: "pencil", help: viewer.pencil ? "Stop drawing" : "Draw", small: true, label: "Pencil", on: viewer.pencil) { viewer.togglePencil() }
+            QCIconButton(symbol: "pencil", help: viewer.pencil ? "Stop drawing" : "Draw", small: true, label: "Pencil", on: viewer.pencil,
+                         strong: true) { viewer.togglePencil() }
                 .qcPointingHand()
         case .tool(let tool):
-            QCIconButton(symbol: tool.symbol, help: tool.name, small: true, label: tool.name, on: viewer.pen.tool == tool) { viewer.pen.tool = tool }
+            QCIconButton(symbol: tool.symbol, help: tool.name, small: true, label: tool.name, on: viewer.pen.tool == tool, strong: true) { viewer.pen.tool = tool }
                 .qcPointingHand()
         case .colour:
             QCPenDot(viewer: viewer)
         case .undo:
-            QCIconButton(symbol: "arrow.uturn.backward", help: "Undo the last mark (⌘Z)", small: true, label: "Undo the last mark",
-                         enabled: viewer.strokeCount > 0) { viewer.undo() }.qcPointingHand()
-        case .clear:
-            QCIconButton(symbol: "trash", help: "Clear the marks", small: true, label: "Clear the marks",
-                         enabled: viewer.strokeCount > 0) { viewer.clear() }.qcPointingHand()
+            QCIconButton(symbol: "arrow.uturn.backward", help: "Undo (⌘Z)", small: true, label: "Undo",
+                         enabled: viewer.canUndo, strong: true) { viewer.undo() }.qcPointingHand()
+        case .reset:
+            QCIconButton(symbol: "arrow.counterclockwise", help: "Reset all", small: true, label: "Reset all",
+                         enabled: viewer.canReset, strong: true) { viewer.resetAll() }.qcPointingHand()
         case .gap:
             Color.clear.frame(height: Self.gapHeight)
         }

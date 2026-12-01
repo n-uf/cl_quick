@@ -27,6 +27,9 @@ final class QCImageViewer: NSObject, ObservableObject {
     @Published private(set) var percent: Double = 100
     @Published private(set) var fitting = true
     @Published private(set) var strokeCount = 0
+    /// The marks each Reset all took off, the last one last: undo brings them back as one step, once the marks drawn since
+    /// are undone. Gone with the picture's marks (another picture, closed, flattened).
+    @Published private var resets: [[QCStroke]] = []
     @Published private(set) var pencil = false
     /// Whether the picture can be drawn on (it is not sent yet); a sent one has no pencil.
     @Published private(set) var editable = false
@@ -79,7 +82,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         editable = edit != nil
         pencil = false
         settingsOpen = false
-        strokeCount = 0
+        strokeCount = 0; resets = []
         let o = overlay ?? makeOverlay(in: slot)
         overlay = o
         backing = Self.backingScale()
@@ -162,18 +165,28 @@ final class QCImageViewer: NSObject, ObservableObject {
         overlay?.relayout()
     }
 
+    /// Undo: the last mark goes; with none left, the marks the last Reset all took off come back, as one step.
+    var canUndo: Bool { editable && (strokeCount > 0 || !resets.isEmpty) }
     func undo() {
-        guard editable, let canvas, !canvas.strokes.isEmpty else { return }
-        canvas.strokes.removeLast()
+        guard editable, let canvas else { return }
+        if !canvas.strokes.isEmpty { canvas.strokes.removeLast() }
+        else if let back = resets.popLast() { canvas.strokes = back }
+        else { return }
         canvas.needsDisplay = true
         strokeCount = canvas.strokes.count
     }
 
-    func clear() {
-        guard editable, let canvas, !canvas.strokes.isEmpty else { return }
-        canvas.strokes = []
-        canvas.needsDisplay = true
-        strokeCount = 0
+    /// Reset all: every mark off and the whole picture in view again; the pen's tool, colour and thickness stay.
+    var canReset: Bool { editable && (strokeCount > 0 || !fitting) }
+    func resetAll() {
+        guard editable, let canvas else { return }
+        if !canvas.strokes.isEmpty {
+            resets.append(canvas.strokes)
+            canvas.strokes = []
+            canvas.needsDisplay = true
+            strokeCount = 0
+        }
+        fit()
     }
 
     /// The marks drawn so far, which are flattened into the picture and handed on to replace the attachment. With none,
@@ -202,7 +215,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         let job = Job(image: image, strokes: canvas.strokes, edit: onEdit)
         canvas.strokes = []
         canvas.needsDisplay = true
-        strokeCount = 0
+        strokeCount = 0; resets = []
         return job
     }
 
@@ -249,14 +262,14 @@ final class QCImageViewer: NSObject, ObservableObject {
             guard let new else { return result }
             drawn[new.id] = new
             canvas.strokes = []
-            strokeCount = 0
+            strokeCount = 0; resets = []
             current = new                       // the window goes on with the picture as it is now: more strokes go on it
             canvas.load(new)
             canvas.pencil = pencil
             overlay?.relayout()
         case .gone:
             canvas.strokes = []
-            strokeCount = 0
+            strokeCount = 0; resets = []
             endDrawing()
         case .noRoom:
             break
@@ -280,7 +293,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         guard let c = current, ids.contains(c.id) else { return }
         canvas?.strokes = []
         canvas?.needsDisplay = true
-        strokeCount = 0
+        strokeCount = 0; resets = []
         endDrawing()
     }
 
@@ -298,7 +311,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         editable = false
         pencil = false
         settingsOpen = false
-        strokeCount = 0
+        strokeCount = 0; resets = []
         o?.tearDown()
         if o != nil { QuickChat.shared.lightbox(false) }
     }

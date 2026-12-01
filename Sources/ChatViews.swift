@@ -2018,15 +2018,17 @@ struct QCIconButton: View {
     /// Told when keyboard focus (Full Keyboard Access) comes to the button or leaves it (the edge handles' stacks stay open
     /// while focus is inside them).
     var onFocus: ((Bool) -> Void)? = nil
+    /// A bolder, larger glyph, as bright as text at rest (the image viewer's column, on its dim).
+    var strong = false
     let action: () -> Void
     @State private var hover = false
     @FocusState private var focused: Bool
     var body: some View {
         let side = size ?? (small ? QCSpace.small : QCSpace.row)
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: small ? 12 : 13.5, weight: .medium))
+            Image(systemName: symbol).font(.system(size: strong ? 14 : small ? 12 : 13.5, weight: strong ? .semibold : .medium))
                 .frame(width: side, height: side)
-                .foregroundColor(!enabled ? QCColor.muted.opacity(0.35) : on ? QCColor.accent : hover ? QCColor.text : QCColor.muted)
+                .foregroundColor(!enabled ? QCColor.muted.opacity(0.35) : on ? QCColor.accent : hover || strong ? QCColor.text : QCColor.muted)
                 .background(RoundedRectangle(cornerRadius: small ? 6 : QCSpace.keyCorner, style: .continuous)
                     .fill(on ? QCColor.accent.opacity(0.18) : hover && enabled ? QCColor.hover : .clear))
                 .qcControl()     // the whole target

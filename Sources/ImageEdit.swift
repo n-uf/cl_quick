@@ -44,7 +44,7 @@ enum QCViewerLayout {
     static let air: CGFloat = 24
     /// The buttons' column: its width (a small icon button), the gap to the picture, and the least distance to the panel's edge.
     static let columnWidth: CGFloat = QCSpace.small
-    static let gap: CGFloat = 6
+    static let gap: CGFloat = 4
     static let edge: CGFloat = 8
     /// The picture's rounded corners.
     static let corner: CGFloat = 10
