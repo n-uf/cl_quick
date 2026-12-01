@@ -450,13 +450,18 @@ func imageViewerChecks() {
             check("viewer (pointer): …the arrow tool the crosshair too", o.cursor(at: inO(centre)) === NSCursor.crosshair)
             v.pen = QCPen(tool: .pen, ink: .red, thickness: .thick)
             let penW = QCStroke(points: [], tool: .pen, thickness: .thick).width(forPixels: o.canvas.pixels) * o.canvas.scale
+            let ps = panel.backingScaleFactor
             check("viewer (pointer): the pen: a ring the width of its mark on the screen (at least 6 pt)",
-                  o.cursor(at: inO(centre)) === QCViewerOverlay.ring(diameter: penW) && QCViewerOverlay.ring(diameter: penW) !== NSCursor.crosshair
+                  o.cursor(at: inO(centre)) === QCViewerOverlay.ring(diameter: penW, scale: ps) && QCViewerOverlay.ring(diameter: penW, scale: ps) !== NSCursor.crosshair
                   && QCViewerOverlay.ring(diameter: 2).image.size.width == 10 && QCViewerOverlay.ring(diameter: 20).image.size.width == 24,
-                  "\(penW) \(QCViewerOverlay.ring(diameter: 2).image.size)")
+                  "\(penW) \(ps) \(QCViewerOverlay.ring(diameter: 2).image.size)")
+            let r1 = QCViewerOverlay.ring(diameter: 20, scale: 1), r2 = QCViewerOverlay.ring(diameter: 20, scale: 2)
+            check("viewer (pointer): …one ring per size and screen scale, drawn in that screen's pixels (24 pt: 24 px at 1x, 48 at 2x)",
+                  r1 !== r2 && r2 === QCViewerOverlay.ring(diameter: 20, scale: 2)
+                  && (r1.image.representations.first as? NSBitmapImageRep)?.pixelsWide == 24 && (r2.image.representations.first as? NSBitmapImageRep)?.pixelsWide == 48)
             v.pen.tool = .highlighter
             let hlW = QCStroke(points: [], tool: .highlighter, thickness: .thick).width(forPixels: o.canvas.pixels) * o.canvas.scale
-            check("viewer (pointer): the highlighter: a wider ring (three times the pen's)", o.cursor(at: inO(centre)) === QCViewerOverlay.ring(diameter: hlW) && hlW > penW)
+            check("viewer (pointer): the highlighter: a wider ring (three times the pen's)", o.cursor(at: inO(centre)) === QCViewerOverlay.ring(diameter: hlW, scale: ps) && hlW > penW)
             v.pen = QCPen()
             v.toggleSettings()
             let cf = o.card.frame
@@ -496,6 +501,13 @@ func imageViewerChecks() {
             c.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
             check("viewer (pointer): let go, the open hand again", applied.last === NSCursor.openHand && o.cursor(at: inO(centre)) === NSCursor.openHand)
+            c.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            QCViewerOverlay.underPointer = { _ in false }                  // the drag ended outside the panel, over another window
+            c.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            check("viewer (pointer): a pan let go outside the panel leaves the arrow, not the closed hand", applied.last === arrow && !c.panning, "\(applied)")
+            QCViewerOverlay.underPointer = { $0 === panel }
             v.fit()
             check("viewer (pointer): fitted again, the arrow", applied.last === arrow)
             // closed with the pointer over the field: its I-beam at once
@@ -548,7 +560,8 @@ func imageViewerChecks() {
                 QCCursorRects.hold(tw, by: holder)
                 let heldBefore = QCCursorRects.count(tw)
                 tw.close()
-                check("viewer (pointer): a window closed while its rectangles are held leaves no entry behind", heldBefore == 1 && QCCursorRects.count(tw) == 0)
+                check("viewer (pointer): a window closed while its rectangles are held leaves no entry behind, and its rectangles on again",
+                      heldBefore == 1 && QCCursorRects.count(tw) == 0 && tw.areCursorRectsEnabled)
             }
             autoreleasepool { v.show(blue, edit: take) }
         } else { check("viewer (press): a press on the card opens the lightbox", false) }
@@ -616,6 +629,37 @@ func imageViewerChecks() {
     check("viewer: closed, the panel is back to exactly the frame it had", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(bar0)")
     v.close()
     check("viewer: a second close changes nothing", panel.frame == bar0)
+    // the user's own resize while it is up: held to the least the layout needs; the lightbox waits out a live resize
+    check("viewer: the least panel for the layout: the drawing toolbar and the ✕ across (405), the card's reach down (164); a portrait one's side toolbar below the ✕ (381)",
+          QCViewerLayout.least(for: landscape, editable: true) == CGSize(width: 405, height: 164)
+          && QCViewerLayout.least(for: landscape, editable: false) == CGSize(width: 178, height: 116)
+          && QCViewerLayout.least(for: portrait, editable: true) == CGSize(width: 405, height: 381))
+    let askSmall = NSSize(width: 300, height: 100), askBig = NSSize(width: 600, height: 500)
+    check("viewer: with no lightbox up a resize by hand is the user's (the panel's delegate changes nothing)",
+          panel.delegate?.windowWillResize?(panel, to: askSmall) == askSmall)
+    autoreleasepool { v.show(p2, edit: take) }
+    check("viewer: with it up a resize by hand stops at the layout's least, and a larger one goes through",
+          panel.delegate?.windowWillResize?(panel, to: askSmall) == NSSize(width: 405, height: 164)
+          && panel.delegate?.windowWillResize?(panel, to: askBig) == askBig, "\(String(describing: panel.delegate?.windowWillResize?(panel, to: askSmall)))")
+    v.close(); spin(0.2)
+    check("viewer: …closed, the frame it had comes back exactly (a size the user gave a grown bar was the lightbox's, as its growth was)",
+          panel.frame == bar0 && panel.delegate?.windowWillResize?(panel, to: askSmall) == askSmall)
+    panel.beginResize()
+    autoreleasepool { v.show(p2, edit: take) }
+    check("viewer: opened during the user's live resize, the panel is not grown yet", v.isOpen && panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil
+          && QuickChat.shared.pendingLightbox != nil, "\(panel.frame)")
+    panel.endResize(); spin(0.1)
+    check("viewer: …and grown to hug the picture when it ends", panel.frame.height == wantWide && QuickChat.shared.lightboxFrame?.size == bar0.size
+          && QuickChat.shared.pendingLightbox == nil, "\(panel.frame)")
+    v.close(); spin(0.2)
+    let bar1 = panel.frame
+    panel.beginResize()
+    autoreleasepool { v.show(p2, edit: take) }
+    v.close()
+    panel.endResize(); spin(0.1)
+    check("viewer: closed before the resize ends, nothing is grown", panel.frame == bar1 && QuickChat.shared.lightboxFrame == nil && QuickChat.shared.pendingLightbox == nil,
+          "\(panel.frame) \(bar1)")
+    panel.setFrame(bar0, display: true); spin(0.2)
     let bigBar = NSRect(x: bar0.minX, y: bar0.minY, width: 560, height: 600)
     panel.setFrame(bigBar, display: true)
     autoreleasepool { v.show(p1, edit: take) }
