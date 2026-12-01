@@ -69,7 +69,7 @@ struct QuickChatRoot: View {
                minHeight: model.isWindow ? Self.minWindowHeight : nil, maxHeight: .infinity, alignment: .top)
         .padding(rendering ? 0 : Self.margin)
         // the picture viewer's lightbox lies in this, over everything (ImageOverlay.swift; a picture draws none)
-        .overlay { if !rendering { QCLightboxSlot() } }
+        .overlay { if !rendering { QCLightboxSlot().accessibilityHidden(true) } }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
     }
