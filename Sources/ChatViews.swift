@@ -161,6 +161,10 @@ struct QCWindow: View {
             // Dictation off in macOS: its one line, over the field box
             if let note = model.dictationNote { QCNote(text: note).padding(.horizontal, QCSpace.gap).padding(.bottom, 6) }
             if let note = model.imageNote { QCNote(text: note).padding(.horizontal, QCSpace.gap).padding(.bottom, 6) }
+            // the camera key without Screen Recording permission (the window's other problems are said in the turns)
+            if model.barProblem == .noScreenAccess {
+                QCProblemView(problem: .noScreenAccess, model: model, answered: false).padding(.horizontal, QCSpace.gap).padding(.bottom, 6)
+            }
             // the field box: 10 pt from the window's sides and bottom, its text and controls 12 pt inside it
             VStack(alignment: .leading, spacing: 8) {
                 QCAttachRow(model: model)
@@ -828,6 +832,7 @@ struct QCProblemView: View {
         case .stopped: return "Claude Code stopped before the answer was done."
         case .refused(let text): return text
         case .noProfile: return "There's no profile to chat on yet."
+        case .noScreenAccess: return "Screenshots need Screen Recording permission."
         case .limitFull:
             // the window that is full, as the header shows it (never "week" by default)
             return HeldBack.sentence(model.level?.current().heldBack, who: model.target?.name ?? "This profile")
@@ -848,6 +853,8 @@ struct QCProblemView: View {
         case .stopped: return QCWords(answered ? "What arrived is kept above." : "")
         case .refused: return QCWords()
         case .noProfile: return QCWords("Pick a Claude Code folder in Settings.")
+        case .noScreenAccess:
+            return QCWords("Turn on cl_quick in Privacy & Security ▸ Screen & System Audio Recording, then reopen cl_quick.")
         case .limitFull:
             func room(_ who: String, _ used: Double?) -> String {
                 used.map { "\(who) has room (\(Int($0.rounded()))% at its last answer)." } ?? "\(who) has no numbers yet."
@@ -877,6 +884,8 @@ struct QCProblemView: View {
             if last { QCButton(title: "Retry") { retry() } }
         case .noProfile:
             QCButton(title: "Open Settings") { model.openSettings(nil) }
+        case .noScreenAccess:
+            QCButton(title: "Open Settings") { QCScreenshot.openSettings() }
         case .limitFull:
             if let o = model.offer { QCButton(title: "Ask on \(o.name)") { model.askOnOffer() } }
             if let s = model.switchOffer, model.switchNotice == nil {
@@ -2814,6 +2823,9 @@ enum QuickChatRender {
         case "dictation-starting": m.dictation = .starting; m.field = "How do I find which process"
         case "dictation-off": m.dictationNote = QCDictation.offWords
         case "notinstalled": m.field = q1; m.barProblem = .notInstalled
+        // the camera key without Screen Recording permission: in the bar, and over the field of a chat window
+        case "noscreenaccess": m.barProblem = .noScreenAccess
+        case "noscreenaccess-chat": m.turns = [t1]; m.barProblem = .noScreenAccess
         case "streaming": var t = t1; t.answer = String(a1.prefix(90)); t.phase = .streaming; m.turns = [t]
         case "reading": var t = t1; t.answer = "I'll open the page."; t.phase = .streaming; t.activity = "Reading example.com…"; m.turns = [t]
         case "searching": var t = t1; t.answer = ""; t.phase = .waiting; t.activity = "Searching the web for “swift concurrency actors”…"; m.turns = [t]

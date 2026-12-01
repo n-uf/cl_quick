@@ -1,7 +1,9 @@
 // Screenshot: the camera key in the chat bar. A press hides the panel (it isn't in the shot), runs macOS's own
 // `screencapture -i` (drag an area, Space for a window, Esc cancels) off the main thread, shows the panel again and attaches
 // the picture the way a paste does (QCImages.Source.data: the same scaling, encoding, counts and caps). Esc attaches
-// nothing and says nothing.
+// nothing and says nothing. Without Screen Recording permission (macOS would refuse the picker and the key would do
+// nothing) the press instead asks macOS once per run and shows a notice in the bar (`.noScreenAccess`) with a key to
+// System Settings; the panel stays.
 //
 // Incognito: the picture lives only in memory, but `screencapture` can only write a file (its manual documents no pipe as
 // an output, and `-c` would overwrite the clipboard, which is not ours to touch). So it writes into a private folder (0700,
@@ -10,11 +12,27 @@
 // (Holding ⌃ makes macOS send the picture to the clipboard instead and write no file: that counts as cancelled.)
 
 import AppKit
+import CoreGraphics
 
 enum QCScreenshot {
     /// Takes one picture: its bytes, or nil (cancelled or failed). `done` runs on the main thread. A seam: checks put a
     /// stand-in here, so they never start `screencapture`.
     static var capture: (@escaping (Data?) -> Void) -> Void = system
+
+    /// Whether macOS lets cl_quick capture the screen (Screen Recording). A seam: checks put a stand-in here, so the real
+    /// answer never matters and nothing is asked of macOS.
+    static var hasAccess: () -> Bool = { CGPreflightScreenCaptureAccess() }
+
+    /// Asks macOS for the permission: it shows its own prompt only the first time ever, later it just answers no. A seam too.
+    static var request: () -> Void = { _ = CGRequestScreenCaptureAccess() }
+
+    /// Opens System Settings at Screen & System Audio Recording. A seam too.
+    static var openSettings: () -> Void = {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+    }
+
+    /// The permission was asked for in this run (once per run is enough: macOS asks only the first time ever).
+    static var requested = false
 
     /// Our own folder for the pictures that are being taken.
     static var parent: URL {
@@ -76,6 +94,14 @@ extension QuickChatModel {
     /// The camera key.
     func takeScreenshot() {
         guard canShoot else { return }
+        // without Screen Recording permission macOS refuses the picker and nothing would happen: say so instead, and leave
+        // the panel where it is
+        guard QCScreenshot.hasAccess() else {
+            if !QCScreenshot.requested { QCScreenshot.requested = true; QCScreenshot.request() }
+            barProblem = .noScreenAccess
+            return
+        }
+        if barProblem == .noScreenAccess { barProblem = nil }
         shooting = true
         let chat = chatGeneration
         shotWindow(false)

@@ -133,6 +133,8 @@ enum QuickChatProblem: Equatable {
     case noProfile
     /// A limit of the profile's account is full (the level says which and until when; the offer, where to ask instead).
     case limitFull
+    /// The camera key was pressed without Screen Recording permission (it shows in the bar only, never in a turn).
+    case noScreenAccess
 }
 
 struct QuickChatTurn: Identifiable, Equatable {
@@ -729,7 +731,7 @@ final class QuickChatModel: ObservableObject {
         guard let p, !queued.isEmpty else { return }
         switch p {
         case .notInstalled, .notSignedIn, .noProfile, .limitFull: queueHeld = true
-        case .stopped, .refused: break
+        case .stopped, .refused, .noScreenAccess: break
         }
     }
 
