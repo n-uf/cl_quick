@@ -164,6 +164,11 @@ enum QCViewerLayout {
         return CGSize(width: max(fit.width, min(box.width, leastSide)), height: max(fit.height, min(box.height, leastSide)))
     }
 
+    /// From the top of a top toolbar's row to the bottom of the colour card dropped from it, with the edge below (164 pt).
+    static var cardReach: CGFloat {
+        ((row - QCViewerBar.thickness) / 2).rounded() + QCViewerBar.thickness + cardGap + QCPenCard.size.height + edge
+    }
+
     struct Placed: Equatable {
         var side: Side
         /// The picture's frame: its fitted size (at least `leastSide` each way, the picture in its middle), wherever the
@@ -218,7 +223,10 @@ enum QCViewerLayout {
 
     /// How tall the bar grows for a picture while the viewer is up (A3: it hugs the block, so no dim is left above or
     /// below): the toolbar's row, the picture's frame and the margin, or a portrait picture with its margins and room for
-    /// the drawing toolbar down its side; never more than `limit`.
+    /// the drawing toolbar down its side; never more than `limit`. A picture that can be drawn on under a top toolbar gets
+    /// room for the colour card below the row too, so the card never covers the toolbar: the block is centred, so the bar
+    /// is as much taller again as the card reaches past the block. (The frame's 160 pt floor already gives a 216 pt block;
+    /// this holds when the room is less than that.)
     static func height(for picture: CGSize, width: CGFloat, limit: CGFloat, editable: Bool) -> CGFloat {
         let size = CGSize(width: width, height: limit)
         let side = side(of: picture)
@@ -226,7 +234,7 @@ enum QCViewerLayout {
         switch side {
         case .top:
             let block = row + fit.height + margin
-            return min(limit, block.rounded(.up))
+            return min(limit, (editable ? max(block, 2 * cardReach - block) : block).rounded(.up))
         case .right:
             let need = (fit.height + 2 * margin).rounded(.up)
             let longest = QCViewerBar.length(QCViewerBar.zoom, vertical: true)
@@ -251,6 +259,7 @@ enum QCViewerLayout {
         }
         x = max(min(x, size.width - edge - card.width), edge)
         y = max(min(y, size.height - edge - card.height), edge)
+        if !vertical { y = max(y, bar.maxY + cardGap) }          // never over the toolbar, even in a panel too short for it
         return CGRect(x: x, y: y, width: card.width, height: card.height)
     }
 }

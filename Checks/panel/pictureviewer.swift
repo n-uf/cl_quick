@@ -155,6 +155,20 @@ func imageViewerChecks() {
     let cardC = QCViewerLayout.card(QCPenCard.size, dot: dotC, bar: C1.drawBar, vertical: true, in: bar520)
     check("viewer (E3): from a side toolbar it opens to the left, 6 pt off, level with the dot, over the picture",
           cardC.maxX == C1.drawBar.minX - 6 && cardC.minY == dotC.minY && cardC.intersects(C1.picture), "\(cardC)")
+    // a short bar: a 500 × 100 px strip (250 × 50 pt) that can be drawn on; the card must clear the toolbar and fit the panel
+    let strip = CGSize(width: 250, height: 50)
+    let stripH = QCViewerLayout.height(for: strip, width: 520, limit: 520, editable: true)
+    let stripP = QCViewerLayout.place(picture: strip, in: CGSize(width: 520, height: stripH), editable: true, pencil: true)
+    let stripDot = CGRect(x: stripP.drawBar.minX + colourAt, y: stripP.drawBar.minY + 3, width: 24, height: 24)
+    let stripCard = QCViewerLayout.card(QCPenCard.size, dot: stripDot, bar: stripP.drawBar, vertical: false, in: CGSize(width: 520, height: stripH))
+    check("viewer (E1): in the short bar of a strip the card still drops below the toolbar, clear of the colour dot, inside the panel",
+          stripH >= QCViewerLayout.cardReach && stripCard.minY == stripP.drawBar.maxY + 6 && stripCard.maxY <= stripH - QCViewerLayout.edge,
+          "\(stripH) \(stripCard) \(stripP.drawBar)")
+    check("viewer (E1): …the card's reach under a top toolbar is 164 pt; the bar is held to its limit all the same, and a sent strip has no card to make room for",
+          QCViewerLayout.cardReach == 164 && QCViewerLayout.height(for: strip, width: 520, limit: 150, editable: true) == 150
+          && QCViewerLayout.height(for: strip, width: 520, limit: 520, editable: false) == 216)
+    let squeezed = QCViewerLayout.card(QCPenCard.size, dot: stripDot, bar: stripP.drawBar, vertical: false, in: CGSize(width: 520, height: 120))
+    check("viewer (E1): …and in a panel too short for it the card never covers the toolbar", squeezed.minY >= stripP.drawBar.maxY + 6, "\(squeezed)")
     let lowDot = CGRect(x: 400, y: 480, width: 24, height: 24)
     let cardLow = QCViewerLayout.card(QCPenCard.size, dot: lowDot, bar: CGRect(x: 400, y: 100, width: 30, height: 400), vertical: true, in: bar520)
     check("viewer (E3): …moved up when it would pass the bottom edge", cardLow.maxY == 520 - QCViewerLayout.edge, "\(cardLow)")
