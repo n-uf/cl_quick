@@ -40,9 +40,6 @@ jobs:
       - name: Checks/addressprivacy.sh
         run: Checks/addressprivacy.sh
 
-      - name: Checks/silence.sh
-        run: Checks/silence.sh
-
       - name: Checks/run.sh
         run: Checks/run.sh
 
@@ -63,6 +60,11 @@ jobs:
 
       - name: Checks/signin.sh
         run: Checks/signin.sh
+
+      # the alert-sound silencer every check binary links: after the suites, and whatever they did
+      - name: Checks/silence.sh
+        if: always()
+        run: Checks/silence.sh
 
       # the shared modules: the vendored cl_kit copy is exactly its tag, and cl_kit's own suites pass on it
       - name: scripts/vendor.sh --check
