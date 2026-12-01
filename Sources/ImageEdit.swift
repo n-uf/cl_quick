@@ -34,44 +34,213 @@ enum QCZoom {
 
     /// What the toolbar says: "100 %".
     static func label(_ percent: Double) -> String { "\(Int(percent.rounded())) %" }
+    /// …and down a side toolbar, where the line is 24 pt wide: "100%".
+    static func shortLabel(_ percent: Double) -> String { "\(Int(percent.rounded()))%" }
 }
 
-/// Where the picture and the buttons lie in the overlay that fills the chat panel (a flipped space: y grows downward).
+/// The viewer's toolbar: two pills, the zoom's (−, the percent, +, Fit) and the drawing's (the pencil; while drawing also
+/// pen, highlighter, box, arrow, the colour dot, then undo and Reset all past a slim divider). They run along a row over a
+/// landscape or square picture and down a column at a portrait one's right edge, in the same order. Fit is greyed while
+/// the picture is fitted, never taken away. Lengths are along the toolbar; every pill is `thickness` across.
+enum QCViewerBar {
+    enum Item: Hashable { case zoomOut, percent, zoomIn, fit, pencil, tool(QCTool), colour, divider, undo, reset }
+    enum Group { case zoom, draw }
+
+    /// A key, the pill's padding round its keys, the step between two items, the pill across.
+    static let key: CGFloat = QCSpace.small
+    static let pad: CGFloat = 3
+    static let spacing: CGFloat = 2
+    static let thickness: CGFloat = key + 2 * pad
+    /// The percent: 40 pt along a row, a 16 pt line down a column.
+    static let percentAlong: CGFloat = 40
+    static let percentDown: CGFloat = 16
+    /// The divider before undo: a hairline with 3 pt at each side of it.
+    static let divider: CGFloat = 7
+    /// The gap between the zoom's pill and the drawing's.
+    static let between: CGFloat = 6
+    static let corner: CGFloat = 9
+
+    static let zoom: [Item] = [.zoomOut, .percent, .zoomIn, .fit]
+    /// The drawing's pill: none for a picture that can't be drawn on (a sent one); the pencil alone while not drawing.
+    static func draw(editable: Bool, pencil: Bool) -> [Item] {
+        guard editable else { return [] }
+        return pencil ? [.pencil] + QCTool.allCases.map { Item.tool($0) } + [.colour, .divider, .undo, .reset] : [.pencil]
+    }
+    static func items(_ group: Group, editable: Bool, pencil: Bool) -> [Item] {
+        group == .zoom ? zoom : draw(editable: editable, pencil: pencil)
+    }
+
+    /// An item's extent along the toolbar.
+    static func extent(_ item: Item, vertical: Bool) -> CGFloat {
+        switch item {
+        case .percent: return vertical ? percentDown : percentAlong
+        case .divider: return divider
+        default: return key
+        }
+    }
+    /// A pill's length along the toolbar (0: no pill).
+    static func length(_ items: [Item], vertical: Bool) -> CGFloat {
+        guard !items.isEmpty else { return 0 }
+        return items.reduce(2 * pad) { $0 + extent($1, vertical: vertical) } + spacing * CGFloat(items.count - 1)
+    }
+    /// Where an item starts along its pill.
+    static func offset(of item: Item, in items: [Item], vertical: Bool) -> CGFloat? {
+        guard let i = items.firstIndex(of: item) else { return nil }
+        return items[..<i].reduce(pad) { $0 + extent($1, vertical: vertical) + spacing }
+    }
+    /// The item at `p` (a point of the pill, from its top left): its own square and half the step to each neighbour, so
+    /// the pointer runs from key to key along the pill with no flicker; nil on the pill's padding (all round) and on the
+    /// divider (which is no key).
+    static func item(at p: CGPoint, in items: [Item], vertical: Bool) -> Item? {
+        let along = vertical ? p.y : p.x, across = vertical ? p.x : p.y
+        guard across >= pad, across < pad + key, along >= pad, along < length(items, vertical: vertical) - pad else { return nil }
+        var at = pad
+        for item in items {
+            let end = at + extent(item, vertical: vertical) + spacing / 2
+            if along < end { return item == .divider ? nil : item }
+            at = end + spacing / 2
+        }
+        return nil
+    }
+}
+
+/// Where the picture, the toolbar and the ✕ lie in the overlay that fills the chat panel (a flipped space: y grows
+/// downward). A pure function of the panel's size and the picture's size (in points at 100 %): the zoom never moves
+/// anything, as a zoomed picture moves inside its fitted frame.
+///   - The ✕ stands alone in the panel's top right corner.
+///   - A landscape or square picture: the toolbar on a 46 pt row on top (the ✕'s row), the picture under it with an even
+///     10 pt margin at its sides and below; the block of row and picture centred in the panel.
+///   - A portrait picture: 10 pt above and below it, the toolbar down its right edge, top-aligned with it (below the ✕ if
+///     it would stand under it); the block of picture and toolbar centred in the panel.
 enum QCViewerLayout {
-    /// Room kept free at each side of the picture: the column of buttons stands in it, just outside the picture.
-    static let side: CGFloat = 36
-    /// Room above and below the picture.
-    static let air: CGFloat = 24
-    /// The buttons' column: its width (a small icon button), the gap to the picture, and the least distance to the panel's edge.
-    static let columnWidth: CGFloat = QCSpace.small
-    static let gap: CGFloat = 4
+    /// The even margin round the picture.
+    static let margin: CGFloat = 10
+    /// The toolbar's row on top (shared with the ✕).
+    static let row: CGFloat = 46
+    /// The ✕: its side, and its distance from the panel's top and right edges.
+    static let closeSide: CGFloat = 30
+    static let inset: CGFloat = 8
+    /// A portrait picture's right edge to its toolbar.
+    static let toBar: CGFloat = 8
+    /// The least distance from a toolbar or the card to the panel's edge, or from a toolbar to the ✕.
     static let edge: CGFloat = 8
+    /// The colour card's distance from the toolbar.
+    static let cardGap: CGFloat = 6
     /// The picture's rounded corners.
     static let corner: CGFloat = 10
 
-    /// Where the picture may be, in an overlay of `size`: the whole of it but the margins.
-    static func box(in size: CGSize) -> CGRect {
-        CGRect(x: side, y: air, width: max(size.width - 2 * side, 1), height: max(size.height - 2 * air, 1))
+    enum Side { case top, right }
+    /// Wider than tall, or square: the toolbar on top. Taller than wide: at the right.
+    static func side(of picture: CGSize) -> Side { picture.height > picture.width ? .right : .top }
+
+    static func close(in size: CGSize) -> CGRect {
+        CGRect(x: size.width - inset - closeSide, y: inset, width: closeSide, height: closeSide)
     }
 
-    /// The picture's frame: the size it is shown at (`displayed`), never more than the box, in the middle.
-    static func picture(displayed: CGSize, in size: CGSize) -> CGRect {
-        let b = box(in: size)
-        let w = min(max(displayed.width, 1), b.width), h = min(max(displayed.height, 1), b.height)
-        return CGRect(x: ((size.width - w) / 2).rounded(), y: ((size.height - h) / 2).rounded(), width: w, height: h)
+    /// The room the picture may fill in a panel of `size`: what is left after the toolbar and the margins.
+    static func box(_ side: Side, in size: CGSize) -> CGRect {
+        switch side {
+        case .top:
+            return CGRect(x: margin, y: row, width: max(size.width - 2 * margin, 1), height: max(size.height - row - margin, 1))
+        case .right:
+            return CGRect(x: margin, y: margin, width: max(size.width - 2 * margin - toBar - QCViewerBar.thickness, 1),
+                          height: max(size.height - 2 * margin, 1))
+        }
     }
 
-    /// The column's frame: at the picture's top right corner, just outside it; inside the panel, over the picture's corner,
-    /// when there is no room outside. Never taller than the panel, never off it.
-    static func column(picture: CGRect, height: CGFloat, in size: CGSize) -> (frame: CGRect, inside: Bool) {
-        let w = columnWidth
-        var x = picture.maxX + gap
-        let inside = x + w > size.width - 4
-        var y = picture.minY
-        if inside { x = max(picture.maxX - gap - w, 0); y += gap }
-        let h = min(height, max(size.height - 2 * edge, 0))
-        y = max(min(y, size.height - edge - h), edge)
-        return (CGRect(x: x, y: y, width: w, height: h), inside)
+    /// The picture's fitted size in `box`: as large as fits, never past 100 %.
+    static func fitted(_ picture: CGSize, in box: CGSize) -> CGSize {
+        guard picture.width > 0, picture.height > 0 else { return CGSize(width: 1, height: 1) }
+        let k = min(box.width / picture.width, box.height / picture.height, 1)
+        return CGSize(width: max(picture.width * k, 1), height: max(picture.height * k, 1))
+    }
+
+    struct Placed: Equatable {
+        var side: Side
+        /// The picture's frame: its fitted size, wherever the zoom is.
+        var picture: CGRect
+        var zoomBar: CGRect
+        /// .zero: no drawing pill (a sent picture).
+        var drawBar: CGRect
+        var close: CGRect
+        var vertical: Bool { side == .right }
+    }
+
+    /// Everything's place. The toolbar's place is set by its longest state (drawing), so the pencil, a press on which makes
+    /// the toolbar longer, never moves from under the pointer.
+    static func place(picture: CGSize, in size: CGSize, editable: Bool, pencil: Bool) -> Placed {
+        let side = side(of: picture)
+        let vertical = side == .right
+        let x = close(in: size)
+        let fit = fitted(picture, in: box(side, in: size).size)
+        let zl = QCViewerBar.length(QCViewerBar.zoom, vertical: vertical)
+        let dl = QCViewerBar.length(QCViewerBar.draw(editable: editable, pencil: pencil), vertical: vertical)
+        let longestDraw = QCViewerBar.length(QCViewerBar.draw(editable: editable, pencil: true), vertical: vertical)
+        let longest = zl + (longestDraw > 0 ? QCViewerBar.between + longestDraw : 0)
+        let t = QCViewerBar.thickness
+        switch side {
+        case .top:
+            let top = max(((size.height - (row + fit.height + margin)) / 2).rounded(), 0)
+            let pic = CGRect(x: ((size.width - fit.width) / 2).rounded(), y: top + row, width: fit.width, height: fit.height)
+            let y = top + ((row - t) / 2).rounded()
+            var x0 = ((size.width - longest) / 2).rounded()
+            if y < x.maxY + edge { x0 = min(x0, x.minX - edge - longest) }          // on the ✕'s row: never under it
+            x0 = max(x0, edge)
+            let zoomBar = CGRect(x: x0, y: y, width: zl, height: t)
+            let drawBar = dl > 0 ? CGRect(x: x0 + zl + QCViewerBar.between, y: y, width: dl, height: t) : .zero
+            return Placed(side: side, picture: pic, zoomBar: zoomBar, drawBar: drawBar, close: x)
+        case .right:
+            let left = ((size.width - (fit.width + toBar + t)) / 2).rounded()
+            let pic = CGRect(x: max(left, margin), y: ((size.height - fit.height) / 2).rounded(), width: fit.width, height: fit.height)
+            let bx = (pic.maxX + toBar).rounded()
+            var y = barTop(barX: bx, picture: pic, close: x)
+            y = max(min(y, size.height - edge - longest), edge)
+            let zoomBar = CGRect(x: bx, y: y, width: t, height: zl)
+            let drawBar = dl > 0 ? CGRect(x: bx, y: y + zl + QCViewerBar.between, width: t, height: dl) : .zero
+            return Placed(side: side, picture: pic, zoomBar: zoomBar, drawBar: drawBar, close: x)
+        }
+    }
+
+    /// A side toolbar's top: level with the picture's, or below the ✕ when it would stand under it.
+    private static func barTop(barX: CGFloat, picture: CGRect, close x: CGRect) -> CGFloat {
+        barX + QCViewerBar.thickness > x.minX - edge / 2 ? max(picture.minY, x.maxY + edge) : picture.minY
+    }
+
+    /// How tall the bar grows for a picture while the viewer is up (A3: it hugs the block, so no dim is left above or
+    /// below): the toolbar's row, the fitted picture and the margin, or a portrait picture with its margins and room for
+    /// the drawing toolbar down its side; never more than `limit`.
+    static func height(for picture: CGSize, width: CGFloat, limit: CGFloat, editable: Bool) -> CGFloat {
+        let size = CGSize(width: width, height: limit)
+        let side = side(of: picture)
+        let fit = fitted(picture, in: box(side, in: size).size)
+        switch side {
+        case .top:
+            return min(limit, (row + fit.height + margin).rounded(.up))
+        case .right:
+            let need = (fit.height + 2 * margin).rounded(.up)
+            let longest = QCViewerBar.length(QCViewerBar.zoom, vertical: true)
+                + (editable ? QCViewerBar.between + QCViewerBar.length(QCViewerBar.draw(editable: true, pencil: true), vertical: true) : 0)
+            let left = ((width - (fit.width + toBar + QCViewerBar.thickness)) / 2).rounded()
+            let pic = CGRect(x: max(left, margin), y: margin, width: fit.width, height: fit.height)
+            let top = barTop(barX: (pic.maxX + toBar).rounded(), picture: pic, close: close(in: CGSize(width: width, height: need)))
+            return min(limit, max(need, top + longest + edge))
+        }
+    }
+
+    /// The colour card's frame: from a top toolbar it drops down, `cardGap` below it, centred on the colour dot; from a side
+    /// toolbar it opens to the left, level with the dot. Over the picture, kept `edge` inside the panel.
+    static func card(_ card: CGSize, dot: CGRect, bar: CGRect, vertical: Bool, in size: CGSize) -> CGRect {
+        var x: CGFloat, y: CGFloat
+        if vertical {
+            x = bar.minX - cardGap - card.width
+            y = dot.minY
+        } else {
+            x = (dot.midX - card.width / 2).rounded()
+            y = bar.maxY + cardGap
+        }
+        x = max(min(x, size.width - edge - card.width), edge)
+        y = max(min(y, size.height - edge - card.height), edge)
+        return CGRect(x: x, y: y, width: card.width, height: card.height)
     }
 }
 

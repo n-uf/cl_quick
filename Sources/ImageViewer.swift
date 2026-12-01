@@ -1,15 +1,17 @@
 // ImageViewer: an attached picture, big. A press on a thumbnail (over the field, or above a sent message) opens a lightbox
 // over the whole chat panel (ImageOverlay.swift: a view inside QuickChatPanel, never a window of its own): the panel's
-// content is dimmed behind it, near-black at 85 %, and the picture is shown centred and fitted, never past 100 %, with
-// rounded corners, drawn from the bytes that are sent (up to 1568 px, already in memory), never from a thumbnail.
-// A click on the dimmed area (not while drawing, nor just outside the picture), Esc or ⌘W closes it. A compact column of
-// borderless buttons stands just outside the picture's top right corner: ✕, − + (steps 25 to 400 %; ⌘− ⌘+ ⌘0; a pinch, and a
-// drag or the trackpad's scroll pan a zoomed picture), Fit and the percent while it is not fitted, and, for a picture not
-// sent yet, a pencil: then pen, highlighter, box and arrow, the pen's colour and thickness (a small card beside the column),
-// undo (⌘Z) and Reset all (every mark off and the fit again; undo brings the marks back). Marks are in the picture's
-// own pixels so they stay put under any zoom. When the lightbox closes (or another thumbnail is pressed) the marks are
-// flattened into the picture, which takes the attachment's place (QCImageEdit.flatten, QuickChatModel.replaceImage).
-// A sent message's picture is view and zoom only.
+// content is dimmed behind it, near-black at 85 %, and the picture is shown fitted, never past 100 %, with rounded
+// corners and an even 10 pt margin, drawn from the bytes that are sent (up to 1568 px, already in memory), never from a
+// thumbnail. The ✕ stands alone in the panel's top right corner. A click on the dimmed area (not while drawing, nor just
+// outside the picture or on the toolbar), Esc or ⌘W closes it. The toolbar is two pills, on a row over a landscape or
+// square picture and down a portrait one's right edge (QCViewerLayout): the zoom's − % + Fit (steps 25 to 400 %; ⌘− ⌘+ ⌘0;
+// a pinch, and a drag or the trackpad's scroll pan a zoomed picture inside its frame; Fit greyed while fitted), and for a
+// picture not sent yet the drawing's: a pencil, then pen, highlighter, box and arrow, the pen's colour and thickness (a
+// small card that drops over the picture), undo (⌘Z) and Reset all (every mark off and the fit again; undo brings the
+// marks back). Marks are in the picture's own pixels so they stay put under any zoom. A bar grows only as tall as the
+// picture and its toolbar need while it is up (QuickChat.lightbox). When the lightbox closes (or another thumbnail is
+// pressed) the marks are flattened into the picture, which takes the attachment's place (QCImageEdit.flatten,
+// QuickChatModel.replaceImage). A sent message's picture is view and zoom only.
 //
 // Incognito: the picture, its marks, the pen's settings and the flattened result live in memory only; no file, no cache,
 // no defaults, no log of them.
@@ -24,7 +26,7 @@ enum QCEditResult { case replaced, gone, noRoom }
 final class QCImageViewer: NSObject, ObservableObject {
     static let shared = QCImageViewer()
 
-    /// What the column shows.
+    /// What the toolbar shows.
     @Published private(set) var percent: Double = 100
     @Published private(set) var fitting = true
     @Published private(set) var strokeCount = 0
@@ -37,10 +39,31 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// The pen's tool, colour and thickness: what the last mark used. In memory for the run only, so they are what the next
     /// picture opens with.
     @Published var pen = QCPen()
-    /// The card with the colours and thicknesses is out beside the column.
+    /// The card with the colours and thicknesses is out over the picture.
     @Published private(set) var settingsOpen = false
-    /// The column is over the picture's corner (no room outside it): it gets a backing to read against.
-    @Published var columnInside = false
+    /// The picture is portrait: the toolbar runs down its right edge (QCViewerLayout.side).
+    @Published private(set) var vertical = false
+
+    /// Whether a key of the toolbar can be pressed now (the pill greys the others, and the pointer is the arrow on them).
+    /// The percent counts as a key (its pointer is the pointing hand) though a press on it does nothing; the divider is none.
+    func enabled(_ item: QCViewerBar.Item) -> Bool {
+        switch item {
+        case .zoomOut: return percent > QCZoom.least + 0.5
+        case .zoomIn: return percent < QCZoom.most - 0.5
+        case .fit: return !fitting
+        case .percent, .pencil, .colour: return true
+        case .tool: return editable && pencil
+        case .undo: return canUndo
+        case .reset: return canReset
+        case .divider: return false
+        }
+    }
+
+    /// The picture's size in points at 100 % on this screen: what the layout places.
+    var pictureSize: CGSize {
+        guard let image = current else { return .zero }
+        return CGSize(width: image.pixels.width / backing, height: image.pixels.height / backing)
+    }
 
     /// The lightbox, while one is up (in the chat panel's lightbox slot, over its content).
     private(set) var overlay: QCViewerOverlay?
@@ -90,12 +113,27 @@ final class QCImageViewer: NSObject, ObservableObject {
         pencil = false
         settingsOpen = false
         strokeCount = 0; resets = []
-        let o = overlay ?? makeOverlay(in: slot)
-        overlay = o
+        vertical = QCViewerLayout.side(of: image.pixels) == .right
         backing = Self.backingScale()
-        o.canvas.load(image)
-        o.canvas.pencil = false
+        let o: QCViewerOverlay
+        if let open = overlay {
+            o = open
+            o.canvas.load(image)
+            o.canvas.pencil = false
+            QuickChat.shared.lightbox(true, need: need)          // another picture: the bar hugs this one
+        } else {
+            o = makeOverlay(in: slot)
+            overlay = o
+            o.canvas.load(image)
+            o.canvas.pencil = false
+        }
         fit()
+    }
+
+    /// The panel height the picture open now asks for at a width (QCViewerLayout.height): a bar grows to it.
+    private var need: (CGFloat) -> CGFloat {
+        let size = pictureSize, editable = editable
+        return { QCViewerLayout.height(for: size, width: $0, limit: QuickChat.lightboxLeast.height, editable: editable) }
     }
 
     /// The panel's screen scale (checks have a fixed 2).
@@ -124,7 +162,8 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// The percent at which the whole picture is in the lightbox now.
     private var fitPercent: Double? {
         guard let o = overlay, let image = current else { return nil }
-        return QCZoom.fit(pixels: image.pixels, viewport: QCViewerLayout.box(in: o.bounds.size).size, backing: backing)
+        let room = QCViewerLayout.box(QCViewerLayout.side(of: image.pixels), in: o.bounds.size).size
+        return QCZoom.fit(pixels: image.pixels, viewport: room, backing: backing)
     }
 
     /// The whole picture in the panel (and again after the panel is resized, while this holds).
@@ -160,7 +199,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         overlay?.relayout()
     }
 
-    /// The card with the pen's colours and thicknesses, out beside the column (and put away again).
+    /// The card with the pen's colours and thicknesses, out over the picture off the colour dot (and put away again).
     func toggleSettings() {
         guard editable, pencil else { return }
         settingsOpen.toggle()
@@ -321,8 +360,9 @@ final class QCImageViewer: NSObject, ObservableObject {
         pencil = false
         settingsOpen = false
         strokeCount = 0; resets = []
-        o?.tearDown()
+        // the panel back to its frame first, then the pointer handed back where it is over the chat as it is now
         if o != nil { QuickChat.shared.lightbox(false) }
+        o?.tearDown()
     }
 
     /// A key the viewer takes (read from the chat panel's `performKeyEquivalent`, which asks first); true when it did.
@@ -352,7 +392,7 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// where it would not be drawn (`show` found it, and opens nothing in a panel without one). (No panel made yet, as in a
     /// check without one: a panel-sized stand-in that is attached to nothing.)
     private func makeOverlay(in slot: QCLightboxSlotView?) -> QCViewerOverlay {
-        QuickChat.shared.lightbox(true)               // a bar is grown to room enough for it (given back when it closes)
+        QuickChat.shared.lightbox(true, need: need)   // a bar grows to hug the picture and its toolbar (given back when it closes)
         let o = QCViewerOverlay(viewer: self, frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }
         slot?.addSubview(o)
