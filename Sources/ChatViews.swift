@@ -820,11 +820,14 @@ struct QCProblemView: View {
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) { keys }
-                // Verify found the capture still refused
-                if problem == .noScreenAccess && model.screenAccessRefused {
-                    Text("Still not allowed. If you just turned it on, reopen cl_quick.")
+                // what Verify (or Reopen) found
+                if problem == .noScreenAccess, let line = model.screenAccessLine {
+                    Text(line.words)
                         .font(.system(size: 12)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
-                    QCButton(title: "Reopen cl_quick", ghost: true) { model.reopenApp() }
+                    // a chat under way closes with the old copy: the key says so
+                    if line != .reopenFailed {
+                        QCButton(title: model.reopenLosesChat ? "Reopen cl_quick (this chat closes)" : "Reopen cl_quick", ghost: true) { model.reopenApp() }
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -863,7 +866,7 @@ struct QCProblemView: View {
         case .refused: return QCWords()
         case .noProfile: return QCWords("Pick a Claude Code folder in Settings.")
         case .noScreenAccess:
-            return QCWords("In Privacy & Security ▸ Screen & System Audio Recording, turn on cl_quick. If it isn't in the list, click + below the list and choose cl_quick in Applications. If it's on already, turn it off and on. Then click Verify.")
+            return QCWords("In Privacy & Security ▸ Screen & System Audio Recording, turn on cl_quick. If it isn't in the list, click + below the list and choose cl_quick in Applications. If it's on already, remove it with − and add it again with +. Then click Verify.")
         case .limitFull:
             func room(_ who: String, _ used: Double?) -> String {
                 used.map { "\(who) has room (\(Int($0.rounded()))% at its last answer)." } ?? "\(who) has no numbers yet."
@@ -896,8 +899,9 @@ struct QCProblemView: View {
         case .noScreenAccess:
             // the panel goes first, so the floating bar never covers the switch in System Settings
             // (the note stays: the panel comes back with it, and Verify is right there)
-            QCButton(title: "Open System Settings") { model.hide(); QCScreenshot.openSettings() }
-            QCButton(title: "Verify", ghost: true) { model.verifyScreenAccess() }
+            QCButton(title: "Open System Settings") { model.openScreenSettings() }
+            QCButton(title: model.verifyingScreenAccess ? "Checking…" : "Verify", ghost: true) { model.verifyScreenAccess() }
+                .disabled(model.verifyingScreenAccess).opacity(model.verifyingScreenAccess ? 0.55 : 1)
         case .limitFull:
             if let o = model.offer { QCButton(title: "Ask on \(o.name)") { model.askOnOffer() } }
             if let s = model.switchOffer, model.switchNotice == nil {
@@ -2839,7 +2843,11 @@ enum QuickChatRender {
         case "noscreenaccess": m.screenAccessNote = true
         case "noscreenaccess-chat": m.turns = [t1]; m.screenAccessNote = true
         case "noscreenaccess-profile": m.barProblem = .noProfile; m.screenAccessNote = true          // beside another notice
-        case "noscreenaccess-stillrefused": m.screenAccessNote = true; m.screenAccessRefused = true  // after Verify found it refused
+        case "noscreenaccess-stillrefused": m.screenAccessNote = true; m.screenAccessLine = .stillRefused  // after Verify found it refused
+        case "noscreenaccess-onreopen": m.screenAccessNote = true; m.screenAccessLine = .onButReopen      // a capture worked, preflight says no
+        case "noscreenaccess-reopenchat": m.turns = [t1]; m.screenAccessNote = true; m.screenAccessLine = .stillRefused  // Reopen would close this chat
+        case "noscreenaccess-reopenfailed": m.screenAccessNote = true; m.screenAccessLine = .reopenFailed
+        case "noscreenaccess-checking": m.screenAccessNote = true; m.verifyingScreenAccess = true
         case "noscreenaccess-on": m.say(QCScreenshot.onWords)                                        // after Verify found it on
         case "streaming": var t = t1; t.answer = String(a1.prefix(90)); t.phase = .streaming; m.turns = [t]
         case "reading": var t = t1; t.answer = "I'll open the page."; t.phase = .streaming; t.activity = "Reading example.com…"; m.turns = [t]

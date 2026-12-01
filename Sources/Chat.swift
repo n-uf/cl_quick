@@ -122,6 +122,24 @@ struct QuickChatTarget: Equatable {
     }
 }
 
+/// What the Screen Recording note says under its keys after Verify or Reopen.
+enum QCScreenAccessLine: Equatable {
+    /// The capture failed: not allowed (or just turned on, which a new copy of the app picks up).
+    case stillRefused
+    /// The capture worked but macOS still says no to this copy: a new copy takes the permission.
+    case onButReopen
+    /// The new copy could not be started.
+    case reopenFailed
+
+    var words: String {
+        switch self {
+        case .stillRefused: return "Still not allowed. If you just turned it on, reopen cl_quick to use it."
+        case .onButReopen: return "It's on. Reopen cl_quick to use it."
+        case .reopenFailed: return "Couldn't reopen. Quit cl_quick and open it again."
+        }
+    }
+}
+
 /// Why an answer didn't come.
 enum QuickChatProblem: Equatable {
     case notInstalled
@@ -271,15 +289,21 @@ final class QuickChatModel: ObservableObject {
     /// A problem shown in the bar, before the chat has a message (Claude Code missing, no profile).
     @Published var barProblem: QuickChatProblem?
     /// The camera key was pressed without Screen Recording permission: a note of its own (like imageNote), so it never
-    /// replaces another notice. It goes with the next send, a new chat, a profile switch, or a press that finds access.
+    /// replaces another notice. It goes with the next send, a new chat, a profile switch, a press that finds access, or a
+    /// Verify that finds a capture works (Open System Settings keeps it: the panel comes back with Verify in it).
     @Published var screenAccessNote = false {
         // the note's own state goes with it
-        didSet { if !screenAccessNote { screenAccessRefused = false } }
+        didSet { if !screenAccessNote { screenAccessLine = nil } }
     }
-    /// Verify found the capture still refused: the note says so and offers Reopen cl_quick.
-    @Published var screenAccessRefused = false
-    /// A Verify capture is running (one at a time).
-    var verifyingScreenAccess = false
+    /// What Verify (or Reopen) found, said under the note's keys.
+    @Published var screenAccessLine: QCScreenAccessLine?
+    /// A Verify capture is running (one at a time): its key reads "Checking…" and is off, and a camera press waits.
+    @Published var verifyingScreenAccess = false
+    /// What Reopen cl_quick would close: a chat under way, a draft, attachments or queued messages.
+    var reopenLosesChat: Bool { !turns.isEmpty || !field.isEmpty || !images.isEmpty || !files.isEmpty || !queued.isEmpty }
+    /// Set by QuickChat: let the Quick chat shortcut go before a new copy starts, and take it again if that fails.
+    var releaseShortcut: () -> Void = {}
+    var restoreShortcut: () -> Void = {}
     @Published var target: QuickChatTarget?
     @Published var choice: QuickChatModelChoice = .haiku
     @Published var thinking: QuickChatThinking = .off
@@ -1769,7 +1793,11 @@ final class QuickChat {
         switcher.onOutcome = { [weak self] goal, outcome in self?.switched(goal, outcome) }
         NotificationCenter.default.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
         hotKey.onPress = { [weak self] in self?.toggle() }
-        applyShortcut()
+        // "Reopen cl_quick": the copy being replaced lets the shortcut go before this one starts, but it may still be quitting,
+        // so the shortcut is taken once this copy is alone (at once with no other copy, at the latest after about 5 s)
+        QCInstances.whenAlone { [weak self] _ in self?.applyShortcut() }
+        model.releaseShortcut = { [weak self] in self?.shortcutAttempt += 1; self?.hotKey.unregister() }
+        model.restoreShortcut = { [weak self] in self?.applyShortcut() }
     }
 
     /// A switch begun in the chat ended. On the account wanted: a new chat on the same profile sends what was typed;
@@ -1859,16 +1887,28 @@ final class QuickChat {
 
     func toggle() { isOpen ? hide() : open() }
 
+    private var shortcutAttempt = 0
+
     private func applyShortcut() {
         hotKey.unregister()
+        shortcutAttempt += 1
         // a shortcut that could never have been kept (a hand-edited settings.json): the standard one instead
         if settings.shortcut.refused != nil { settings.shortcut = .standard }
         // (not while only checking: `Files.readOnly`, so a check never takes the shortcut from the installed app)
         shortcutState = settings.shortcutOn && !Files.readOnly ? (hotKey.register(settings.shortcut) ?? "on") : nil
+        // the key held by an earlier copy of cl_quick that is still quitting (after "Reopen cl_quick"): one more try, once
+        // it has gone (and not if the shortcut was applied again meanwhile)
+        if hotKey.takenByAnother, QCInstances.others() > 0 {
+            let attempt = shortcutAttempt
+            QCInstances.whenAlone { [weak self] alone in
+                guard let self, alone, attempt == self.shortcutAttempt else { return }
+                self.shortcutState = self.hotKey.register(self.settings.shortcut) ?? "on"
+            }
+        }
     }
 
     /// While a new shortcut is recorded the current one is let go, so any keys can be pressed; then it's back.
-    func pauseShortcut(_ paused: Bool) { if paused { hotKey.unregister() } else { applyShortcut() } }
+    func pauseShortcut(_ paused: Bool) { if paused { shortcutAttempt += 1; hotKey.unregister() } else { applyShortcut() } }
 
     /// Opens the bar (or the chat as it was) over whatever is in front. `profile`: chat on that one.
     /// The shortcut names none: a chat under way stays on its profile, a new one goes to the default profile.

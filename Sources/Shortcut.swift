@@ -182,6 +182,8 @@ final class QuickChatHotKey {
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var onPress: () -> Void = {}
+    /// The last `register` was refused because another process holds the key (eventHotKeyExistsErr).
+    private(set) var takenByAnother = false
 
     /// Registers it (any earlier one goes first). nil: done; otherwise why not, in words.
     func register(_ s: QuickChatShortcut) -> String? {
@@ -199,6 +201,7 @@ final class QuickChatHotKey {
         }
         let id = EventHotKeyID(signature: OSType(0x7163_6874), id: 1)    // 'qcht'
         let status = RegisterEventHotKey(s.keyCode, s.carbonModifiers, id, GetApplicationEventTarget(), 0, &ref)
+        takenByAnother = status == OSStatus(eventHotKeyExistsErr)
         switch status {
         case noErr: return nil
         case OSStatus(eventHotKeyExistsErr): return "\(s.title) is taken by another app."
@@ -209,6 +212,7 @@ final class QuickChatHotKey {
     func unregister() {
         if let ref { UnregisterEventHotKey(ref) }
         ref = nil
+        takenByAnother = false
     }
 
     var isRegistered: Bool { ref != nil }

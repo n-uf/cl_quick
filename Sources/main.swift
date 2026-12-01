@@ -29,7 +29,9 @@
 //                                       the camera key without Screen Recording permission: noscreenaccess (in the bar),
 //                                       noscreenaccess-chat (over a chat window's field), noscreenaccess-profile (beside
 //                                       the no-profile notice), noscreenaccess-stillrefused (Verify found it refused:
-//                                       the muted line and Reopen cl_quick), noscreenaccess-on (Verify found it on)
+//                                       the muted line and Reopen cl_quick), noscreenaccess-onreopen, noscreenaccess-reopenchat (a chat under way),
+//                                       noscreenaccess-reopenfailed, noscreenaccess-checking, noscreenaccess-on (Verify
+//                                       found it on)
 //   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, accounts-one,
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,
 //                                       accounts-timedout, accounts-declined, accounts-unverified, accounts-failed,
@@ -113,8 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        QCHTMLPreview.sweepStaleFolders()
-        QCScreenshot.sweepStale()
+        // the private folders' leftovers go once this copy is alone: after "Reopen cl_quick" the old copy may still be quitting
+        // with a picture's folder in use (at once when there is no other copy)
+        QCInstances.whenAlone { _ in
+            QCHTMLPreview.sweepStaleFolders()
+            QCScreenshot.sweepStale()
+        }
         // the first run: the Claude Code folders found become profiles, and cl_audit's quick chat settings come along
         let store = ProfileStore.shared
         var s = chat.settings

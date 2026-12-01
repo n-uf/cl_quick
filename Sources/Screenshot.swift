@@ -38,18 +38,35 @@ enum QCScreenshot {
 
     /// Whether a capture works right now, for the Verify key: it runs for real, off the main thread, without any UI.
     /// `done` runs on the main thread. A seam: checks put a stand-in here, so the real tool never starts in them.
-    static var verify: (@escaping (Bool) -> Void) -> Void = systemVerify
+    static var verify: (@escaping (Verdict) -> Void) -> Void = systemVerify
 
-    /// Starts a new instance of this app and ends this one the way a quit does (the Reopen key). A seam too.
-    static var reopen: () -> Void = {
+    /// What Verify found.
+    enum Verdict: Equatable {
+        /// A capture works and macOS says this copy may.
+        case on
+        /// The capture itself failed.
+        case refused
+        /// The capture worked, but macOS still answers no to this copy's own question (the grant is picked up by a new copy).
+        case needsReopen
+    }
+
+    /// Starts a new instance of this app and ends this one the way a quit does (the Reopen key); `done(false)`: it could not
+    /// be started and this one stays. A seam too.
+    static var reopen: (@escaping (Bool) -> Void) -> Void = { done in
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
-            // only once the new one is up: a failed start leaves this one (and its note) where it is
-            guard error == nil else { return }
-            DispatchQueue.main.async { NSApp.terminate(nil) }          // applicationWillTerminate: the chat shuts down as on a quit
+            DispatchQueue.main.async {
+                // only once the new one is up: a failed start leaves this one (and its note) where it is
+                guard error == nil else { done(false); return }
+                done(true)
+                NSApp.terminate(nil)          // applicationWillTerminate: the chat shuts down as on a quit
+            }
         }
     }
+
+    /// One queue for the picture and the probe: one never deletes the other's folder (a run clears its leftovers first).
+    private static let queue = DispatchQueue(label: "local.n-uf.cl-quick.screenshot", qos: .userInitiated)
 
     /// The permission was asked for in this run (once per run is enough: macOS asks only the first time ever).
     static var requested = false
@@ -75,7 +92,7 @@ enum QCScreenshot {
     }
 
     private static func system(_ done: @escaping (Data?) -> Void) {
-        DispatchQueue.global(qos: .userInitiated).async {
+        queue.async {
             Thread.sleep(forTimeInterval: 0.15)          // the panel is off the screen before the picker comes up
             let data = shoot()
             DispatchQueue.main.async { done(data) }
@@ -101,7 +118,12 @@ enum QCScreenshot {
     // signal is the pair: the tool made a readable picture (exit 0, a non-empty file that decodes) AND
     // CGPreflightScreenCaptureAccess() says yes. That is also exactly what the camera key itself needs on the next press
     // (it asks `hasAccess` first), so a Verify that says "on" never leaves the key refused. A tool that works while
-    // preflight still says no is the "reopen" case (macOS keeps what an app was allowed at launch for its own calls).
+    // preflight still says no is the "reopen" case (macOS keeps what an app was allowed at launch for its own calls):
+    // `.needsReopen`, "It's on. Reopen cl_quick to use it."
+    // Caveat, macOS 13 and 14: with the permission OFF the tool still exits 0 and writes a (wallpaper-only) picture, and
+    // preflight says no, which is the same pair as "on, but this copy needs a reopen". The two look alike there, so the
+    // "It's on" line can be wrong on those versions; the note's steps stay on screen above it, and a reopen is harmless.
+    // (macOS 15 and later fail the tool itself: `.refused`.)
     static func probe(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Bool {
         guard let data = run(tool: tool, arguments: ["-x", "-R0,0,1,1", "-t", "png"], parent: parent),
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
@@ -109,15 +131,18 @@ enum QCScreenshot {
         return true
     }
 
-    /// The whole answer: the tool's picture and the preflight (a seam), with a stand-in tool in checks.
-    static func verifyNow(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Bool {
-        probe(tool: tool, parent: parent) && hasAccess()
+    /// The whole answer: the tool's picture and the preflight (`access`, asked on the main thread by the caller), with a
+    /// stand-in tool in checks.
+    static func verifyNow(access: Bool, tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Verdict {
+        guard probe(tool: tool, parent: parent) else { return .refused }
+        return access ? .on : .needsReopen
     }
 
-    private static func systemVerify(_ done: @escaping (Bool) -> Void) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let ok = verifyNow()
-            DispatchQueue.main.async { done(ok) }
+    private static func systemVerify(_ done: @escaping (Verdict) -> Void) {
+        let access = hasAccess()          // asked here, on the main thread, before the capture goes off it
+        queue.async {
+            let verdict = verifyNow(access: access)
+            DispatchQueue.main.async { done(verdict) }
         }
     }
 
@@ -138,7 +163,7 @@ enum QCScreenshot {
         do { try p.run() } catch { return nil }
         lock.lock(); running = p; lock.unlock()
         p.waitUntilExit()
-        lock.lock(); running = nil; lock.unlock()
+        lock.lock(); if running === p { running = nil }; lock.unlock()
         guard p.terminationStatus == 0, let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
         return data
     }
@@ -146,26 +171,44 @@ enum QCScreenshot {
 
 extension QuickChatModel {
     /// The key works: no picture is being taken, and one more attachment would fit.
-    var canShoot: Bool { !shooting && images.count + files.count + preparing < QCImages.maxCount }
+    /// (and no Verify capture is running: the two share one folder.)
+    var canShoot: Bool { !shooting && !verifyingScreenAccess && images.count + files.count + preparing < QCImages.maxCount }
 
     /// The note's Verify key: a real one-pixel capture (off the main thread, no UI). Works: the note goes and a short line
-    /// says so; the next camera press captures. Refused: the note stays, with its "still not allowed" line and Reopen.
+    /// says so; the next camera press captures. Refused: the note stays, with what was found under its keys. The line of
+    /// an earlier try goes as this one starts.
     func verifyScreenAccess() {
         guard screenAccessNote, !verifyingScreenAccess, !shooting else { return }
         verifyingScreenAccess = true
+        screenAccessLine = nil
         let chat = chatGeneration
-        QCScreenshot.verify { [weak self] ok in
+        QCScreenshot.verify { [weak self] verdict in
             guard let self else { return }
             self.verifyingScreenAccess = false
             // the note went meanwhile (a send, a new chat, a profile switch): nothing more to say about it
             guard self.screenAccessNote, chat == self.chatGeneration else { return }
-            if ok { self.screenAccessNote = false; self.say(QCScreenshot.onWords) }
-            else { self.screenAccessRefused = true }
+            switch verdict {
+            case .on: self.screenAccessNote = false; self.say(QCScreenshot.onWords)
+            case .refused: self.screenAccessLine = .stillRefused
+            case .needsReopen: self.screenAccessLine = .onButReopen
+            }
         }
     }
 
-    /// The note's Reopen cl_quick key.
-    func reopenApp() { QCScreenshot.reopen() }
+    /// The note's Open System Settings key: the panel steps aside (it would cover the switch) and the note stays, so Verify
+    /// is right there when the panel comes back.
+    func openScreenSettings() { hide(); QCScreenshot.openSettings() }
+
+    /// The note's Reopen cl_quick key: the shortcut is let go first (the new copy takes it), then a new copy is asked to
+    /// start; this one quits as it starts. If it can't be started, the shortcut is taken again and the note says so.
+    func reopenApp() {
+        releaseShortcut()
+        QCScreenshot.reopen { [weak self] started in
+            guard !started, let self else { return }
+            self.restoreShortcut()
+            if self.screenAccessNote { self.screenAccessLine = .reopenFailed }
+        }
+    }
 
     /// The camera key.
     func takeScreenshot() {
