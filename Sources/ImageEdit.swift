@@ -164,12 +164,14 @@ enum QCViewerLayout {
 
     /// The panel's size for a picture shown at `zoomed` points (its size at the zoom), over a bar `savedWidth` wide, on a
     /// screen with this `cap`: the zoomed height and the strip (the surface at least 200 pt), the zoomed width but never
-    /// narrower than the bar (a portrait picture: than 300 pt, or the chat's least width), at most the cap.
-    static func panelSize(zoomed: CGSize, savedWidth: CGFloat, editable: Bool, cap: CGSize) -> CGSize {
+    /// narrower than the bar (a portrait picture: than 300 pt, or the chat's least width), at most the cap. Never shorter than
+    /// `leastHeight`, the least the chat's own content lays out in (a bar with an attachment row and a long draft), so the
+    /// frame set is one AppKit does not adjust afterwards.
+    static func panelSize(zoomed: CGSize, savedWidth: CGFloat, editable: Bool, cap: CGSize, leastHeight: CGFloat = 0) -> CGSize {
         let least = leastWidth(editable: editable)
         let floorW = isPortrait(zoomed) ? max(portraitFloor, QuickChatRoot.minWidth, least) : max(savedWidth, least)
         let w = min(max(zoomed.width, floorW), max(cap.width, least))
-        let h = min(strip + max(zoomed.height, surfaceFloor), cap.height)
+        let h = max(min(strip + max(zoomed.height, surfaceFloor), cap.height), leastHeight)
         return CGSize(width: w.rounded(.up), height: h.rounded(.up))
     }
 
@@ -177,7 +179,13 @@ enum QCViewerLayout {
     /// starts where the bar's top was; it grows sideways around the bar's middle; and it is slid inside `visible` (near the
     /// top of the screen it sits just under the menu bar and the picture starts lower).
     static func frame(size: CGSize, saved: CGRect, visible: CGRect) -> CGRect {
-        var f = CGRect(x: (saved.midX - size.width / 2).rounded(), y: saved.maxY + strip - size.height, width: size.width, height: size.height)
+        frame(size: size, top: saved.maxY, midX: saved.midX, visible: visible)
+    }
+
+    /// The same from an anchor: `top` is the bar's top edge (the window's is `strip` above it), `midX` the bar's middle.
+    /// The anchor is where the bar was, and follows the window when the user moves it (QuickChat.lightboxAnchor).
+    static func frame(size: CGSize, top: CGFloat, midX: CGFloat, visible: CGRect) -> CGRect {
+        var f = CGRect(x: (midX - size.width / 2).rounded(), y: top + strip - size.height, width: size.width, height: size.height)
         f.origin.x = min(max(f.minX, visible.minX), visible.maxX - f.width)
         f.origin.y = min(max(f.minY, visible.minY), visible.maxY - f.height)
         return f
@@ -191,12 +199,15 @@ enum QCViewerLayout {
         var close: CGRect
     }
 
-    /// Everything's place. The capsule is centred in the strip as long as it is now (it is longer while drawing); in a panel
-    /// too narrow for that it is moved left, never under the ✕.
+    /// Everything's place. The capsule is centred in the strip in its short state (zoom group and the pencil). When drawing
+    /// opens it keeps its left edge, so the zoom group and the pencil stay where they are, and grows to the right; only as
+    /// far as it must, it is moved left to clear the ✕ (and the panel's edge), so on a narrow panel the pencil shifts by
+    /// the least that fits.
     static func place(in size: CGSize, editable: Bool, pencil: Bool) -> Placed {
         let x = close(in: size)
         let len = QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: pencil)), t = QCViewerBar.thickness
-        var x0 = ((size.width - len) / 2).rounded(.down)
+        let short = QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: false))
+        var x0 = ((size.width - short) / 2).rounded(.down)
         x0 = min(x0, x.minX - edge - len)
         x0 = max(x0, edge)
         return Placed(surface: surface(in: size), capsule: CGRect(x: x0, y: ((strip - t) / 2).rounded(.down), width: len, height: t), close: x)
