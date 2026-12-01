@@ -153,23 +153,30 @@ final class QCViewerOverlay: NSView {
         let pen = viewer.pen
         guard pen.tool == .pen || pen.tool == .highlighter else { return .crosshair }
         let w = QCStroke(points: [], tool: pen.tool, ink: pen.ink, thickness: pen.thickness).width(forPixels: canvas.pixels) * canvas.scale
-        return Self.ring(diameter: w)
+        return Self.ring(diameter: w, scale: window?.backingScaleFactor ?? viewer.backing)
     }
-    private static var rings: [Int: NSCursor] = [:]
-    /// A round pointer of `diameter` points (to the half point): a light ring on a dark one, its hot spot in the middle.
-    /// One made per size and kept.
-    static func ring(diameter: CGFloat) -> NSCursor {
+    private struct RingKey: Hashable { let halfPoints: Int; let scale: Int }
+    private static var rings: [RingKey: NSCursor] = [:]
+    /// A round pointer of `diameter` points (to the half point): a light ring on a dark one, its hot spot in the middle,
+    /// drawn in pixels of the screen's `scale`. One made per size and scale, and kept.
+    static func ring(diameter: CGFloat, scale: CGFloat = 2) -> NSCursor {
         let d = min(max(diameter, 6), 64)
-        let key = Int((d * 2).rounded())
+        let key = RingKey(halfPoints: Int((d * 2).rounded()), scale: max(Int(scale.rounded()), 1))
         if let c = rings[key] { return c }
-        let r = CGFloat(key) / 4
+        let r = CGFloat(key.halfPoints) / 4
         let side = (2 * r + 4).rounded(.up)
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let c = NSPoint(x: rect.midX, y: rect.midY)
-            let ring = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        let px = Int(side) * key.scale
+        let image = NSImage(size: NSSize(width: side, height: side))
+        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+            rep.size = NSSize(width: side, height: side)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            let ring = NSBezierPath(ovalIn: NSRect(x: side / 2 - r, y: side / 2 - r, width: 2 * r, height: 2 * r))
             NSColor.black.withAlphaComponent(0.6).setStroke(); ring.lineWidth = 2.5; ring.stroke()
             NSColor.white.setStroke(); ring.lineWidth = 1; ring.stroke()
-            return true
+            NSGraphicsContext.restoreGraphicsState()
+            image.addRepresentation(rep)
         }
         let cursor = NSCursor(image: image, hotSpot: NSPoint(x: side / 2, y: side / 2))
         rings[key] = cursor
@@ -190,6 +197,12 @@ final class QCViewerOverlay: NSView {
         guard let w = window, Self.underPointer(w) else { return }
         let p = convert(Self.pointer(w), from: nil)
         if bounds.contains(p) { Self.applyCursor(cursor(at: p)) }
+    }
+    /// A pan let go: the pointer of where it is now; let go outside the panel (another window under it), the arrow, so the
+    /// closed hand is not left behind.
+    func panEnded() {
+        guard let w = window else { return }
+        if Self.underPointer(w) { refreshCursor() } else { Self.applyCursor(.arrow) }
     }
     private func setCursor(_ e: NSEvent) {
         Self.applyCursor(cursor(at: convert(e.locationInWindow, from: nil)))
@@ -476,7 +489,11 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        panning = false
+        if panning {
+            panning = false
+            (superview as? QCViewerOverlay)?.panEnded()
+            return
+        }
         guard pencil, let s = drawing else { (superview as? QCViewerOverlay)?.refreshCursor(); return }
         drawing = nil
         if s.isMark { strokes.append(s); onChange() }
