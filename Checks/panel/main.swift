@@ -2341,8 +2341,10 @@ do {
             let tookUp = p.performKeyEquivalent(with: ev(U, 126, ao))
             let tookDown = p.performKeyEquivalent(with: ev(D, 125, ao))
             let tookLeft = p.performKeyEquivalent(with: ev(L, 123, ao)), tookRight = p.performKeyEquivalent(with: ev(R, 124, ao))
-            for e in [ev(U, 126, ao), ev(D, 125, ao), ev(L, 123, ao), ev(R, 124, ao)] { p.sendEvent(e) }
+            // (past the panel they would reach the field, which beeps at a ⌥⌘ arrow: a silent stand-in has the keyboard meanwhile)
+            let past = SilentKeySink.around(p) { for e in [ev(U, 126, ao), ev(D, 125, ao), ev(L, 123, ao), ev(R, 124, ao)] { p.sendEvent(e) } }
             check("field: ⌥⌘ arrows are not taken and step nothing (premise: a ⌘↑ moves the caret from 3 to \(moved))", !tookUp && !tookDown && !tookLeft && !tookRight && got.isEmpty && moved != 3, "\(got)")
+            check("field: the four ⌥⌘ arrows went on past the panel (to the silent stand-in), and the field has the keyboard back", past == 4 && p.firstResponder === tv, "\(String(describing: past))")
             // fn↑ fn→ through the window with the field focused: they step and the field does not see them (the caret stays at 3)
             tv.setSelectedRange(NSRange(location: 3, length: 0))
             fnSend(NSPageUpFunctionKey, kVK_PageUp, [.function, .numericPad]); fnSend(NSEndFunctionKey, kVK_End, [.function, .numericPad])
@@ -2458,9 +2460,11 @@ do {
         check("\(name) ⌃1 through performKeyEquivalent is taken and places the panel", abs(p.frame.minX - vis.minX) < 0.5 && abs(p.frame.minY - (vis.minY + gap)) < 0.5)
         // what is not ours: ⌃7, ⌃⇧1, a letter key — nothing moves
         let before = p.frame
-        ctrlKey(26, "7"); ctrlKey(rowCodes[2], "#", [.control, .shift]); ctrlKey(9, "v")
+        // (past the panel they would reach the field, which beeps at ⌃7 and ⌃⇧3: a silent stand-in has the keyboard meanwhile)
+        let past = SilentKeySink.around(p) { ctrlKey(26, "7"); ctrlKey(rowCodes[2], "#", [.control, .shift]); ctrlKey(9, "v") }
         spin(0.1)
         check("\(name): ⌃7, ⌃⇧3 and ⌃V move nothing", p.frame == before, "\(p.frame)")
+        check("\(name): ⌃7, ⌃⇧3 and ⌃V went on past the panel (to the silent stand-in)", past == 3, "\(String(describing: past))")
         // a move is no resize by hand: the size the user's logic keeps is the same one afterwards (fit() leaves the frame alone)
         chat.fit(); spin(0.3); spinQuiet(p)
         check("\(name): after a move fit() keeps the size", p.frame.size == size, "\(p.frame.size) vs \(size)")
@@ -5317,22 +5321,30 @@ func chatKeyChecks() {
     sc.jumpToLatest(); settle()
     let atEndNow = sc.offset()
     steps = []
-    // every other modifier combination of the four keys is not the chat's: nothing steps, nothing scrolls (they go to the field)
-    for f in [NSEvent.ModifierFlags.command, .option, .control, [.shift, .option], [.shift, .control], [.shift, .command], [.command, .option], [.command, .option, .shift]] {
-        for (k, c) in [(NSPageUpFunctionKey, kVK_PageUp), (NSPageDownFunctionKey, kVK_PageDown), (NSEndFunctionKey, kVK_End), (NSHomeFunctionKey, kVK_Home)] {
-            send(fn(k), c, f.union(fnFlags)); send(fn(k), c, f)
+    // every other modifier combination of the four keys is not the chat's: nothing steps, nothing scrolls (they go on past
+    // the panel; the field would beep at most of them, so a silent stand-in has the keyboard meanwhile)
+    let pastMixes = SilentKeySink.around(p) {
+        for f in [NSEvent.ModifierFlags.command, .option, .control, [.shift, .option], [.shift, .control], [.shift, .command], [.command, .option], [.command, .option, .shift]] {
+            for (k, c) in [(NSPageUpFunctionKey, kVK_PageUp), (NSPageDownFunctionKey, kVK_PageDown), (NSEndFunctionKey, kVK_End), (NSHomeFunctionKey, kVK_Home)] {
+                send(fn(k), c, f.union(fnFlags)); send(fn(k), c, f)
+            }
         }
     }
     check("keys: Page Up, Page Down, End and Home with ⌘, ⌥, ⌃, ⇧⌥, ⇧⌃, ⇧⌘, ⌥⌘ or ⌥⌘⇧ are not the chat's", sc.offset() == atEndNow && sc.following && steps.isEmpty, "offset \(atEndNow) -> \(sc.offset()) \(steps)")
+    check("keys: all 64 of them went on past the panel (to the silent stand-in), and the field has the keyboard back", pastMixes == 64 && p.firstResponder === tv, "\(String(describing: pastMixes))")
     tv.setSelectedRange(NSRange(location: 5, length: 0)); m.field = "hello world"; spin(0.1)
     tv.setSelectedRange(NSRange(location: 5, length: 0))
     // the ⌥⌘ arrows are gone: not taken as key equivalents, nothing steps, whether sent as key equivalents or through the window
     check("keys: ⌥⌘ arrows are not taken by the panel and step nothing", !key(fn(NSUpArrowFunctionKey), kVK_UpArrow, [.command, .option, .function]) && !key(fn(NSRightArrowFunctionKey), kVK_RightArrow, [.command, .option, .function])
           && !key(fn(NSDownArrowFunctionKey), kVK_DownArrow, [.command, .option]) && !key(fn(NSLeftArrowFunctionKey), kVK_LeftArrow, [.command, .option]) && steps.isEmpty, "\(steps)")
-    for (k, c) in [(NSUpArrowFunctionKey, kVK_UpArrow), (NSDownArrowFunctionKey, kVK_DownArrow), (NSLeftArrowFunctionKey, kVK_LeftArrow), (NSRightArrowFunctionKey, kVK_RightArrow)] {
-        send(fn(k), c, [.command, .option, .function, .numericPad])
+    // (past the panel they would reach the field, which beeps at them: a silent stand-in has the keyboard meanwhile)
+    let pastArrows = SilentKeySink.around(p) {
+        for (k, c) in [(NSUpArrowFunctionKey, kVK_UpArrow), (NSDownArrowFunctionKey, kVK_DownArrow), (NSLeftArrowFunctionKey, kVK_LeftArrow), (NSRightArrowFunctionKey, kVK_RightArrow)] {
+            send(fn(k), c, [.command, .option, .function, .numericPad])
+        }
     }
     check("keys: ⌥⌘ arrows sent through the window step nothing and scroll nothing", steps.isEmpty && sc.offset() == atEndNow, "\(steps)")
+    check("keys: the four went on past the panel (to the silent stand-in)", pastArrows == 4, "\(String(describing: pastArrows))")
     tv.setSelectedRange(NSRange(location: 5, length: 0)); m.field = "hello world"; spin(0.1)
     tv.setSelectedRange(NSRange(location: 5, length: 0))
     // the panel not the key window: an fn arrow typed elsewhere is not the chat's (below, with the panel hidden)

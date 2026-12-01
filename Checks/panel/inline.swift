@@ -141,8 +141,10 @@ func inlinePageChecks() {
         p.makeFirstResponder(v)
         let cmdA = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber,
                                     context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
-        v.keyDown(with: cmdA); spin(0.2)
-        check("inline: a ⌘ key stays the page's (⌘A, ⌘C: select and copy in the page)", p.firstResponder === v && m.field == "a", "\(String(describing: p.firstResponder))")
+        // asked of the page's key hook (what its keyDown asks first): sent to keyDown itself, the ⌘A would go on to WebKit,
+        // which hands a ⌘ key it gets as a key-down (not as a key equivalent) back up the chain, and AppKit beeps
+        let tookCmdA = v.key?(cmdA); spin(0.2)
+        check("inline: a ⌘ key stays the page's (⌘A, ⌘C: select and copy in the page)", tookCmdA == false && p.firstResponder === v && m.field == "a", "\(String(describing: tookCmdA)) \(String(describing: p.firstResponder))")
         func click() {
             let up = NSEvent.mouseEvent(with: .leftMouseUp, location: v.convert(NSPoint(x: 5, y: 5), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                         windowNumber: p.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
