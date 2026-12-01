@@ -628,8 +628,10 @@ func imageViewerChecks() {
         return QCViewerLayout.frame(size: QCViewerLayout.panelSize(zoomed: z, savedWidth: saved.width, editable: editable, cap: QCViewerLayout.cap(of: QCQuiet.screen)), saved: saved, visible: QCQuiet.screen)
     }
     check("viewer: (the check panel is the bar here, 140 pt tall or so, inside the stage)", !m.isWindow && bar0.height < 260 && sc.contains(bar0) && bar0.maxY + 44 < sc.maxY, "\(bar0) \(sc)")
+    panel.ignoresMouseEvents = true          // (the panel's own setting, kept and given back: the strip must take presses while it is up)
     autoreleasepool { v.show(p2, edit: take) }
     let grown = panel.frame
+    check("viewer (strip): the panel takes mouse events while the lightbox is up, whatever it was set to", !panel.ignoresMouseEvents)
     let firstLook = composite()          // (at once: no turn of the run loop since the press)
     check("viewer (growth): the chat is already hidden when the panel has its new size: nothing of it, stretched, in the strip on the first frame",
           firstLook?(NSPoint(x: 30, y: host.bounds.height - 22)).map { $0.3 <= 5 } == true, "\(String(describing: firstLook?(NSPoint(x: 30, y: host.bounds.height - 22))))")
@@ -735,7 +737,9 @@ func imageViewerChecks() {
               panel.frame.size == CGSize(width: bar0.width, height: 244) && panel.frame == wantFrame(CGSize(width: 200, height: 150), 100) && panel.frame.maxY == bar0.maxY + 44, "\(panel.frame) \(bar0)")
     } else { check("viewer: fixtures (tall)", false) }
     v.close(); spin(0.2)
-    check("viewer (restore): closed, the panel is back to exactly the frame it had", panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil && !QCLightboxState.shared.up, "\(panel.frame) \(bar0)")
+    check("viewer (restore): closed, the panel is back to exactly the frame it had, and to its own ignoresMouseEvents (it was true)",
+          panel.frame == bar0 && QuickChat.shared.lightboxFrame == nil && !QCLightboxState.shared.up && panel.ignoresMouseEvents, "\(panel.frame) \(bar0)")
+    panel.ignoresMouseEvents = false
     v.close()
     check("viewer: a second close changes nothing", panel.frame == bar0)
     autoreleasepool { v.show(p2, edit: take) }
@@ -775,17 +779,20 @@ func imageViewerChecks() {
           "\(panel.frame) \(bar1)")
     // closed while the user sizes the panel: it is not set under the user's hands; it goes back when the resize ends, and
     // the user's size is not kept as the bar's own
+    panel.ignoresMouseEvents = true
     autoreleasepool { v.show(p2, edit: take) }
     let atClose = panel.frame
     let extraBefore = bar1
     panel.beginResize()
     v.close()
-    check("viewer (restore): closed during the user's live resize, the lightbox is gone and the frame is left alone until it ends",
-          !v.isOpen && !QCLightboxState.shared.up && panel.frame == atClose && atClose != extraBefore && QuickChat.shared.pendingClose && QuickChat.shared.lightboxFrame != nil,
-          "\(panel.frame) \(atClose)")
+    check("viewer (restore): closed during the user's live resize, the lightbox is gone and the frame is left alone until it ends; the panel's own ignoresMouseEvents is back at once",
+          !v.isOpen && !QCLightboxState.shared.up && panel.frame == atClose && atClose != extraBefore && QuickChat.shared.pendingClose && QuickChat.shared.lightboxFrame != nil
+          && panel.ignoresMouseEvents, "\(panel.frame) \(atClose)")
     panel.endResize(); spin(0.1)
     check("viewer (restore): …and when it ends the exact frame it had comes back, before anything of the user's size is recorded",
-          panel.frame == extraBefore && QuickChat.shared.lightboxFrame == nil && !QuickChat.shared.pendingClose && QuickChat.shared.lightboxAnchor == nil, "\(panel.frame) \(extraBefore)")
+          panel.frame == extraBefore && QuickChat.shared.lightboxFrame == nil && !QuickChat.shared.pendingClose && QuickChat.shared.lightboxAnchor == nil && panel.ignoresMouseEvents,
+          "\(panel.frame) \(extraBefore)")
+    panel.ignoresMouseEvents = false
     panel.setFrame(bar0, display: true); spin(0.2)
     let bigBar = NSRect(x: bar0.minX, y: bar0.minY, width: 560, height: 600)
     panel.beginResize(); panel.setFrame(bigBar, display: true); panel.endResize(); spin(0.2)          // the user sized it: a bar's own to keep
@@ -804,19 +811,25 @@ func imageViewerChecks() {
           panel.frame.size == CGSize(width: chatFrame.width, height: 244) && panel.frame.maxY == chatFrame.maxY + 44 && QuickChat.shared.lightboxFrame == chatFrame, "\(panel.frame) \(chatFrame)")
     v.close(); spin(0.2)
     check("viewer (restore): …and when it closes the chat is exactly as it was", panel.frame == chatFrame && QuickChat.shared.lightboxFrame == nil)
-    // a bar with an attachment row and a long draft is taller than the picture needs: the panel is never set shorter than the
-    // content's least height (so AppKit has nothing to adjust afterwards), and it is given back as it was
+    // a bar with an attachment row and a long draft (one paragraph, which wraps) is taller than the picture needs: the panel
+    // is never set shorter than the content's least height AT THE WIDTH THE PANEL WILL HAVE (a small portrait picture makes
+    // the panel narrower than the bar, so the draft wraps onto more lines there), so AppKit has nothing to adjust afterwards;
+    // and it is given back as it was
     m.newChat(); spin(0.4)
     m.images = [a]
-    m.field = (1...30).map { "a long draft, line \($0)" }.joined(separator: "\n")
+    m.field = String(repeating: "a long draft that wraps over several lines of the field ", count: 40)
     spinQuiet(panel); spin(0.4)
     let tallBar = panel.frame
-    let leastNow = max(panel.minSize.height, host.fittingSize.height)
-    autoreleasepool { v.show(p1, edit: take) }
-    let tallOpen = panel.frame
-    spin(0.4)
-    check("viewer (growth): a tall bar (an attachment and a long draft: \(Int(leastNow)) pt of content) is never set shorter than its content lays out in: the panel is that tall, not the 244 the picture needs, and AppKit leaves it alone",
-          leastNow > 244 && tallOpen.height >= leastNow - 0.5 && panel.frame == tallOpen && tallOpen.height <= QCQuiet.screen.height, "\(leastNow) \(tallOpen) \(panel.frame) \(tallBar)")
+    let leastAtBar = max(panel.minSize.height, host.sizeThatFits(in: NSSize(width: tallBar.width, height: .greatestFiniteMagnitude)).height)
+    if let narrowPic = solid(200, 300) {
+        autoreleasepool { v.show(narrowPic, edit: take) }
+        let tallOpen = panel.frame
+        let leastAtPanel = max(panel.minSize.height, host.sizeThatFits(in: NSSize(width: tallOpen.width, height: .greatestFiniteMagnitude)).height)
+        spin(0.4)
+        check("viewer (growth): a tall bar (an attachment, a long wrapping draft) is never set shorter than its content lays out in at the panel's own width: the portrait picture's panel (\(Int(tallOpen.width)) wide, not the bar's \(Int(tallBar.width))) wraps the draft further, \(Int(leastAtBar)) → \(Int(leastAtPanel)) pt, and is that tall, not the 244 the picture needs; AppKit leaves it alone",
+              tallOpen.width < tallBar.width && leastAtPanel > leastAtBar + 1 && leastAtPanel > 244 && tallOpen.height >= leastAtPanel - 0.5 && panel.frame == tallOpen
+              && tallOpen.height <= QCQuiet.screen.height, "\(leastAtBar) \(leastAtPanel) \(tallOpen) \(panel.frame) \(tallBar)")
+    } else { check("viewer: fixtures (narrow)", false) }
     v.close(); spin(0.3)
     check("viewer (restore): …and closed, the tall bar is exactly as it was", panel.frame == tallBar, "\(panel.frame) \(tallBar)")
     m.field = ""; m.images = []
