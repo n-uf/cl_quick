@@ -2178,8 +2178,11 @@ final class QuickChat {
             // sized from that)
             let pending = self.pendingLightbox
             self.pendingLightbox = nil
-            defer { if let pending, QCImageViewer.shared.isOpen { self.lightbox(true, ask: pending) } }
+            // (a zoom asked during the drag is sized after the re-fit to the user's size, by the same floors: the user's)
+            var userSized = false
+            defer { if let pending, QCImageViewer.shared.isOpen { self.lightbox(true, ask: pending, userSized: userSized) } }
             if self.lightboxFrame != nil {          // the picture viewer's room is not the user's size; where it is now is its anchor
+                userSized = true
                 self.keepOnScreen(p)
                 self.lightboxAnchor = (p.frame.maxY - QCViewerLayout.strip, p.frame.midX)
                 self.lightboxApplied = p.frame
