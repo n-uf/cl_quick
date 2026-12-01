@@ -24,13 +24,16 @@ final class QCViewerOverlay: NSView {
         return panels.first { $0.isVisible } ?? panels.first
     }
 
-    /// The view the lightbox is added to in that panel: its slot over the whole content (QCLightboxSlot).
+    /// The view the lightbox is added to in that panel: its slot over the whole content (QCLightboxSlot). It is the root's
+    /// last overlay, so it is looked for from the last of the hosting view's subviews back: SwiftUI puts a platform view in a
+    /// view of its own, so the slot is one of them or a subview of one. nil: the content has none (not laid out yet).
     static func slot(in panel: NSWindow?) -> QCLightboxSlotView? {
         guard let content = panel?.contentView else { return nil }
-        var found: QCLightboxSlotView?
-        func walk(_ v: NSView) { if found == nil { if let s = v as? QCLightboxSlotView { found = s } else { v.subviews.forEach(walk) } } }
-        walk(content)
-        return found
+        for v in content.subviews.reversed() {
+            if let s = v as? QCLightboxSlotView { return s }
+            if let s = v.subviews.lazy.compactMap({ $0 as? QCLightboxSlotView }).first { return s }
+        }
+        return nil
     }
 
     init(viewer: QCImageViewer, frame: NSRect) {
