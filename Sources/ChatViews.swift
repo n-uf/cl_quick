@@ -1409,7 +1409,8 @@ final class QCFloatHost: NSHostingView<AnyView> {
     func releasePanel() {
         guard holdingPanel else { return }
         holdingPanel = false
-        if let panel = window?.parent {
+        // (the picture viewer's lightbox holds them off too, while it is up: it gives them back itself)
+        if let panel = window?.parent, QCImageViewer.shared.overlay?.window !== panel {
             panel.enableCursorRects()
             panel.resetCursorRects()
         }
@@ -2401,9 +2402,10 @@ final class QCFieldAreaView: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.iBeam.set() }
-    override func mouseEntered(with event: NSEvent) { NSCursor.iBeam.set() }
-    override func mouseMoved(with event: NSEvent) { NSCursor.iBeam.set() }
+    // (none under the picture viewer's lightbox: the pointer is its own there; QCImageViewer.covers)
+    override func cursorUpdate(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.iBeam.set() } }
+    override func mouseEntered(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.iBeam.set() } }
+    override func mouseMoved(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.iBeam.set() } }
 }
 
 final class QCTextView: NSTextView {
@@ -2418,8 +2420,8 @@ final class QCTextView: NSTextView {
         addTrackingArea(b)
         beam = b
     }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.iBeam.set() }
-    override func mouseEntered(with event: NSEvent) { NSCursor.iBeam.set() }
+    override func cursorUpdate(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.iBeam.set() } }
+    override func mouseEntered(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.iBeam.set() } }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// Called when the width changes (the panel is resized), and when the laid-out text changes the view's height.
     var onWidth: (() -> Void)?

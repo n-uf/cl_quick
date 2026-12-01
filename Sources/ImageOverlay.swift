@@ -93,6 +93,73 @@ final class QCViewerOverlay: NSView {
         viewer.close()
     }
 
+    // ── the pointer ───────────────────────────────────────────────────────────────────────────────────────────────────
+    // While it is up the lightbox alone decides the pointer over the panel: the chat's own cursor rectangles are off (the
+    // field's I-beam) and its tracking areas set nothing (QCImageViewer.covers); one area of the lightbox's own sets it on
+    // every move from where the pointer is. Given back when it goes.
+
+    /// How a cursor is put on (checks take it over, so none is set on the real pointer).
+    static var applyCursor: (NSCursor) -> Void = { $0.set() }
+    /// The window whose cursor rectangles the lightbox holds off.
+    private weak var held: NSWindow?
+    private var pointerArea: NSTrackingArea?
+
+    /// The pointer at a point of the lightbox: the pointing hand on a key of the column or the pen's card; over the
+    /// picture, the crosshair while drawing, else the open hand when it is zoomed past its box (a drag pans it); else the
+    /// arrow.
+    func cursor(at p: NSPoint) -> NSCursor {
+        for part in [column, card] as [NSView] where !part.isHidden && part.frame.contains(p) {
+            return Self.overHand(convert(p, to: part), in: part) ? .pointingHand : .arrow
+        }
+        if canvas.frame.contains(p) { return viewer.pencil ? .crosshair : canvas.pannable ? .openHand : .arrow }
+        return .arrow
+    }
+    private static func overHand(_ p: NSPoint, in v: NSView) -> Bool {
+        for s in v.subviews where !s.isHidden {
+            if s is QCCursorView, s.frame.contains(p) { return true }
+            if s.frame.contains(p), overHand(s.convert(p, from: v), in: s) { return true }
+        }
+        return false
+    }
+
+    /// The pointer set for where it is now (after the pencil or the zoom changed under it).
+    func refreshCursor() {
+        guard let w = window, w.isVisible else { return }
+        let p = convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        if bounds.contains(p) { Self.applyCursor(cursor(at: p)) }
+    }
+    private func setCursor(_ e: NSEvent) { Self.applyCursor(cursor(at: convert(e.locationInWindow, from: nil))) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = pointerArea, trackingAreas.contains(a) { return }
+        let a = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        pointerArea = a
+        addTrackingArea(a)
+    }
+    override func cursorUpdate(with event: NSEvent) { setCursor(event) }
+    override func mouseMoved(with event: NSEvent) { setCursor(event) }
+    override func mouseEntered(with event: NSEvent) { setCursor(event) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let w = window, held !== w else { return }
+        held?.enableCursorRects()
+        w.disableCursorRects()
+        held = w
+        refreshCursor()
+    }
+
+    /// The chat's pointer back: its cursor rectangles on and rebuilt, and the pointer the chat has where it is now.
+    private func releaseCursor() {
+        guard let w = held else { return }
+        held = nil
+        w.enableCursorRects()
+        w.resetCursorRects()
+        if let c = QCDragView.cursor(at: w.mouseLocationOutsideOfEventStream, in: w) { Self.applyCursor(c) }
+    }
+
     /// Esc closes it, and so does Return (✕ carries the keyboard's focus ring: it is the button Return presses); nothing else
     /// typed goes to the field behind the dim.
     override func keyDown(with event: NSEvent) {
@@ -166,6 +233,7 @@ final class QCViewerOverlay: NSView {
             else { (w as? QuickChatPanel)?.focusField() }
         }
         removeFromSuperview()
+        releaseCursor()
     }
 }
 
@@ -211,7 +279,7 @@ final class QCCanvasView: NSView {
     var strokes: [QCStroke] = []
     private var drawing: QCStroke?
     var onChange: () -> Void = {}
-    var pencil = false { didSet { window?.invalidateCursorRects(for: self); drawing = nil } }
+    var pencil = false { didSet { drawing = nil; (superview as? QCViewerOverlay)?.refreshCursor() } }
     /// Points per picture pixel (the percent over the screen's pixels per point).
     var scale: CGFloat = 0.5 { didSet { needsDisplay = true } }
     /// The picture pixel at the middle of the view.
@@ -309,7 +377,10 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard pencil, let viewer else { return }
+        guard pencil, let viewer else {
+            if pannable { QCViewerOverlay.applyCursor(.closedHand) }          // a drag pans it: the hand closes
+            return
+        }
         viewer.closeSettings()
         let pen = viewer.pen
         drawing = QCStroke(points: [point(event)], tool: pen.tool, ink: pen.ink, thickness: pen.thickness)
@@ -329,7 +400,7 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard pencil, let s = drawing else { return }
+        guard pencil, let s = drawing else { (superview as? QCViewerOverlay)?.refreshCursor(); return }
         drawing = nil
         if s.isMark { strokes.append(s); onChange() }
         needsDisplay = true
@@ -343,10 +414,6 @@ final class QCCanvasView: NSView {
 
     override func magnify(with event: NSEvent) {
         viewer?.pinch(by: event.magnification, ended: event.phase == .ended || event.phase == .cancelled)
-    }
-
-    override func resetCursorRects() {
-        if pencil { addCursorRect(bounds, cursor: .crosshair) }
     }
 }
 

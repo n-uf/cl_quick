@@ -2806,6 +2806,8 @@ final class QuickChatHostingView: NSHostingView<QuickChatRoot> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // This view covers the whole panel: nothing here may let the window server start a move.
     override var mouseDownCanMoveWindow: Bool { false }
+    /// Under the picture viewer's lightbox the pointer is the lightbox's (QCViewerOverlay): SwiftUI's own is not set.
+    override func cursorUpdate(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { super.cursorUpdate(with: event) } }
 
     /// Called (once per turn of the run loop) when the content's ideal size changed (a line more in the field, say), and
     /// when its size constraints did: the least height macOS holds the window to. Should SwiftUI change that least height

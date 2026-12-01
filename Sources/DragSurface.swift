@@ -98,6 +98,8 @@ final class QCDragView: NSView {
     /// (the system's resize cursor) and over an AppKit view with a cursor of its own (the field, selectable text, a scroll
     /// bar, a control). Outside a visible window: nil.
     static func cursor(at inWindow: NSPoint, in w: NSWindow) -> NSCursor? {
+        // the picture viewer's lightbox is up in this window: the pointer is its own (QCViewerOverlay)
+        if let o = QCImageViewer.shared.overlay, o.window === w { return nil }
         guard w.isVisible, let content = w.contentView, let hit = Self.hit(at: inWindow, in: w) else { return nil }
         if hit is QCDragView { return movesWindow ? .openHand : .arrow }
         if hit is QCFieldAreaView || hit is QCTextView { return .iBeam }     // the field and its box: the I-beam, never a hand
@@ -204,9 +206,10 @@ final class QCCursorView: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
-    override func mouseEntered(with event: NSEvent) { Self.hovered = true; NSCursor.pointingHand.set() }
-    override func mouseExited(with event: NSEvent) { Self.hovered = false; NSCursor.arrow.set() }
+    // (none under the picture viewer's lightbox: the pointer is its own there; QCImageViewer.covers)
+    override func cursorUpdate(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.pointingHand.set() } }
+    override func mouseEntered(with event: NSEvent) { Self.hovered = true; if !QCImageViewer.shared.covers(self) { NSCursor.pointingHand.set() } }
+    override func mouseExited(with event: NSEvent) { Self.hovered = false; if !QCImageViewer.shared.covers(self) { NSCursor.arrow.set() } }
 
     // A window that is ordered out gets no mouseExited: the hand must not stay over what is under it.
     override func viewDidMoveToWindow() {

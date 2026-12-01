@@ -44,6 +44,12 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// The lightbox, while one is up (in the chat panel's lightbox slot, over its content).
     private(set) var overlay: QCViewerOverlay?
     var isOpen: Bool { overlay != nil }
+    /// Whether the lightbox is up over this view (in its window, and the view is no part of it): the view's own pointer
+    /// (the field's I-beam, a hidden button's hand, a drag surface's open hand) is not shown then; the lightbox's is.
+    func covers(_ view: NSView) -> Bool {
+        guard let o = overlay, let w = view.window, o.window === w else { return false }
+        return view !== o && !view.isDescendant(of: o)
+    }
     private(set) var current: QCImage?
     /// Takes the picture drawn on (nil: its strokes couldn't be flattened) in place of the attachment, and says whether it
     /// did (QuickChatModel.receiveDrawing).
@@ -133,6 +139,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         o.canvas.scale = CGFloat(p / 100) / backing
         if fit { o.canvas.centreOnPicture() }
         o.relayout()
+        o.refreshCursor()              // zoomed past its box or back: the open hand comes or goes under the pointer
     }
 
     /// A pinch: `delta` is the fraction the fingers moved (+0.1: 10 % bigger). At its end a zoom close to the fit is the fit.
