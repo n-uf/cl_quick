@@ -452,7 +452,8 @@ struct QCViewerColumn: View {
         if !fitting { list += [.fit, .percent] }
         if editable {
             list += [.gap(1), .pencil]
-            if pencil { list += QCTool.allCases.map { Item.tool($0) } + [.colour, .undo, .reset] }
+            // Reset all a step apart from undo (they would read alike side by side)
+            if pencil { list += QCTool.allCases.map { Item.tool($0) } + [.colour, .undo, .gap(2), .reset] }
         }
         return list
     }
@@ -520,7 +521,7 @@ struct QCViewerColumn: View {
             QCIconButton(symbol: "arrow.uturn.backward", help: "Undo (⌘Z)", small: true, label: "Undo",
                          enabled: viewer.canUndo, strong: true) { viewer.undo() }.qcPointingHand()
         case .reset:
-            QCIconButton(symbol: "arrow.counterclockwise", help: "Reset all", small: true, label: "Reset all",
+            QCIconButton(symbol: "eraser", help: "Reset all", small: true, label: "Reset all",
                          enabled: viewer.canReset, strong: true) { viewer.resetAll() }.qcPointingHand()
         case .gap:
             Color.clear.frame(height: Self.gapHeight)

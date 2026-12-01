@@ -173,7 +173,8 @@ final class QCImageViewer: NSObject, ObservableObject {
         overlay?.relayout()
     }
 
-    /// Undo: the last mark goes; with none left, the marks the last Reset all took off come back, as one step.
+    /// Undo: the last mark goes; with none left, the marks the last Reset all took off come back, as one step. Only the
+    /// marks: the zoom stays where it is (the fit Reset all came to), on purpose.
     var canUndo: Bool { editable && (strokeCount > 0 || !resets.isEmpty) }
     func undo() {
         guard editable, let canvas else { return }
