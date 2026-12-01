@@ -5776,18 +5776,47 @@ func screenshotChecks() {
     access = false
     n.takeScreenshot()
     check("shot, no permission: the notice shows, the panel stays and no picker runs",
-          n.barProblem == .noScreenAccess && nEvents.isEmpty && !n.shooting, "\(String(describing: n.barProblem)) \(nEvents)")
+          n.screenAccessNote && n.barProblem == nil && nEvents.isEmpty && !n.shooting, "\(n.screenAccessNote) \(String(describing: n.barProblem)) \(nEvents)")
     n.takeScreenshot(); n.takeScreenshot()
     check("shot, no permission: macOS is asked once per run, however many presses", requests == 1, "\(requests)")
     check("shot, no permission: nothing is held back (the key stays usable), and nothing was attached", n.canShoot && n.images.isEmpty)
     n.newChat()
-    check("shot, no permission: a new chat clears the notice like any other", n.barProblem == nil, "\(String(describing: n.barProblem))")
+    check("shot, no permission: a new chat clears the notice like any other", !n.screenAccessNote, "\(n.screenAccessNote)")
     n.takeScreenshot()
     access = true
     n.takeScreenshot()
     check("shot, permission granted later: the notice goes and the picture is taken as before",
-          n.barProblem == nil && nEvents == ["hide", "capture"] && n.shooting, "\(String(describing: n.barProblem)) \(nEvents)")
+          !n.screenAccessNote && nEvents == ["hide", "capture"] && n.shooting, "\(n.screenAccessNote) \(nEvents)")
     pending.removeFirst()(nil); spin(0.2)
+    // a press without permission never replaces another notice (it is a note of its own), and still never captures
+    access = false
+    nEvents = []
+    n.barProblem = .noProfile
+    n.takeScreenshot()
+    check("shot, no permission: the no-profile notice stays in place, the note is beside it, nothing captured",
+          n.barProblem == .noProfile && n.screenAccessNote && nEvents.isEmpty && !n.shooting, "\(String(describing: n.barProblem)) \(nEvents)")
+    n.barProblem = nil; n.screenAccessNote = false
+    n.switchNotice = .waiting(wanted: "b@example.com")
+    n.takeScreenshot()
+    check("shot, no permission: a switch notice stays in place, nothing captured",
+          n.switchNotice == .waiting(wanted: "b@example.com") && n.screenAccessNote && nEvents.isEmpty, "\(String(describing: n.switchNotice)) \(nEvents)")
+    n.switchNotice = nil; n.screenAccessNote = false
+    var full = QuickChatLevel(); full.fiveHour = 100; full.fiveHourResets = Date().addingTimeInterval(3600); full.week = 40
+    n.level = full
+    n.takeScreenshot()
+    check("shot, no permission: with a full limit showing (blocked), it stays, nothing captured",
+          n.blocked && n.barProblem == nil && n.screenAccessNote && nEvents.isEmpty, "\(n.blocked) \(nEvents)")
+    n.level = nil; n.screenAccessNote = false
+    // a send clears the note
+    let sent = imageFixChat("shot-send"), sm = sent.m
+    sm.screenAccessNote = true
+    sm.field = "hello"; sm.send()
+    check("shot, no permission: a send clears the note", !sm.screenAccessNote, "\(sm.screenAccessNote)")
+    sm.screenAccessNote = true
+    sm.newChat()
+    check("shot, no permission: …and so does a new chat after it", !sm.screenAccessNote)
+    sm.shutdown()
+    access = true
     // the private file and its folder, with stand-in tools
     let work = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("shot-check")
     try? FileManager.default.removeItem(at: work)
