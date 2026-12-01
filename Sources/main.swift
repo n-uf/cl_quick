@@ -116,8 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
         // the private folders' leftovers go once this copy is alone: after "Reopen cl_quick" the old copy may still be quitting
-        // with a picture's folder in use (at once when there is no other copy)
-        QCInstances.whenAlone { _ in
+        // with a picture's folder in use (at once when there is no other copy). Not alone after the wait: no sweep this time
+        // (the next launch that is alone does it)
+        QCInstances.whenAlone { alone in
+            guard alone else { return }
             QCHTMLPreview.sweepStaleFolders()
             QCScreenshot.sweepStale()
         }

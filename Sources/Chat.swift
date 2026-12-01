@@ -1795,7 +1795,12 @@ final class QuickChat {
         hotKey.onPress = { [weak self] in self?.toggle() }
         // "Reopen cl_quick": the copy being replaced lets the shortcut go before this one starts, but it may still be quitting,
         // so the shortcut is taken once this copy is alone (at once with no other copy, at the latest after about 5 s)
-        QCInstances.whenAlone { [weak self] _ in self?.applyShortcut() }
+        // (tied to `shortcutAttempt`: a shortcut applied, or paused for a recording, in the meantime wins over this late call)
+        let first = shortcutAttempt
+        QCInstances.whenAlone { [weak self] _ in
+            guard let self, first == self.shortcutAttempt else { return }
+            self.applyShortcut()
+        }
         model.releaseShortcut = { [weak self] in self?.shortcutAttempt += 1; self?.hotKey.unregister() }
         model.restoreShortcut = { [weak self] in self?.applyShortcut() }
     }

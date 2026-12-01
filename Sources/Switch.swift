@@ -104,8 +104,12 @@ final class AccountSwitcher {
     private init() {
         if !Files.readOnly {
             try? FileManager.default.removeItem(at: Files.folder.appendingPathComponent("sign-in.command"))
-            // once this copy is alone (a copy that "Reopen cl_quick" replaces may still be quitting): at once with no other
-            QCInstances.whenAlone { _ in DispatchQueue.global(qos: .utility).async { Self.sweepLeftovers() } }
+            // once this copy is alone (a copy that "Reopen cl_quick" replaces may still be quitting): at once with no other;
+            // never while another copy runs (the next launch that is alone sweeps)
+            QCInstances.whenAlone { alone in
+                guard alone else { return }
+                DispatchQueue.global(qos: .utility).async { Self.sweepLeftovers() }
+            }
         }
     }
 
