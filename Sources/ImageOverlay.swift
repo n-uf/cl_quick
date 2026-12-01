@@ -35,6 +35,8 @@ final class QCViewerOverlay: NSView {
         }
         return nil
     }
+    /// How a new lightbox finds its slot (a check replaces it to see a panel with none).
+    static var findSlot: (NSWindow?) -> QCLightboxSlotView? = { slot(in: $0) }
 
     init(viewer: QCImageViewer, frame: NSRect) {
         self.viewer = viewer
