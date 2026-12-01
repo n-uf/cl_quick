@@ -209,7 +209,13 @@ final class QCCursorView: NSView {
     // (none under the picture viewer's lightbox: the pointer is its own there; QCImageViewer.covers)
     override func cursorUpdate(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { NSCursor.pointingHand.set() } }
     override func mouseEntered(with event: NSEvent) { Self.hovered = true; if !QCImageViewer.shared.covers(self) { NSCursor.pointingHand.set() } }
-    override func mouseExited(with event: NSEvent) { Self.hovered = false; if !QCImageViewer.shared.covers(self) { NSCursor.arrow.set() } }
+    override func mouseExited(with event: NSEvent) {
+        Self.hovered = false
+        // off a key of the picture viewer's column: the lightbox says what is under the pointer now (the crosshair on the
+        // picture while drawing), at once
+        if let o = QCImageViewer.shared.overlay, isDescendant(of: o) { o.refreshCursor() }
+        else if !QCImageViewer.shared.covers(self) { NSCursor.arrow.set() }
+    }
 
     // A window that is ordered out gets no mouseExited: the hand must not stay over what is under it.
     override func viewDidMoveToWindow() {

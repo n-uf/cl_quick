@@ -123,13 +123,22 @@ final class QCViewerOverlay: NSView {
         return false
     }
 
-    /// The pointer set for where it is now (after the pencil or the zoom changed under it).
+    /// Whether `w` is the window under the pointer: no pointer is set for it under Settings or another app's window. (A
+    /// check replaces it: its panel is never under the real pointer.)
+    static var underPointer: (NSWindow) -> Bool = { w in
+        w.isVisible && NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == w.windowNumber
+    }
+
+    /// The pointer set for where it is now (after the pencil or the zoom changed under it, or it left a key of the column).
     func refreshCursor() {
-        guard let w = window, w.isVisible else { return }
+        guard let w = window, Self.underPointer(w) else { return }
         let p = convert(w.mouseLocationOutsideOfEventStream, from: nil)
         if bounds.contains(p) { Self.applyCursor(cursor(at: p)) }
     }
-    private func setCursor(_ e: NSEvent) { Self.applyCursor(cursor(at: convert(e.locationInWindow, from: nil))) }
+    private func setCursor(_ e: NSEvent) {
+        guard let w = window, Self.underPointer(w) else { return }
+        Self.applyCursor(cursor(at: convert(e.locationInWindow, from: nil)))
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
