@@ -8,6 +8,7 @@
 
 import AppKit
 import ImageIO
+import SwiftUI
 
 func imageViewerChecks() {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -182,7 +183,7 @@ func imageViewerChecks() {
     m.newChat()
 
     // ── the lightbox, the column's state, the keys ───────────────────────────────────────────────────────────────────
-    for name in ["minus.magnifyingglass", "plus.magnifyingglass", "arrow.up.left.and.down.right.magnifyingglass", "pencil", "arrow.uturn.backward", "arrow.counterclockwise", "xmark"]
+    for name in ["minus.magnifyingglass", "plus.magnifyingglass", "arrow.up.left.and.down.right.magnifyingglass", "pencil", "arrow.uturn.backward", "eraser", "xmark"]
         + QCTool.allCases.map(\.symbol) {
         check("viewer: the symbol \(name) exists", NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
     }
@@ -313,15 +314,55 @@ func imageViewerChecks() {
             v.togglePencil()
             check("viewer (pointer): drawing, the crosshair on the picture; the dim stays the arrow",
                   o.cursor(at: inO(centre)) === NSCursor.crosshair && o.cursor(at: inO(dimAt)) === NSCursor.arrow)
-            o.cursorUpdate(with: NSEvent.mouseEvent(with: .mouseMoved, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
-                                                    context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
-            check("viewer (pointer): a cursor update over the picture puts the crosshair on", applied.last === NSCursor.crosshair, "\(applied)")
+            let move = NSEvent.mouseEvent(with: .mouseMoved, location: centre, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                          context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+            let under = QCViewerOverlay.underPointer
+            QCViewerOverlay.underPointer = { _ in false }
+            o.cursorUpdate(with: move)
+            check("viewer (pointer): with another window under the pointer (Settings, another app's), a cursor update sets nothing", applied.isEmpty, "\(applied)")
+            QCViewerOverlay.underPointer = { $0 === panel }
+            o.cursorUpdate(with: move)
+            check("viewer (pointer): with the panel under it, a cursor update over the picture puts the crosshair on", applied.last === NSCursor.crosshair, "\(applied)")
+            QCViewerOverlay.underPointer = under
             v.togglePencil()
             v.zoomIn(); v.zoomIn(); v.zoomIn()
             check("viewer (pointer): zoomed past its box, the open hand on the picture (a drag pans it)",
                   o.canvas.pannable && o.cursor(at: NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === NSCursor.openHand)
             v.fit()
             QCViewerOverlay.applyCursor = apply
+
+            // the usage card (a float over the panel) and the lightbox both hold the panel's cursor rectangles off: AppKit's
+            // switch is a flag, so QCCursorRects counts them; the rectangles come back only when both have let go, either order
+            autoreleasepool {
+                let fw = NSPanel(contentRect: NSRect(x: panel.frame.minX, y: panel.frame.maxY, width: 40, height: 20),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+                fw.isReleasedWhenClosed = false
+                fw.alphaValue = 0
+                let fh = QCFloatHost(rootView: AnyView(Color.clear))
+                fw.contentView = fh
+                fw.disableCursorRects(); fw.disableCursorRects(); fw.enableCursorRects()
+                check("viewer (pointer): AppKit's cursor-rectangle switch is a flag, not a count (off twice, on once: on)", fw.areCursorRectsEnabled)
+                panel.addChildWindow(fw, ordered: .above)
+                fh.holdPanel()
+                check("viewer (pointer): the lightbox and a float over the panel both hold them off", QCCursorRects.count(panel) == 2 && !panel.areCursorRectsEnabled)
+                fh.releasePanel()
+                check("viewer (pointer): the float let go, the lightbox still holds them off", QCCursorRects.count(panel) == 1 && !panel.areCursorRectsEnabled)
+                v.close(); spin(0.1)
+                check("viewer (pointer): the lightbox closed after it, they are back on (the field's I-beam returns)",
+                      QCCursorRects.count(panel) == 0 && panel.areCursorRectsEnabled)
+                fh.holdPanel()
+                autoreleasepool { v.show(blue, edit: take) }
+                v.close(); spin(0.1)
+                check("viewer (pointer): the other order: the lightbox opened and closed under a float that holds them, they stay off",
+                      QCCursorRects.count(panel) == 1 && !panel.areCursorRectsEnabled)
+                fh.releasePanel()
+                check("viewer (pointer): …until the float lets go", QCCursorRects.count(panel) == 0 && panel.areCursorRectsEnabled)
+                panel.removeChildWindow(fw)
+                fw.orderOut(nil)
+                fw.contentView = nil
+                fw.close()
+            }
+            autoreleasepool { v.show(blue, edit: take) }
         } else { check("viewer (press): a press on the card opens the lightbox", false) }
         v.close(); spin(0.2)
         check("viewer (pointer): closed, the chat's cursor rectangles are back on and its pointers its own again",
@@ -449,8 +490,8 @@ func imageViewerChecks() {
     // the pencil
     v.togglePencil()
     check("viewer: the pencil toggles on", v.pencil)
-    check("viewer: …and the column then has the four tools, the colour, undo and Reset all under it",
-          QCViewerColumn.items(fitting: true, editable: true, pencil: true) == [.close, .zoomIn, .zoomOut, .gap(1), .pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .undo, .reset])
+    check("viewer: …and the column then has the four tools, the colour, undo and, a gap apart, Reset all under it",
+          QCViewerColumn.items(fitting: true, editable: true, pencil: true) == [.close, .zoomIn, .zoomOut, .gap(1), .pencil, .tool(.pen), .tool(.highlighter), .tool(.box), .tool(.arrow), .colour, .undo, .gap(2), .reset])
     check("viewer: …the column grew with them", v.overlay.map { $0.column.frame.height == QCViewerColumn.height(of: QCViewerColumn.items(fitting: true, editable: true, pencil: true)) } == true)
     v.strokes = [line, QCStroke(points: [CGPoint(x: 5, y: 5), CGPoint(x: 9, y: 9)])]
     check("viewer: two strokes drawn", v.strokeCount == 2)
