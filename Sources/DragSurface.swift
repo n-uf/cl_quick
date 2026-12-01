@@ -201,18 +201,32 @@ extension View {
 /// holders are kept here: the rectangles are off while anyone holds them, and on again, rebuilt, when the last lets go.
 enum QCCursorRects {
     private static var holders: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+    /// A window that closes takes its entry with it (its identifier may be another window's later).
+    private static var closing: [ObjectIdentifier: NSObjectProtocol] = [:]
 
     static func hold(_ w: NSWindow, by holder: AnyObject) {
-        holders[ObjectIdentifier(w), default: []].insert(ObjectIdentifier(holder))
+        let key = ObjectIdentifier(w)
+        holders[key, default: []].insert(ObjectIdentifier(holder))
         w.disableCursorRects()
+        if closing[key] == nil {
+            closing[key] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: nil) { _ in
+                forget(key)
+            }
+        }
+    }
+
+    private static func forget(_ key: ObjectIdentifier) {
+        holders[key] = nil
+        if let o = closing.removeValue(forKey: key) { NotificationCenter.default.removeObserver(o) }
     }
 
     /// This holder lets go; true when it was the last one (the rectangles are on again).
     @discardableResult static func release(_ w: NSWindow, by holder: AnyObject) -> Bool {
         let key = ObjectIdentifier(w)
         guard var set = holders[key], set.remove(ObjectIdentifier(holder)) != nil else { return false }
-        holders[key] = set.isEmpty ? nil : set
+        holders[key] = set
         guard set.isEmpty else { return false }
+        forget(key)
         w.enableCursorRects()
         w.resetCursorRects()
         return true
