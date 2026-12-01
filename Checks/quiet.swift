@@ -12,6 +12,28 @@
 
 import AppKit
 
+/// Takes the keyboard while a check sends keys the panel must leave alone, and does nothing with them: a key nobody
+/// takes would reach the field, which beeps at any key without a text binding (the silencer counts every beep and fails
+/// the run). Counts what it was sent.
+final class SilentKeySink: NSView {
+    var keys = 0
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) { keys += 1 }
+
+    /// Sends `body`'s keys with a stand-in holding `window`'s keyboard, then gives it back to what had it. Returns how many
+    /// keys reached the stand-in, or nil if it couldn't take the keyboard or give it back.
+    static func around(_ window: NSWindow, _ body: () -> Void) -> Int? {
+        let had = window.firstResponder
+        let sink = SilentKeySink(frame: .zero)
+        window.contentView?.addSubview(sink)
+        defer { sink.removeFromSuperview() }
+        guard window.makeFirstResponder(sink), window.firstResponder === sink else { return nil }
+        body()
+        guard window.makeFirstResponder(had), window.firstResponder === had else { return nil }
+        return sink.keys
+    }
+}
+
 enum CheckQuiet {
     private static var timer: Timer?
     private typealias Armed = @convention(c) () -> Int32
