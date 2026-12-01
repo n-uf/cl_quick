@@ -8,7 +8,7 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 ## Current
 
 - [picture-viewer-zoom-polish-sketch.html](picture-viewer-zoom-polish-sketch.html): the picture viewer's toolbar and
-  growth: the capsule and ✕ faded until hover (T) or outside the panel (O, recommended), and the panel growing with the zoom. Proposed 2026-12-01, not approved yet.
+  growth: O picked, one window with a clear top strip (capsule and ✕), the panel growing with the zoom. Proposed 2026-12-01, not approved yet.
 - [picture-viewer-layout-sketch.html](picture-viewer-layout-sketch.html): the picture viewer (lightbox) without the empty
   margins: the ✕ alone in the panel's top right corner, a horizontal toolbar on top (A, recommended) or at the bottom
   (B) for a landscape picture, a vertical one on the right for a portrait (C), the rule for a square (D), where the
