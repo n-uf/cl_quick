@@ -20,6 +20,7 @@ let clipboardAtStart = NSPasteboard.general.changeCount
 
 var failed = 0, passed = 0
 func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+    CheckQuiet.region(name)
     if ok { passed += 1 } else { failed += 1; print("FAIL \(name) \(detail())") }
 }
 

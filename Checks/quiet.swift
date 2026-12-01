@@ -5,13 +5,29 @@
 // run-loop time and at every `CheckQuiet.verify` call: a visible window of this program whose frame touches any real
 // screen, a key window, or this program becoming the active app stops the run at once (exit 3, everything ordered out),
 // so a check that would disturb the session fails loudly instead.
+//
+// Nor may it make a sound: every check binary links the alert-sound silencer (Checks/silence/silence.c), which turns
+// NSBeep's alert sound and screen flash into a count and fails the run at its exit if anything was swallowed. `start()`
+// stops at once if the silencer isn't linked and armed; `region(_:)` names the check that just ran, for its report.
 
 import AppKit
 
 enum CheckQuiet {
     private static var timer: Timer?
+    private typealias Armed = @convention(c) () -> Int32
+    private typealias Region = @convention(c) (UnsafePointer<CChar>) -> Void
+    private static let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+    private static let regionFn = dlsym(rtldDefault, "qc_silence_region").map { unsafeBitCast($0, to: Region.self) }
+
+    /// The check that just ran: a beep the silencer swallows after it is reported as "after check: <name>".
+    static func region(_ name: String) { name.withCString { regionFn?($0) } }
 
     static func start() {
+        let armed = dlsym(rtldDefault, "qc_silence_armed").map { unsafeBitCast($0, to: Armed.self) }
+        guard let armed else { stop("the alert-sound silencer isn't linked (Checks/silence/build.sh)") }
+        if armed() != 1, ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != "true" {
+            stop("the alert-sound silencer isn't armed")
+        }
         QCQuiet.on = true
         NSApplication.shared.setActivationPolicy(.accessory)
         let t = Timer(timeInterval: 0.02, repeats: true) { _ in verify("while running") }
@@ -35,7 +51,7 @@ enum CheckQuiet {
         }
     }
 
-    private static func stop(_ why: String) {
+    private static func stop(_ why: String) -> Never {
         NSApp.windows.forEach { $0.orderOut(nil) }
         FileHandle.standardError.write("GUARD FAIL: \(why)\n".data(using: .utf8)!)
         print("GUARD FAIL: \(why)")
