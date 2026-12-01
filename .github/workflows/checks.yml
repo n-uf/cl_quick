@@ -40,6 +40,9 @@ jobs:
       - name: Checks/addressprivacy.sh
         run: Checks/addressprivacy.sh
 
+      - name: Checks/silence.sh
+        run: Checks/silence.sh
+
       - name: Checks/run.sh
         run: Checks/run.sh
 

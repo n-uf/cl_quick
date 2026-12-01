@@ -551,6 +551,11 @@ compiles, and `scripts/vendor.sh --check` confirms that copy is exactly its tag.
 folder's account (a little of its usage) and checks the incognito chat end to end: a multi-turn conversation in one
 `claude` still remembers, Stop keeps the conversation, the model changes in the running chat, and no transcript
 appears under the folder's `projects/`.
+No check can make a sound: every check binary links a check-only silencer (`Checks/silence/silence.c`, never in the app)
+that turns the alert sound and the screen flash (NSBeep's two calls, through AudioToolbox and SkyLight) into a count, and a
+run that would have beeped fails at its end with each swallowed beep and the check it came after. A check binary stops
+before it starts if the silencer isn't in place. `Checks/silence.sh` checks the silencer itself, calling each way to the
+alert sound once only after its guard has seen every one of them end in the silencer.
 
 ## Versioning
 
