@@ -205,11 +205,11 @@ final class QCImageViewer: NSObject, ObservableObject {
         setPercent(p, fit: true)
     }
 
-    private func setPercent(_ p: Double, fit: Bool) {
+    private func setPercent(_ p: Double, fit: Bool, resize: Bool = true) {
         guard let o = overlay else { return }
         percent = p
         fitting = fit
-        sizePanel()                    // the panel follows the picture at this zoom (its overlay is laid out as it is sized)
+        if resize { sizePanel() }      // the panel follows the picture at this zoom (its overlay is laid out as it is sized)
         o.canvas.scale = CGFloat(p / 100) / backing
         if fit { o.canvas.centreOnPicture() }
         o.relayout()
@@ -220,7 +220,9 @@ final class QCImageViewer: NSObject, ObservableObject {
     func pinch(by delta: CGFloat, ended: Bool) {
         guard overlay != nil, let fitP = fitPercent else { return }
         let p = min(max(percent * Double(1 + delta), min(QCZoom.least, fitP)), QCZoom.most)
-        if ended, abs(p - fitP) < 3 { fit() } else { setPercent(p, fit: false) }
+        // while the fingers are down the picture zooms inside the frame the panel has (no resize per event); the panel is
+        // sized once, at the end
+        if ended, abs(p - fitP) < 3 { fit() } else { setPercent(p, fit: false, resize: ended) }
     }
 
     // MARK: pencil
@@ -429,7 +431,9 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// check without one: a panel-sized stand-in that is attached to nothing.)
     private func makeOverlay(in slot: QCLightboxSlotView?) -> QCViewerOverlay {
         QCLightboxState.shared.up = true              // the chat's own content is hidden under it (the strip and the corners are clear)
-        sizePanel()                                   // the panel follows the picture (its frame is given back when it closes)
+        QuickChat.shared.flushContent()               // …before the panel is sized, so the chat is never drawn stretched for a frame
+        QCViewerOverlay.panel()?.ignoresMouseEvents = false
+        sizePanel()                                 // the panel follows the picture (its frame is given back when it closes)
         let o = QCViewerOverlay(viewer: self, frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }
         slot?.addSubview(o)

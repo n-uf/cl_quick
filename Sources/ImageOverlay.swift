@@ -72,12 +72,31 @@ final class QCViewerOverlay: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     /// A press in the clear strip (the picture's surface, the capsule, the ✕ and the card take their own): it drags the
-    /// window, as the chat's own header does, and never closes the lightbox. How the drag is started is a window's call
-    /// (`drag`; a check replaces it, as it has no real press to hand the window server).
-    static var drag: (NSWindow, NSEvent) -> Void = { $0.performDrag(with: $1) }
+    /// window, as the chat's own header does (QCDragView.mouseDown), and never closes the lightbox. The panel is told it is
+    /// moving (nothing else changes its frame meanwhile), the closed hand is shown for as long as the drag lasts, and
+    /// performDrag returns on mouse-up. How the drag is run is a window's call (`drag`; a check replaces it, as it has no
+    /// real press to hand the window server). Afterwards the lightbox grows the panel from where it was left.
+    static var drag: (NSWindow, NSEvent) -> Void = { w, e in
+        let panel = w as? QuickChatPanel
+        panel?.isMoving = true
+        NSCursor.closedHand.push()
+        w.performDrag(with: e)
+        NSCursor.pop()
+        panel?.isMoving = false
+    }
     override func mouseDown(with event: NSEvent) {
         guard let p = placed, QCViewerLayout.dragsWindow(at: convert(event.locationInWindow, from: nil), in: p), let w = window else { return }
         Self.drag(w, event)
+        QuickChat.shared.lightboxMoved()
+        refreshCursor()
+    }
+
+    /// A press in the clear strip must reach this window, not the one behind it: a non-opaque window passes the mouse through
+    /// its fully transparent pixels, so the strip is filled with a near-invisible black (1 % alpha) while the lightbox is up.
+    static let stripFill = NSColor(white: 0, alpha: 0.01)
+    override func draw(_ dirtyRect: NSRect) {
+        Self.stripFill.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: QCViewerLayout.strip).fill()
     }
 
     // ── the pointer ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -192,6 +211,7 @@ final class QCViewerOverlay: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let w = window, held !== w else { return }
+        w.ignoresMouseEvents = false          // the strip takes the press (with its fill), whatever the panel was set to
         if let old = held { QCCursorRects.release(old, by: self) }
         QCCursorRects.hold(w, by: self)
         held = w
@@ -218,6 +238,7 @@ final class QCViewerOverlay: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        needsDisplay = true          // (the strip's near-invisible fill is as wide as the panel)
         guard viewer.overlay === self else { return }
         relayout()          // (the fit does not depend on the panel's size: it is what fits the most the panel may be)
     }
