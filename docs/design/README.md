@@ -7,6 +7,14 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [picture-viewer-zoom-polish-sketch.html](picture-viewer-zoom-polish-sketch.html): the picture viewer grows with the
+  zoom and is redrawn calmer. H (recommended): the chat panel itself grows with the picture up to about 85 % of the
+  screen's visible area (never smaller than it was, back to exactly its old frame on close), shown at fit, 200 % and 400 %
+  at the cap where the picture pans, with the two growth anchors side by side (keep the top edge, recommended, or grow away
+  from the nearest screen edges). Polish: no double frame, the picture edge to edge under the panel's rounded corners, one
+  translucent capsule (zoom | drawing) floating over the picture's top edge (recommended) or in a strip above, a round
+  translucent ✕, bolder icons, hover states, the colour card, a light variant, and today vs proposed for 300 % of a text
+  screenshot in the bar. A separate pop-up window was dropped at the operator's word. Proposed 2026-12-01, not approved yet.
 - [picture-viewer-layout-sketch.html](picture-viewer-layout-sketch.html): the picture viewer (lightbox) without the empty
   margins: the ✕ alone in the panel's top right corner, a horizontal toolbar on top (A, recommended) or at the bottom
   (B) for a landscape picture, a vertical one on the right for a portrait (C), the rule for a square (D), where the
