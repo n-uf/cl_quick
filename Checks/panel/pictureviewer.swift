@@ -402,8 +402,8 @@ func imageViewerChecks() {
                   o.cursor(at: inO(centre)) === arrow && o.cursor(at: NSPoint(x: pic.minX + 0.5, y: pic.midY)) === arrow && o.cursor(at: NSPoint(x: pic.minX + 1, y: pic.minY + 1)) === arrow)
             check("viewer (pointer): the ✕: the pointing hand, all of it", o.cursor(at: NSPoint(x: x.midX, y: x.midY)) === hand
                   && o.cursor(at: NSPoint(x: x.minX + 1, y: x.minY + 1)) === hand && o.cursor(at: NSPoint(x: x.minX - 1, y: x.midY)) === arrow)
-            check("viewer (pointer): the zoom's keys and the percent: the pointing hand; Fit greyed (fitted): the arrow",
-                  v.fitting && o.cursor(at: at(zb, .zoomOut, zi)) === hand && o.cursor(at: at(zb, .percent, zi)) === hand
+            check("viewer (pointer): the zoom's keys: the pointing hand; the percent (a value) and Fit greyed (fitted): the arrow",
+                  v.fitting && o.cursor(at: at(zb, .zoomOut, zi)) === hand && o.cursor(at: at(zb, .percent, zi)) === arrow
                   && o.cursor(at: at(zb, .zoomIn, zi)) === hand && o.cursor(at: at(zb, .fit, zi)) === arrow,
                   "\(o.cursor(at: at(zb, .fit, zi)))")
             check("viewer (pointer): a pill's padding and the gap between the two pills: the arrow, never the crosshair",

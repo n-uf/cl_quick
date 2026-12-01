@@ -45,13 +45,14 @@ final class QCImageViewer: NSObject, ObservableObject {
     @Published private(set) var vertical = false
 
     /// Whether a key of the toolbar can be pressed now (the pill greys the others, and the pointer is the arrow on them).
-    /// The percent counts as a key (its pointer is the pointing hand) though a press on it does nothing; the divider is none.
+    /// The percent is a value, not a key (the arrow; a press on it does nothing), and the divider is none.
     func enabled(_ item: QCViewerBar.Item) -> Bool {
         switch item {
         case .zoomOut: return percent > QCZoom.least + 0.5
         case .zoomIn: return percent < QCZoom.most - 0.5
         case .fit: return !fitting
-        case .percent, .pencil, .colour: return true
+        case .percent: return false
+        case .pencil, .colour: return true
         case .tool: return editable && pencil
         case .undo: return canUndo
         case .reset: return canReset

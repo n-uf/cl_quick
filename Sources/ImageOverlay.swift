@@ -125,8 +125,8 @@ final class QCViewerOverlay: NSView {
     /// The pointer at a point of the lightbox, worked out from the layout alone (no view of it sets one):
     ///   - the card: the pointing hand on a thickness or a colour, the arrow on its padding and labels;
     ///   - the ✕: the pointing hand on all of it;
-    ///   - a pill: the pointing hand on a key that can be pressed (the percent too), the arrow on a greyed one (Fit while
-    ///     fitted), on the divider, on the padding and in the gap between keys;
+    ///   - a pill: the pointing hand on a key that can be pressed, the arrow on the percent (a value, not a key), on a
+    ///     greyed key (Fit while fitted), on the divider and on the padding;
     ///   - the picture's frame (its hairline and its rounded corners too): while drawing the pen's pointer (a ring the size
     ///     of the mark for the pen and the highlighter, the crosshair for the box and the arrow); else the open hand when it is
     ///     zoomed past its frame, the closed one while a drag pans it, the arrow when it is all in view;
