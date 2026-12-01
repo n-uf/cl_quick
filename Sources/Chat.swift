@@ -133,7 +133,8 @@ enum QuickChatProblem: Equatable {
     case noProfile
     /// A limit of the profile's account is full (the level says which and until when; the offer, where to ask instead).
     case limitFull
-    /// The camera key was pressed without Screen Recording permission (it shows in the bar only, never in a turn).
+    /// The camera key was pressed without Screen Recording permission. Only drawn through `screenAccessNote`, never a
+    /// bar problem or a turn's.
     case noScreenAccess
 }
 
@@ -269,6 +270,9 @@ final class QuickChatModel: ObservableObject {
     }
     /// A problem shown in the bar, before the chat has a message (Claude Code missing, no profile).
     @Published var barProblem: QuickChatProblem?
+    /// The camera key was pressed without Screen Recording permission: a note of its own (like imageNote), so it never
+    /// replaces another notice. It goes with the next send, a new chat, a profile switch, or a press that finds access.
+    @Published var screenAccessNote = false
     @Published var target: QuickChatTarget?
     @Published var choice: QuickChatModelChoice = .haiku
     @Published var thinking: QuickChatThinking = .off
@@ -681,7 +685,7 @@ final class QuickChatModel: ObservableObject {
         field = ""
         images = []; files = []; imageNote = nil
         fieldReading = [:]; preparing = 0
-        barProblem = nil
+        barProblem = nil; screenAccessNote = false
         if front { queued.insert(message, at: 0) } else { queued.append(message) }
         scrollTick += 1; followTick += 1
         pumpQueue(userAsked: true)
@@ -697,7 +701,7 @@ final class QuickChatModel: ObservableObject {
         // as send() does: Dictation stops first, so the field holds its last words
         if dictation != .off { dictate(false) }
         dictationNote = nil
-        barProblem = nil
+        barProblem = nil; screenAccessNote = false
         queued.append(QCQueuedMessage(question: q))
         scrollTick += 1; followTick += 1
         pumpQueue(userAsked: true)
@@ -997,7 +1001,7 @@ final class QuickChatModel: ObservableObject {
         turns = []
         takeWebDefault(); takeInstructionsDefault()
         accountNote = nil
-        barProblem = nil
+        barProblem = nil; screenAccessNote = false
         scrollTick += 1; followTick += 1
     }
 
@@ -1047,7 +1051,7 @@ final class QuickChatModel: ObservableObject {
             QCImageViewer.shared.close()          // the lightbox is over the old chat: it goes, its marks kept in their pictures
             if !queued.isEmpty { queueHeld = true }
         }
-        barProblem = nil
+        barProblem = nil; screenAccessNote = false
         accountNote = nil
         if dropsSwitch { dropSwitch() }
         let d = defaults()

@@ -87,6 +87,7 @@ struct QCBar: View {
                 else if model.blocked { QCProblemView(problem: .limitFull, model: model, answered: false) }
             }
             .padding(.bottom, 4)
+            if model.screenAccessNote { QCProblemView(problem: .noScreenAccess, model: model, answered: false).padding(.bottom, 4) }
             if let note = model.accountNote { QCNote(words: note) }
             if let note = model.dictationNote { QCNote(text: note) }
             if let note = model.imageNote { QCNote(text: note) }
@@ -162,7 +163,7 @@ struct QCWindow: View {
             if let note = model.dictationNote { QCNote(text: note).padding(.horizontal, QCSpace.gap).padding(.bottom, 6) }
             if let note = model.imageNote { QCNote(text: note).padding(.horizontal, QCSpace.gap).padding(.bottom, 6) }
             // the camera key without Screen Recording permission (the window's other problems are said in the turns)
-            if model.barProblem == .noScreenAccess {
+            if model.screenAccessNote {
                 QCProblemView(problem: .noScreenAccess, model: model, answered: false).padding(.horizontal, QCSpace.gap).padding(.bottom, 6)
             }
             // the field box: 10 pt from the window's sides and bottom, its text and controls 12 pt inside it
@@ -854,7 +855,7 @@ struct QCProblemView: View {
         case .refused: return QCWords()
         case .noProfile: return QCWords("Pick a Claude Code folder in Settings.")
         case .noScreenAccess:
-            return QCWords("Turn on cl_quick in Privacy & Security ▸ Screen & System Audio Recording, then reopen cl_quick.")
+            return QCWords("Turn on cl_quick in Privacy & Security ▸ Screen & System Audio Recording (if it's already on, turn it off and on again), then reopen cl_quick.")
         case .limitFull:
             func room(_ who: String, _ used: Double?) -> String {
                 used.map { "\(who) has room (\(Int($0.rounded()))% at its last answer)." } ?? "\(who) has no numbers yet."
@@ -885,7 +886,8 @@ struct QCProblemView: View {
         case .noProfile:
             QCButton(title: "Open Settings") { model.openSettings(nil) }
         case .noScreenAccess:
-            QCButton(title: "Open Settings") { QCScreenshot.openSettings() }
+            // the panel goes first, so the floating bar never covers the switch in System Settings
+            QCButton(title: "Open System Settings") { model.screenAccessNote = false; model.hide(); QCScreenshot.openSettings() }
         case .limitFull:
             if let o = model.offer { QCButton(title: "Ask on \(o.name)") { model.askOnOffer() } }
             if let s = model.switchOffer, model.switchNotice == nil {
@@ -2824,8 +2826,9 @@ enum QuickChatRender {
         case "dictation-off": m.dictationNote = QCDictation.offWords
         case "notinstalled": m.field = q1; m.barProblem = .notInstalled
         // the camera key without Screen Recording permission: in the bar, and over the field of a chat window
-        case "noscreenaccess": m.barProblem = .noScreenAccess
-        case "noscreenaccess-chat": m.turns = [t1]; m.barProblem = .noScreenAccess
+        case "noscreenaccess": m.screenAccessNote = true
+        case "noscreenaccess-chat": m.turns = [t1]; m.screenAccessNote = true
+        case "noscreenaccess-profile": m.barProblem = .noProfile; m.screenAccessNote = true          // beside another notice
         case "streaming": var t = t1; t.answer = String(a1.prefix(90)); t.phase = .streaming; m.turns = [t]
         case "reading": var t = t1; t.answer = "I'll open the page."; t.phase = .streaming; t.activity = "Reading example.com…"; m.turns = [t]
         case "searching": var t = t1; t.answer = ""; t.phase = .waiting; t.activity = "Searching the web for “swift concurrency actors”…"; m.turns = [t]

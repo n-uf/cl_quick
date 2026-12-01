@@ -2,8 +2,8 @@
 // `screencapture -i` (drag an area, Space for a window, Esc cancels) off the main thread, shows the panel again and attaches
 // the picture the way a paste does (QCImages.Source.data: the same scaling, encoding, counts and caps). Esc attaches
 // nothing and says nothing. Without Screen Recording permission (macOS would refuse the picker and the key would do
-// nothing) the press instead asks macOS once per run and shows a notice in the bar (`.noScreenAccess`) with a key to
-// System Settings; the panel stays.
+// nothing) the press instead asks macOS once per run and shows a note in the panel (`screenAccessNote`, beside any other
+// notice, never in place of one) with a key to System Settings, which hides the panel first; the panel stays on a press.
 //
 // Incognito: the picture lives only in memory, but `screencapture` can only write a file (its manual documents no pipe as
 // an output, and `-c` would overwrite the clipboard, which is not ours to touch). So it writes into a private folder (0700,
@@ -98,10 +98,10 @@ extension QuickChatModel {
         // the panel where it is
         guard QCScreenshot.hasAccess() else {
             if !QCScreenshot.requested { QCScreenshot.requested = true; QCScreenshot.request() }
-            barProblem = .noScreenAccess
+            screenAccessNote = true          // a note of its own: no other notice is replaced
             return
         }
-        if barProblem == .noScreenAccess { barProblem = nil }
+        screenAccessNote = false
         shooting = true
         let chat = chatGeneration
         shotWindow(false)
