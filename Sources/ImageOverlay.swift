@@ -356,6 +356,15 @@ final class QCCanvasView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// How the picture is scaled, by how many screen pixels each of its own pixels takes. Above 100 % at a whole number
+    /// (200 %, 300 %, 400 %: every pixel exactly 2, 3 or 4 screen pixels) nothing is blended (`.none`): the pixels are
+    /// repeated, so the strokes of a text screenshot keep their weight and edges, and nothing is softened. At any other
+    /// scale `.high` is used: repeating pixels by a fraction would make strokes uneven (one pixel wide here, two there),
+    /// which reads worse than the slight softness of a good filter. (Tried on a text screenshot at 200 % and 260 %.)
+    static func quality(screenPixelsPerPixel k: CGFloat) -> CGInterpolationQuality {
+        k > 1.001 && abs(k - k.rounded()) < 0.01 ? .none : .high
+    }
+
     /// The size the whole picture is shown at.
     var display: CGSize { CGSize(width: pixels.width * scale, height: pixels.height * scale) }
     /// The picture is larger than its box: a drag pans it.
@@ -418,7 +427,7 @@ final class QCCanvasView: NSView {
         ctx.scaleBy(x: scale, y: scale)
         if let picture {
             ctx.saveGState()
-            ctx.interpolationQuality = .high
+            ctx.interpolationQuality = Self.quality(screenPixelsPerPixel: scale * (viewer?.backing ?? 2))
             ctx.translateBy(x: 0, y: pixels.height)          // an image is drawn upright in a context that grows upward
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(picture, in: CGRect(origin: .zero, size: pixels))
@@ -489,12 +498,12 @@ final class QCCanvasView: NSView {
 
 // MARK: - The ✕ and the capsule
 
-/// The look of the strip's keys: one translucent dark capsule and ✕ (the app is dark, so there is no light variant), white
+/// The look of the strip's capsule: one translucent dark capsule (the app is dark, so there is no light variant), white
 /// icons, a soft lighter disc under the pointer, and the accent only on an icon (the pencil while drawing, never a fill).
+/// (The ✕ is the chat's own corner button: QCViewerClose.)
 enum QCViewerLook {
-    /// The capsule's and the ✕'s fill: near-black (#20201F) at 90 %, with a hairline of light round it.
+    /// The capsule's fill: near-black (#20201F) at 90 %, with a hairline of light round it.
     static let fill = Color(.sRGB, red: 0x20 / 255, green: 0x20 / 255, blue: 0x1F / 255, opacity: 0.9)
-    static let fillHover = Color(.sRGB, red: 0x46 / 255, green: 0x46 / 255, blue: 0x44 / 255, opacity: 0.96)
     static let edge = Color.white.opacity(0.14)
     static let icon = Color.white.opacity(0.92)
     /// A key under the pointer: a soft lighter disc, no border.
@@ -538,25 +547,18 @@ struct QCViewerKey: View {
     }
 }
 
-/// The ✕, a round 28 pt translucent button at the right end of the strip. It carries the keyboard's focus ring: it is the
-/// button Return presses. (The pointer over it is the lightbox's: cursor(at:).)
+/// The ✕ at the right end of the strip: the chat's own corner button (QCCornerButton: the xmark at 12 pt semibold in a 28 pt
+/// square, the hover and press fills, no border) in the chat's darker capsule (QCCornerButton.capsuleFill, its corner the
+/// window's less the inset), so it looks and behaves as the chat's close does. It carries the keyboard's focus ring: it is the
+/// button Return presses. Help "Close (Esc)", VoiceOver "Close". (The pointer over it is the lightbox's: cursor(at:).)
 struct QCViewerClose: View {
     @ObservedObject var viewer: QCImageViewer
-    @State private var hover = false
     var body: some View {
-        Button { viewer.close() } label: {
-            Image(systemName: "xmark").font(.system(size: 13, weight: QCViewerLook.iconWeight))
-                .foregroundColor(QCViewerLook.icon)
-                .frame(width: QCViewerLayout.closeSide, height: QCViewerLayout.closeSide)
-                .background(Circle().fill(hover ? QCViewerLook.fillHover : QCViewerLook.fill))
-                .overlay(Circle().strokeBorder(QCViewerLook.edge, lineWidth: 0.5))
-                .qcControl()
-        }
-        .buttonStyle(.plain).help("Close (Esc)").onHover { hover = $0 }
-        .accessibilityLabel(Text("Close"))
-        .frame(width: QCViewerLayout.closeSide, height: QCViewerLayout.closeSide)
-        .environment(\.colorScheme, .dark)
-        .ignoresSafeArea()
+        QCCornerButton(symbol: "xmark", help: "Close (Esc)", key: "close") { viewer.close() }
+            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
+            .frame(width: QCViewerLayout.closeSide, height: QCViewerLayout.closeSide)
+            .environment(\.colorScheme, .dark)
+            .ignoresSafeArea()
     }
 }
 

@@ -258,7 +258,7 @@ struct QCHeader: View {
                 QCCornerButton(symbol: "plus", help: "New chat (⌘N)", key: "new") { model.newChat() }
                 QCCornerButton(symbol: "xmark", help: "Hide (Esc)", key: "close") { model.hide() }
             }
-            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCColor.hex(0x1C1C1A)))
+            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
             .qcControl()          // the gap between the two as well: a press anywhere on the capsule never moves the window
             .qcMark("header-buttons")
         }
@@ -2092,6 +2092,9 @@ struct QCCornerButton: View {
 
     static let radius = QCSpace.corner - QCSpace.cornerInset
     static let hoverFill = QCColor.hex(0x4A4944), pressFill = QCColor.hex(0x3A3935)
+    /// The darker capsule the corner buttons sit in (the chat's header, and the picture viewer's ✕ in its strip): its corner is
+    /// `radius`, the window's own less the inset.
+    static let capsuleFill = QCColor.hex(0x1C1C1A)
 
     var body: some View {
         Button(action: action) {

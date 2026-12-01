@@ -124,7 +124,7 @@ enum QCViewerLayout {
     /// The surface's rounded corners.
     static let corner: CGFloat = 12
     /// The ✕: its side, and its distance from the panel's right edge (a little in, off macOS's resize zone).
-    static let closeSide: CGFloat = 28
+    static let closeSide: CGFloat = QCSpace.row          // the chat's corner button's square (QCCornerButton)
     static let closeInset: CGFloat = 6
     /// The least distance from the capsule to the panel's edge or the ✕, and from the card to the panel's edge.
     static let edge: CGFloat = 8
