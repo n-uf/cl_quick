@@ -253,11 +253,18 @@ func scenario(_ name: String, families: [QuickChatModelChoice]) {
     }
     key(right.0, right.1, [.shift, .function, .numericPad]); key(left.0, left.1, [.shift, .function, .numericPad])
     check("\(name): the page keys with ⌘, ⌥, ⌃, ⇧⌥, ⇧⌃, ⇧⌘ and ⇧End, ⇧Home step nothing", (m.resolvedModel.family, m.effectiveThinking) == atStart, "\(m.resolvedModel.family) \(m.effectiveThinking)")
-    // ⇧fn↑ ⇧fn↓ scroll the answers (the panel check's), and never step
+    // 72 arrows and 56 page keys with modifiers, ⇧End and ⇧Home: none is ours, every one goes on
+    check("\(name): all 130 keys that aren't ours reached the silent stand-in", sink.keys == 130, "\(sink.keys)")
+    // ⇧fn↑ ⇧fn↓ scroll the answers (the panel check's), and never step; one the chat doesn't take (the bar has no answers
+    // to scroll) goes on to the stand-in
+    let beforeScroll = sink.keys, onNavigate = p.onNavigate
+    var scrolled = 0
+    p.onNavigate = { nav in let took = onNavigate(nav); if took { scrolled += 1 }; return took }
     key(up.0, up.1, [.shift, .function, .numericPad]); key(down.0, down.1, [.shift])
+    p.onNavigate = onNavigate
     check("\(name): ⇧fn↑ and ⇧fn↓ step neither model nor thinking", (m.resolvedModel.family, m.effectiveThinking) == atStart, "\(m.resolvedModel.family) \(m.effectiveThinking)")
-    // 130 never ours, and ⇧fn↑ ⇧fn↓ too where there are no answers to scroll
-    check("\(name): every key that wasn't ours reached the silent stand-in", (130...132).contains(sink.keys), "\(sink.keys)")
+    check("\(name): ⇧fn↑ and ⇧fn↓ are each taken by the chat or go on to the stand-in\(name.contains("bar") ? ", and the bar takes neither" : "")",
+          sink.keys - beforeScroll == 2 - scrolled && (!name.contains("bar") || scrolled == 0), "on \(sink.keys - beforeScroll), taken \(scrolled)")
     _ = p.makeFirstResponder(field); sink.removeFromSuperview()
     check("\(name): the field has the keyboard back", p.firstResponder === field)
     m.choose(top); m.choose(QuickChatThinking.high); spin(0.3)
