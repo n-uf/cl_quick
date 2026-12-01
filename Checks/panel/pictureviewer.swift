@@ -946,16 +946,16 @@ func imageViewerChecks() {
     check("viewer: ⌘− zooms out", press(key("-", 27, .command)) && v.percent == 150)
     check("viewer: ⌘0 is the fit", press(key("0", 29, .command)) && v.fitting && v.percent == 100)
     // zoom pushes the frame out and in, both ways: in grows it, out shrinks it, down to the floor, and back to the same frame
-    let at100 = panel.frame
-    let grewIn = press(key("+", 24, [.command, .shift])) && panel.frame.height > at100.height && panel.frame.maxY == at100.maxY
+    let keyAt100 = panel.frame
+    let grewIn = press(key("+", 24, [.command, .shift])) && panel.frame.height > keyAt100.height && panel.frame.maxY == keyAt100.maxY
     let in150 = panel.frame
     check("viewer (growth): ⌘+ grows the panel (150 %: 225 pt of picture and the strip, 269 tall) and ⌘− brings the very same frame back",
-          grewIn && in150.height == 269 && press(key("-", 27, .command)) && panel.frame == at100, "\(in150) \(panel.frame) \(at100)")
+          grewIn && in150.height == 269 && press(key("-", 27, .command)) && panel.frame == keyAt100, "\(in150) \(panel.frame) \(keyAt100)")
     check("viewer (growth): ⌘− on down (75, 50, 25 %) shrinks it to the 200 pt surface and the bar's width, and no further; ⌘+ then ⌘− twice is the same again",
           press(key("-", 27, .command)) && press(key("-", 27, .command)) && press(key("-", 27, .command)) && v.percent == 25
-          && panel.frame.size == CGSize(width: at100.width, height: 244) && panel.frame.maxY == at100.maxY && panel.frame == at100
-          && press(key("+", 24, [.command, .shift])) && press(key("-", 27, .command)) && panel.frame == at100, "\(panel.frame) \(at100)")
-    check("viewer: (⌘0 again)", press(key("0", 29, .command)) && v.fitting && panel.frame == at100)
+          && panel.frame.size == CGSize(width: keyAt100.width, height: 244) && panel.frame.maxY == keyAt100.maxY && panel.frame == keyAt100
+          && press(key("+", 24, [.command, .shift])) && press(key("-", 27, .command)) && panel.frame == keyAt100, "\(panel.frame) \(keyAt100)")
+    check("viewer: (⌘0 again)", press(key("0", 29, .command)) && v.fitting && panel.frame == keyAt100)
     check("viewer: a key it doesn't take goes on", !v.handle(key("q", 12, .command)!, in: panel) && !v.handle(key("a", 0, [])!, in: panel))
 
     // the pencil
