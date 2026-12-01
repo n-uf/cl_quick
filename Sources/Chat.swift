@@ -299,6 +299,9 @@ final class QuickChatModel: ObservableObject {
     @Published var screenAccessLine: QCScreenAccessLine?
     /// A Verify capture is running (one at a time): its key reads "Checking…" and is off, and a camera press waits.
     @Published var verifyingScreenAccess = false
+    /// Reopen cl_quick was pressed and the new copy is being started: the key reads "Reopening…" and is off (a second press
+    /// would start a second copy). Cleared only if the start fails; otherwise this copy is quitting.
+    @Published var reopening = false
     /// What Reopen cl_quick would close: a chat under way, a draft, attachments or queued messages.
     var reopenLosesChat: Bool { !turns.isEmpty || !field.isEmpty || !images.isEmpty || !files.isEmpty || !queued.isEmpty }
     /// Set by QuickChat: let the Quick chat shortcut go before a new copy starts, and take it again if that fails.

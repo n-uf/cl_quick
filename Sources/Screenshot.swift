@@ -120,12 +120,13 @@ enum QCScreenshot {
     // (it asks `hasAccess` first), so a Verify that says "on" never leaves the key refused. A tool that works while
     // preflight still says no is the "reopen" case (macOS keeps what an app was allowed at launch for its own calls):
     // `.needsReopen`, "It's on. Reopen cl_quick to use it."
-    // Caveat, macOS 13 and 14: with the permission OFF the tool still exits 0 and writes a (wallpaper-only) picture, and
-    // preflight says no, which is the same pair as "on, but this copy needs a reopen". The two look alike there, so the
-    // "It's on" line can be wrong on those versions; the note's steps stay on screen above it, and a reopen is harmless.
-    // (macOS 15 and later fail the tool itself: `.refused`.)
-    static func probe(tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Bool {
-        guard let data = run(tool: tool, arguments: ["-x", "-R0,0,1,1", "-t", "png"], parent: parent),
+    // macOS 13 and 14: with the permission OFF the tool still exits 0 and writes a (wallpaper-only) picture, and preflight
+    // says no, which is the same pair as "on, but this copy needs a reopen". The two can't be told apart there, so there a
+    // working tool with preflight no is `.refused` ("Still not allowed ... reopen cl_quick to use it", true in both cases);
+    // `.needsReopen` is only said on macOS 15 and later, where a refusal fails the tool itself.
+    // A tool that hangs is ended after `deadline` seconds (its own process, by its own handle) and counts as refused.
+    static func probe(tool: String = "/usr/sbin/screencapture", deadline: TimeInterval = 5, parent: URL = QCScreenshot.parent) -> Bool {
+        guard let data = run(tool: tool, arguments: ["-x", "-R0,0,1,1", "-t", "png"], deadline: deadline, parent: parent),
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width > 0, image.height > 0 else { return false }
         return true
@@ -133,9 +134,10 @@ enum QCScreenshot {
 
     /// The whole answer: the tool's picture and the preflight (`access`, asked on the main thread by the caller), with a
     /// stand-in tool in checks.
-    static func verifyNow(access: Bool, tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Verdict {
-        guard probe(tool: tool, parent: parent) else { return .refused }
-        return access ? .on : .needsReopen
+    static func verifyNow(access: Bool, reopenable: Bool = ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0)),
+                          deadline: TimeInterval = 5, tool: String = "/usr/sbin/screencapture", parent: URL = QCScreenshot.parent) -> Verdict {
+        guard probe(tool: tool, deadline: deadline, parent: parent) else { return .refused }
+        return access ? .on : (reopenable ? .needsReopen : .refused)
     }
 
     private static func systemVerify(_ done: @escaping (Verdict) -> Void) {
@@ -146,7 +148,9 @@ enum QCScreenshot {
         }
     }
 
-    private static func run(tool: String, arguments: [String], parent: URL) -> Data? {
+    /// `deadline`: the tool is ended after that many seconds (SIGTERM, and SIGKILL a second later if it is still there) and
+    /// the answer is nil; nil: no limit (the picker waits for the user). The queue is free when this returns.
+    private static func run(tool: String, arguments: [String], deadline: TimeInterval? = nil, parent: URL) -> Data? {
         let fm = FileManager.default
         // one picture at a time: a folder already here is an earlier run's leftover
         for n in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] { try? fm.removeItem(at: parent.appendingPathComponent(n)) }
@@ -162,7 +166,15 @@ enum QCScreenshot {
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
         lock.lock(); running = p; lock.unlock()
+        // the deadline ends this very process (the handle `p`, never a pid looked up later)
+        let timeout = DispatchWorkItem {
+            guard p.isRunning else { return }
+            p.terminate()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+        }
+        if let deadline { DispatchQueue.global().asyncAfter(deadline: .now() + deadline, execute: timeout) }
         p.waitUntilExit()
+        timeout.cancel()
         lock.lock(); if running === p { running = nil }; lock.unlock()
         guard p.terminationStatus == 0, let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
         return data
@@ -202,9 +214,12 @@ extension QuickChatModel {
     /// The note's Reopen cl_quick key: the shortcut is let go first (the new copy takes it), then a new copy is asked to
     /// start; this one quits as it starts. If it can't be started, the shortcut is taken again and the note says so.
     func reopenApp() {
+        guard !reopening else { return }          // a double click would start two new copies
+        reopening = true
         releaseShortcut()
         QCScreenshot.reopen { [weak self] started in
             guard !started, let self else { return }
+            self.reopening = false
             self.restoreShortcut()
             if self.screenAccessNote { self.screenAccessLine = .reopenFailed }
         }

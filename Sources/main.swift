@@ -30,7 +30,7 @@
 //                                       noscreenaccess-chat (over a chat window's field), noscreenaccess-profile (beside
 //                                       the no-profile notice), noscreenaccess-stillrefused (Verify found it refused:
 //                                       the muted line and Reopen cl_quick), noscreenaccess-onreopen, noscreenaccess-reopenchat (a chat under way),
-//                                       noscreenaccess-reopenfailed, noscreenaccess-checking, noscreenaccess-on (Verify
+//                                       noscreenaccess-reopenfailed, noscreenaccess-checking, noscreenaccess-reopening, noscreenaccess-on (Verify
 //                                       found it on)
 //   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, accounts-one,
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,

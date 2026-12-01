@@ -826,7 +826,8 @@ struct QCProblemView: View {
                         .font(.system(size: 12)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
                     // a chat under way closes with the old copy: the key says so
                     if line != .reopenFailed {
-                        QCButton(title: model.reopenLosesChat ? "Reopen cl_quick (this chat closes)" : "Reopen cl_quick", ghost: true) { model.reopenApp() }
+                        QCButton(title: model.reopening ? "Reopening…" : model.reopenLosesChat ? "Reopen cl_quick (this chat closes)" : "Reopen cl_quick", ghost: true) { model.reopenApp() }
+                            .disabled(model.reopening).opacity(model.reopening ? 0.55 : 1)
                     }
                 }
             }
@@ -2848,6 +2849,7 @@ enum QuickChatRender {
         case "noscreenaccess-reopenchat": m.turns = [t1]; m.screenAccessNote = true; m.screenAccessLine = .stillRefused  // Reopen would close this chat
         case "noscreenaccess-reopenfailed": m.screenAccessNote = true; m.screenAccessLine = .reopenFailed
         case "noscreenaccess-checking": m.screenAccessNote = true; m.verifyingScreenAccess = true
+        case "noscreenaccess-reopening": m.screenAccessNote = true; m.screenAccessLine = .stillRefused; m.reopening = true
         case "noscreenaccess-on": m.say(QCScreenshot.onWords)                                        // after Verify found it on
         case "streaming": var t = t1; t.answer = String(a1.prefix(90)); t.phase = .streaming; m.turns = [t]
         case "reading": var t = t1; t.answer = "I'll open the page."; t.phase = .streaming; t.activity = "Reading example.com…"; m.turns = [t]
