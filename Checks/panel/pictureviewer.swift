@@ -295,6 +295,26 @@ func imageViewerChecks() {
         v.close(); spin(0.2)
         check("viewer (press): the press window is gone again", NSApp.windows.count == windowsBefore, "\(NSApp.windows.count) \(windowsBefore)")
         m.images = []; m.newChat(); spinQuiet(panel)
+        check("viewer (slot): the slot is found from the hosting view's last subviews: one of them or in one",
+              slot.superview === host || slot.superview?.superview === host, "\(String(describing: slot.superview.map { type(of: $0) }))")
+        // a panel whose content has no slot (not laid out yet): a press opens nothing, and does not grow the panel
+        // (the slot is not taken out of SwiftUI's view for it: SwiftUI no longer sizes one put back)
+        do {
+            let before = panel.frame
+            let find = QCViewerOverlay.findSlot
+            QCViewerOverlay.findSlot = { _ in nil }
+            autoreleasepool { v.show(blue, edit: take) }
+            check("viewer (slot): with no slot in the panel a press opens nothing", !v.isOpen && v.overlay == nil && v.current == nil, "\(v.isOpen)")
+            check("viewer (slot): …and the panel is not grown for it", panel.frame == before && QuickChat.shared.lightboxFrame == nil, "\(panel.frame) \(before)")
+            check("viewer (slot): …and the keyboard stays where it was", !(panel.firstResponder is QCViewerOverlay))
+            autoreleasepool { v.show(blue, edit: take) }
+            check("viewer (slot): …nor does a second press", !v.isOpen && panel.frame == before)
+            QCViewerOverlay.findSlot = find
+            autoreleasepool { v.show(blue, edit: take) }
+            check("viewer (slot): with the slot back, the next press opens it there", v.overlay?.superview === slot)
+            v.close(); spin(0.2)
+            check("viewer (slot): …and closed, the panel is as it was", panel.frame == before, "\(panel.frame) \(before)")
+        }
         if !wasVisible { chat.hide(); spin(0.2) }
     } else { check("viewer: fixtures (blue)", false) }
 
@@ -613,6 +633,24 @@ func imageViewerChecks() {
               o.superview === slot && QCDragView.hit(at: mid, in: panel).map { $0 === o || $0.isDescendant(of: o) } == true,
               "\(String(describing: QCDragView.hit(at: mid, in: panel)))")
         m.imageNote = nil
+    }
+    // the bar turned into the chat behind it, and a turn more (the answers' text views, platform views SwiftUI adds after
+    // the slot was made): a press anywhere in the panel is still the lightbox's
+    v.close(); m.newChat(); spinQuiet(panel)
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        let wasBar = !m.isWindow
+        m.turns = [oneTurn()]; spinQuiet(panel)
+        m.turns.append(oneTurn()); spinQuiet(panel)
+        let b = host.bounds
+        let points = [NSPoint(x: 30, y: 30), NSPoint(x: b.maxX - 30, y: 30), NSPoint(x: 30, y: b.maxY - 30), NSPoint(x: b.maxX - 30, y: b.maxY - 30),
+                      NSPoint(x: b.midX, y: b.midY), NSPoint(x: b.midX, y: 30), NSPoint(x: 30, y: b.midY)]
+        let hits = points.map { QCDragView.hit(at: $0, in: panel) }
+        check("viewer: the bar turned into the chat and a turn added behind it, a press anywhere is still the lightbox's",
+              wasBar && m.isWindow && m.turns.count == 2 && v.overlay === o && o.superview === slot && QCViewerOverlay.slot(in: panel) === slot
+              && hits.allSatisfy { h in h.map { $0 === o || $0.isDescendant(of: o) } == true },
+              "\(wasBar) \(m.isWindow) \(hits.map { $0.map { String(describing: type(of: $0)) } ?? "nil" })")
+        check("viewer: …and it still covers the panel's whole content", o.frame.size == host.bounds.size, "\(o.frame) \(host.bounds)")
     }
     m.newChat(keepField: true)
     check("viewer: a new chat that keeps the field closes the lightbox too", v.overlay == nil)
