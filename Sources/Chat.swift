@@ -2752,24 +2752,6 @@ final class QuickChatHostingView: NSHostingView<QuickChatRoot> {
     // This view covers the whole panel: nothing here may let the window server start a move.
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// The picture viewer's lightbox (a subview, QCViewerOverlay) stays the topmost one: a view SwiftUI adds to this one
-    /// later goes below it. A total order by the present one, so no other view changes its place; nothing is removed, so
-    /// the keyboard stays where it is.
-    override func didAddSubview(_ subview: NSView) {
-        super.didAddSubview(subview)
-        guard !(subview is QCViewerOverlay), subviews.contains(where: { $0 is QCViewerOverlay }), !(subviews.last is QCViewerOverlay) else { return }
-        var order: [ObjectIdentifier: Int] = [:]
-        for (i, v) in subviews.enumerated() { order[ObjectIdentifier(v)] = v is QCViewerOverlay ? Int.max : i }
-        withUnsafeMutablePointer(to: &order) { ptr in
-            sortSubviews({ a, b, ctx in
-                guard let ctx else { return .orderedSame }
-                let o = ctx.assumingMemoryBound(to: [ObjectIdentifier: Int].self).pointee
-                let x = o[ObjectIdentifier(a)] ?? 0, y = o[ObjectIdentifier(b)] ?? 0
-                return x < y ? .orderedAscending : x > y ? .orderedDescending : .orderedSame
-            }, context: ptr)
-        }
-    }
-
     /// Called (once per turn of the run loop) when the content's ideal size changed (a line more in the field, say), and
     /// when its size constraints did: the least height macOS holds the window to. Should SwiftUI change that least height
     /// AFTER the ideal one (the likely reason a macOS 26 runner kept the bar three lines tall), fit() sets the smaller frame

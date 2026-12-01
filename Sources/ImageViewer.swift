@@ -38,7 +38,7 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// The column is over the picture's corner (no room outside it): it gets a backing to read against.
     @Published var columnInside = false
 
-    /// The lightbox, while one is up (a subview of the chat panel's content).
+    /// The lightbox, while one is up (in the chat panel's lightbox slot, over its content).
     private(set) var overlay: QCViewerOverlay?
     var isOpen: Bool { overlay != nil }
     private(set) var current: QCImage?
@@ -318,14 +318,15 @@ final class QCImageViewer: NSObject, ObservableObject {
         return true
     }
 
-    /// The lightbox, over the chat panel's whole content (a panel that is not made yet, as in a check without one, gets a
-    /// panel-sized stand-in that is attached to nothing).
+    /// The lightbox, over the chat panel's whole content: in its slot (QCLightboxSlot), never in the hosting view itself,
+    /// where it would not be drawn. (A panel that is not made yet, as in a check without one, gets a panel-sized stand-in
+    /// that is attached to nothing.)
     private func makeOverlay() -> QCViewerOverlay {
         QuickChat.shared.lightbox(true)               // a bar is grown to room enough for it (given back when it closes)
-        let host = QCViewerOverlay.panel()?.contentView
-        let o = QCViewerOverlay(viewer: self, frame: host?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
+        let slot = QCViewerOverlay.slot(in: QCViewerOverlay.panel())
+        let o = QCViewerOverlay(viewer: self, frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }
-        host?.addSubview(o, positioned: .above, relativeTo: nil)
+        slot?.addSubview(o)
         o.takeKeyboard()
         return o
     }

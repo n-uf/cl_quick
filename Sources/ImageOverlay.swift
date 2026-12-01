@@ -24,6 +24,15 @@ final class QCViewerOverlay: NSView {
         return panels.first { $0.isVisible } ?? panels.first
     }
 
+    /// The view the lightbox is added to in that panel: its slot over the whole content (QCLightboxSlot).
+    static func slot(in panel: NSWindow?) -> QCLightboxSlotView? {
+        guard let content = panel?.contentView else { return nil }
+        var found: QCLightboxSlotView?
+        func walk(_ v: NSView) { if found == nil { if let s = v as? QCLightboxSlotView { found = s } else { v.subviews.forEach(walk) } } }
+        walk(content)
+        return found
+    }
+
     init(viewer: QCImageViewer, frame: NSRect) {
         self.viewer = viewer
         column = QCViewerHost(rootView: QCViewerColumn(viewer: viewer))
@@ -126,6 +135,27 @@ final class QCViewerOverlay: NSView {
         }
         removeFromSuperview()
     }
+}
+
+/// Where the lightbox lies in the chat panel: an empty AppKit view over the whole of the panel's SwiftUI content, above
+/// everything in it (QuickChatRoot's last overlay), which the lightbox is added to while it is up. Not the hosting view
+/// itself: SwiftUI owns that view's layers, so a view added to it straight is in the view tree (it hit-tests, it takes the
+/// keyboard) but its layer is in no layer tree and nothing of it is ever drawn. A view SwiftUI places is drawn, and so is
+/// what is added to it. Empty, it is nothing to a press (the content under it takes it) and nothing to VoiceOver.
+struct QCLightboxSlot: NSViewRepresentable {
+    func makeNSView(context: Context) -> QCLightboxSlotView { QCLightboxSlotView() }
+    func updateNSView(_ view: QCLightboxSlotView, context: Context) {}
+}
+
+final class QCLightboxSlotView: NSView {
+    /// Only the lightbox in it is hit: the slot itself never is.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func isAccessibilityElement() -> Bool { false }
 }
 
 /// A hosting view for the lightbox's buttons: the first press counts, and never moves the panel.
