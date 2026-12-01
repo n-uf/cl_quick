@@ -2325,24 +2325,30 @@ final class QuickChat {
         if f != p.frame { p.setFrame(f, display: true); p.invalidateShadow() }
     }
 
-    /// The least size the picture viewer's lightbox (ImageViewer.swift) is given: it covers the whole panel, so a bar (about 140
-    /// pt tall) is grown to this while it is up. The chat's own first size (520 × 580) is already enough.
+    /// The most the picture viewer's lightbox (ImageViewer.swift) grows the panel to: it covers the whole panel, so a bar
+    /// (about 140 pt tall) grows while it is up, to this width and only as tall as the picture and its toolbar need
+    /// (QCViewerLayout.height), at most this. The chat's own first size (520 × 580) is already enough and keeps its size.
     static let lightboxLeast = NSSize(width: 520, height: 520)
     /// The panel's frame as it was before the lightbox grew it (nil: it did not, or none is up). While it is set fit() leaves
     /// the size alone, so the bar's own rule does not take the room back.
     private(set) var lightboxFrame: NSRect?
 
-    /// The lightbox opens (`open`) or closes. Opening: a panel smaller than `lightboxLeast` grows to it, about its middle with
-    /// its top edge kept, and is held on the screen (keepOnScreen); one that is big enough is left as it is. Closing: the
-    /// panel goes back to exactly the frame it had, and fit() looks at the content once more.
-    func lightbox(_ open: Bool) {
+    /// The lightbox opens (`open`) or closes. Opening: a panel narrower than `lightboxLeast` or shorter than the picture
+    /// needs (`need`: the height asked for at a width, held to `lightboxLeast`'s) grows to that, about its middle with its
+    /// top edge kept, and is held on the screen (keepOnScreen); one that is big enough is left as it is. Opening again
+    /// (another picture while it is up) sizes it afresh from the frame it had. Closing: the panel goes back to exactly the
+    /// frame it had, and fit() looks at the content once more.
+    func lightbox(_ open: Bool, need: ((CGFloat) -> CGFloat)? = nil) {
         guard let p = panel, let host else { return }
         if open {
-            guard lightboxFrame == nil else { return }
-            let old = p.frame
-            let w = max(old.width, Self.lightboxLeast.width), h = max(old.height, Self.lightboxLeast.height)
-            guard w - old.width > 0.5 || h - old.height > 0.5 else { return }
-            lightboxFrame = old
+            let old = lightboxFrame ?? p.frame
+            let w = max(old.width, Self.lightboxLeast.width)
+            let want = min(need?(w) ?? Self.lightboxLeast.height, Self.lightboxLeast.height)
+            let h = max(old.height, want.rounded(.up))
+            if lightboxFrame == nil {
+                guard w - old.width > 0.5 || h - old.height > 0.5 else { return }
+                lightboxFrame = old
+            }
             var f = old
             f.size = NSSize(width: w, height: h)
             f.origin.x = old.minX - (w - old.width) / 2
