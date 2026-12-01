@@ -216,6 +216,20 @@ final class QCImageViewer: NSObject, ObservableObject {
         o.refreshCursor()              // zoomed past its box or back: the open hand comes or goes under the pointer
     }
 
+    /// The user is sizing the panel (a live resize, from the overlay's setFrameSize): the zoom becomes the largest that fits
+    /// the picture's surface at the new size, above 100 % too, so the picture uses the most room and the % follows. The panel
+    /// is not touched here (the user is sizing it); when the resize ends it hugs the picture (QuickChat's onResized, as a zoom
+    /// step does). Fit (⌘0) still means the fit at the size the panel opens at.
+    func fillSurface(of size: CGSize) {
+        guard let o = overlay, let image = current else { return }
+        let surface = QCViewerLayout.surface(in: size).size
+        let p = QCZoom.fill(pixels: image.pixels, viewport: surface, backing: backing)
+        guard abs(p - percent) > 0.001 else { return }
+        setPercent(p, fit: fitPercent.map { abs($0 - p) < 0.05 } ?? false, resize: false)
+        o.canvas.centreOnPicture()
+        o.relayout()
+    }
+
     /// A pinch: `delta` is the fraction the fingers moved (+0.1: 10 % bigger). At its end a zoom close to the fit is the fit.
     func pinch(by delta: CGFloat, ended: Bool) {
         guard overlay != nil, let fitP = fitPercent else { return }

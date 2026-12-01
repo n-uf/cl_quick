@@ -240,6 +240,8 @@ final class QCViewerOverlay: NSView {
         needsDisplay = true          // (the strip's near-invisible fill is as wide as the panel)
         guard viewer.overlay === self else { return }
         relayout()          // (the fit does not depend on the panel's size: it is what fits the most the panel may be)
+        // the user is sizing the panel (not the lightbox: it sizes it only when the panel is idle): the picture takes the most room
+        if let panel = window as? QuickChatPanel, !panel.isIdle, !panel.isMoving { viewer.fillSurface(of: newSize) }
     }
 
     override func viewDidChangeBackingProperties() {

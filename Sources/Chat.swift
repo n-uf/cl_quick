@@ -2183,6 +2183,9 @@ final class QuickChat {
                 self.keepOnScreen(p)
                 self.lightboxAnchor = (p.frame.maxY - QCViewerLayout.strip, p.frame.midX)
                 self.lightboxApplied = p.frame
+                // the zoom followed the user's size (QCImageViewer.fillSurface): the panel hugs the picture now, as at a zoom
+                // step, from the anchor just taken: the side with room to spare shrinks to the picture's shape, no bands left
+                if QCImageViewer.shared.isOpen, let ask = self.lightboxAsk { self.lightbox(true, ask: ask) }
                 return
             }
             // the user finished sizing it (macOS's live resize): the chat keeps its height; the bar keeps the height it
@@ -2365,6 +2368,9 @@ final class QuickChat {
         else if let pending = pendingLightbox, QCImageViewer.shared.isOpen { lightbox(true, ask: pending) }
     }
 
+    /// What the viewer last asked (the picture at its zoom): the panel hugs it again when the user's resize ends.
+    private var lightboxAsk: (() -> QCViewerAsk)?
+
     /// The panel's own `ignoresMouseEvents` from before the lightbox set it false (nil: none is up).
     private var lightboxMouseIgnored: Bool?
     private func restoreLightboxMouse(_ p: NSPanel) {
@@ -2391,6 +2397,7 @@ final class QuickChat {
         guard let p = panel, let host else { return }
         if open {
             pendingClose = false
+            if let ask { lightboxAsk = ask }
             // the strip must take the press (a non-opaque window passes it to the window behind where it is transparent, and
             // the strip's fill is all that is there): the panel's own setting is kept and given back when the lightbox goes
             if lightboxMouseIgnored == nil { lightboxMouseIgnored = p.ignoresMouseEvents }

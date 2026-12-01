@@ -32,6 +32,14 @@ enum QCZoom {
         return max(k * 100, 1)
     }
 
+    /// The percent at which the picture takes the most of the viewport: as large as fits, above 100 as well (a user's resize
+    /// of the panel asks for the most room used), at most the top step.
+    static func fill(pixels: CGSize, viewport: CGSize, backing: CGFloat) -> Double {
+        guard pixels.width > 0, pixels.height > 0, viewport.width > 0, viewport.height > 0, backing > 0 else { return 100 }
+        let k = min(viewport.width * backing / pixels.width, viewport.height * backing / pixels.height)
+        return min(max(k * 100, 1), most)
+    }
+
     /// What the toolbar says: "100 %".
     static func label(_ percent: Double) -> String { "\(Int(percent.rounded())) %" }
     /// …and down a side toolbar, where the line is 24 pt wide: "100%".
