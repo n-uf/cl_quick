@@ -2764,6 +2764,13 @@ final class QuickChatPanel: NSPanel {
     /// field would take them as text: they are read here, before the event goes anywhere, and handled as the ⌘ digits are
     /// (QCDigitKeys). Caps Lock off again: a text-input window kept invisible for it is back to normal (macOS may reuse it).
     override func sendEvent(_ event: NSEvent) {
+        // a pinch of the trackpad while the picture viewer is up in this panel zooms the picture, whichever view or responder
+        // the window would have handed it to (the canvas, the overlay that has the keyboard, the hosting view, the chat's scroll
+        // view behind): taken here, at the window, before it goes anywhere, as the keys below are
+        if event.type == .magnify, let o = QCImageViewer.shared.overlay, o.window === self {
+            QCImageViewer.shared.pinch(event)
+            return
+        }
         // the picture viewer's lightbox is up in this panel: no key is read for the chat behind the dim (⌃ digits, fn arrows,
         // ⇧fn, Esc's bars); it goes on as it is, to the lightbox (QCViewerOverlay, QuickChatPanel.performKeyEquivalent)
         if event.type == .keyDown, let o = QCImageViewer.shared.overlay, o.window === self { super.sendEvent(event); return }

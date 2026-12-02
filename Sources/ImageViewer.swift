@@ -241,6 +241,12 @@ final class QCImageViewer: NSObject, ObservableObject {
         o.relayout()
     }
 
+    /// A magnify event of the trackpad, wherever it was delivered (the panel's sendEvent, the overlay, the canvas): its delta
+    /// zooms live while the fingers move and the last event (ended or cancelled) sizes the panel once.
+    func pinch(_ event: NSEvent) {
+        pinch(by: event.magnification, ended: event.phase.contains(.ended) || event.phase.contains(.cancelled))
+    }
+
     /// A pinch: `delta` is the fraction the fingers moved (+0.1: 10 % bigger). At its end a zoom close to the fit is the fit.
     func pinch(by delta: CGFloat, ended: Bool) {
         guard overlay != nil, let fitP = fitPercent else { return }
