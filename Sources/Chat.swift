@@ -2769,10 +2769,11 @@ final class QuickChatPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         // a pinch of the trackpad while the picture viewer is up in this panel zooms the picture, whichever view or responder
         // the window would have handed it to (the canvas, the overlay that has the keyboard, the hosting view, the chat's scroll
-        // view behind): taken here, at the window, before it goes anywhere, as the keys below are
-        if QCViewerGesture.name(event.type) != nil, let o = QCImageViewer.shared.overlay, o.window === self {
-            QCViewerGesture.note(event, from: "panel")          // (what reaches the window is logged: QCViewerGesture)
-            if event.type == .magnify { QCImageViewer.shared.pinch(event); return }
+        // view behind): taken here, at the window, before it goes anywhere, as the keys below are.
+        // (A real trackpad pinch never reached the app in this non-activating panel, 2026-12-01: this is for the day macOS delivers it.)
+        if event.type == .magnify, let o = QCImageViewer.shared.overlay, o.window === self {
+            QCImageViewer.shared.pinch(event)
+            return
         }
         // while the lightbox is up the pointer is its alone: the hidden chat's views (the messages' selectable text: an I-beam)
         // get no cursor-update event (enter and exit go on, so their hover states end), and the lightbox sets the pointer last
