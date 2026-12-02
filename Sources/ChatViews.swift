@@ -519,7 +519,7 @@ struct QCTurnView: View {
                             .font(.system(size: 14))
                             .lineSpacing(3)
                             .foregroundColor(QCColor.text)
-                            .textSelection(.enabled)
+                            .qcSelectable(QCSentText.selectable(turn.question))
                             .fixedSize(horizontal: false, vertical: true)
                             .qcFindAnchor(marks.reveal(-1, 0), length: (turn.question as NSString).length)
                             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -2342,18 +2342,26 @@ struct QCTextField: NSViewRepresentable {
         func show(_ text: String, in tv: QCTextView) {
             guard let st = tv.textStorage else { return }
             let now = QCAnchorText.serialize(st)
-            if let e = Self.chipEdit(old: now, new: text) {
+            // only a change the model said is a chip put in or out (a picture landed, the ✕) is an edit in place
+            let undoable = parent.anchors?.undoableChange ?? false
+            parent.anchors?.undoableChange = false
+            if undoable, let e = Self.chipEdit(old: now, new: text) {
                 let rep = QCAnchorText.attributed(e.replacement, attrs: base, anchors: parent.anchors)
                 if tv.shouldChangeText(in: e.range, replacementString: e.replacement) {
                     st.replaceCharacters(in: e.range, with: rep)
                     tv.didChangeText()
                 }
-            } else if QCAnchorText.hasChips(text) {
-                st.setAttributedString(QCAnchorText.attributed(text, attrs: base, anchors: parent.anchors))
-                tv.setSelectedRange(NSRange(location: st.length, length: 0))
             } else {
-                tv.string = text
-                tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))     // the caret after what's there
+                // the text is set anew: what the field could undo belongs to text that is gone (and to chips whose characters
+                // another picture may have by now)
+                if QCAnchorText.hasChips(text) {
+                    st.setAttributedString(QCAnchorText.attributed(text, attrs: base, anchors: parent.anchors))
+                    tv.setSelectedRange(NSRange(location: st.length, length: 0))
+                } else {
+                    tv.string = text
+                    tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))     // the caret after what's there
+                }
+                tv.undoManager?.removeAllActions()
             }
             // a chip was put in at the caret: the caret goes right after it
             if let c = parent.anchors?.caretRequest {
@@ -2396,9 +2404,17 @@ struct QCTextField: NSViewRepresentable {
         /// chip that went takes its picture away, one that came back (⌘Z) brings it back (QCFieldAnchors.textEdited).
         func edited() {
             guard let tv = textView, let st = tv.textStorage else { return }
+            let old = parent.text
+            // a chip character in the storage that is no attachment came in as text (a paste, a drop, Dictation, a service): only
+            // a picture puts a chip in the text, so it goes
+            if parent.anchors != nil, !fixing, QCAnchorText.hasChips(st.string) {
+                var foreign: [NSRange] = []
+                var i = 0
+                for u in st.string.utf16 { if QCAnchorText.tag(of: u) != nil { foreign.append(NSRange(location: i, length: 1)) }; i += 1 }
+                fix(foreign, in: tv)
+            }
             let now = QCAnchorText.serialize(st)
-            if parent.text != now {
-                let old = parent.text
+            if old != now {
                 parent.text = now
                 if let a = parent.anchors, !fixing { fix(a.textEdited(old: old, new: now), in: tv) }
             }
@@ -2583,8 +2599,10 @@ final class QCTextView: NSTextView {
         // the general pasteboard is the text view's own (the app); another one is a check's, so that no check ever reads or
         // writes the user's clipboard
         guard pasteboard !== NSPasteboard.general else { return super.paste(sender) }
-        guard let type = preferredPasteboardType(from: pasteboard.types ?? [], restrictedToTypesFrom: readablePasteboardTypes),
-              shouldChangeText(in: selectedRange(), replacementString: nil) else { return }
+        guard let type = preferredPasteboardType(from: pasteboard.types ?? [], restrictedToTypesFrom: readablePasteboardTypes) else { return }
+        // (chips come in through readSelection, which makes its own edit)
+        if type == Self.anchorsType { _ = readSelection(from: pasteboard, type: type); return }
+        guard shouldChangeText(in: selectedRange(), replacementString: nil) else { return }
         _ = readSelection(from: pasteboard, type: type)
         didChangeText()
     }
@@ -2694,7 +2712,10 @@ final class QCTextView: NSTextView {
     }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if !hasMarkedText(), let c = chip(at: p), c.picture != nil {
+        // only a plain single click is the chip's: a control-click (the menu), a shift-click or a drag that selects, a double
+        // click are the text view's own
+        let plain = event.type == .leftMouseDown && event.clickCount == 1 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+        if plain, !hasMarkedText(), let c = chip(at: p), c.picture != nil {
             pressedChip = c.chipTag
             window?.makeFirstResponder(self)
             return          // a press on a chip opens its picture (on release); it moves no caret and starts no selection

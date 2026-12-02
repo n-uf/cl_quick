@@ -105,32 +105,81 @@ enum QCAnchorText {
         return (text, at + (lead + chips).utf16.count)
     }
 
+    // MARK: a message's own chips
+    // In the field a chip's character is its picture's tag from the pool (32 at most, for the pictures in the field). A message
+    // that is sent keeps no tag: its chips are the indices (0…4) of its pictures in the message, in the same character range, so
+    // a sent message holds nothing of the pool (`localized`, when the field is taken) and goes back into the field with fresh
+    // tags when it is taken back (`restored`).
+
+    /// A text with every chip character taken out, no gap closed (text that comes in from outside: a selection, a link).
+    static func scrubbed(_ s: String) -> String {
+        guard hasChips(s) else { return s }
+        let u = s.utf16.filter { tag(of: $0) == nil }
+        return String(utf16CodeUnits: Array(u), count: u.count)
+    }
+
+    /// The field's text as a message's own: each chip is the index of its picture in `images`; a chip with no picture goes (with
+    /// a space beside it).
+    static func localized(_ s: String, images: [QCImage]) -> String {
+        guard hasChips(s) else { return s }
+        var index: [Int: Int] = [:]
+        for (i, img) in images.enumerated() { if let g = img.anchorTag { index[g] = i } }
+        var t = s
+        for g in Set(tags(in: s)) where index[g] == nil { t = removing(g, from: t) }
+        let u = t.utf16.map { x -> UInt16 in tag(of: x).flatMap { index[$0] }.map { QCAnchorTags.first + UInt16($0) } ?? x }
+        return String(utf16CodeUnits: u, count: u.count)
+    }
+
+    /// A message's text as the field's again: each chip takes its picture's tag (the picture is given one); a chip with no
+    /// picture, or when the pool has none left, goes with a space beside it.
+    static func restored(_ s: String, images: [QCImage]) -> String {
+        guard hasChips(s) else { return s }
+        var global: [Int: Int] = [:]
+        var t = s
+        for i in Set(tags(in: s)) {
+            if i < images.count, let g = images[i].tagForChip() { global[i] = g } else { t = removing(i, from: t) }
+        }
+        let u = t.utf16.map { x -> UInt16 in tag(of: x).flatMap { global[$0] }.map { QCAnchorTags.first + UInt16($0) } ?? x }
+        return String(utf16CodeUnits: u, count: u.count)
+    }
+
+    /// A message's text without the chips that have no picture (an index past the pictures it has), a space going with each.
+    static func resolved(_ s: String, count: Int) -> String {
+        var t = s
+        for i in Set(tags(in: s)) where i >= count { t = removing(i, from: t) }
+        return t
+    }
+
+    /// The name of picture `i` of a message, for its text read plain.
+    static func title(_ i: Int, in images: [QCImage]) -> String? { images.indices.contains(i) ? images[i].title : nil }
+
     /// What the message is, in the order it is sent (QuickChatPart): with no chip, the attachments and then the words, as it
-    /// has always been; with chips, the words and the pictures where their chips stand (a picture's first chip only), then
-    /// the pictures with no chip and the files, in the order they were attached.
+    /// has always been; with chips (indices into `images`, `localized`), the words and the pictures where their chips stand
+    /// (a picture's first chip only), then the pictures with no chip and the files, in the order they were attached. A run of
+    /// white space alone between two chips is no block: the API takes no empty text.
     static func parts(_ text: String, images: [QCImage], files: [QCFile]) -> [QuickChatPart] {
-        var byTag: [Int: QCImage] = [:]
-        for img in images { if let t = img.anchorTag { byTag[t] = img } }
-        let chipped = tags(in: text).filter { byTag[$0] != nil }
-        guard !chipped.isEmpty else {
-            return QCAttach.payloads(images: images, files: files).map { .attachment($0) } + (text.isEmpty ? [] : [.text(stripped(text))])
+        let text = resolved(text, count: images.count)
+        guard hasChips(text) else {
+            return QCAttach.payloads(images: images, files: files).map { .attachment($0) } + (text.isEmpty ? [] : [.text(text)])
         }
         var out: [QuickChatPart] = []
         var run: [UInt16] = []
         var placed = Set<Int>()
         func flush() {
-            if !run.isEmpty { out.append(.text(String(utf16CodeUnits: run, count: run.count))); run = [] }
+            let s = String(utf16CodeUnits: run, count: run.count)
+            if !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.append(.text(s)) }
+            run = []
         }
         for u in text.utf16 {
-            if let t = tag(of: u) {
-                // a chip of a picture that isn't there, or a second chip of one that is placed already: nothing
-                guard let img = byTag[t], placed.insert(t).inserted else { continue }
+            if let i = tag(of: u) {
+                // a second chip of a picture that is placed already: nothing
+                guard placed.insert(i).inserted else { continue }
                 flush()
-                out.append(.attachment(.image(img.payload)))
+                out.append(.attachment(.image(images[i].payload)))
             } else { run.append(u) }
         }
         flush()
-        let rest = images.filter { img in img.anchorTag.map { !placed.contains($0) } ?? true }
+        let rest = images.enumerated().filter { !placed.contains($0.offset) }.map(\.element)
         out += QCAttach.payloads(images: rest, files: files).map { .attachment($0) }
         return out
     }
@@ -193,6 +242,10 @@ final class QCFieldAnchors: ObservableObject {
     var selection = NSRange(location: 0, length: 0)
     /// Where the field puts the caret on its next update (a chip was put in at the caret: the caret goes after it).
     var caretRequest: Int?
+    /// The model's next change of the text is a chip put in or taken out (a picture landed, the ✕): the field makes it as an
+    /// edit in place, so ⌘Z undoes it. Any other change of the text from the model (a send, a new chat, a recalled message)
+    /// sets the text anew and clears the field's undo stack: nothing of it may be undone into text that is not there.
+    var undoableChange = false
     /// The pointer is on this picture's card in the row / on its chip in the text. Either lights both (QCAttachRow, the chip).
     @Published var rowHover: UUID?
     @Published var chipHover: UUID?
@@ -223,6 +276,7 @@ final class QCFieldAnchors: ObservableObject {
         let tags = images.compactMap { $0.tagForChip() }
         guard !tags.isEmpty else { return }
         let r = QCAnchorText.inserting(tags, into: model.field, at: selection.location)
+        undoableChange = true
         model.field = r.text
         selection = NSRange(location: r.caret, length: 0)
         caretRequest = r.caret
@@ -248,15 +302,18 @@ final class QCFieldAnchors: ObservableObject {
         return fix
     }
 
-    /// A deletion that took a chip left two spaces side by side where it stood (or one at the end of the line the chip was
-    /// on): the second is to go. The range in `new`, or nil.
+    /// A deletion that took a chip left a space too many where it stood: two spaces side by side (the second goes), one at the
+    /// end of the text ("see [chip]" is "see" again) or one at its start. The range in `new`, or nil.
     static func closedGap(old: String, new: String) -> NSRange? {
         let o = old as NSString, n = new as NSString
         guard n.length < o.length else { return nil }
         var p = 0
         while p < n.length, p < o.length, o.character(at: p) == n.character(at: p) { p += 1 }
-        // (the deletion's start; the text after it is the same in both)
-        guard p > 0, p < n.length, n.character(at: p - 1) == 0x20, n.character(at: p) == 0x20 else { return nil }
+        // (the deletion's start, a chip's; the text after it is the same in both)
+        guard p < o.length, QCAnchorText.tag(of: o.character(at: p)) != nil else { return nil }
+        if p == n.length { return p > 0 && n.character(at: p - 1) == 0x20 ? NSRange(location: p - 1, length: 1) : nil }
+        if p == 0 { return n.character(at: 0) == 0x20 ? NSRange(location: 0, length: 1) : nil }
+        guard n.character(at: p - 1) == 0x20, n.character(at: p) == 0x20 else { return nil }
         return NSRange(location: p, length: 1)
     }
 }
@@ -413,11 +470,12 @@ final class QCChipCell: NSTextAttachmentCell {
 /// A message's question as it is shown in a bubble: its words, with a chip (20 pt, in the line) where each picture's chip stood.
 enum QCSentText {
     /// `highlighted`: the question's attributed string with find's marks, when there are any (the same characters as `question`).
+    /// The message's own chips are the indices of its `images` (QCAnchorText.localized).
     static func text(_ question: String, images: [QCImage], highlighted: AttributedString? = nil) -> Text {
         guard QCAnchorText.hasChips(question) else { return highlighted.map { Text($0) } ?? Text(question) }
+        // (a chip with no picture goes with a space beside it; find's marks are by the text as it is, so they keep it whole)
+        let question = highlighted == nil ? QCAnchorText.resolved(question, count: images.count) : question
         let attr = highlighted ?? AttributedString(question)
-        var byTag: [Int: QCImage] = [:]
-        for img in images { if let t = img.anchorTag { byTag[t] = img } }
         var out = Text("")
         var placed = Set<Int>()
         var start = 0, n = 0
@@ -427,16 +485,42 @@ enum QCSentText {
             out = out + Text(AttributedString(attr[a..<b]))
         }
         for ch in question {
-            if ch.utf16.count == 1, let u = ch.utf16.first, let t = QCAnchorText.tag(of: u) {
+            // a chip is the first unit of its character; a combining mark after it joins it into one character, whose rest is words
+            if let u = ch.utf16.first, let i = QCAnchorText.tag(of: u) {
                 piece(start, n); start = n + 1
-                if let img = byTag[t], placed.insert(t).inserted {
-                    let chip = QCChipLook.sent.image(title: img.title, size: img.sizeText, thumbnail: img.thumbnail)
-                    out = out + Text(Image(nsImage: chip)).baselineOffset(-5)
+                if images.indices.contains(i), placed.insert(i).inserted {
+                    out = out + Text(Image(nsImage: chipImage(images[i]))).baselineOffset(-5)
                 }
+                if ch.utf16.count > 1 { out = out + Text(String(ch.unicodeScalars.dropFirst())) }
             }
             n += 1
         }
         piece(start, n)
         return out
+    }
+
+    /// The chip pictures made, by picture, name and size (drawn on the main thread; a few dozen at most are kept, then it starts
+    /// over: a chip is a few KB).
+    private static var chips: [String: NSImage] = [:]
+    /// A picture's chip for a message's line, made once per picture and size.
+    static func chipImage(_ img: QCImage) -> NSImage {
+        let key = "\(img.id.uuidString)|\(img.title)|\(img.sizeText)"
+        if let c = chips[key] { return c }
+        let c = QCChipLook.sent.image(title: img.title, size: img.sizeText, thumbnail: img.thumbnail)
+        if chips.count >= 64 { chips = [:] }
+        chips[key] = c
+        return c
+    }
+
+    /// Whether the bubble's text may be selected and copied by the system: not when it holds chips. SwiftUI would write the
+    /// chip's picture (or the object character) with the words; a message with chips is copied by its Copy key, which gives the
+    /// words with the pictures' names (QuickChatModel.copyQuestion).
+    static func selectable(_ question: String) -> Bool { !QCAnchorText.hasChips(question) }
+}
+
+extension View {
+    /// `.textSelection(.enabled)`, or `.disabled` (QCSentText.selectable).
+    @ViewBuilder func qcSelectable(_ on: Bool) -> some View {
+        if on { textSelection(.enabled) } else { textSelection(.disabled) }
     }
 }

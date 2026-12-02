@@ -70,6 +70,12 @@ final class QCImage: Identifiable, Equatable {
         if anchorTag == nil { anchorTag = QCAnchorTags.take() }
         return anchorTag
     }
+    /// Hands the chip character back to the pool: the picture is in a message that was sent, whose chips are indices of its own
+    /// (QCAnchorText.localized).
+    func releaseTag() {
+        QCAnchorTags.release(anchorTag)
+        anchorTag = nil
+    }
     /// A picture drawn on (QCImageEdit) takes the place of the one it was made from: its place in the text, its name and its
     /// order too.
     func takeOver(from old: QCImage) {

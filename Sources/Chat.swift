@@ -483,7 +483,7 @@ final class QuickChatModel: ObservableObject {
     @discardableResult
     func copyQuestion(of turn: QuickChatTurn) -> Bool {
         // (a chip is its picture's name in the copy, never the picture)
-        let s = QCAnchorText.plain(turn.question) { t in turn.images.first { $0.anchorTag == t }?.title }
+        let s = QCAnchorText.plain(turn.question) { QCAnchorText.title($0, in: turn.images) }
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return false }
         pasteboard.clearContents()
@@ -509,7 +509,7 @@ final class QuickChatModel: ObservableObject {
     /// The whole open chat as Markdown (QuickChatMarkdown.chat): each message of the user's and each answer.
     var chatMarkdown: String {
         QuickChatMarkdown.chat(turns.map { turn in
-            QuickChatExchange(question: QCAnchorText.plain(turn.question) { t in turn.images.first { $0.anchorTag == t }?.title },
+            QuickChatExchange(question: QCAnchorText.plain(turn.question) { QCAnchorText.title($0, in: turn.images) },
                               images: turn.images.count, files: turn.files.map(\.name), answer: turn.answer)
         })
     }
@@ -735,10 +735,14 @@ final class QuickChatModel: ObservableObject {
         guard target != nil else { barProblem = .noProfile; return }
         dictationNote = nil
         QCImageViewer.shared.detach(ids: images.map(\.id))          // what is open on a picture that leaves the field (sent or queued) is a view only
-        let message = QCQueuedMessage(question: q, images: images, files: files, reading: fieldReading)
+        // the message keeps its chips as the indices of its own pictures, and gives their characters back to the pool: sent
+        // messages hold none of the 32
+        let message = QCQueuedMessage(question: QCAnchorText.localized(q, images: images), images: images, files: files, reading: fieldReading)
         recall = nil
+        anchors.undoableChange = false
         field = ""
         images = []; files = []; imageNote = nil
+        message.images.forEach { $0.releaseTag() }
         anchors.forget()          // what was cut from the text is sent or gone with the message
         fieldReading = [:]; preparing = 0
         barProblem = nil; screenAccessNote = false
@@ -801,7 +805,7 @@ final class QuickChatModel: ObservableObject {
         guard let i = queued.firstIndex(where: { $0.id == id }) else { return }
         let m = queued.remove(at: i)
         if ended == nil, field.isEmpty, images.isEmpty, files.isEmpty, preparing == 0 {
-            field = m.question; images = m.images; files = m.files
+            field = QCAnchorText.restored(m.question, images: m.images); images = m.images; files = m.files
             fieldReading = m.reading; preparing = m.reading.values.reduce(0, +)
             focusTick += 1
         }
@@ -811,7 +815,8 @@ final class QuickChatModel: ObservableObject {
 
     /// Ask about this: the selection, quoted, goes into the field after what is there, the caret after it.
     func quoteIntoField(_ selection: String) {
-        field = QCQuickText.draft(selection, after: field)
+        // (text from outside never brings a chip character into the field: only a picture does)
+        field = QCQuickText.draft(QCAnchorText.scrubbed(selection), after: field)
         focusTick += 1
     }
 
@@ -945,8 +950,13 @@ final class QuickChatModel: ObservableObject {
         QCImageViewer.shared.detach(ids: [id])
         if let img = images.first(where: { $0.id == id }) {
             anchors.keep(img)
-            if let t = img.anchorTag, QCAnchorText.tags(in: field).contains(t) { field = QCAnchorText.removing(t, from: field) }
+            if let t = img.anchorTag, QCAnchorText.tags(in: field).contains(t) {
+                anchors.undoableChange = true          // the field takes the chip out as an edit it can undo
+                field = QCAnchorText.removing(t, from: field)
+            }
         }
+        if anchors.chipHover == id { anchors.chipHover = nil }
+        if anchors.rowHover == id { anchors.rowHover = nil }
         images.removeAll { $0.id == id }
         imageNote = nil
         focusTick += 1
@@ -959,6 +969,7 @@ final class QuickChatModel: ObservableObject {
         let img = images[i]
         anchors.keep(img)
         QCImageViewer.shared.detach(ids: [img.id])
+        if anchors.chipHover == img.id { anchors.chipHover = nil }          // the lit chip is gone: no light left on its card
         images.remove(at: i)
         imageNote = nil
     }
@@ -969,8 +980,10 @@ final class QuickChatModel: ObservableObject {
     func pictureBackInText(tag: Int) -> Bool {
         if images.contains(where: { $0.anchorTag == tag }) { return true }
         guard let img = anchors.stash.first(where: { $0.anchorTag == tag }) else { return false }
-        guard images.count + files.count + preparing < QCImages.maxCount, sentImageBytes + waitingBytes + img.base64Size <= imageCap else {
-            say(QCAttach.note(overCount: 1, files: !files.isEmpty))
+        let hasRoom = images.count + files.count + preparing < QCImages.maxCount
+        guard hasRoom, sentImageBytes + waitingBytes + img.base64Size <= imageCap else {
+            // the note says which: five attachments a message, or what the chat holds in all
+            say(hasRoom ? QCAttach.note(chatFull: true, files: !files.isEmpty) : QCAttach.note(overCount: 1, files: !files.isEmpty))
             return false
         }
         anchors.unstash(img)
@@ -1091,7 +1104,7 @@ final class QuickChatModel: ObservableObject {
         let waitingImages: [QCImage] = waitingQuestion == nil ? [] : turns.last?.images ?? []
         let waitingFiles: [QCFile] = waitingQuestion == nil ? [] : turns.last?.files ?? []
         ended = nil
-        if let q = waitingQuestion { field = q; images = waitingImages; files = waitingFiles }
+        if let q = waitingQuestion { field = QCAnchorText.restored(q, images: waitingImages); images = waitingImages; files = waitingFiles }
         turns = []
         takeWebDefault(); takeInstructionsDefault()
         accountNote = nil
@@ -1137,6 +1150,7 @@ final class QuickChatModel: ObservableObject {
         // (the queued messages are what was typed too: another profile keeps them, a new chat throws them away, with
         // the pictures still being read for them)
         if !keepField {
+            anchors.undoableChange = false
             field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []; queueHeld = false
             anchors.forget()
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
@@ -1207,7 +1221,10 @@ final class QuickChatModel: ObservableObject {
     /// What would be asked again on another profile or account: what's typed, else the question a full limit stopped.
     func pendingQuestion() -> String {
         // (attachments still being read make the field not empty: what the field holds is what is sent, not the old question)
-        field.isEmpty && images.isEmpty && files.isEmpty && preparing == 0 ? (turns.last?.problem == .limitFull ? turns.last?.question ?? "" : "") : field
+        guard field.isEmpty && images.isEmpty && files.isEmpty && preparing == 0 else { return field }
+        // (a message's text has its own chips: as the field's, each picture's tag)
+        guard turns.last?.problem == .limitFull, let t = turns.last else { return "" }
+        return QCAnchorText.restored(t.question, images: t.images)
     }
 
     /// The images that go with pendingQuestion().
@@ -1681,7 +1698,7 @@ final class QuickChatModel: ObservableObject {
         // nothing asked yet and Claude Code isn't there: the bar says so and keeps the question
         // (with messages queued behind it, the failure stays on screen instead: the queue holds, nothing is lost)
         if p == .notInstalled || p == .noProfile, turns.count == 1, turns[i].answer.isEmpty, queued.isEmpty {
-            field = turns[i].question
+            field = QCAnchorText.restored(turns[i].question, images: turns[i].images)
             images = turns[i].images
             files = turns[i].files
             turns = []
@@ -2020,7 +2037,7 @@ final class QuickChat {
     /// the field as a quote, ready to edit and not sent; text already in the field stays above it.
     func openWith(text: String) {
         open()          // (a chat that ended is gone by now, so the field read below is the one the quote goes into)
-        let r = QCServiceProvider.field(existing: model.field, selection: text)
+        let r = QCServiceProvider.field(existing: model.field, selection: QCAnchorText.scrubbed(text))
         model.field = r.text
         if r.cut { model.dictationNote = QCServiceProvider.capNote }
         else if model.dictationNote == QCServiceProvider.capNote { model.dictationNote = nil }

@@ -20,7 +20,7 @@ struct QCQueuedView: View {
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .foregroundColor(QCColor.text)
-                        .textSelection(.enabled)
+                        .qcSelectable(QCSentText.selectable(message.question))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(QCColor.bubble))

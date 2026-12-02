@@ -198,6 +198,7 @@ extension QuickChatModel {
     /// An ask URL's text: Dictation stops, then the text goes into the field after what is there, the keyboard on it. With
     /// a send waiting it isn't added, and a line says so. Never sends.
     func addDraft(_ text: String) {
+        let text = QCAnchorText.scrubbed(text)          // (no chip character comes in from outside)
         if dictation != .off { dictate(false) }
         guard takesLinkDraft else { dictationNote = QCOpenURL.waitingLine; return }
         let r = QCOpenURL.draft(text, after: field)
