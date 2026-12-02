@@ -491,9 +491,9 @@ func imageViewerChecks() {
                   v.fitting && o.cursor(at: at(.zoomOut, zi)) === hand && o.cursor(at: at(.percent, zi)) === arrow
                   && o.cursor(at: at(.zoomIn, zi)) === hand && o.cursor(at: at(.fit, zi)) === arrow,
                   "\(o.cursor(at: at(.fit, zi)))")
-            check("viewer (pointer): the capsule's padding and the divider: the arrow, never the crosshair",
-                  o.cursor(at: NSPoint(x: cb.minX + 1, y: cb.midY)) === arrow && o.cursor(at: NSPoint(x: cb.midX, y: cb.minY + 1)) === arrow
-                  && o.cursor(at: at(.divider, zi)) === arrow && o.cursor(at: NSPoint(x: cb.maxX - 1, y: cb.midY)) === arrow)
+            check("viewer (pointer): the divider and just outside the capsule (above, below, to either side): the arrow, never the crosshair",
+                  o.cursor(at: at(.divider, zi)) === arrow && o.cursor(at: NSPoint(x: cb.midX, y: cb.minY - 1)) === arrow && o.cursor(at: NSPoint(x: cb.midX, y: cb.maxY + 1)) === arrow
+                  && o.cursor(at: NSPoint(x: cb.minX - 1, y: cb.midY)) === arrow && o.cursor(at: NSPoint(x: cb.maxX + 1, y: cb.midY)) === arrow)
             check("viewer (pointer): the pencil: the pointing hand", o.cursor(at: at(.pencil, zi)) === hand)
             v.togglePencil()
             let di = QCViewerBar.items(editable: true, pencil: true)
@@ -539,9 +539,9 @@ func imageViewerChecks() {
             o.cursorUpdate(with: move)
             check("viewer (pointer): a cursor update or a move over the picture puts the pen's pointer on (an event comes from the window under the pointer)",
                   applied.last === o.penCursor, "\(applied)")
-            o.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: o.convert(NSPoint(x: o.capsule.frame.minX + 1, y: o.capsule.frame.midY), to: nil), modifierFlags: [], timestamp: 0,
+            o.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: o.convert(NSPoint(x: o.capsule.frame.minX + (QCViewerBar.offset(of: .divider, in: QCViewerBar.items(editable: true, pencil: false)) ?? 0) + 3, y: o.capsule.frame.midY), to: nil), modifierFlags: [], timestamp: 0,
                                                   windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
-            check("viewer (pointer): …and a move onto a pill's padding the arrow", applied.last === arrow)
+            check("viewer (pointer): …and a move onto the capsule's divider the arrow", applied.last === arrow)
             let under = QCViewerOverlay.underPointer, pointer = QCViewerOverlay.pointer
             QCViewerOverlay.pointer = { _ in centre }
             applied.removeAll()
@@ -988,7 +988,7 @@ func imageViewerChecks() {
     // (the bar's own height at the width it is laid out in: its intrinsic one, as QuickChat.fit reads it)
     let leastAtBar = max(panel.minSize.height, host.fittingSize.height, host.intrinsicContentSize.height)
     if let narrowPic = solid(200, 300) {
-        autoreleasepool { v.show(narrowPic, edit: take) }
+        autoreleasepool { v.show(narrowPic) }          // (a picture that can't be drawn on: a portrait's panel at the chat's own 320, narrower than the bar's 520)
         let tallOpen = panel.frame
         spin(0.4)
         let settled = panel.frame
