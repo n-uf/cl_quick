@@ -144,6 +144,9 @@ enum QCViewerLayout {
     /// Cancel is the word at 12.5 pt semibold with 8 pt of padding each side: 58 pt.
     static let cancelWidth: CGFloat = 58
     static let cancelGap: CGFloat = 2
+    /// Apply, which takes the ✕'s place at the same right end while there are marks not yet saved ("Cancel | Apply"): the word
+    /// at 12.5 pt semibold with 8 pt of padding each side. The capsule's right edge stays put; it grows to the left.
+    static let applyWidth: CGFloat = 50
     /// The window's resize zones, which are macOS's: a band this wide inside every edge and a square this size at every
     /// corner. A press there is the window server's to resize with, so nothing of the lightbox takes it (not the strip's drag,
     /// not the overlay's views).
@@ -155,10 +158,30 @@ enum QCViewerLayout {
         CGRect(x: size.width - closeInset - closeSide, y: ((strip - closeSide) / 2).rounded(.down), width: closeSide, height: closeSide)
     }
 
-    /// The Cancel key's place (whether it is shown or not): just left of the ✕, level with it.
-    static func cancel(in size: CGSize) -> CGRect {
+    /// The Apply key's place (whether it is shown or not): in the ✕'s place, its right edge the ✕'s, level with it.
+    static func apply(in size: CGSize) -> CGRect {
         let x = close(in: size)
-        return CGRect(x: x.minX - cancelGap - cancelWidth, y: x.minY, width: cancelWidth, height: closeSide)
+        return CGRect(x: x.maxX - applyWidth, y: x.minY, width: applyWidth, height: closeSide)
+    }
+
+    /// The Cancel key's place (whether it is shown or not): just left of Apply, level with it.
+    static func cancel(in size: CGSize) -> CGRect {
+        let a = apply(in: size)
+        return CGRect(x: a.minX - cancelGap - cancelWidth, y: a.minY, width: cancelWidth, height: closeSide)
+    }
+
+    /// A zone of the picture card's visible top, which is 44 pt under the window's top edge: the card's top edge and its two
+    /// top corners resize the window as the window's own top edge and corners would (QCViewerOverlay's resize loop).
+    enum CardZone: Equatable { case top, topLeft, topRight }
+
+    /// The card zone at a point of the panel (flipped: from its top left): a band of `resizeBand` along the card's top edge,
+    /// a `resizeCorner` square at each top corner. All of it is under the strip, so it never meets the capsule, Cancel, Apply
+    /// or the ✕. (The sides and the bottom are the window's own: the card is edge to edge there.)
+    static func cardZone(at p: CGPoint, in size: CGSize) -> CardZone? {
+        guard p.y >= strip, p.y < strip + resizeCorner, p.x >= 0, p.x <= size.width else { return nil }
+        if p.x < resizeCorner { return .topLeft }
+        if p.x > size.width - resizeCorner { return .topRight }
+        return p.y < strip + resizeBand ? .top : nil
     }
 
     /// Whether a point of the panel (flipped: from its top left) is in a resize zone of the window.
@@ -187,7 +210,7 @@ enum QCViewerLayout {
 
     /// The least width the capsule and the ✕ need (the capsule's longest state, so the pencil never changes the panel's width).
     static func leastWidth(editable: Bool) -> CGFloat {
-        edge + QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: true)) + edge + (editable ? cancelWidth + cancelGap : 0) + closeSide + closeInset
+        edge + QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: true)) + edge + (editable ? cancelWidth + cancelGap + applyWidth : closeSide) + closeInset
     }
 
     /// The least panel the lightbox lays out in (a user's live resize stops there while it is up): the longest capsule and
@@ -237,10 +260,12 @@ enum QCViewerLayout {
         /// The capsule, centred in the strip.
         var capsule: CGRect
         var close: CGRect
-        /// The Cancel key left of the ✕; .zero while it is not shown (no marks not yet saved).
+        /// Cancel and Apply (the ✕'s place) while there are marks not yet saved; .zero while they are not shown.
         var cancel: CGRect = .zero
-        /// The capsule behind the ✕, and Cancel when it is shown: the ✕ never moves, the capsule grows to its left.
-        var corner: CGRect { cancel.isEmpty ? close : close.union(cancel) }
+        var apply: CGRect = .zero
+        /// The capsule at the strip's right end: the ✕ alone, or Cancel | Apply in its place; its right edge never moves, it
+        /// grows to the left.
+        var corner: CGRect { cancel.isEmpty ? close : cancel.union(apply) }
         /// The panel's size.
         var size: CGSize { CGSize(width: surface.width, height: surface.maxY) }
     }
@@ -258,7 +283,7 @@ enum QCViewerLayout {
         x0 = min(x0, (editable ? c.minX : x.minX) - edge - len)
         x0 = max(x0, edge)
         return Placed(surface: surface(in: size), capsule: CGRect(x: x0, y: ((strip - t) / 2).rounded(.down), width: len, height: t), close: x,
-                      cancel: editable && marks ? c : .zero)
+                      cancel: editable && marks ? c : .zero, apply: editable && marks ? apply(in: size) : .zero)
     }
 
     /// A press in the clear strip, off the capsule, the ✕ and the Cancel key, and off the window's resize zones (a press there

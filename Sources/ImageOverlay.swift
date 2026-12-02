@@ -31,6 +31,8 @@ final class QCViewerOverlay: NSView {
     let closeKey: QCViewerHost<QCViewerClose>
     /// Cancel, just left of the ✕: out only while the picture has marks not yet saved.
     let cancelKey: QCViewerHost<QCViewerCancel>
+    /// Apply, in the ✕'s place while there are marks not yet saved (the ✕ is out then): closes and keeps the marks.
+    let applyKey: QCViewerHost<QCViewerApply>
     /// The capsule: the zoom group, a divider, and the drawing group (not for a picture that can't be drawn on).
     let capsule: QCViewerHost<QCViewerCapsule>
     let card: QCViewerHost<QCPenCard>
@@ -64,6 +66,7 @@ final class QCViewerOverlay: NSView {
         self.viewer = viewer
         closeKey = QCViewerHost(rootView: QCViewerClose(viewer: viewer))
         cancelKey = QCViewerHost(rootView: QCViewerCancel(viewer: viewer))
+        applyKey = QCViewerHost(rootView: QCViewerApply(viewer: viewer))
         capsule = QCViewerHost(rootView: QCViewerCapsule(viewer: viewer))
         card = QCViewerHost(rootView: QCPenCard(viewer: viewer))
         super.init(frame: frame)
@@ -75,7 +78,9 @@ final class QCViewerOverlay: NSView {
         addSubview(cornerCap)
         addSubview(closeKey)
         addSubview(cancelKey)
+        addSubview(applyKey)
         cancelKey.isHidden = true
+        applyKey.isHidden = true
         addSubview(card)
         card.isHidden = true
         setAccessibilityRole(.group)
@@ -103,7 +108,9 @@ final class QCViewerOverlay: NSView {
         panel?.isMoving = false
     }
     override func mouseDown(with event: NSEvent) {
-        guard let p = placed, QCViewerLayout.dragsWindow(at: convert(event.locationInWindow, from: nil), in: p) else { return }
+        let at = convert(event.locationInWindow, from: nil)
+        if let zone = cardZone(at: at), let w = window { Self.trackResize(w, self, zone); return }
+        guard let p = placed, QCViewerLayout.dragsWindow(at: at, in: p) else { return }
         dragWindow(event)
     }
 
@@ -133,8 +140,82 @@ final class QCViewerOverlay: NSView {
     /// corner resizes. (The ✕ keeps its own place, which a corner square touches.)
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
-        if QCViewerLayout.inResizeZone(p, in: bounds.size), !closeKey.frame.contains(p) { return nil }
+        if QCViewerLayout.inResizeZone(p, in: bounds.size), !(placed?.corner ?? closeKey.frame).contains(p) { return nil }
+        // the picture card's visible top edge and top corners (44 pt under the window's own) are the overlay's: it resizes
+        if cardZone(at: p) != nil { return self }
         return super.hitTest(point)
+    }
+
+    // ── resizing from the picture card's visible top ───────────────────────────────────────────────────────────────────────
+    // The window's own top edge is 44 pt above the card, in the clear strip, where nobody looks for it: the card's top edge and
+    // its two top corners (the same zone sizes as AppKit's: a 6 pt band, a 14 pt square) resize the window as the window's edge
+    // and corners would: the bottom stays put and the top moves (the right or the left edge stays with the other corner).
+    // Every step goes through the same path as a drag by the window's own zones: the guard's limits (windowWillResize), the
+    // live fill of the zoom (windowDidResize), and, when it is let go, the hug and the anchor (onResized).
+
+    /// The card zone under a point of the overlay, none under the card's colour card or a visible key.
+    func cardZone(at p: CGPoint) -> QCViewerLayout.CardZone? {
+        guard let z = QCViewerLayout.cardZone(at: p, in: bounds.size) else { return nil }
+        if !card.isHidden, card.frame.contains(p) { return nil }
+        return z
+    }
+
+    /// The pointer of a card zone: the frame-resize pointer of its edge or corner (macOS 15), else the up-and-down one.
+    static func resizeCursor(_ zone: QCViewerLayout.CardZone) -> NSCursor {
+        if #available(macOS 15.0, *) {
+            switch zone {
+            case .top: return NSCursor.frameResize(position: .top, directions: .all)
+            case .topLeft: return NSCursor.frameResize(position: .topLeft, directions: .all)
+            case .topRight: return NSCursor.frameResize(position: .topRight, directions: .all)
+            }
+        }
+        return .resizeUpDown
+    }
+
+    /// What runs a drag from a card zone (a check replaces it: no pointer can be driven there). The default tracks the pointer
+    /// until it is let go, step by step through `resizeBegin`, `resizeApply` and `resizeEnd`.
+    static var trackResize: (NSWindow, QCViewerOverlay, QCViewerLayout.CardZone) -> Void = { w, o, zone in
+        guard let start = o.resizeBegin() else { return }
+        let from = NSEvent.mouseLocation
+        resizeCursor(zone).push()
+        while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            if e.type == .leftMouseUp { break }
+            let m = NSEvent.mouseLocation
+            o.resizeApply(zone, from: start, dx: m.x - from.x, dy: m.y - from.y)
+        }
+        NSCursor.pop()
+        o.resizeEnd()
+    }
+
+    /// A drag begins: the panel is told it is being sized (nothing else changes its frame meanwhile); its frame at the start.
+    func resizeBegin() -> NSRect? {
+        guard let p = window as? QuickChatPanel else { return nil }
+        p.beginResize()
+        return p.frame
+    }
+
+    /// One step: the pointer is `dx`, `dy` (screen points, y up) from where the drag began. The top edge follows it up or down
+    /// with the bottom fixed; a top corner also takes the width, the left one keeping the right edge, the right one the left.
+    /// The size is the guard's (the least the layout needs, the cap, what the chat's own content needs).
+    func resizeApply(_ zone: QCViewerLayout.CardZone, from start: NSRect, dx: CGFloat, dy: CGFloat) {
+        guard let p = window as? QuickChatPanel else { return }
+        var w = start.width, h = start.height + dy
+        switch zone {
+        case .top: break
+        case .topLeft: w = start.width - dx
+        case .topRight: w = start.width + dx
+        }
+        let proposed = NSSize(width: w, height: h)
+        let s = p.delegate?.windowWillResize?(p, to: proposed) ?? proposed
+        var f = NSRect(x: start.minX, y: start.minY, width: s.width, height: s.height)
+        if zone == .topLeft { f.origin.x = start.maxX - s.width }
+        p.setFrame(f, display: true)
+    }
+
+    /// The drag is let go: the panel is sized by the hug (and the anchor is where it was left): QuickChat's onResized.
+    func resizeEnd() {
+        (window as? QuickChatPanel)?.endResize()
+        refreshCursor()
     }
 
     /// A press in the clear strip must reach this window, not the one behind it: a non-opaque window passes the mouse through
@@ -171,15 +252,18 @@ final class QCViewerOverlay: NSView {
         if !card.isHidden, card.frame.contains(p) {
             return QCPenCard.key(at: CGPoint(x: p.x - card.frame.minX, y: p.y - card.frame.minY)) != nil ? .pointingHand : .arrow
         }
-        if closeKey.frame.contains(p) || (!cancelKey.isHidden && cancelKey.frame.contains(p)) { return .pointingHand }
+        if (!closeKey.isHidden && closeKey.frame.contains(p)) || (!cancelKey.isHidden && cancelKey.frame.contains(p))
+            || (!applyKey.isHidden && applyKey.frame.contains(p)) { return .pointingHand }
         if capsule.frame.contains(p) {
             let items = QCViewerBar.items(editable: viewer.editable, pencil: viewer.pencil)
             let item = QCViewerBar.item(at: CGPoint(x: p.x - capsule.frame.minX, y: p.y - capsule.frame.minY), in: items)
             return item.map { viewer.enabled($0) } == true ? .pointingHand : .arrow
         }
+        if let zone = cardZone(at: p) { return Self.resizeCursor(zone) }          // the card's top edge and corners resize the window
         if canvas.frame.contains(p) {
             if Self.commandHeld() { return .openHand }          // ⌘ over the picture: a press moves the window
-            return viewer.pencil ? penCursor : canvas.pannable ? .openHand : .arrow
+            if viewer.pencil { return penCursor }
+            return .openHand          // a picture larger than its surface pans, one that all shows moves the window: the open hand both ways
         }
         return .arrow
     }
@@ -308,8 +392,10 @@ final class QCViewerOverlay: NSView {
         canvas.needsDisplay = true
         cornerCap.frame = p.corner
         closeKey.frame = p.close
+        closeKey.isHidden = !p.cancel.isEmpty          // (Apply takes its place while there are marks not yet saved)
         cancelKey.isHidden = p.cancel.isEmpty
-        if !p.cancel.isEmpty { cancelKey.frame = p.cancel }
+        applyKey.isHidden = p.cancel.isEmpty
+        if !p.cancel.isEmpty { cancelKey.frame = p.cancel; applyKey.frame = p.apply }
         capsule.frame = p.capsule
         let showCard = viewer.settingsOpen && viewer.pencil && viewer.editable
         card.isHidden = !showCard
@@ -509,7 +595,8 @@ final class QCCanvasView: NSView {
     /// pencil or the zoom would do with it: nothing is drawn and nothing is panned. The window server's drag keeps the mouse
     /// until it is let go and returns then, with nothing of the gesture left for the picture.
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), let overlay = superview as? QCViewerOverlay {
+        // ⌘ held, or a picture that all shows and no pencil to draw with (nothing a drag would pan or draw): the window moves
+        if event.modifierFlags.contains(.command) || (!pencil && !pannable), let overlay = superview as? QCViewerOverlay {
             drawing = nil
             overlay.dragWindow(event)
             return
@@ -630,6 +717,19 @@ struct QCViewerCancel: View {
     var body: some View {
         QCCornerButton(symbol: "", help: "Close without saving the marks", key: "cancel", title: "Cancel", width: QCViewerLayout.cancelWidth) { viewer.cancel() }
             .frame(width: QCViewerLayout.cancelWidth, height: QCViewerLayout.closeSide)
+            .environment(\.colorScheme, .dark)
+            .ignoresSafeArea()
+    }
+}
+
+/// Apply, in the ✕'s place while there are marks not yet saved ("Cancel | Apply" in the capsule at the strip's right end, whose
+/// right edge stays put): the same style as Cancel, the word at 12.5 pt semibold. It does what the ✕ does: closes the viewer
+/// and keeps the marks (drawn into the picture, which takes the attachment's place). Help "Close and keep the marks".
+struct QCViewerApply: View {
+    @ObservedObject var viewer: QCImageViewer
+    var body: some View {
+        QCCornerButton(symbol: "", help: "Close and keep the marks", key: "apply", title: "Apply", width: QCViewerLayout.applyWidth) { viewer.close() }
+            .frame(width: QCViewerLayout.applyWidth, height: QCViewerLayout.closeSide)
             .environment(\.colorScheme, .dark)
             .ignoresSafeArea()
     }
