@@ -2927,8 +2927,14 @@ do {
     check("images: …and inserts no text (only the picture's chip)", tv.string == "\u{FFFC}" && QCAnchorText.stripped(m0.field).isEmpty && QCAnchorText.tags(in: m0.field).count == 1, "\(tv.string.debugDescription)")
     check("images: the thumbnail is a real picture", m0.images.first.map { $0.thumbnail.size.width > 0 && $0.thumbnail.size.height > 0 } == true)
     let tall1 = p.frame.height
-    // (and by the few points a line with a chip in it is taller than a plain one: the sketch's 24 pt against 18)
-    check("images: the bar grew to hold the card row, by its height and its gap (and the chip's line)", abs((tall1 - tall0) - (QCAttachRow.height + 8)) < 8, "\(tall0) → \(tall1)")
+    // (and by the few points a line with a chip in it is taller than a plain one: measured here from the field's own layout)
+    let chipExtra: CGFloat = {
+        guard let lm = tv.layoutManager, let tc = tv.textContainer else { return 0 }
+        lm.ensureLayout(for: tc)
+        return max(0, ceil(lm.usedRect(for: tc).height) - ceil((tv.font ?? .systemFont(ofSize: 15)).boundingRectForFont.height))
+    }()
+    check("images: the bar grew to hold the card row, by its height and its gap (and the chip line's extra \(chipExtra) pt)",
+          abs((tall1 - tall0) - (QCAttachRow.height + 8 + chipExtra)) < 3, "\(tall0) → \(tall1), chip extra \(chipExtra)")
     putI { $0.setData(NSBitmapImageRep(data: png(100, 100))?.tiffRepresentation ?? Data(), forType: .tiff) }
     _ = cmdV(); waitImages(2); spin(0.4)
     check("images: ⌘V with TIFF data adds a second", m0.images.count == 2, "\(m0.images.count)")

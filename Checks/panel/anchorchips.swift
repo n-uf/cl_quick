@@ -56,6 +56,66 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
           QCChipLook.field.height == 22 && QCChipLook.sent.height == 20 && QCChipLook.field.thumb == 16 && QCChipLook.sent.thumb == 14
             && QCChipLook.corner == 8 && QCChipLook.leading == 3 && QCChipLook.trailing == 8 && QCChipLook.gap == 6)
 
+    // ── what the request holds, and the text rules the review asked for (no view) ───────────────────────────────────────
+    do {
+        func pic(_ w: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> QCImage? { if case .success(let i) = QCImages.prepare(anchorPNG(w, 40, c)) { return i }; return nil }
+        guard let p0 = pic(60, (0.9, 0.2, 0.2)), let p1 = pic(70, (0.2, 0.9, 0.2)) else { print("FAIL anchors: sample pictures"); exit(1) }
+        let a = QCAnchorText.char(0), b = QCAnchorText.char(1)
+        func blocks(_ ps: [QuickChatPart]) -> [[String: Any]] {
+            let line = QuickChatParse.userLine(parts: ps)
+            return (((try? JSONSerialization.jsonObject(with: line)) as? [String: Any])?["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+        }
+        func whitespaceOnly(_ bs: [[String: Any]]) -> Bool {
+            bs.contains { ($0["type"] as? String) == "text" && (($0["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        for (n, text) in ["x \(a) \(b)", "\(a)\n\(b)", "\(a) \(b)", "x\n\(a)\t \n\(b)\n"].enumerated() {
+            let ps = QCAnchorText.parts(text, images: [p0, p1], files: [])
+            let bs = blocks(ps)
+            check("request: chips side by side send no whitespace-only text block (form \(n + 1) of 4)",
+                  !whitespaceOnly(bs) && bs.filter { ($0["type"] as? String) == "image" }.count == 2, "\(bs.map { $0["type"] ?? "?" }) \(text.debugDescription)")
+        }
+        check("request: …the words before the first picture stay", blocks(QCAnchorText.parts("x \(a) \(b)", images: [p0, p1], files: [])).map { $0["type"] as? String ?? "?" } == ["text", "image", "image"])
+        let guarded = blocks([.text(" "), .attachment(.image(p0.payload)), .text("\n"), .attachment(.image(p1.payload)), .text("  ")])
+        check("request: the engine itself drops a whitespace-only text part (a second guard)", guarded.map { $0["type"] as? String ?? "?" } == ["image", "image"], "\(guarded.map { $0["type"] ?? "?" })")
+        check("request: …and a plain message of words alone is still a string", {
+            let o = (try? JSONSerialization.jsonObject(with: QuickChatParse.userLine(parts: [.text("hello")]))) as? [String: Any]
+            return (o?["message"] as? [String: Any])?["content"] as? String == "hello" }())
+        let gone = QCAnchorText.parts("a \(QCAnchorText.char(3)) b", images: [p0, p1], files: [])
+        check("request: a chip with no picture goes with a space beside it, so the sent words have no double space",
+              gone.count == 3 && { if case .text("a b") = gone[2] { return true }; return false }(), "\(gone)")
+        check("anchors: a chip with no picture is taken out of a message's text with its space (no double space)",
+              QCAnchorText.resolved("a \(QCAnchorText.char(3)) b", count: 2) == "a b" && QCAnchorText.resolved("a \(a) b", count: 2) == "a \(a) b")
+        check("anchors: Backspace on a trailing chip leaves the words alone: \"see [chip]\" is \"see\"",
+              QCFieldAnchors.closedGap(old: "see \(a)", new: "see ") == NSRange(location: 3, length: 1)
+                && QCFieldAnchors.closedGap(old: "\(a) see", new: " see") == NSRange(location: 0, length: 1)
+                && QCFieldAnchors.closedGap(old: "a \(a) b", new: "a  b") == NSRange(location: 2, length: 1)
+                && QCFieldAnchors.closedGap(old: "see \(a)", new: "see") == nil && QCFieldAnchors.closedGap(old: "ab", new: "a") == nil)
+        check("anchors: text from outside is scrubbed of chip characters, nothing else touched",
+              QCAnchorText.scrubbed("a \(a)\(b) b ü") == "a  b ü" && QCAnchorText.scrubbed("plain") == "plain")
+        // a sent message's text and its copy
+        check("send: a bubble holding chips is not selectable by the system (its Copy gives the names); plain text is",
+              !QCSentText.selectable("a \(a) b") && QCSentText.selectable("a b"))
+        func widthOf(_ t: Text) -> CGFloat {
+            let r = ImageRenderer(content: t.font(.system(size: 14)).fixedSize()); r.scale = 1
+            return r.cgImage.map { CGFloat($0.width) } ?? 0
+        }
+        let mark = widthOf(QCSentText.text("a \(a)\u{0301} b", images: [p0])), plainW = widthOf(Text("a  b"))
+        check("send: a chip followed by a combining mark is still a chip in the bubble, the mark its words",
+              mark > plainW + 60, "\(mark) vs \(plainW)")
+        let one = QCSentText.chipImage(p0), two = QCSentText.chipImage(p0)
+        check("send: a picture's chip image for the bubble is made once per picture and size", one === two)
+        // the chat's own text: a message's chips are its pictures' indices
+        let global = QCImages.prepare(anchorPNG(50, 40, (0.3, 0.3, 0.9)))
+        if case .success(let g) = global, let t = g.tagForChip() {
+            let local = QCAnchorText.localized("see \(QCAnchorText.char(t)) now", images: [p0, g])
+            check("anchors: a message keeps its chips as the indices of its pictures", local == "see \(QCAnchorText.char(1)) now", local.debugDescription)
+            let back = QCAnchorText.restored(local, images: [p0, g])
+            check("anchors: …and a message taken back into the field gets each picture's tag again", back == "see \(QCAnchorText.char(t)) now" && g.anchorTag == t, back.debugDescription)
+            g.releaseTag()
+            check("anchors: a picture lets its chip character go back to the pool", g.anchorTag == nil)
+        } else { check("anchors: sample picture for the tags", false) }
+    }
+
     // ── paste: the chip goes in at the caret, the card stays ────────────────────────────────────────────────────────────
     chat.hide(); m.newChat(); chat.open(); spin(0.5)
     guard let tv = p.firstResponder as? QCTextView else { print("FAIL anchors: the field has the keyboard"); exit(1) }
@@ -256,6 +316,48 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
     tv.selectAll(nil); tv.deleteBackward(nil); spin(0.2)
     check("anchors: deleting every chip in the text takes every picture away", m.images.isEmpty && chips().isEmpty, "\(m.images.count)")
 
+    // ── text from outside never brings a chip; a deleted lit chip leaves no light; ⌘Z never revives a chip of text that is gone ─
+    putPNG(anchorPNG(200, 120, (0.5, 0.5, 0.2)))
+    caret(0); tv.paste(nil); waitImages(1)
+    if let pic = m.images.first, let t = pic.anchorTag {
+        let own = QCAnchorText.tags(in: m.field)
+        caret((m.field as NSString).length)
+        board.clearContents()
+        board.setString("x \(QCAnchorText.char(t)) y \(QCAnchorText.char((t + 1) % 32))", forType: .string)
+        tv.paste(nil); spin(0.3)
+        check("anchors: plain text that carries the chip character of a live picture is pasted without it: no second chip, the picture as it was",
+              QCAnchorText.tags(in: m.field) == own && m.images.count == 1 && m.images.first === pic && m.field.contains("x") && m.field.contains("y") && chips().count == 1,
+              "\(QCAnchorText.tags(in: m.field)) vs \(own) \(m.images.count) \(chips().count)")
+        check("anchors: …and the field's text and the model's are the same", QCAnchorText.serialize(tv.textStorage!) == m.field && tv.string.utf16.count == m.field.utf16.count)
+        m.quoteIntoField("quote \(QCAnchorText.char(t))"); spin(0.2)
+        m.addDraft("link \(QCAnchorText.char(t))"); spin(0.2)
+        check("anchors: a quote and a link's text bring no chip character either", QCAnchorText.tags(in: m.field) == own && m.images.count == 1, "\(QCAnchorText.tags(in: m.field))")
+        // the lit chip is deleted: its card keeps no light
+        m.anchors.chipHover = pic.id
+        if let i = at(pic) {
+            caret(i + 1)
+            tv.deleteBackward(nil); spin(0.2)
+            check("anchors: deleting the chip the pointer is on leaves nothing lit (the card's ring goes with it)", m.images.isEmpty && m.anchors.chipHover == nil && m.anchors.lit == nil,
+                  "\(m.images.count) \(String(describing: m.anchors.chipHover))")
+        } else { check("anchors: the chip is in the text", false) }
+    } else { check("anchors: a picture pasted for the outside-text checks", false) }
+    // chip A, a new chat, picture B (it has A's character back from the pool), ⌘Z twice: nothing is revived
+    m.newChat(); spin(0.3)
+    putPNG(anchorPNG(160, 100, (0.2, 0.7, 0.7)))
+    caret(0); tv.paste(nil); waitImages(1)
+    let tagA = m.images.first?.anchorTag
+    m.newChat(); spin(0.3)
+    check("anchors: a new chat clears the field's chips and its pictures", chips().isEmpty && m.images.isEmpty && !QCAnchorText.hasChips(m.field))
+    putPNG(anchorPNG(90, 90, (0.9, 0.6, 0.1)))
+    caret(0); tv.paste(nil); waitImages(1)
+    check("anchors: the new picture B takes the character A had (the pool is only for the pictures in the field)", m.images.first?.anchorTag == tagA && chips().count == 1,
+          "\(String(describing: m.images.first?.anchorTag)) vs \(String(describing: tagA))")
+    tv.undoManager?.undo(); spin(0.2)
+    tv.undoManager?.undo(); spin(0.2)
+    check("anchors: ⌘Z after a new chat undoes only what was done since (B's own chip); the chip of A before it is not brought back as B",
+          chips().isEmpty && m.images.isEmpty && !QCAnchorText.hasChips(m.field), "\(chips().count) \(m.images.count) \(m.field.debugDescription)")
+    m.newChat(); spin(0.2)
+
     // ── the sent message: the chips where they were written; what Claude receives ───────────────────────────────────────
     // (a model of its own on the stand-in `claude`: its line is what was written to it)
     do {
@@ -279,9 +381,13 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         // pictures put the other way round in the text than in the row: the second picture first
         cm.field = "Compare \(c2) with \(c1) and tell me which is right"
         cm.send()
+        // (a sent message's chips are the indices of its own pictures, invoice 0 and screenshot 1; it holds no chip character of the pool)
+        let l0 = QCAnchorText.char(0), l1 = QCAnchorText.char(1)
         check("send: the message is the user's, with its chips in the same places and the pictures behind them",
-              (cm.queued.first?.question ?? cm.turns.first?.question) == "Compare \(c2) with \(c1) and tell me which is right"
+              (cm.queued.first?.question ?? cm.turns.first?.question) == "Compare \(l1) with \(l0) and tell me which is right"
                 && cm.turns.first?.images.count == 2 && cm.field.isEmpty && cm.images.isEmpty, "\(cm.turns.first?.question.debugDescription ?? "-")")
+        check("send: …and a sent message holds no chip character of the 32 (they went back to the pool)",
+              cm.turns.first?.images.allSatisfy { $0.anchorTag == nil } == true, "")
         spinUntil(40) { cm.turns.count == 1 && cm.turns[0].phase == .done }
         spin(0.2)
         let line = c.lines.first ?? ""
@@ -296,7 +402,7 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
               content.compactMap { $0["text"] as? String } == ["Compare ", " with ", " and tell me which is right"], "\(content.compactMap { $0["text"] as? String })")
         // the same through the pure function, and the rules for a picture with no chip
         let imgs = cm.turns.first?.images ?? []
-        let parts = QCAnchorText.parts("a \(c1) b", images: imgs, files: [])
+        let parts = QCAnchorText.parts("a \(l0) b", images: imgs, files: [])
         check("request: a picture with no chip goes after the words, behind the ones that have chips (the order attached)",
               parts.count == 4 && { if case .text("a ") = parts[0] { return true }; return false }() && { if case .attachment(.image(let i)) = parts[1] { return i == imgs[0].payload }; return false }()
                 && { if case .text(" b") = parts[2] { return true }; return false }() && { if case .attachment(.image(let i)) = parts[3] { return i == imgs[1].payload }; return false }(), "\(parts.count)")
@@ -332,6 +438,51 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 
+    // ── two chips side by side reach Claude with no whitespace-only text block ───────────────────────────────────────────
+    do {
+        let c = imageFixChat("anchors-ws"), cm = c.m
+        func pics(_ n: Int) -> [QCImages.Source] { (0..<2).map { .data(anchorPNG(40 + n * 3 + $0, 30, (0.2 + 0.1 * CGFloat($0), 0.4, 0.6))) } }
+        cm.field = "x "
+        cm.anchors.selection = NSRange(location: 2, length: 0)
+        c.attach(pics(0))
+        let g = cm.images.compactMap(\.anchorTag).map { QCAnchorText.char($0) }
+        check("request: two pictures put in at once stand side by side in the text, one space between", g.count == 2 && cm.field == "x \(g[0]) \(g[1])", cm.field.debugDescription)
+        cm.send()
+        spinUntil(40) { cm.turns.count == 1 && cm.turns[0].phase == .done }
+        cm.field = ""
+        cm.anchors.selection = NSRange(location: 0, length: 0)
+        c.attach(pics(1))
+        let h = cm.images.compactMap(\.anchorTag).map { QCAnchorText.char($0) }
+        cm.field = h.count == 2 ? "\(h[0])\n\(h[1])" : ""
+        cm.send()
+        spinUntil(40) { cm.turns.count == 2 && cm.turns[1].phase == .done }
+        spin(0.2)
+        func shape(_ line: String) -> (types: [String], blank: Bool) {
+            let bs = (((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+            return (bs.map { $0["type"] as? String ?? "?" },
+                    bs.contains { ($0["type"] as? String) == "text" && (($0["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        }
+        let l = c.lines
+        check("request: \"x [a] [b]\" goes as the words and two pictures, no whitespace-only text block", l.count == 2 && shape(l[0]).types == ["text", "image", "image"] && !shape(l[0]).blank,
+              "\(l.map(shape))")
+        check("request: \"[a]\\n[b]\" goes as two pictures and nothing else", l.count == 2 && shape(l[1]).types == ["image", "image"] && !shape(l[1]).blank, "\(l.map(shape))")
+        cm.newChat(); cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
+    }
+
+    // ── sent messages hold none of the 32 chip characters ────────────────────────────────────────────────────────────────
+    do {
+        let c = imageFixChat("anchors-pool"), cm = c.m
+        for round in 0..<8 {
+            c.attach((0..<5).map { .data(anchorPNG(30 + round * 5 + $0, 24, (0.3, 0.5 + 0.05 * CGFloat($0), 0.7))) })
+            cm.send()
+        }
+        let sent = cm.turns.flatMap(\.images) + cm.queued.flatMap(\.images)
+        check("pool: forty pictures in eight messages are sent (asked or queued) and none holds a chip character", sent.count == 40 && sent.allSatisfy { $0.anchorTag == nil }, "\(sent.count)")
+        c.attach([.data(anchorPNG(99, 66, (0.8, 0.3, 0.3)))])
+        check("pool: …and a new picture still gets its chip", cm.images.count == 1 && cm.images[0].anchorTag != nil && QCAnchorText.tags(in: cm.field).count == 1, "\(cm.images.count) \(QCAnchorText.tags(in: cm.field).count)")
+        cm.newChat(); cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
+    }
+
     // ── a picture attached another way (the camera key lands as data with a name of its own) ─────────────────────────────
     do {
         let c = imageFixChat("anchors-camera"), cm = c.m
@@ -348,6 +499,11 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         let tag = cm.images.first?.anchorTag
         cm.removeImage(cm.images[0].id)
         check("anchors: …and the ✕ takes the chip with it, leaving the words", cm.field == "See" && cm.images.isEmpty && tag != nil, cm.field.debugDescription)
+        // a picture whose chip came back by ⌘Z but the chat already holds as many bytes as it can: the note says so
+        cm.imageCap = 1
+        let refused = tag.map { cm.pictureBackInText(tag: $0) }
+        check("anchors: a chip brought back when the chat holds all it can is refused, with the chat-full note (not the five-a-message one)",
+              refused == false && cm.imageNote == "This chat holds as many images as it can; start a new chat (⌘N) for more.", "\(String(describing: cm.imageNote))")
         cm.newChat(); cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 

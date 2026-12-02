@@ -15,8 +15,12 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   moves the picture's place in the sentence. Copying text with chips gives the words with the pictures' names, never a
   picture; pasting it again never doubles one. The sent message shows its chips in the question where they were written (20
   pt, the cards above the bubble stay), and **Claude gets the words and the pictures in that order**, so "this one" and
-  "the second" point at the right picture: text and image blocks interleaved. Pictures with no chip go after them, and a
-  message with no chip is sent as before. Nothing is written to disk.
+  "the second" point at the right picture: text and image blocks interleaved. With chips in the text, the files and the
+  pictures with no chip go after the words; a message with no chip is sent as before (pictures and files first, then the
+  words). Chips are only ever put in by a picture: text pasted, dropped, quoted or opened from a link never brings one. ↑
+  does not recall a message while the field holds chips (the field is not empty), and a recalled message comes back
+  without chips or pictures. The sent bubble's text with chips is not selectable by hand (its Copy key gives the words with
+  the pictures' names). Nothing is written to disk.
 - **The picture viewer is one window that follows the picture.** The window is the chat panel itself, with a clear 44 pt strip
   on top and the picture under it, edge to edge with rounded corners: no dim, no frame, nothing of the chat behind it. In
   the strip is one translucent capsule, centred (zoom: −, the percent, +, Fit, greyed while fitted; a divider; drawing: the
