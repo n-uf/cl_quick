@@ -771,6 +771,31 @@ func imageViewerChecks() {
         check("viewer (pinch): …and at its end the panel is sized once, to the picture at that zoom", panel.frame == wantFrame(landscape, CGFloat(v.percent))
               && panel.frame.height > grown.height && v.overlay?.canvas.pannable == false, "\(panel.frame) \(v.percent)")
         v.fit()
+        // the same pinch as the trackpad delivers it: magnify events handed to the window (sendEvent), at a point over the picture,
+        // which take the zoom whichever view or responder (the overlay with the keyboard, the hosting view, the chat's scroll view
+        // behind) the window would have routed them to; and to the overlay and the canvas directly. (No real gesture can be made
+        // here; what the window server routes to which window is for a real pointer.)
+        func magnify(_ delta: CGFloat, _ phase: NSEvent.Phase) -> NSEvent {
+            let e = FakeMagnifyEvent()
+            e.delta = delta; e.fakePhase = phase; e.fakeWindow = panel
+            e.at = o.canvas.convert(NSPoint(x: o.canvas.bounds.midX, y: o.canvas.bounds.midY), to: nil)
+            return e
+        }
+        let pinchFrom = panel.frame
+        panel.sendEvent(magnify(0.2, .began)); panel.sendEvent(magnify(0.2, .changed))
+        check("viewer (pinch): magnify events delivered to the panel zoom the picture live while the fingers move (100 → 144 %), the panel is not sized for each event",
+              abs(v.percent - 144) < 0.01 && !v.fitting && panel.frame == pinchFrom && v.overlay?.canvas.pannable == true, "\(v.percent) \(panel.frame) \(pinchFrom)")
+        panel.sendEvent(magnify(0, .ended))
+        check("viewer (pinch): …and the last event (ended) sizes the panel once, to the picture at that zoom, nothing handed on to the chat behind",
+              panel.frame == wantFrame(landscape, CGFloat(v.percent)) && panel.frame.height > pinchFrom.height && v.overlay?.canvas.pannable == false && m.field.isEmpty, "\(panel.frame) \(v.percent)")
+        v.fit()
+        o.canvas.magnify(with: magnify(0.3, .changed))
+        let viaCanvas = v.percent
+        v.fit()
+        o.magnify(with: magnify(0.3, .changed))
+        check("viewer (pinch): the canvas and the overlay (the first responder) take a magnify event the same way (+30 %)", abs(viaCanvas - 130) < 0.01 && abs(v.percent - 130) < 0.01, "\(viaCanvas) \(v.percent)")
+        o.magnify(with: magnify(0, .cancelled))
+        v.fit()
     }
     // a resize by the user sets the zoom to the largest that fills the picture's surface (above 100 % too: the most room
     // wins), the % following; when it ends the panel hugs the picture from the anchor the resized frame gives
@@ -1639,6 +1664,70 @@ func imageViewerChecks() {
             check("viewer: …whatever the mark (pen, highlighter, box, arrow)", every)
         } else { check("viewer: the opaque fixture is made", false) }
     }
+    // ── ⌘-drag moves the whole window from anywhere on the picture ──────────────────────────────────────────────────────────
+    // (the window server's own drag, wrapped as the strip's: a check hands it its own, as no pointer can be driven here)
+    QCImageViewer.enlargesSmall = false
+    v.close(keepStrokes: false)
+    m.newChat(); m.images = [a]; m.field = ""; spin(0.3)
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        func cmd(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [.command], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let c = o.canvas
+        func centreW() -> NSPoint { c.convert(NSPoint(x: c.bounds.midX, y: c.bounds.midY), to: nil) }
+        let wasDrag = QCViewerOverlay.drag, wasHeld = QCViewerOverlay.commandHeld
+        var dragged = 0, target = NSPoint.zero
+        QCViewerOverlay.drag = { w, _ in dragged += 1; w.setFrameOrigin(target) }
+        v.togglePencil()                              // the pencil on: a press on the picture would draw
+        let home = panel.frame
+        target = NSPoint(x: home.minX + 120, y: home.minY - 60)
+        let start = centreW()
+        c.mouseDown(with: cmd(.leftMouseDown, start))
+        c.mouseDragged(with: cmd(.leftMouseDragged, NSPoint(x: start.x + 40, y: start.y)))
+        c.mouseUp(with: cmd(.leftMouseUp, NSPoint(x: start.x + 40, y: start.y)))
+        let moved = panel.frame
+        check("viewer (⌘-drag): ⌘ held, a press and drag over the picture with the pencil on moves the window (the same wrapped drag as the strip's) and leaves no stroke",
+              dragged == 1 && moved.origin == target && moved.size == home.size && v.strokeCount == 0 && v.strokes.isEmpty && !c.stroking, "\(dragged) \(moved) \(target) \(v.strokeCount)")
+        check("viewer (⌘-drag): …the anchor follows the move", QuickChat.shared.lightboxAnchor.map { $0.top == moved.maxY - QCViewerLayout.strip && $0.midX == moved.midX } == true)
+        v.togglePencil()
+        v.zoomIn()
+        check("viewer (⌘-drag): a zoom after it grows the window from where it was left (the same top edge and middle), not from where it was",
+              v.percent == 150 && panel.frame.maxY == moved.maxY && abs(panel.frame.midX - moved.midX) <= 0.5 && panel.frame.height > moved.height && panel.frame.maxY != home.maxY,
+              "\(panel.frame) \(moved) \(home)")
+        v.fit()
+        // over a picture larger than its surface (a small screen caps the panel): ⌘-drag moves the window and does not pan it
+        let screenWas = QCQuiet.screen
+        QCQuiet.screen = NSRect(x: panel.frame.midX - 300, y: panel.frame.midY - 250, width: 600, height: 500)
+        v.zoomIn(); v.zoomIn(); v.zoomIn(); v.zoomIn()
+        let offBefore = c.offset, frameBefore = panel.frame
+        target = NSPoint(x: frameBefore.minX - 15, y: frameBefore.minY + 10)
+        let startZ = centreW()
+        c.mouseDown(with: cmd(.leftMouseDown, startZ))
+        c.mouseDragged(with: cmd(.leftMouseDragged, NSPoint(x: startZ.x + 50, y: startZ.y + 30)))
+        c.mouseUp(with: cmd(.leftMouseUp, NSPoint(x: startZ.x + 50, y: startZ.y + 30)))
+        check("viewer (⌘-drag): over a zoomed picture that would otherwise pan, ⌘-drag moves the window and does not pan it, and no closed hand is left",
+              c.pannable && c.offset == offBefore && dragged == 2 && panel.frame.origin == target && !c.panning, "\(c.offset) \(offBefore) \(dragged) \(panel.frame) \(target)")
+        // the pointer: ⌘ held over the picture is the open hand (with the pencil on, over a zoomed picture too); not held, as before
+        v.togglePencil()
+        QCViewerOverlay.commandHeld = { true }
+        let heldHand = o.cursor(at: NSPoint(x: c.frame.midX, y: c.frame.midY)) === NSCursor.openHand
+        QCViewerOverlay.commandHeld = { false }
+        let freeRing = o.cursor(at: NSPoint(x: c.frame.midX, y: c.frame.midY)) === o.penCursor
+        check("viewer (⌘-drag): ⌘ held over the picture the pointer is the open hand, with the pencil on too; let go, the pen's again", heldHand && freeRing)
+        v.togglePencil()
+        // the window's resize zones keep their presses with ⌘ held (nothing of the lightbox takes them), and a ⌘-click in one starts no drag
+        let zonesBefore = dragged
+        QCViewerOverlay.commandHeld = { true }
+        o.mouseDown(with: cmd(.leftMouseDown, o.convert(NSPoint(x: o.bounds.midX, y: 2), to: nil)))
+        check("viewer (⌘-drag): edges and corners still belong to the window's resize with ⌘ held: nothing of the lightbox is hit there and a ⌘-press in a zone starts no drag",
+              o.hitTest(o.convert(NSPoint(x: o.bounds.midX, y: 2), to: o.superview)) == nil && o.hitTest(o.convert(NSPoint(x: o.bounds.maxX - 3, y: o.bounds.maxY - 3), to: o.superview)) == nil && dragged == zonesBefore)
+        QCViewerOverlay.commandHeld = wasHeld
+        QCViewerOverlay.drag = wasDrag
+        QCQuiet.screen = screenWas
+        v.close(keepStrokes: false); spin(0.2)
+    } else { check("viewer (⌘-drag): the lightbox opens", false) }
+
     // ── Cancel: closes without saving the marks drawn since the picture was last saved ───────────────────────────────────────
     // (✕, Esc and ⌘W keep them, as before; Cancel drops this picture's unsaved marks only: what was saved into the attachment
     // earlier stays, and so do the marks of other pictures)
@@ -1834,4 +1923,19 @@ private func overlayPictures(into dir: String, take: @escaping (QCImage?) -> QCE
 /// A view that takes the keyboard, standing for a button of the lightbox that holds it.
 private final class ViewerKeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
+}
+
+/// A magnify event of the trackpad, as a check makes one (no real gesture can be driven there): its type, delta, phase, place and
+/// window are what the lightbox reads of it.
+private final class FakeMagnifyEvent: NSEvent {
+    var delta: CGFloat = 0
+    var fakePhase: NSEvent.Phase = .changed
+    var at = NSPoint.zero
+    var fakeWindow: NSWindow?
+    override var type: NSEvent.EventType { .magnify }
+    override var magnification: CGFloat { delta }
+    override var phase: NSEvent.Phase { fakePhase }
+    override var locationInWindow: NSPoint { at }
+    override var window: NSWindow? { fakeWindow }
+    override var modifierFlags: NSEvent.ModifierFlags { [] }
 }
