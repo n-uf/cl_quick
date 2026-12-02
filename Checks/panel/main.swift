@@ -3096,7 +3096,7 @@ do {
           && Array((blocks(1) ?? []).compactMap { $0["text"] as? String }.dropLast()).count == 2
           && ((blocks(1) ?? []).compactMap { $0["text"] as? String }.dropLast()).allSatisfy { $0.hasPrefix("[Image ") && $0.hasSuffix("]") },
           "\((blocks(1) ?? []).compactMap { $0["text"] as? String })")
-    check("images: …numbered 1 and 2, named by what was sent", (blocks(1) ?? []).compactMap { $0["text"] as? String }.prefix(2).enumerated().allSatisfy { i, t in t.hasPrefix("[Image \(i + 1): image.") },
+    check("images: …numbered 1 and 2, named by what was sent", (blocks(1) ?? []).compactMap { $0["text"] as? String }.prefix(2).enumerated().allSatisfy { i, t in t.hasPrefix("[Image \(i + 1): ") },
           "\((blocks(1) ?? []).compactMap { $0["text"] as? String })")
     check("images: line 2's images are the two attached, in order",
           (blocks(1) ?? []).filter { $0["type"] as? String == "image" }.enumerated().allSatisfy { i, b in

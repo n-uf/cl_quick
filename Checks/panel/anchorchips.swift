@@ -52,8 +52,9 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
     check("anchors: a long name is cut in the middle, the extension stays",
           QCChipLook.field.words(title: "a-very-long-screenshot-name-from-the-desktop-folder-2026-12-01-at-10.15.42.png", size: "1.5 MB").name.hasSuffix(".png")
             && QCChipLook.field.words(title: "a-very-long-screenshot-name-from-the-desktop-folder-2026-12-01-at-10.15.42.png", size: "1.5 MB").name.contains("…"))
-    check("anchors: the chip's measures are the sketch's: 22 pt in the field, 20 pt in a message; the thumbnail 16 and 14",
-          QCChipLook.field.height == 22 && QCChipLook.sent.height == 20 && QCChipLook.field.thumb == 16 && QCChipLook.sent.thumb == 14
+    check("anchors: the chip's measures: a 19 pt pill in the field, 17 pt in a message (the operator's lower pills); the thumbnail 16 and 14, 1.5 pt in",
+          QCChipLook.field.height == 19 && QCChipLook.sent.height == 17 && QCChipLook.field.thumb == 16 && QCChipLook.sent.thumb == 14
+            && (QCChipLook.field.height - QCChipLook.field.thumb) / 2 == 1.5 && (QCChipLook.sent.height - QCChipLook.sent.thumb) / 2 == 1.5
             && QCChipLook.corner == 8 && QCChipLook.leading == 3 && QCChipLook.trailing == 8 && QCChipLook.gap == 6)
 
     // ── what the request holds, and the text rules the review asked for (no view) ───────────────────────────────────────
@@ -156,6 +157,94 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         } else { check("anchors: sample picture for the tags", false) }
     }
 
+    // ── the pills at their lower height: three pills over two lines, spaced and centred on the text (a picture of it) ───────
+    do {
+        func pic(_ w: Int, _ c: (CGFloat, CGFloat, CGFloat), _ name: String) -> QCImage? {
+            guard case .success(let i) = QCImages.prepare(anchorPNG(w, 40, c)) else { return nil }
+            i.name = name
+            return i
+        }
+        let pm = QuickChatModel()
+        guard let i0 = pic(80, (0.2, 0.4, 0.7), "screenshot.png"), let i1 = pic(90, (0.7, 0.3, 0.3), "image.png"), let i2 = pic(100, (0.3, 0.7, 0.3), "invoice-2026-12.png") else { print("FAIL pills: sample pictures"); exit(1) }
+        pm.images = [i0, i1, i2]
+        let ch = pm.images.compactMap { $0.tagForChip() }.map { QCAnchorText.char($0) }
+        let text = "Compare \(ch[0]) with \(ch[1]) and tell me which of them is the right one \(ch[2]) please"
+        let font = NSFont.systemFont(ofSize: 15)
+        let view = QCTextView(frame: NSRect(x: 0, y: 0, width: 330, height: 120))
+        _ = view.layoutManager          // the classic text system, as the field has it (asking for it is what picks it)
+        view.isRichText = false
+        view.drawsBackground = true
+        view.backgroundColor = NSColor(QCColor.surface)          // the field box's colour, so the picture shows what the operator sees
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = true
+        view.anchors = pm.anchors
+        view.textStorage?.setAttributedString(QCAnchorText.attributed(text, attrs: [.font: font, .foregroundColor: NSColor(QCColor.text)], anchors: pm.anchors))
+        if let lm = view.layoutManager, let tc = view.textContainer {
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            view.setFrameSize(NSSize(width: 330, height: ceil(used.height)))
+            lm.ensureLayout(for: tc)
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                // the pills drawn, then where they are
+                var cells: [(cell: QCChipCell, index: Int)] = []
+                view.textStorage?.enumerateAttribute(.attachment, in: NSRange(location: 0, length: view.textStorage?.length ?? 0)) { v, r, _ in
+                    if let c = (v as? NSTextAttachment)?.attachmentCell as? QCChipCell { cells.append((c, r.location)) }
+                }
+                let frames = cells.compactMap { $0.cell.lastFrame }
+                check("pills: three pills are drawn, 19 pt high (the room around them 21)", frames.count == 3 && frames.allSatisfy { abs($0.height - 21) < 0.01 }, "\(frames)")
+                let lines = Set(frames.map { Int($0.minY.rounded()) })
+                check("pills: they stand on two lines at least (the text wraps)", lines.count >= 2, "\(lines.sorted())")
+                // two pills on lines under each other keep a gap of at least 2 pt between their pills
+                let sorted = frames.sorted { $0.minY < $1.minY }
+                var gaps: [CGFloat] = []
+                for (a, b) in zip(sorted, sorted.dropFirst()) where b.minY > a.maxY - 1 { gaps.append((b.minY + QCChipLook.vMargin) - (a.maxY - QCChipLook.vMargin)) }
+                check("pills: the pills of two wrapped lines are at least 2 pt apart (they no longer touch)", !gaps.isEmpty && gaps.allSatisfy { $0 >= 2 }, "\(gaps)")
+                // each pill's middle is the middle of its text line: neither raised nor sunk
+                var worst: CGFloat = 0, checked = 0
+                for (c, idx) in cells {
+                    guard let f = c.lastFrame, let lm2 = view.layoutManager else { continue }
+                    let frag = lm2.lineFragmentRect(forGlyphAt: lm2.glyphIndexForCharacter(at: idx), effectiveRange: nil)
+                    // the line's baseline, read from a letter of the same line (the chip's own glyph is placed by its offset)
+                    let ns = view.string as NSString
+                    var letter: Int?
+                    for d in [2, -2, 3, -3, 4, -4, 5, -5] {
+                        let k = idx + d
+                        guard k >= 0, k < ns.length, ns.character(at: k) != 0xFFFC, CharacterSet.letters.contains(UnicodeScalar(ns.character(at: k)) ?? " ") else { continue }
+                        let g = lm2.glyphIndexForCharacter(at: k)
+                        if lm2.lineFragmentRect(forGlyphAt: g, effectiveRange: nil) == frag { letter = g; break }
+                    }
+                    guard let lg = letter else { continue }
+                    let baseline = frag.minY + lm2.location(forGlyphAt: lg).y
+                    let textMid = baseline - (font.ascender + font.descender) / 2
+                    worst = max(worst, abs(f.midY - textMid))
+                    checked += 1
+                }
+                check("pills: the line's baseline was read for every pill", checked == 3, "\(checked)")
+                check("pills: each pill is level with the middle of its text line (within 1 pt)", worst < 1, "\(worst)")
+                if let dir = ProcessInfo.processInfo.environment["QC_PNG_DIR"] {
+                    // on the field box's colour, at 3x
+                    let scale: CGFloat = 3
+                    let w = Int(view.bounds.width + 24) * Int(scale), h = Int(view.bounds.height + 20) * Int(scale)
+                    if let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0), let g = NSGraphicsContext(bitmapImageRep: out) {
+                        NSGraphicsContext.saveGraphicsState()
+                        NSGraphicsContext.current = g
+                        g.cgContext.scaleBy(x: scale, y: scale)
+                        NSColor(QCColor.surface).setFill()
+                        NSRect(x: 0, y: 0, width: CGFloat(w) / scale, height: CGFloat(h) / scale).fill()
+                        rep.draw(in: NSRect(x: 12, y: 10, width: view.bounds.width, height: view.bounds.height))
+                        NSGraphicsContext.restoreGraphicsState()
+                        try? out.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("anchors-pills.png"))
+                    }
+                }
+            } else { check("pills: the field drawn into a picture", false) }
+        }
+        pm.images = []
+    }
+
     // ── paste: the chip goes in at the caret, the card stays ────────────────────────────────────────────────────────────
     chat.hide(); m.newChat(); chat.open(); spin(0.5)
     guard let tv = p.firstResponder as? QCTextView else { print("FAIL anchors: the field has the keyboard"); exit(1) }
@@ -208,7 +297,7 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
     check("anchors: the chip says the picture's name and size (a pasted picture is image.png)",
           one?.title == "image.png" && one?.sizeText.hasSuffix("KB") == true || one?.sizeText.hasSuffix(" B") == true, "\(String(describing: one?.title)) \(String(describing: one?.sizeText))")
     if let c = chips().first {
-        check("anchors: the chip is 22 pt high and about as wide as its parts need", c.cellSize().height == 22 && c.cellSize().width > 70 && c.cellSize().width <= 262, "\(c.cellSize())")
+        check("anchors: the chip is a 19 pt pill with 1 pt of room above and below, and about as wide as its parts need", c.cellSize().height == 21 && c.cellSize().width > 70 && c.cellSize().width <= 262, "\(c.cellSize())")
     }
 
     // ── two pictures, in the order they were put ────────────────────────────────────────────────────────────────────────
@@ -231,13 +320,13 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
 
     // ── the pointer pairs a card and its chip ───────────────────────────────────────────────────────────────────────────
     if let rep = drawn(), let a = chips().first(where: { $0.picture === one }), let f = a.lastFrame {
-        let unlit = px(rep, f.midX, f.minY + 0.75)
+        let unlit = px(rep, f.midX, f.minY + QCChipLook.vMargin + 0.75)
         check("anchors: no pointer, no chip is lit", chips().allSatisfy { !$0.isLit } && m.anchors.lit == nil)
         tv.hoverChip(at: NSPoint(x: f.midX, y: f.midY))
         check("anchors: the pointer on a chip lights its picture (and so its card)", m.anchors.chipHover == one?.id && m.anchors.lit == one?.id, "\(String(describing: m.anchors.lit))")
         check("anchors: only that chip is lit", chips().filter(\.isLit).map { $0.picture?.id } == [one?.id], "")
         if let lit = drawn() {
-            let ring = px(lit, f.midX, f.minY + 0.75)
+            let ring = px(lit, f.midX, f.minY + QCChipLook.vMargin + 0.75)
             // the 1.5 pt ring in QCColor.soft (C2C0B6) at the pill's edge, which an unlit chip has not
             check("anchors: a lit chip is drawn with the ring", ring.map { abs($0.r - 0xC2) < 40 && abs($0.g - 0xC0) < 40 && $0.a > 200 } == true && unlit.map { $0.a < 200 || $0.r < 0xA0 } == true,
                   "\(String(describing: ring)) vs \(String(describing: unlit))")
@@ -260,7 +349,7 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         m.anchors.rowHover = two?.id
         check("anchors: the pointer on a card lights its chip", chips().filter(\.isLit).map { $0.picture?.id } == [two?.id] && m.anchors.lit == two?.id)
         if let b = chips().first(where: { $0.picture === two }), let _ = drawn(), let bf = b.lastFrame, let lit = drawn() {
-            let ring = px(lit, bf.midX, bf.minY + 0.75)
+            let ring = px(lit, bf.midX, bf.minY + QCChipLook.vMargin + 0.75)
             check("anchors: …drawn with the same ring", ring.map { abs($0.r - 0xC2) < 40 && $0.a > 200 } == true, "\(String(describing: ring))")
         }
         m.anchors.rowHover = nil
