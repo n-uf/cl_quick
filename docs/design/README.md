@@ -7,6 +7,12 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [picture-viewer-tools-style-sketch.html](picture-viewer-tools-style-sketch.html): the picture viewer's tools in the
+  ✕'s look, with the new Cancel key beside it. A (recommended): the tools capsule in the ✕'s capsule look (#1C1C1A,
+  28 pt keys, the same hover and press fills and corner), ✕ and Cancel in their own capsule at the right; B: one
+  capsule from the tools to the ✕; C: no capsules, a solid strip with plain keys. Each at real size in the 520 pt
+  viewer (rest, hover a tool, pencil on, with marks), plus A at 900 pt, and today's strip as the reference.
+  Proposed 2026-12-01, not approved yet.
 - [picture-viewer-zoom-polish-sketch.html](picture-viewer-zoom-polish-sketch.html): the picture viewer's toolbar and
   growth: O picked, one window with a clear top strip (capsule and ✕), the panel growing with the zoom. Proposed 2026-12-01; O with lit keys V1 (clay icon, neutral highlight) picked
   and built 2026-12-01.
