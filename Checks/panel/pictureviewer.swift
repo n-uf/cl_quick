@@ -488,11 +488,11 @@ func imageViewerChecks() {
             let zi = QCViewerBar.items(editable: true, pencil: false)
             let arrow = NSCursor.arrow, hand = NSCursor.pointingHand
             check("viewer (pointer): the clear strip, round the capsule and the ✕: the arrow (a press there drags the window)",
-                  o.cursor(at: inO(dimAt)) === arrow && o.cursor(at: NSPoint(x: pic.midX, y: 2)) === arrow && o.cursor(at: NSPoint(x: cb.minX - 6, y: cb.midY)) === arrow
+                  o.cursor(at: inO(dimAt)) === arrow && o.cursor(at: NSPoint(x: pic.midX, y: 7)) === arrow && o.cursor(at: NSPoint(x: cb.minX - 6, y: cb.midY)) === arrow
                   && o.cursor(at: NSPoint(x: x.minX - 4, y: x.midY)) === arrow && o.cursor(at: NSPoint(x: pic.midX, y: pic.minY - 1)) === arrow)
             check("viewer (pointer): a fitted picture, not drawing (a drag moves the window, there is nothing to pan): the open hand, its rounded corners too",
-                  o.cursor(at: inO(centre)) === NSCursor.openHand && o.cursor(at: NSPoint(x: pic.minX + 0.5, y: pic.midY)) === NSCursor.openHand
-                  && o.cursor(at: NSPoint(x: pic.minX + 1, y: pic.minY + 20)) === NSCursor.openHand)
+                  o.cursor(at: inO(centre)) === NSCursor.openHand && o.cursor(at: NSPoint(x: pic.minX + 8, y: pic.midY)) === NSCursor.openHand
+                  && o.cursor(at: NSPoint(x: pic.minX + 8, y: pic.minY + 20)) === NSCursor.openHand)
             check("viewer (pointer): the ✕: the pointing hand, all of its square", o.cursor(at: NSPoint(x: x.midX, y: x.midY)) === hand
                   && o.cursor(at: NSPoint(x: x.minX + 1, y: x.minY + 1)) === hand && o.cursor(at: NSPoint(x: x.minX - 1, y: x.midY)) === arrow)
             check("viewer (pointer): the zoom's keys: the pointing hand; the percent (a value) and Fit greyed (fitted): the arrow",
@@ -1931,6 +1931,98 @@ func imageViewerChecks() {
         QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
         check("viewer (pinch log): …and a late magnify event after the close does nothing", v.overlay == nil)
     } else { check("viewer (plain drag): the lightbox opens", false) }
+
+    // ── the pointer is the lightbox's alone over the whole panel: the hidden chat's views (their I-beam) set none ──────────────────
+    // The hidden chat keeps its tracking areas (the selectable text of a message is a SwiftUI view with an I-beam of its own),
+    // so the window's sendEvent is where the lightbox decides: an event of an area that is not its own is not delivered, and the
+    // lightbox's pointer is set last after any other event (no pointer can be moved here: events are made and handed to it)
+    QCImageViewer.enlargesSmall = false
+    v.close(keepStrokes: false)
+    m.newChat(); m.images = [a]; m.field = ""; spin(0.3)
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        let applyWas = QCViewerOverlay.applyCursor, ownerWas = QCViewerOverlay.areaOwner
+        var last: NSCursor?
+        var sets = 0
+        QCViewerOverlay.applyCursor = { last = $0; sets += 1 }
+        func win(_ p: NSPoint) -> NSPoint { o.convert(p, to: nil) }
+        let ow = o.bounds.width, oh = o.bounds.height, strip = QCViewerLayout.strip
+        func tiff(_ cursor: NSCursor?) -> Data? { cursor?.image.tiffRepresentation }
+        func cursorEvent(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.enterExitEvent(with: type, location: win(p), modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+        }
+        // the chat's views that own a tracking area with a cursor-update option (what sets an I-beam over a message's text)
+        var chatViews: [NSView] = []
+        func walk(_ view: NSView) {
+            guard !o.owns(view) else { return }
+            if view.trackingAreas.contains(where: { $0.options.contains(.cursorUpdate) }) { chatViews.append(view) }
+            view.subviews.forEach(walk)
+        }
+        if let content = panel.contentView { walk(content) }
+        check("viewer (pointer): the hidden chat has views with cursor-updating tracking areas under the lightbox (what the gate is for)", !chatViews.isEmpty, "\(chatViews.count)")
+        // a grid of points over the whole panel: for every chat area that covers one, its event is not delivered, and the pointer set
+        // is the lightbox's for that point
+        var covering = 0, delivered = 0, wrong = 0
+        let cols = 9, rows = 7
+        for i in 0..<cols { for j in 0..<rows {
+            let p = NSPoint(x: (CGFloat(i) + 0.5) * ow / CGFloat(cols), y: (CGFloat(j) + 0.5) * oh / CGFloat(rows))
+            for view in chatViews {
+                let area = o.convert(view.visibleRect, from: view)
+                guard area.contains(p) else { continue }
+                covering += 1
+                QCViewerOverlay.areaOwner = { _ in view }
+                last = nil
+                if !o.takesPointer(cursorEvent(.cursorUpdate, p)) { delivered += 1 }
+                if last !== o.cursor(at: p) { wrong += 1 }
+            }
+        } }
+        check("viewer (pointer): over a grid of points on the panel, no cursor-update event of the hidden chat's areas is delivered, and the pointer set is the lightbox's for the point",
+              delivered == 0 && wrong == 0, "covering \(covering) delivered \(delivered) wrong \(wrong)")
+        QCViewerOverlay.areaOwner = { _ in o.canvas }
+        check("viewer (pointer): …an event of the lightbox's own area (the canvas, a key) goes on as it is", !o.takesPointer(cursorEvent(.cursorUpdate, NSPoint(x: ow / 2, y: oh / 2))))
+        QCViewerOverlay.areaOwner = { _ in nil }
+        check("viewer (pointer): …and an event with no area (a plain move) goes on", !o.takesPointer(cursorEvent(.cursorUpdate, NSPoint(x: ow / 2, y: oh / 2))))
+        QCViewerOverlay.areaOwner = ownerWas
+        // the lightbox sets the pointer last after any move delivered to the window: the picture (pen: its pointer, else the open
+        // hand), the clear strip and a key (arrow, hand), the window's edges and corners, the card's top
+        func moved(_ p: NSPoint) -> NSCursor? {
+            last = nil
+            panel.sendEvent(NSEvent.mouseEvent(with: .mouseMoved, location: win(p), modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+            return last
+        }
+        let mid = NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)
+        let zoomIn = QCViewerBar.offset(of: .zoomIn, in: QCViewerBar.items(editable: v.editable, pencil: v.pencil)) ?? 0
+        check("viewer (pointer): a move over the middle of the picture (pencil off) ends with the open hand, over the strip the arrow, over a key the pointing hand",
+              moved(mid) === NSCursor.openHand && moved(NSPoint(x: o.capsule.frame.maxX + 4, y: o.capsule.frame.midY)) === NSCursor.arrow
+              && moved(NSPoint(x: o.capsule.frame.minX + zoomIn + 4, y: o.capsule.frame.midY)) === NSCursor.pointingHand)
+        v.togglePencil()
+        check("viewer (pointer): …with the pencil on the pen's pointer over the picture (the whole of it: the middle, near the top and the bottom, near the sides)",
+              moved(mid) === o.penCursor && moved(NSPoint(x: ow / 2, y: strip + 30)) === o.penCursor && moved(NSPoint(x: ow / 2, y: oh - 20)) === o.penCursor
+              && moved(NSPoint(x: 30, y: oh / 2)) === o.penCursor && moved(NSPoint(x: ow - 30, y: oh / 2)) === o.penCursor)
+        v.togglePencil()
+        check("viewer (pointer): …the window's edges and corners (left, right, bottom, bottom corners, top corners at the window's) its frame-resize pointers, the card's top the card's",
+              tiff(moved(NSPoint(x: 3, y: oh / 2))) == tiff(QCViewerOverlay.windowCursor(.left)) && tiff(moved(NSPoint(x: ow - 3, y: oh / 2))) == tiff(QCViewerOverlay.windowCursor(.right))
+              && tiff(moved(NSPoint(x: ow / 2, y: oh - 3))) == tiff(QCViewerOverlay.windowCursor(.bottom)) && tiff(moved(NSPoint(x: 3, y: oh - 3))) == tiff(QCViewerOverlay.windowCursor(.bottomLeft))
+              && tiff(moved(NSPoint(x: ow - 3, y: oh - 3))) == tiff(QCViewerOverlay.windowCursor(.bottomRight)) && tiff(moved(NSPoint(x: 3, y: 3))) == tiff(QCViewerOverlay.windowCursor(.topLeft))
+              && tiff(moved(NSPoint(x: ow / 2, y: strip + 2))) == tiff(QCViewerOverlay.resizeCursor(.top)))
+        let zones: [(NSPoint, QCViewerLayout.WindowZone?)] = [
+            (NSPoint(x: 3, y: oh / 2), .left), (NSPoint(x: ow - 3, y: oh / 2), .right), (NSPoint(x: ow / 2, y: 3), .top), (NSPoint(x: ow / 2, y: oh - 3), .bottom),
+            (NSPoint(x: 3, y: 3), .topLeft), (NSPoint(x: ow - 3, y: 3), .topRight), (NSPoint(x: 3, y: oh - 3), .bottomLeft), (NSPoint(x: ow - 3, y: oh - 3), .bottomRight),
+            (NSPoint(x: 13, y: 13), .topLeft), (NSPoint(x: 15, y: 15), nil), (NSPoint(x: 7, y: oh / 2), nil), (NSPoint(x: ow / 2, y: 7), nil),
+        ]
+        check("viewer (pointer): the window's zones: edges 6 pt, corner squares 14 pt, as the window's own resize (the hit test agrees)",
+              zones.allSatisfy { QCViewerLayout.windowZone(at: $0.0, in: o.bounds.size) == $0.1 && (QCViewerLayout.inResizeZone($0.0, in: o.bounds.size) == ($0.1 != nil)) },
+              "\(zones.map { String(describing: QCViewerLayout.windowZone(at: $0.0, in: o.bounds.size)) })")
+        QCViewerOverlay.applyCursor = applyWas
+        v.close(keepStrokes: false); spin(0.2)
+        // closed: the chat is as it was (nothing was removed from it: its cursor rectangles are back and none of its areas is held)
+        sets = 0
+        QCViewerOverlay.applyCursor = { _ in sets += 1 }
+        panel.sendEvent(cursorEvent(.cursorUpdate, NSPoint(x: ow / 2, y: oh / 2)))
+        check("viewer (pointer): closed, the window's events go to the chat as before (the lightbox sets no pointer, no cursor rectangle is held off) and its views are no longer covered",
+              sets == 0 && QCCursorRects.count(panel) == 0 && chatViews.allSatisfy { !QCImageViewer.shared.covers($0) } && v.overlay == nil, "\(sets) \(QCCursorRects.count(panel))")
+        QCViewerOverlay.applyCursor = applyWas
+    } else { check("viewer (pointer): the lightbox opens", false) }
 
     // the viewer closed during a card-edge drag (a key, a send): the drag's loop is the real one, fed a stand-in pointer
     QCImageViewer.enlargesSmall = false
