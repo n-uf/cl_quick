@@ -90,6 +90,13 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
                 && QCFieldAnchors.closedGap(old: "\(a) see", new: " see") == NSRange(location: 0, length: 1)
                 && QCFieldAnchors.closedGap(old: "a \(a) b", new: "a  b") == NSRange(location: 2, length: 1)
                 && QCFieldAnchors.closedGap(old: "see \(a)", new: "see") == nil && QCFieldAnchors.closedGap(old: "ab", new: "a") == nil)
+        check("anchors: a message's text read plain closes the gap of a chip with no picture (Copy, the Markdown copy)",
+              QCAnchorText.plain("a \(QCAnchorText.char(3)) b \(a)", count: 2) { _ in "N.png" } == "a b N.png")
+        let anyEvent: (NSEvent.EventType, Int, NSEvent.ModifierFlags) -> Bool = { QCTextView.isPlainClick($0, clickCount: $1, flags: $2) }
+        check("anchors: a plain single click on a chip opens it, also with Caps Lock on; Shift, Control, Option, Command, a double click and a right click are the text view's",
+              anyEvent(.leftMouseDown, 1, []) && anyEvent(.leftMouseDown, 1, .capsLock) && anyEvent(.leftMouseDown, 1, [.capsLock, .numericPad, .function])
+                && !anyEvent(.leftMouseDown, 1, .shift) && !anyEvent(.leftMouseDown, 1, .control) && !anyEvent(.leftMouseDown, 1, .option)
+                && !anyEvent(.leftMouseDown, 1, .command) && !anyEvent(.leftMouseDown, 2, []) && !anyEvent(.rightMouseDown, 1, []))
         check("anchors: text from outside is scrubbed of chip characters, nothing else touched",
               QCAnchorText.scrubbed("a \(a)\(b) b ü") == "a  b ü" && QCAnchorText.scrubbed("plain") == "plain")
         // a sent message's text and its copy
@@ -346,7 +353,12 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
     putPNG(anchorPNG(160, 100, (0.2, 0.7, 0.7)))
     caret(0); tv.paste(nil); waitImages(1)
     let tagA = m.images.first?.anchorTag
+    if let pictureA = m.images.first { _ = QCSentText.chipImage(pictureA) }
+    let heldBefore = QCSentText.cachedChips
+    m.anchors.undoableText = "a mark left over"
     m.newChat(); spin(0.3)
+    check("anchors: a new chat lets go of the bubbles' chip pictures (they hold thumbnails), and of a mark left on the field's undo",
+          heldBefore > 0 && QCSentText.cachedChips == 0 && m.anchors.undoableText == nil, "\(heldBefore) → \(QCSentText.cachedChips)")
     check("anchors: a new chat clears the field's chips and its pictures", chips().isEmpty && m.images.isEmpty && !QCAnchorText.hasChips(m.field))
     putPNG(anchorPNG(90, 90, (0.9, 0.6, 0.1)))
     caret(0); tv.paste(nil); waitImages(1)
