@@ -385,10 +385,20 @@ final class QCFieldAnchors: ObservableObject {
 
 /// The chip's measures and look: the sketch's, read from the app's own tokens.
 struct QCChipLook {
-    /// 22 pt in the field (15 pt text), 20 pt in a sent message (14 pt text).
+    /// The pill: 19 pt in the field (15 pt text), 17 pt in a sent message (14 pt text); the thumbnail 1.5 pt in from its edge.
     let height: CGFloat
     let thumb: CGFloat
     let thumbCorner: CGFloat
+    /// A little room above and below the pill, in the line: pills on two wrapped lines never touch.
+    static let vMargin: CGFloat = 1
+    /// What the pill and its room take in the line.
+    var cellHeight: CGFloat { height + 2 * Self.vMargin }
+    /// How far the room's bottom hangs below the baseline of `fontSize` text, so the pill's middle is level with the middle of
+    /// the text line (its ascent and descent): neither raised nor sunk.
+    func drop(fontSize: CGFloat) -> CGFloat {
+        let f = NSFont.systemFont(ofSize: fontSize)
+        return cellHeight / 2 - (f.ascender + f.descender) / 2
+    }
     static let corner: CGFloat = 8
     static let leading: CGFloat = 3
     static let trailing: CGFloat = 8
@@ -396,8 +406,8 @@ struct QCChipLook {
     /// The room beside the pill, to the text around it.
     static let margin: CGFloat = 1
     static let maxWidth: CGFloat = 260
-    static let field = QCChipLook(height: 22, thumb: 16, thumbCorner: 4)
-    static let sent = QCChipLook(height: 20, thumb: 14, thumbCorner: 3)
+    static let field = QCChipLook(height: 19, thumb: 16, thumbCorner: 4)
+    static let sent = QCChipLook(height: 17, thumb: 14, thumbCorner: 3)
 
     static let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let sizeFont = NSFont.systemFont(ofSize: 11)
@@ -433,7 +443,7 @@ struct QCChipLook {
     /// Draws the pill into `frame` (the cell's frame, margin included) in the current graphics context, whose y runs
     /// down when `flipped`.
     func draw(in frame: NSRect, words w: Words, image: NSImage?, lit: Bool, flipped: Bool) {
-        let pill = frame.insetBy(dx: Self.margin, dy: 0)
+        let pill = frame.insetBy(dx: Self.margin, dy: Self.vMargin)
         let shape = NSBezierPath(roundedRect: pill, xRadius: Self.corner, yRadius: Self.corner)
         NSColor(lit ? QCCornerKeyStyle.litFill : QCColor.hover).setFill()
         shape.fill()
@@ -477,7 +487,7 @@ struct QCChipLook {
     /// The chip as a picture, for a sent message's text (SwiftUI's Text takes an image in the line), drawn in the dark look.
     func image(title: String, size: String, thumbnail: NSImage?) -> NSImage {
         let w = words(title: title, size: size)
-        let frame = NSRect(x: 0, y: 0, width: width(w), height: height)
+        let frame = NSRect(x: 0, y: 0, width: width(w), height: cellHeight)
         let img = NSImage(size: frame.size, flipped: true) { r in
             NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
                 self.draw(in: r, words: w, image: thumbnail, lit: false, flipped: true)
@@ -512,9 +522,9 @@ final class QCChipCell: NSTextAttachmentCell {
         let p = picture
         return look.words(title: p?.title ?? "image.png", size: p?.sizeText ?? "")
     }
-    override func cellSize() -> NSSize { NSSize(width: look.width(words), height: look.height) }
-    /// The pill sits a little below the baseline, so its middle is level with the middle of the 15 pt text.
-    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -5) }
+    override func cellSize() -> NSSize { NSSize(width: look.width(words), height: look.cellHeight) }
+    /// The pill sits a little below the baseline, so its middle is level with the middle of the 15 pt text line.
+    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -look.drop(fontSize: 15)) }
     override func wantsToTrackMouse() -> Bool { false }
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
         lastFrame = cellFrame
@@ -552,7 +562,7 @@ enum QCSentText {
             if let u = ch.utf16.first, let i = QCAnchorText.tag(of: u) {
                 piece(start, n); start = n + 1
                 if images.indices.contains(i), placed.insert(i).inserted {
-                    out = out + Text(Image(nsImage: chipImage(images[i]))).baselineOffset(-5)
+                    out = out + Text(Image(nsImage: chipImage(images[i]))).baselineOffset(-QCChipLook.sent.drop(fontSize: 14))
                 }
                 if ch.utf16.count > 1 { out = out + Text(String(ch.unicodeScalars.dropFirst())) }
             }
