@@ -1830,30 +1830,51 @@ func imageViewerChecks() {
         QCViewerOverlay.trackResize = wasTrack
         // the steps: the bottom stays, the top follows the pointer (up = taller), a top corner takes the width and keeps the far side
         let f0 = panel.frame
-        let s0 = o.resizeBegin() ?? .zero
-        check("viewer (card edge): a drag is the panel's own resize while it lasts (the lightbox does not size it)", s0 == f0 && !panel.isIdle)
-        o.resizeApply(.top, from: s0, dx: 17, dy: 30)
+        let held = o.resizeBegin()
+        let s0 = held?.frame ?? .zero
+        check("viewer (card edge): a drag is the panel's own resize while it lasts (the lightbox does not size it); the panel is handed back to the drag", held === panel && s0 == f0 && !panel.isIdle)
+        o.resizeApply(.top, on: panel, from: s0, dx: 17, dy: 30)
         let ft = panel.frame
         check("viewer (card edge): the top edge dragged up 30 pt: 30 pt taller, the bottom and both sides where they were (the pointer's sideways does nothing)",
               ft.minY == f0.minY && ft.width == f0.width && ft.minX == f0.minX && abs(ft.height - (f0.height + 30)) < 0.01, "\(ft) \(f0)")
-        o.resizeApply(.topLeft, from: s0, dx: -30, dy: 0)
+        o.resizeApply(.topLeft, on: panel, from: s0, dx: -30, dy: 0)
         let fl = panel.frame
         check("viewer (card edge): the top left corner dragged 30 pt left: 30 pt wider with the right edge where it was, the height the same",
               fl.maxX == f0.maxX && fl.minY == f0.minY && abs(fl.width - (f0.width + 30)) < 0.01 && fl.height == f0.height, "\(fl) \(f0)")
-        o.resizeApply(.topRight, from: s0, dx: 30, dy: 20)
+        o.resizeApply(.topRight, on: panel, from: s0, dx: 30, dy: 20)
         let fr = panel.frame
         check("viewer (card edge): the top right corner dragged 30 pt right and 20 up: wider and taller, the left edge and the bottom where they were",
               fr.minX == f0.minX && fr.minY == f0.minY && abs(fr.width - (f0.width + 30)) < 0.01 && abs(fr.height - (f0.height + 20)) < 0.01, "\(fr) \(f0)")
-        o.resizeApply(.topLeft, from: s0, dx: 400, dy: 0)
+        o.resizeApply(.topLeft, on: panel, from: s0, dx: 400, dy: 0)
         let least = QCViewerLayout.leastWidth(editable: v.editable)
         check("viewer (card edge): dragged far narrower it stops at the least the controls need, the right edge still where it was (the guard's, as the window's own zones)",
               panel.frame.width >= least - 0.01 && panel.frame.maxX == f0.maxX && panel.frame.width < f0.width, "\(panel.frame) \(least)")
-        o.resizeApply(.topRight, from: s0, dx: 0, dy: 5000)
+        o.resizeApply(.topRight, on: panel, from: s0, dx: 0, dy: 5000)
         check("viewer (card edge): …and dragged far taller it stops at the cap (85 % of the screen), the bottom where it was",
               panel.frame.height <= (QCQuiet.screen.height * 0.85).rounded(.up) + 0.5 && panel.frame.minY == f0.minY, "\(panel.frame) \(QCQuiet.screen)")
-        o.resizeApply(.top, from: s0, dx: 0, dy: 0)
-        o.resizeEnd()
+        // let go on a size that is not the picture's shape: the window-zone resize's end (QuickChat.onResized): the panel hugs the
+        // picture from where the drag left it (the top edge and the middle kept, no band), and that is the new anchor
+        o.resizeApply(.topRight, on: panel, from: s0, dx: 30, dy: 20)
+        let released = panel.frame
+        o.resizeEnd(panel)
+        spin(0.15)
         check("viewer (card edge): let go, the panel is its own again (idle) and the lightbox is still open", panel.isIdle && v.overlay === o, "\(panel.isIdle)")
+        check("viewer (card edge): …and the panel hugs the picture: the top edge and the middle where the drag left them, no band on the height, and none on the width unless the panel is at its least (517: a small picture is centred then); nothing to pan",
+              panel.frame.maxY == released.maxY && abs(panel.frame.midX - released.midX) <= 0.5 && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.5
+              && (abs(o.canvas.display.width - o.canvas.bounds.width) <= 1.5 || panel.frame.width <= least + 0.01) && !o.canvas.pannable, "\(panel.frame) \(released) \(o.canvas.display) \(o.canvas.bounds)")
+        check("viewer (card edge): …the anchor is where it was left (the top edge under the strip, the middle), so the next zoom grows from there",
+              QuickChat.shared.lightboxAnchor.map { $0.top == panel.frame.maxY - QCViewerLayout.strip && abs($0.midX - panel.frame.midX) <= 0.5 } == true,
+              "\(String(describing: QuickChat.shared.lightboxAnchor)) \(panel.frame)")
+        // the top never goes above the screen's visible frame (under the menu bar): the panel with its top 10 pt under it, dragged up 200
+        let here = panel.frame
+        panel.setFrameOrigin(NSPoint(x: here.minX, y: QCQuiet.screen.maxY - 10 - here.height))
+        if let h2 = o.resizeBegin() {
+            let sTop = h2.frame
+            o.resizeApply(.top, on: panel, from: sTop, dx: 0, dy: 200)
+            check("viewer (card edge): dragged up past the screen's top the panel stops there (not under the menu bar), the bottom where it was",
+                  panel.frame.maxY <= QCQuiet.screen.maxY + 0.01 && panel.frame.minY == sTop.minY && panel.frame.height >= sTop.height, "\(panel.frame) \(QCQuiet.screen) \(sTop)")
+            o.resizeEnd(h2)
+        } else { check("viewer (card edge): a drag begins at the top of the screen", false) }
         // the colour card over the zone keeps its own presses
         v.togglePencil(); v.toggleSettings()
         check("viewer (card edge): under the colour card there is no resize zone (it is the card's)",
@@ -1879,17 +1900,29 @@ func imageViewerChecks() {
         check("viewer (pinch log): a magnify event the panel gets is logged (where it was seen, its type and phase, whether the app is active and the panel key)",
               lines.count == 1 && lines[0].hasPrefix("panel magnify phase=") && lines[0].contains("appActive=") && lines[0].contains("panelKey="), "\(lines)")
         // a magnify given to another app (the pointer over the panel): the global monitor zooms
+        let topWas = QCViewerGesture.topWindow
         QCViewerGesture.pointer = { NSPoint(x: panel.frame.midX, y: panel.frame.midY) }
+        QCViewerGesture.topWindow = { _ in panel.windowNumber }
         lines = []
         v.fit()
         QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
         check("viewer (pinch log): a magnify event given to another app, the pointer inside the panel, is logged and zooms the picture (+30 %)",
               lines.count == 1 && lines[0].hasPrefix("global magnify") && lines[0].contains("pointerInPanel=true") && abs(v.percent - p0 * 1.3) < 0.01, "\(lines) \(v.percent) \(p0)")
+        // another app's window covering the panel at the pointer (the window on top there is not the panel): the picture is hidden,
+        // so a pinch over that window does not zoom it
+        QCViewerGesture.topWindow = { _ in panel.windowNumber + 1 }
+        lines = []
+        v.fit()
+        QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
+        check("viewer (pinch log): …a window covering the panel at the pointer: logged as not over the panel, and the picture does not zoom",
+              lines.count == 1 && lines[0].contains("pointerInPanel=false") && abs(v.percent - p0) < 0.01, "\(lines) \(v.percent)")
+        QCViewerGesture.topWindow = { _ in panel.windowNumber }
         QCViewerGesture.pointer = { NSPoint(x: panel.frame.maxX + 50, y: panel.frame.midY) }
         lines = []
         v.fit()
         QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
         check("viewer (pinch log): …the pointer outside the panel, it is logged and does nothing", lines.count == 1 && lines[0].contains("pointerInPanel=false") && abs(v.percent - p0) < 0.01, "\(lines) \(v.percent)")
+        QCViewerGesture.topWindow = topWas
         QCViewerGesture.pointer = pointerWas
         QCViewerGesture.sink = nil
         QCViewerOverlay.drag = wasDrag
@@ -1898,6 +1931,32 @@ func imageViewerChecks() {
         QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
         check("viewer (pinch log): …and a late magnify event after the close does nothing", v.overlay == nil)
     } else { check("viewer (plain drag): the lightbox opens", false) }
+
+    // the viewer closed during a card-edge drag (a key, a send): the drag's loop is the real one, fed a stand-in pointer
+    QCImageViewer.enlargesSmall = false
+    let barBeforeDrag = panel.frame
+    autoreleasepool { v.show(p1, edit: take) }
+    if let o = v.overlay {
+        func mev(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let nextWas = QCViewerOverlay.nextResizeEvent, pointerWas = QCViewerOverlay.pointerLocation
+        var step = 0
+        QCViewerOverlay.pointerLocation = { NSPoint(x: 0, y: CGFloat(step) * 10) }
+        QCViewerOverlay.nextResizeEvent = { _ in
+            step += 1
+            if step == 2 { v.close(keepStrokes: false) }          // (closed during the drag)
+            return step < 4 ? mev(.leftMouseDragged) : mev(.leftMouseUp)
+        }
+        QCViewerOverlay.trackResize(panel, o, .top)
+        spin(0.2)
+        check("viewer (card edge): the viewer closed during the drag: the drag's loop stops, the panel is told it is over (not left \"being sized\") and is its own again",
+              step == 2 && v.overlay == nil && panel.isIdle && !panel.isResizing, "\(step) \(panel.isIdle)")
+        check("viewer (card edge): …and the close that waited for the drag's end happens: the panel is back as it was, the chat shown",
+              !QCLightboxState.shared.up && QuickChat.shared.lightboxFrame == nil && panel.frame == barBeforeDrag, "\(panel.frame) \(barBeforeDrag)")
+        QCViewerOverlay.nextResizeEvent = nextWas
+        QCViewerOverlay.pointerLocation = pointerWas
+    } else { check("viewer (card edge): the lightbox opens", false) }
 
     // ── Cancel: closes without saving the marks drawn since the picture was last saved ───────────────────────────────────────
     // (✕, Esc and ⌘W keep them, as before; Cancel drops this picture's unsaved marks only: what was saved into the attachment
@@ -1966,6 +2025,18 @@ func imageViewerChecks() {
     spin(0.3)
     check("viewer (cancel): another picture's marks survive a Cancel: b's (kept when c's thumbnail was pressed) are in b, c's are not in c, which is unchanged",
           m.images[1] !== saved1 && near(pixel(m.images[1], 100, 80), clay) && near(pixel(m.images[1], 100, 50), clay) && m.images[2] === c && v.overlay == nil, "\(m.images[1] === saved1) \(m.images[2] === c)")
+    // Apply (in the ✕'s place with marks): closes and keeps the marks, as the ✕ does, drawn into the picture which takes the
+    // attachment's place
+    autoreleasepool { v.show(c, edit: recvC) }
+    v.togglePencil()
+    v.strokes = [QCStroke(points: [CGPoint(x: 10, y: 30), CGPoint(x: 80, y: 30)])]
+    check("viewer (apply): with the marks not yet saved Apply is shown and the ✕ is out; the picture is as it was", v.overlay.map { !$0.applyKey.isHidden && $0.closeKey.isHidden } == true && m.images[2] === c && !near(pixel(c, 45, 30), clay))
+    QCViewerApply(viewer: v).press()
+    spinUntil(10) { m.images[2] !== c }
+    spin(0.3)
+    check("viewer (apply): a press on Apply closes the viewer and the attachment holds the drawn picture (the same id, the line in it), nothing left of the marks",
+          v.overlay == nil && !v.isOpen && m.images[2] !== c && m.images[2].id == c.id && near(pixel(m.images[2], 45, 30), clay) && v.strokeCount == 0 && m.images.count == 3,
+          "\(m.images[2] === c) \(m.images.count)")
     m.images = []; m.newChat(); spin(0.3)
 
     // ── small pictures use the room: they open enlarged to fill the bar's width, as a resize does ─────────────────────────────
