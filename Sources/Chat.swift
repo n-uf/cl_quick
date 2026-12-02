@@ -2564,6 +2564,12 @@ final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
     /// The panel was moved while the lightbox is up (a drag by its strip, or the window server's): the lightbox grows it from
     /// where it is now, on the screen it is on (QuickChat.lightboxMoved). A frame the lightbox set itself is no move.
     func windowDidMove(_ notification: Notification) { QuickChat.shared.lightboxMoved() }
+    /// The user is sizing the panel while the lightbox is up: the zoom fills the new surface from the window's own size, at
+    /// every step of the drag (the overlay is laid out by SwiftUI a turn later, so its own size would lag the drag).
+    func windowDidResize(_ notification: Notification) {
+        guard let w = notification.object as? QuickChatPanel, !w.isIdle, QCImageViewer.shared.isOpen else { return }
+        QCImageViewer.shared.fillSurface(of: w.frame.size)
+    }
 }
 
 final class QuickChatPanel: NSPanel {
