@@ -3,7 +3,8 @@
 // (zoom group, divider, drawing group) centred in it and the round ✕ at its right end, then the picture's surface under it,
 // edge to edge with rounded corners, no frame, no dim. The chat's own content is hidden under it (QCLightboxState), so
 // nothing but the capsule, the ✕ and the surface is drawn. A picture larger than the surface moves inside it, clipped to
-// its corners; nothing else moves. A press in the clear strip, off the capsule and the ✕, drags the window. While it is up
+// its corners; nothing else moves. A press in the clear strip, off the capsule and the ✕, drags the window, and so does a press
+// anywhere on the picture with ⌘ held (the open hand), whatever the pencil or a zoomed picture would do with it. While it is up
 // the lightbox alone sets the pointer (cursor(at:)). No motion: everything is there or not.
 //
 // Layout (QCViewerLayout, ImageEdit.swift) is a pure function of the panel's size.
@@ -90,9 +91,28 @@ final class QCViewerOverlay: NSView {
         panel?.isMoving = false
     }
     override func mouseDown(with event: NSEvent) {
-        guard let p = placed, QCViewerLayout.dragsWindow(at: convert(event.locationInWindow, from: nil), in: p), let w = window else { return }
+        guard let p = placed, QCViewerLayout.dragsWindow(at: convert(event.locationInWindow, from: nil), in: p) else { return }
+        dragWindow(event)
+    }
+
+    /// The window dragged from a press: in the clear strip, or anywhere on the picture with ⌘ held (QCCanvasView.mouseDown).
+    /// Afterwards the lightbox grows the panel from where it was left, and the pointer is the one of where it is now.
+    func dragWindow(_ event: NSEvent) {
+        guard let w = window else { return }
         Self.drag(w, event)
         QuickChat.shared.lightboxMoved()
+        refreshCursor()
+    }
+
+    /// Whether ⌘ is held now (a check replaces it: no key can be pressed there). Over the picture it is the window's open hand:
+    /// a press with it moves the window, never draws or pans.
+    static var commandHeld: () -> Bool = { NSEvent.modifierFlags.contains(.command) }
+    /// A pinch that reaches the overlay (it has the keyboard, and a gesture may go to the first responder as well as to the view
+    /// under the pointer): the same zoom as the canvas's. (The panel takes it first: QuickChatPanel.sendEvent.)
+    override func magnify(with event: NSEvent) { viewer.pinch(event) }
+    /// ⌘ pressed or let go over the picture: its pointer changes at once.
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
         refreshCursor()
     }
 
@@ -145,7 +165,10 @@ final class QCViewerOverlay: NSView {
             let item = QCViewerBar.item(at: CGPoint(x: p.x - capsule.frame.minX, y: p.y - capsule.frame.minY), in: items)
             return item.map { viewer.enabled($0) } == true ? .pointingHand : .arrow
         }
-        if canvas.frame.contains(p) { return viewer.pencil ? penCursor : canvas.pannable ? .openHand : .arrow }
+        if canvas.frame.contains(p) {
+            if Self.commandHeld() { return .openHand }          // ⌘ over the picture: a press moves the window
+            return viewer.pencil ? penCursor : canvas.pannable ? .openHand : .arrow
+        }
         return .arrow
     }
 
@@ -470,7 +493,19 @@ final class QCCanvasView: NSView {
     /// A mark is being drawn.
     var stroking: Bool { drawing != nil }
 
+    /// ⌘ held at the press: the whole window is dragged from anywhere on the picture (as the strip's drag does), whatever the
+    /// pencil or the zoom would do with it: nothing is drawn and nothing is panned. The window server's drag keeps the mouse
+    /// until it is let go; the events that may still arrive meanwhile are not the picture's.
+    private var windowDragging = false
+
     override func mouseDown(with event: NSEvent) {
+        windowDragging = false
+        if event.modifierFlags.contains(.command), let overlay = superview as? QCViewerOverlay {
+            windowDragging = true
+            drawing = nil
+            overlay.dragWindow(event)
+            return
+        }
         guard pencil, let viewer else {
             if pannable { panning = true; QCViewerOverlay.applyCursor(.closedHand) }          // a drag pans it: the hand closes
             return
@@ -482,6 +517,7 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if windowDragging { return }
         guard pencil else { return pan(byPoints: CGPoint(x: event.deltaX, y: event.deltaY)) }
         guard var s = drawing else { return }
         let p = point(event)
@@ -494,6 +530,7 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if windowDragging { windowDragging = false; return }
         if panning {
             panning = false
             (superview as? QCViewerOverlay)?.panEnded()
@@ -513,7 +550,7 @@ final class QCCanvasView: NSView {
     }
 
     override func magnify(with event: NSEvent) {
-        viewer?.pinch(by: event.magnification, ended: event.phase == .ended || event.phase == .cancelled)
+        viewer?.pinch(event)
     }
 }
 
