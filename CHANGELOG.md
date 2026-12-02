@@ -5,7 +5,7 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 ## Unreleased
 
 - **A picture has its chip in the text.** A picture pasted, dropped or taken with the camera key still joins the cards over
-  the field, and now also stands in the text at the caret as a chip: a small pill, 22 pt high, with a tiny thumbnail, the
+  the field, and now also stands in the text at the caret as a chip: a small pill, 19 pt high, with a tiny thumbnail, the
   file's name (a pasted picture is "image.png", the camera's "screenshot.png"; a long name is cut in the middle, so the
   extension stays) and its size in muted type, and the caret ends right after it. Several pictures at once go in side by
   side. The pointer on a chip lights the picture's card with a ring, and the pointer on a card lights its chip; a click on a
@@ -13,7 +13,7 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   and the text closes up; so does deleting the chip in the text (Backspace after it, Delete before it, cutting a selection
   that holds it), which takes the card away too, and ⌘Z brings the picture and its chip back. A cut chip pasted elsewhere
   moves the picture's place in the sentence. Copying text with chips gives the words with the pictures' names, never a
-  picture; pasting it again never doubles one. The sent message shows its chips in the question where they were written (20
+  picture; pasting it again never doubles one. The sent message shows its chips in the question where they were written (17
   pt, the cards above the bubble stay), and **Claude gets the words and the pictures in that order**, so "this one" and
   "the second" point at the right picture: text and image blocks interleaved. With chips in the text, the files and the
   pictures with no chip go after the words; a message with no chip is sent as before (pictures and files first, then the
@@ -21,6 +21,17 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   does not recall a message while the field holds chips (the field is not empty), and a recalled message comes back
   without chips or pictures. The sent bubble's text with chips is not selectable by hand (its Copy key gives the words with
   the pictures' names). Nothing is written to disk.
+- **Claude gets each picture's label as text too.** A picture goes to Claude with a text label, "[Image 1: invoice.png]", so
+  it can tie your words to the picture and refer back to it, also when pasted pictures share a name ("image.png" three
+  times). The pictures of a message are numbered 1, 2, 3… in the order Claude gets them: the ones with a chip in the order
+  of their chips, then the others. A chip's label stands in your words where the chip stood, right before its picture
+  ("hi [a] [b] asdf" goes as "hi [Image 1: x]", the picture, " [Image 2: y]", the picture, " asdf"); a picture with no
+  chip, and each picture of a message with no chip at all (the pictures still go first there), has a block of its label
+  just before it. Files keep their title and get no label. The Copy key and the chat copied as Markdown give the same
+  "[Image N: name]", so what you copy matches what Claude saw. The pills in the field and in the bubbles show no number.
+- **The chip pills are lower.** In the field a pill is 19 pt high (it was 22; the thumbnail 16 pt, 1.5 pt in from the edge),
+  in a sent message 17 pt (it was 20), each with a point of room above and below, so the pills of two wrapped lines no
+  longer touch, and each pill is level with the middle of its text line.
 - **The picture viewer is one window that follows the picture.** The window is the chat panel itself, with a clear 44 pt strip
   on top and the picture under it, edge to edge with rounded corners: no dim, no frame, nothing of the chat behind it. In
   the strip is one translucent capsule, centred (zoom: −, the percent, +, Fit, greyed while fitted; a divider; drawing: the
