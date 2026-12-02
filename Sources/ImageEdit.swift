@@ -53,7 +53,9 @@ enum QCZoom {
 /// (QCViewerOverlay.cursor), so the three always agree. Every key is a 28 pt round hit area; the percent is plain text at a
 /// fixed width, so no key shifts when it changes.
 enum QCViewerBar {
-    enum Item: Hashable { case zoomOut, percent, zoomIn, fit, divider, pencil, tool(QCTool), colour, undo, reset }
+    /// `divider` sets the zoom group off from what follows; `copyDivider` sets the drawing group (when there is one) off from Copy
+    /// (a second divider is its own item: an item list is keyed by its items).
+    enum Item: Hashable { case zoomOut, percent, zoomIn, fit, divider, pencil, tool(QCTool), colour, undo, reset, copyDivider, copy }
 
     /// A key (the chat's corner buttons' square), the gap between two items, the capsule's padding round its keys (none) and its
     /// height. The capsule takes the ✕'s look: the chat's darker capsule, 28 pt keys on a 2 pt gap.
@@ -72,17 +74,18 @@ enum QCViewerBar {
         guard editable else { return [] }
         return pencil ? [.pencil] + QCTool.allCases.map { Item.tool($0) } + [.colour, .undo, .reset] : [.pencil]
     }
-    /// The whole capsule: the zoom group, then a divider and the drawing group when there is one.
+    /// The whole capsule: the zoom group, then a divider and the drawing group when there is one, then Copy (the picture with
+    /// its marks), last, whether or not the pencil is on, set off by a divider: the second one with a drawing group, else the first.
     static func items(editable: Bool, pencil: Bool) -> [Item] {
         let d = draw(editable: editable, pencil: pencil)
-        return d.isEmpty ? zoom : zoom + [.divider] + d
+        return d.isEmpty ? zoom + [.divider, .copy] : zoom + [.divider] + d + [.copyDivider, .copy]
     }
 
     /// An item's extent along the capsule.
     static func extent(_ item: Item) -> CGFloat {
         switch item {
         case .percent: return percentWidth
-        case .divider: return divider
+        case .divider, .copyDivider: return divider
         default: return key
         }
     }
@@ -103,7 +106,7 @@ enum QCViewerBar {
         var at = pad
         for item in items {
             let end = at + extent(item) + spacing / 2
-            if p.x < end { return item == .divider ? nil : item }
+            if p.x < end { return item == .divider || item == .copyDivider ? nil : item }
             at = end + spacing / 2
         }
         return nil
@@ -443,8 +446,19 @@ enum QCImageEdit {
     /// under the byte target, at most `maxSide`), with its thumbnail. It keeps `image`'s id and its place in the order. nil
     /// when there is nothing to draw, or the picture can't be read or made small enough.
     static func flatten(_ image: QCImage, strokes: [QCStroke]) -> QCImage? {
+        guard strokes.contains(where: \.isMark), let flat = render(image, strokes: strokes),
+              case .success(let made) = QCImages.make(base: flat, side: max(flat.width, flat.height), id: image.id) else { return nil }
+        made.order = image.order
+        _ = made.card                      // the card's picture is made here, off the main thread, for the card it takes the place of
+        return made
+    }
+
+    /// The picture's pixels, at its own size, with `strokes` drawn into them (the picture as it is with none): not encoded, in
+    /// memory only. What Copy puts on the pasteboard, and what `flatten` encodes.
+    static func render(_ image: QCImage, strokes: [QCStroke]) -> CGImage? {
         let drawn = strokes.filter(\.isMark)
-        guard !drawn.isEmpty, let cg = decode(image) else { return nil }
+        guard let cg = decode(image) else { return nil }
+        guard !drawn.isEmpty else { return cg }
         let w = cg.width, h = cg.height
         // a picture with no alpha channel stays without one (as QCImages.resized keeps it)
         let alpha: Bool
@@ -460,9 +474,6 @@ enum QCImageEdit {
         ctx.translateBy(x: 0, y: CGFloat(h))
         ctx.scaleBy(x: 1, y: -1)
         draw(drawn, in: ctx, pixels: CGSize(width: w, height: h))
-        guard let flat = ctx.makeImage(), case .success(let made) = QCImages.make(base: flat, side: max(w, h), id: image.id) else { return nil }
-        made.order = image.order
-        _ = made.card                      // the card's picture is made here, off the main thread, for the card it takes the place of
-        return made
+        return ctx.makeImage()
     }
 }

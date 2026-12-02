@@ -69,8 +69,36 @@ final class QCImageViewer: NSObject, ObservableObject {
         case .tool: return editable && pencil
         case .undo: return canUndo
         case .reset: return canReset
-        case .divider: return false
+        case .divider, .copyDivider: return false
+        case .copy: return current != nil
         }
+    }
+
+    // MARK: copy
+
+    /// Where Copy writes (a check points it at a pasteboard of its own: the person's clipboard is never touched there).
+    static var pasteboard: () -> NSPasteboard = { .general }
+    /// Copy was pressed a moment ago: its key shows a checkmark for about a second.
+    @Published private(set) var copied = false
+    private var copiedReset: DispatchWorkItem?
+
+    /// Copy: the picture at its own size with all the marks on it now (saved into it or not) as PNG and TIFF on the pasteboard.
+    /// Nothing is saved or closed, and nothing is written to a file: the pixels are made in memory and handed to the pasteboard.
+    /// Returns whether it copied.
+    @discardableResult func copyPicture() -> Bool {
+        guard let image = current, let cg = QCImageEdit.render(image, strokes: strokes) else { return false }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let png = rep.representation(using: .png, properties: [:]), let tiff = rep.tiffRepresentation else { return false }
+        let pb = Self.pasteboard()
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        pb.setData(tiff, forType: .tiff)
+        copied = true
+        copiedReset?.cancel()
+        let reset = DispatchWorkItem { [weak self] in self?.copied = false }
+        copiedReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: reset)
+        return true
     }
 
     /// The least size the chat panel may be sized to by hand while the lightbox is up (nil: none is up).
@@ -445,6 +473,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         pencil = false
         settingsOpen = false
         strokeCount = 0; resets = []
+        copiedReset?.cancel(); copied = false
         // the panel back to its frame first, then the pointer handed back where it is over the chat as it is now
         if o != nil { QCViewerGesture.stop(); QCLightboxState.shared.up = false; QuickChat.shared.lightbox(false) }
         o?.tearDown()
@@ -464,6 +493,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         if plain, let letter = QuickChatPanel.shortcutLetter(e) {
             if letter == "w" { close(); return true }
             if letter == "z" { if editable { undo() }; return true }
+            if letter == "c" { copyPicture(); return true }          // ⌘C: the picture with its marks (⇧⌘C is the chat's: it goes on)
         }
         switch c {
         case "0" where plain: fit()

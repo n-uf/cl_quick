@@ -837,10 +837,13 @@ struct QCViewerCapsule: View {
         case .fit:
             // greyed while fitted, never taken away: the capsule keeps its length when you zoom
             QCViewerKey(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", label: "Fit", enabled: on, key: "fit") { viewer.fit() }
-        case .divider:
+        case .divider, .copyDivider:
             Rectangle().fill(Color.white.opacity(0.22)).frame(width: 1, height: 16)
                 .frame(width: QCViewerBar.divider, height: QCViewerBar.key)
                 .accessibilityHidden(true)
+        case .copy:
+            // the icon is a checkmark for about a second after a press (no animation)
+            QCViewerKey(symbol: viewer.copied ? "checkmark" : "doc.on.doc", help: "Copy the picture with its marks (⌘C)", label: "Copy", enabled: on, key: "copy") { viewer.copyPicture() }
         case .pencil:
             QCViewerKey(symbol: "pencil", help: viewer.pencil ? "Stop drawing" : "Draw", label: "Pencil", accent: viewer.pencil, key: "pencil") { viewer.togglePencil() }
         case .tool(let tool):
