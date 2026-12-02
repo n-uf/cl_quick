@@ -228,7 +228,8 @@ enum QuickChatMarkdown {
     /// A whole chat as Markdown, to paste into a note or an issue: "**You:**" and the message, then "**Claude:**" and the
     /// answer, for each exchange in turn, a blank line between all of them. Bold labels, not headings: an answer has headings
     /// of its own, which stay as written, with its code blocks (fences and languages) and everything else. A picture is
-    /// "[image]" and a file "[file: name]" after the message's text. An exchange with no answer (failed, or not begun) has
+    /// "[Image N: name]" (the label Claude had it by; "[image]" for an exchange with no labels) and a file "[file: name]"
+    /// after the message's text. An exchange with no answer (failed, or not begun) has
     /// no Claude part; one still streaming has the text so far.
     static func chat(_ exchanges: [QuickChatExchange]) -> String {
         var parts: [String] = []
@@ -236,7 +237,7 @@ enum QuickChatMarkdown {
             var mine: [String] = []
             let q = x.question.trimmingCharacters(in: .whitespacesAndNewlines)
             if !q.isEmpty { mine.append(q) }
-            mine += Array(repeating: "[image]", count: x.images)
+            mine += x.imageLabels ?? Array(repeating: "[image]", count: x.images)
             mine += x.files.map { "[file: \($0)]" }
             if !mine.isEmpty { parts.append("**You:**\n\n" + mine.joined(separator: "\n\n")) }
             let a = x.answer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,4 +267,7 @@ struct QuickChatExchange: Equatable {
     var images = 0
     var files: [String] = []
     var answer = ""
+    /// The labels of the pictures that are not in the words ("[Image 2: invoice.png]", as Claude had them), in place of one
+    /// "[image]" for each; nil: "[image]" each.
+    var imageLabels: [String]? = nil
 }

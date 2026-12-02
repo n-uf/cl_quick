@@ -159,11 +159,19 @@ enum QCAnchorText {
     /// has always been; with chips (indices into `images`, `localized`), the words and the pictures where their chips stand
     /// (a picture's first chip only), then the pictures with no chip and the files, in the order they were attached. A run of
     /// white space alone between two chips is no block: the API takes no empty text.
+    ///
+    /// Every picture carries its label as text, "[Image N: name]", so Claude can tie the words to the picture and refer back to
+    /// it (pictures may share a name, the number tells them apart). N counts the message's pictures in the order Claude gets them:
+    /// the ones with a chip in chip order, then the others. A chip's label stands in the words where the chip stood, right before
+    /// its picture; any other picture has a block of its label right before it. Files carry their name already (their title).
     static func parts(_ text: String, images: [QCImage], files: [QCFile]) -> [QuickChatPart] {
         let text = resolved(text, count: images.count)
         guard hasChips(text) else {
-            return QCAttach.payloads(images: images, files: files).map { .attachment($0) } + (text.isEmpty ? [] : [.text(text)])
+            return tail(images: images, files: files, firstNumber: 1) + (text.isEmpty ? [] : [.text(text)])
         }
+        // the number of each chipped picture, by its first chip
+        var number: [Int: Int] = [:]
+        for u in text.utf16 { if let i = tag(of: u), number[i] == nil { number[i] = number.count + 1 } }
         var out: [QuickChatPart] = []
         var run: [UInt16] = []
         var placed = Set<Int>()
@@ -176,13 +184,65 @@ enum QCAnchorText {
             if let i = tag(of: u) {
                 // a second chip of a picture that is placed already: nothing
                 guard placed.insert(i).inserted else { continue }
+                run += Array(label(number[i] ?? 0, images[i]).utf16)
                 flush()
                 out.append(.attachment(.image(images[i].payload)))
             } else { run.append(u) }
         }
         flush()
         let rest = images.enumerated().filter { !placed.contains($0.offset) }.map(\.element)
-        out += QCAttach.payloads(images: rest, files: files).map { .attachment($0) }
+        out += tail(images: rest, files: files, firstNumber: number.count + 1)
+        return out
+    }
+
+    /// "[Image 2: invoice.png]": a picture's label for Claude, and for the copy of a question.
+    static func label(_ n: Int, _ img: QCImage) -> String { "[Image \(n): \(img.title.replacingOccurrences(of: "\n", with: " "))]" }
+
+    /// Pictures that have no chip (their label in a text block before each) and the files, in the order they were attached; the
+    /// pictures are numbered from `firstNumber` in that order.
+    static func tail(images: [QCImage], files: [QCFile], firstNumber: Int) -> [QuickChatPart] {
+        var all: [(order: Int, at: Int, image: QCImage?, file: QCFile?)] = []
+        for (i, img) in images.enumerated() { all.append((img.order, i, img, nil)) }
+        for (i, f) in files.enumerated() { all.append((f.order, images.count + i, nil, f)) }
+        var n = firstNumber
+        var out: [QuickChatPart] = []
+        for e in all.sorted(by: { ($0.order, $0.at) < ($1.order, $1.at) }) {
+            if let img = e.image { out += [.text(label(n, img)), .attachment(.image(img.payload))]; n += 1 }
+            else if let f = e.file { out.append(.attachment(.document(f.payload))) }
+        }
+        return out
+    }
+
+    /// A message's text for reading (the Copy key, the chat as Markdown) as Claude had it: each chip is its picture's label,
+    /// "[Image N: name]", numbered as `parts` numbers it. A chip with no picture goes with a space beside it.
+    static func labelled(_ text: String, images: [QCImage]) -> String {
+        let text = resolved(text, count: images.count)
+        guard hasChips(text) else { return text }
+        var number: [Int: Int] = [:]
+        for u in text.utf16 { if let i = tag(of: u), number[i] == nil { number[i] = number.count + 1 } }
+        var out = "", seen = Set<Int>()
+        var run: [UInt16] = []
+        func flush() { out += String(utf16CodeUnits: run, count: run.count); run = [] }
+        for u in text.utf16 {
+            if let i = tag(of: u) {
+                guard seen.insert(i).inserted else { continue }
+                flush(); out += label(number[i] ?? 0, images[i])
+            } else { run.append(u) }
+        }
+        flush()
+        return out
+    }
+
+    /// The labels of a message's pictures that have no chip in its text, numbered after the chipped ones: what the chat's
+    /// Markdown puts after the words for them.
+    static func chiplessLabels(_ text: String, images: [QCImage]) -> [String] {
+        let text = resolved(text, count: images.count)
+        let chipped = Set(tags(in: text))
+        var n = chipped.count + 1
+        var out: [String] = []
+        for (i, img) in images.enumerated().sorted(by: { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }) where !chipped.contains(i) {
+            out.append(label(n, img)); n += 1
+        }
         return out
     }
 

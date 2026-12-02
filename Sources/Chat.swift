@@ -482,9 +482,8 @@ final class QuickChatModel: ObservableObject {
     /// it has no text (pictures or files alone).
     @discardableResult
     func copyQuestion(of turn: QuickChatTurn) -> Bool {
-        // (a chip is its picture's name in the copy, never the picture)
-        let s = QCAnchorText.plain(turn.question, count: turn.images.count) { QCAnchorText.title($0, in: turn.images) }
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // (a chip is its picture's label in the copy, "[Image 1: name]" as Claude had it, never the picture)
+        let s = QCAnchorText.labelled(turn.question, images: turn.images).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return false }
         pasteboard.clearContents()
         guard pasteboard.setString(s, forType: .string) else { return false }
@@ -509,8 +508,11 @@ final class QuickChatModel: ObservableObject {
     /// The whole open chat as Markdown (QuickChatMarkdown.chat): each message of the user's and each answer.
     var chatMarkdown: String {
         QuickChatMarkdown.chat(turns.map { turn in
-            QuickChatExchange(question: QCAnchorText.plain(turn.question, count: turn.images.count) { QCAnchorText.title($0, in: turn.images) },
-                              images: turn.images.count, files: turn.files.map(\.name), answer: turn.answer)
+            // (the chips in the words are labelled "[Image N: name]" as Claude had them; the pictures with no chip are labelled the
+            // same, after the words)
+            QuickChatExchange(question: QCAnchorText.labelled(turn.question, images: turn.images),
+                              images: turn.images.count, files: turn.files.map(\.name), answer: turn.answer,
+                              imageLabels: QCAnchorText.chiplessLabels(turn.question, images: turn.images))
         })
     }
 
