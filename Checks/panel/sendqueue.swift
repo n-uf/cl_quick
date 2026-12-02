@@ -299,7 +299,8 @@ func sendQueueChecks() {
         spinUntil(60) { finished(n, 3) && n.images.count == 1 && n.preparing == 0 }
         spin(0.3)
         check("pictures: …the one behind it went on, and the picture lands in the field, not in a message",
-              n.turns.map(\.question) == ["one", "two", "four"] && n.images.count == 1 && n.preparing == 0 && n.queued.isEmpty && n.field == "three",
+              n.turns.map(\.question) == ["one", "two", "four"] && n.images.count == 1 && n.preparing == 0 && n.queued.isEmpty
+                && QCAnchorText.stripped(n.field) == "three" && QCAnchorText.tags(in: n.field).count == 1,          // (the picture's chip stands in the text)
               "\(n.turns.map(\.question)) \(n.images.count) \(n.preparing)")
         n.newChat(); n.shutdown(); try? FileManager.default.removeItem(at: d.dir)
     }

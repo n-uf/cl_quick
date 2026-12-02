@@ -20,6 +20,7 @@ import Network
 import WebKit
 
 Files.readOnly = true
+setvbuf(stdout, nil, _IOLBF, 0)          // a FAIL line is on the log the moment it is printed, also when a later check traps
 let app = NSApplication.shared
 CheckQuiet.start()          // nothing on any screen, never the keyboard, never active (Checks/quiet.swift)
 /// The user's clipboard: no check reads or writes it (each uses a pasteboard of its own), and the last check says so.
@@ -2922,10 +2923,12 @@ do {
     check("images: ⌘V with a picture is taken", cmdV())
     waitImages(1); spin(0.4)
     check("images: ⌘V with PNG data adds one thumbnail", m0.images.count == 1 && m0.preparing == 0, "\(m0.images.count)")
-    check("images: …and inserts no text", tv.string.isEmpty && m0.field.isEmpty, "\(tv.string.debugDescription)")
+    // (a picture's chip stands in the text, one attachment character and no words: Checks/panel/anchorchips.swift)
+    check("images: …and inserts no text (only the picture's chip)", tv.string == "\u{FFFC}" && QCAnchorText.stripped(m0.field).isEmpty && QCAnchorText.tags(in: m0.field).count == 1, "\(tv.string.debugDescription)")
     check("images: the thumbnail is a real picture", m0.images.first.map { $0.thumbnail.size.width > 0 && $0.thumbnail.size.height > 0 } == true)
     let tall1 = p.frame.height
-    check("images: the bar grew to hold the card row, by its height and its gap", abs((tall1 - tall0) - (QCAttachRow.height + 8)) < 3, "\(tall0) → \(tall1)")
+    // (and by the few points a line with a chip in it is taller than a plain one: the sketch's 24 pt against 18)
+    check("images: the bar grew to hold the card row, by its height and its gap (and the chip's line)", abs((tall1 - tall0) - (QCAttachRow.height + 8)) < 8, "\(tall0) → \(tall1)")
     putI { $0.setData(NSBitmapImageRep(data: png(100, 100))?.tiffRepresentation ?? Data(), forType: .tiff) }
     _ = cmdV(); waitImages(2); spin(0.4)
     check("images: ⌘V with TIFF data adds a second", m0.images.count == 2, "\(m0.images.count)")
@@ -2947,6 +2950,9 @@ do {
     let first = m0.images[0].id
     m0.removeImage(first); spin(0.2)
     check("images: ✕ removes that picture", m0.images.count == 4 && !m0.images.contains { $0.id == first } && m0.imageNote == nil)
+    // (the text holds the chips of the pictures left: Delete in it takes a chip; Delete in a field with no text at all, pictures
+    // with no chip left, takes the last picture)
+    tv.string = ""; m0.field = ""
     let handled = tv.delegate?.textView?(tv, doCommandBy: #selector(NSResponder.deleteBackward(_:))) ?? false
     check("images: Delete in an empty field removes the last picture", handled && m0.images.count == 3, "\(handled) \(m0.images.count)")
     tv.string = "x"
@@ -5534,6 +5540,9 @@ imageViewerChecks()
 
 // ── the attach row: 112 pt cards, one row height, the ✕ only while hovered, "Remove" for VoiceOver (Checks/panel/attachrow.swift) ─
 MainActor.assumeIsolated { attachRowChecks() }
+
+// ── the picture anchors: a chip in the text for each picture, the pairing with its card, the removals, the copy, the order sent (Checks/panel/anchorchips.swift) ──
+MainActor.assumeIsolated { anchorChecks() }
 
 // ── the chat tools: ↑ recalls your last message (Checks/panel/toolsa.swift) ─────────────────────────────────────────────────────
 recallChecks()
