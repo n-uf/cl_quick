@@ -3084,15 +3084,22 @@ do {
         guard i < lines.count, let o = (try? JSONSerialization.jsonObject(with: Data(lines[i].utf8))) as? [String: Any] else { return nil }
         return (o["message"] as? [String: Any])?["content"] as? String
     }
-    check("images: line 1 is one image block and no text block", blocks(0)?.map { $0["type"] as? String } == ["image"], "\(String(describing: blocks(0)?.map { $0["type"] as Any }))")
-    let src0 = blocks(0)?.first?["source"] as? [String: Any]
+    // (each picture goes after a block of its label, "[Image N: name]": Anchors.swift)
+    check("images: line 1 is the image's label and the image, and no text of the user's", blocks(0)?.map { $0["type"] as? String } == ["text", "image"]
+          && blocks(0)?.first?["text"] as? String == "[Image 1: image.png]", "\(String(describing: blocks(0)?.map { $0["type"] as Any }))")
+    let src0 = blocks(0)?.last?["source"] as? [String: Any]
     check("images: line 1's image is the base64 of what was attached",
           src0?["type"] as? String == "base64" && src0?["media_type"] as? String == "image/png"
           && Data(base64Encoded: src0?["data"] as? String ?? "") == sentImage?.payload.data)
-    check("images: line 2 is image, image, then the text", blocks(1)?.map { $0["type"] as? String } == ["image", "image", "text"], "\(String(describing: blocks(1)?.map { $0["type"] as Any }))")
-    check("images: line 2's text is the question", blocks(1)?.last?["text"] as? String == "What changed?")
+    check("images: line 2 is label, image, label, image, then the text", blocks(1)?.map { $0["type"] as? String } == ["text", "image", "text", "image", "text"], "\(String(describing: blocks(1)?.map { $0["type"] as Any }))")
+    check("images: line 2's text is the question, its labels number the pictures", blocks(1)?.last?["text"] as? String == "What changed?"
+          && Array((blocks(1) ?? []).compactMap { $0["text"] as? String }.dropLast()).count == 2
+          && ((blocks(1) ?? []).compactMap { $0["text"] as? String }.dropLast()).allSatisfy { $0.hasPrefix("[Image ") && $0.hasSuffix("]") },
+          "\((blocks(1) ?? []).compactMap { $0["text"] as? String })")
+    check("images: …numbered 1 and 2, named by what was sent", (blocks(1) ?? []).compactMap { $0["text"] as? String }.prefix(2).enumerated().allSatisfy { i, t in t.hasPrefix("[Image \(i + 1): image.") },
+          "\((blocks(1) ?? []).compactMap { $0["text"] as? String })")
     check("images: line 2's images are the two attached, in order",
-          (blocks(1) ?? []).prefix(2).enumerated().allSatisfy { i, b in
+          (blocks(1) ?? []).filter { $0["type"] as? String == "image" }.enumerated().allSatisfy { i, b in
               Data(base64Encoded: ((b["source"] as? [String: Any])?["data"] as? String) ?? "") == two[i].payload.data })
     check("images: line 3 is a plain string message", plain(2) == "thanks", "\(String(describing: plain(2)))")
     check("images: the retry of the plain message is plain too", plain(3) == "thanks", "\(String(describing: plain(3)))")
@@ -3601,14 +3608,14 @@ do {
     check("files: a picture, a PDF, a picture: one order", m2.images.count == 2 && m2.files.count == 1 && m2.images[0].order < m2.files[0].order && m2.files[0].order < m2.images[1].order)
     check("files: the row shows them in that order", QCAttachItem.all(images: m2.images, files: m2.files).map { if case .file = $0 { return "file" }; return "image" } == ["image", "file", "image"])
     m2.field = "Compare"; m2.send(); c2.answered(1)
-    check("files: the message line has them in that order, then the text", types(c2.lines.first ?? "") == ["image", "document", "image", "text"], "\(c2.lines.map(types))")
+    check("files: the message line has them in that order, then the text", types(c2.lines.first ?? "") == ["text", "image", "document", "text", "image", "text"], "\(c2.lines.map(types))")
     // one batch keeps its own order too
     m2.turns.removeAll()
     var landed = false
     m2.attach(QCImages.Found(items: [.file(csvFile), .image(.data(noisyPNG(20, 20))), .file(mdFile)])) { landed = true }
     while !landed { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
     m2.send(); c2.answered(1)
-    check("files: a mixed batch goes in the order it came: file, picture, file", types(c2.lines.last ?? "") == ["document", "image", "document"], "\(c2.lines.map(types))")
+    check("files: a mixed batch goes in the order it came: file, picture, file", types(c2.lines.last ?? "") == ["document", "text", "image", "document"], "\(c2.lines.map(types))")
     m2.shutdown()
 
     let c3 = imageFixChat("files-count"), m3 = c3.m
@@ -3804,7 +3811,7 @@ do {
         check("order: and the picture still goes first", m6.images.count == 1 && m6.files.count == 1 && m6.images[0].order < m6.files[0].order
               && QCAttachItem.all(images: m6.images, files: m6.files).map { if case .file = $0 { return "file" }; return "image" } == ["image", "file"])
         m6.field = "x"; m6.send(); c6.answered(1)
-        check("order: and so does the message line", types(c6.lines.first ?? "") == ["image", "document", "text"], "\(c6.lines.map(types))")
+        check("order: and so does the message line", types(c6.lines.first ?? "") == ["text", "image", "document", "text"], "\(c6.lines.map(types))")
         m6.shutdown(); try? FileManager.default.removeItem(at: c6.dir)
     }
 

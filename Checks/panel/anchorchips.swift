@@ -74,15 +74,48 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
             check("request: chips side by side send no whitespace-only text block (form \(n + 1) of 4)",
                   !whitespaceOnly(bs) && bs.filter { ($0["type"] as? String) == "image" }.count == 2, "\(bs.map { $0["type"] ?? "?" }) \(text.debugDescription)")
         }
-        check("request: …the words before the first picture stay", blocks(QCAnchorText.parts("x \(a) \(b)", images: [p0, p1], files: [])).map { $0["type"] as? String ?? "?" } == ["text", "image", "image"])
+        check("request: …the words before the first picture stay", blocks(QCAnchorText.parts("x \(a) \(b)", images: [p0, p1], files: [])).map { $0["type"] as? String ?? "?" } == ["text", "image", "text", "image"])
         let guarded = blocks([.text(" "), .attachment(.image(p0.payload)), .text("\n"), .attachment(.image(p1.payload)), .text("  ")])
         check("request: the engine itself drops a whitespace-only text part (a second guard)", guarded.map { $0["type"] as? String ?? "?" } == ["image", "image"], "\(guarded.map { $0["type"] ?? "?" })")
         check("request: …and a plain message of words alone is still a string", {
             let o = (try? JSONSerialization.jsonObject(with: QuickChatParse.userLine(parts: [.text("hello")]))) as? [String: Any]
             return (o?["message"] as? [String: Any])?["content"] as? String == "hello" }())
+        // the labels: every picture is also text, "[Image N: name]", numbered in the order Claude gets them; the exact blocks
+        if let q0 = pic(61, (0.1, 0.1, 0.9)), let q1 = pic(62, (0.1, 0.9, 0.1)), let q2 = pic(63, (0.9, 0.1, 0.1)) {
+            for q in [q0, q1, q2] { q.name = "image.jpg" }          // three pasted pictures share a name: the number tells them apart
+            func shapeOf(_ ps: [QuickChatPart]) -> [String] {
+                ps.map {
+                    switch $0 {
+                    case .text(let s): return "T:" + s
+                    case .attachment(.image(let i)): return "I:" + i.data.base64EncodedString()
+                    case .attachment(.document(let d)): return "D:" + d.title
+                    }
+                }
+            }
+            func I(_ q: QCImage) -> String { "I:" + q.payload.data.base64EncodedString() }
+            let c2 = QCAnchorText.char(2)
+            check("labels: \"hi [a] [b] asdf\" is the words with each label where its chip stood, each followed by its picture",
+                  shapeOf(QCAnchorText.parts("hi \(a) \(b) asdf", images: [q0, q1], files: [])) == ["T:hi [Image 1: image.jpg]", I(q0), "T: [Image 2: image.jpg]", I(q1), "T: asdf"])
+            check("labels: a picture with no chip has a block of its label before it, after the words, numbered after the chipped ones",
+                  shapeOf(QCAnchorText.parts("see \(b)", images: [q0, q1], files: [])) == ["T:see [Image 1: image.jpg]", I(q1), "T:[Image 2: image.jpg]", I(q0)])
+            check("labels: a message with no chip keeps the pictures first, each after its label, then the words",
+                  shapeOf(QCAnchorText.parts("hello", images: [q0, q1], files: [])) == ["T:[Image 1: image.jpg]", I(q0), "T:[Image 2: image.jpg]", I(q1), "T:hello"])
+            check("labels: three pictures of one name are told apart by their numbers, in the order of the chips",
+                  shapeOf(QCAnchorText.parts("x \(c2) y \(a) z \(b)", images: [q0, q1, q2], files: [])) == ["T:x [Image 1: image.jpg]", I(q2), "T: y [Image 2: image.jpg]", I(q0), "T: z [Image 3: image.jpg]", I(q1)])
+            let pdf = QCFile(name: "report.pdf", style: .pdf, payload: QuickChatDocumentData(title: "report.pdf", source: .pdf(Data())), pages: 1, size: 10, detail: "1 page")
+            check("labels: a file keeps its own title and no label (and goes where it did)",
+                  shapeOf(QCAnchorText.parts("", images: [q0], files: [pdf])) == ["T:[Image 1: image.jpg]", I(q0), "D:report.pdf"])
+            check("labels: the copy of a question has the same labels (Copy, Markdown)",
+                  QCAnchorText.labelled("hi \(a) \(b) asdf", images: [q0, q1]) == "hi [Image 1: image.jpg] [Image 2: image.jpg] asdf"
+                    && QCAnchorText.labelled("see \(c2)", images: [q0, q1, q2]) == "see [Image 1: image.jpg]"
+                    && QCAnchorText.chiplessLabels("see \(b)", images: [q0, q1]) == ["[Image 2: image.jpg]"])
+            let md = QuickChatMarkdown.chat([QuickChatExchange(question: "see [Image 1: image.jpg]", images: 2, answer: "ok", imageLabels: ["[Image 2: image.jpg]"])])
+            check("labels: the chat as Markdown names the pictures with no chip by their labels, not \"[image]\"",
+                  md.contains("[Image 2: image.jpg]") && !md.contains("[image]"), md)
+        } else { check("labels: sample pictures", false) }
         let gone = QCAnchorText.parts("a \(QCAnchorText.char(3)) b", images: [p0, p1], files: [])
         check("request: a chip with no picture goes with a space beside it, so the sent words have no double space",
-              gone.count == 3 && { if case .text("a b") = gone[2] { return true }; return false }(), "\(gone)")
+              gone.count == 5 && { if case .text("a b") = gone[4] { return true }; return false }(), "\(gone)")
         check("anchors: a chip with no picture is taken out of a message's text with its space (no double space)",
               QCAnchorText.resolved("a \(QCAnchorText.char(3)) b", count: 2) == "a b" && QCAnchorText.resolved("a \(a) b", count: 2) == "a \(a) b")
         check("anchors: Backspace on a trailing chip leaves the words alone: \"see [chip]\" is \"see\"",
@@ -411,16 +444,20 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         check("request: …the first picture is the second one attached (its chip came first), the second is the first",
               b64(1) == sizes[1].base64EncodedString() && b64(3) == sizes[0].base64EncodedString(), "")
         check("request: …and the words around them are as written, with no chip character in them",
-              content.compactMap { $0["text"] as? String } == ["Compare ", " with ", " and tell me which is right"], "\(content.compactMap { $0["text"] as? String })")
+              content.compactMap { $0["text"] as? String } == ["Compare [Image 1: screenshot.png]", " with [Image 2: invoice.png]", " and tell me which is right"],
+              "\(content.compactMap { $0["text"] as? String })")
         // the same through the pure function, and the rules for a picture with no chip
         let imgs = cm.turns.first?.images ?? []
         let parts = QCAnchorText.parts("a \(l0) b", images: imgs, files: [])
-        check("request: a picture with no chip goes after the words, behind the ones that have chips (the order attached)",
-              parts.count == 4 && { if case .text("a ") = parts[0] { return true }; return false }() && { if case .attachment(.image(let i)) = parts[1] { return i == imgs[0].payload }; return false }()
-                && { if case .text(" b") = parts[2] { return true }; return false }() && { if case .attachment(.image(let i)) = parts[3] { return i == imgs[1].payload }; return false }(), "\(parts.count)")
+        check("request: a picture with no chip goes after the words, behind the ones that have chips (the order attached), with its label before it",
+              parts.count == 5 && { if case .text("a [Image 1: invoice.png]") = parts[0] { return true }; return false }() && { if case .attachment(.image(let i)) = parts[1] { return i == imgs[0].payload }; return false }()
+                && { if case .text(" b") = parts[2] { return true }; return false }() && { if case .text("[Image 2: screenshot.png]") = parts[3] { return true }; return false }()
+                && { if case .attachment(.image(let i)) = parts[4] { return i == imgs[1].payload }; return false }(), "\(parts.count)")
         let plainParts = QCAnchorText.parts("no chips here", images: imgs, files: [])
-        check("request: with no chip in the text the line is as it always was: the pictures first, then the words",
-              plainParts.count == 3 && { if case .text("no chips here") = plainParts[2] { return true }; return false }(), "\(plainParts.count)")
+        check("request: with no chip in the text the line is as it always was, the pictures first and then the words, each picture after its label",
+              plainParts.count == 5 && { if case .text("[Image 1: invoice.png]") = plainParts[0] { return true }; return false }()
+                && { if case .text("[Image 2: screenshot.png]") = plainParts[2] { return true }; return false }()
+                && { if case .text("no chips here") = plainParts[4] { return true }; return false }(), "\(plainParts.count)")
         // the question in the chat: its chips in the bubble, in the same places (Text with the chips as images)
         if let turn = cm.turns.first {
             func width(_ t: Text) -> CGSize {
@@ -444,7 +481,7 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
             let copied = cm.copyQuestion(of: turn)
             cm.pasteboard = realBoard
             check("send: copying the message gives its words with the picture names, no chip character and no picture",
-                  copied && board.string(forType: .string) == "Compare screenshot.png with invoice.png and tell me which is right" && board.data(forType: .png) == nil && board.data(forType: .tiff) == nil,
+                  copied && board.string(forType: .string) == "Compare [Image 1: screenshot.png] with [Image 2: invoice.png] and tell me which is right" && board.data(forType: .png) == nil && board.data(forType: .tiff) == nil,
                   "\(String(describing: board.string(forType: .string)))")
         }
         cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
@@ -475,9 +512,9 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
                     bs.contains { ($0["type"] as? String) == "text" && (($0["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         }
         let l = c.lines
-        check("request: \"x [a] [b]\" goes as the words and two pictures, no whitespace-only text block", l.count == 2 && shape(l[0]).types == ["text", "image", "image"] && !shape(l[0]).blank,
+        check("request: \"x [a] [b]\" goes as the words and two pictures, no whitespace-only text block", l.count == 2 && shape(l[0]).types == ["text", "image", "text", "image"] && !shape(l[0]).blank,
               "\(l.map(shape))")
-        check("request: \"[a]\\n[b]\" goes as two pictures and nothing else", l.count == 2 && shape(l[1]).types == ["image", "image"] && !shape(l[1]).blank, "\(l.map(shape))")
+        check("request: \"[a]\\n[b]\" goes as two labelled pictures and nothing else", l.count == 2 && shape(l[1]).types == ["text", "image", "text", "image"] && !shape(l[1]).blank, "\(l.map(shape))")
         cm.newChat(); cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 
