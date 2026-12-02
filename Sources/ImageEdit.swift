@@ -184,13 +184,24 @@ enum QCViewerLayout {
         return p.y < strip + resizeBand ? .top : nil
     }
 
-    /// Whether a point of the panel (flipped: from its top left) is in a resize zone of the window.
-    static func inResizeZone(_ p: CGPoint, in size: CGSize) -> Bool {
-        guard p.x >= 0, p.y >= 0, p.x <= size.width, p.y <= size.height else { return false }
-        if p.x < resizeBand || p.x > size.width - resizeBand || p.y < resizeBand || p.y > size.height - resizeBand { return true }
-        let nearX = p.x < resizeCorner || p.x > size.width - resizeCorner, nearY = p.y < resizeCorner || p.y > size.height - resizeCorner
-        return nearX && nearY
+    /// The window's own resize zones: its four edges and four corners.
+    enum WindowZone: Equatable { case top, bottom, left, right, topLeft, topRight, bottomLeft, bottomRight }
+
+    /// The window's resize zone at a point of the panel (flipped: from its top left), none off the edges and corners: a band of
+    /// `resizeBand` inside every edge, a `resizeCorner` square at every corner.
+    static func windowZone(at p: CGPoint, in size: CGSize) -> WindowZone? {
+        guard p.x >= 0, p.y >= 0, p.x <= size.width, p.y <= size.height else { return nil }
+        let left = p.x < resizeCorner, right = p.x > size.width - resizeCorner, up = p.y < resizeCorner, down = p.y > size.height - resizeCorner
+        if (left || right) && (up || down) { return up ? (left ? .topLeft : .topRight) : (left ? .bottomLeft : .bottomRight) }
+        if p.x < resizeBand { return .left }
+        if p.x > size.width - resizeBand { return .right }
+        if p.y < resizeBand { return .top }
+        if p.y > size.height - resizeBand { return .bottom }
+        return nil
     }
+
+    /// Whether a point of the panel (flipped: from its top left) is in a resize zone of the window.
+    static func inResizeZone(_ p: CGPoint, in size: CGSize) -> Bool { windowZone(at: p, in: size) != nil }
 
     /// The picture's surface: all of the panel under the strip.
     static func surface(in size: CGSize) -> CGRect {

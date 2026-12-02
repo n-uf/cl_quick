@@ -172,6 +172,26 @@ final class QCViewerOverlay: NSView {
         return .resizeUpDown
     }
 
+    /// The pointer of a window zone (the window's own edge or corner): the frame-resize pointer of it (macOS 15), else the
+    /// left-right one on the sides and the up-down one elsewhere.
+    static func windowCursor(_ zone: QCViewerLayout.WindowZone) -> NSCursor {
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition
+            switch zone {
+            case .top: position = .top
+            case .bottom: position = .bottom
+            case .left: position = .left
+            case .right: position = .right
+            case .topLeft: position = .topLeft
+            case .topRight: position = .topRight
+            case .bottomLeft: position = .bottomLeft
+            case .bottomRight: position = .bottomRight
+            }
+            return NSCursor.frameResize(position: position, directions: .all)
+        }
+        return zone == .left || zone == .right ? .resizeLeftRight : .resizeUpDown
+    }
+
     /// What runs a drag from a card zone (a check replaces it: no pointer can be driven there). The default tracks the pointer
     /// until it is let go, step by step through `resizeBegin`, `resizeApply` and `resizeEnd`.
     static var trackResize: (NSWindow, QCViewerOverlay, QCViewerLayout.CardZone) -> Void = { w, o, zone in
@@ -268,6 +288,9 @@ final class QCViewerOverlay: NSView {
             let item = QCViewerBar.item(at: CGPoint(x: p.x - capsule.frame.minX, y: p.y - capsule.frame.minY), in: items)
             return item.map { viewer.enabled($0) } == true ? .pointingHand : .arrow
         }
+        // the window's own edges and corners (the chat's cursor rectangles are off while the lightbox is up, so nothing else
+        // shows the window's resize pointers): the frame-resize pointer of each
+        if let zone = QCViewerLayout.windowZone(at: p, in: bounds.size) { return Self.windowCursor(zone) }
         if let zone = cardZone(at: p) { return Self.resizeCursor(zone) }          // the card's top edge and corners resize the window
         if canvas.frame.contains(p) {
             if Self.commandHeld() { return .openHand }          // ⌘ over the picture: a press moves the window
@@ -336,6 +359,40 @@ final class QCViewerOverlay: NSView {
     }
     private func setCursor(_ e: NSEvent) {
         Self.applyCursor(cursor(at: convert(e.locationInWindow, from: nil)))
+    }
+
+    // The window hands the pointer's events to the owners of tracking areas, and the hidden chat's views (the selectable text of
+    // the messages is a SwiftUI view with an I-beam of its own, whatever SwiftUI's hit testing says) still own some, over the
+    // whole picture. So the lightbox decides at the window (QuickChatPanel.sendEvent), where every such event passes:
+    //   - a cursor-update, enter or exit event of an area that is not the lightbox's is not delivered (the lightbox's pointer is
+    //     set from where the pointer is instead);
+    //   - anything else is delivered, and then the lightbox sets the pointer again, so its is the last word.
+    // Nothing of the chat is removed or turned off: it is back the moment the lightbox goes (the window sends it all again).
+
+    /// The kinds of event that can set the pointer.
+    static let pointerEvents: Set<NSEvent.EventType> = [.cursorUpdate, .mouseMoved, .mouseEntered, .mouseExited]
+    /// The owner of the tracking area an event comes from (a check replaces it: no area of the window sends a made-up event).
+    static var areaOwner: (NSEvent) -> AnyObject? = { $0.trackingArea?.owner }
+
+    /// Whether an owner of a tracking area is the lightbox's: the overlay or a view in it.
+    func owns(_ owner: AnyObject) -> Bool {
+        guard let v = owner as? NSView else { return false }
+        return v === self || v.isDescendant(of: self)
+    }
+
+    /// Whether the event is the chat's (it comes from an area that is not the lightbox's) and is not to be delivered; the
+    /// pointer is set for the lightbox where the pointer is, unless it is leaving. An event with no area (a plain move) goes on.
+    func takesPointer(_ event: NSEvent) -> Bool {
+        guard [.cursorUpdate, .mouseEntered, .mouseExited].contains(event.type), let owner = Self.areaOwner(event), !owns(owner) else { return false }
+        if event.type != .mouseExited { setCursor(event) }
+        return true
+    }
+
+    /// An event of the pointer was delivered: the lightbox's pointer is the last word (never while it is leaving).
+    func pointerAfter(_ event: NSEvent) {
+        guard event.type != .mouseExited else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        if bounds.contains(p) { Self.applyCursor(cursor(at: p)) }
     }
 
     override func updateTrackingAreas() {

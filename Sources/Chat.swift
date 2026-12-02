@@ -2771,6 +2771,14 @@ final class QuickChatPanel: NSPanel {
             QCViewerGesture.note(event, from: "panel")          // (what reaches the window is logged: QCViewerGesture)
             if event.type == .magnify { QCImageViewer.shared.pinch(event); return }
         }
+        // while the lightbox is up the pointer is its alone: the hidden chat's views (the messages' selectable text: an I-beam)
+        // get no cursor-update, enter or exit event, and the lightbox sets the pointer last after any other (QCViewerOverlay)
+        if QCViewerOverlay.pointerEvents.contains(event.type), let o = QCImageViewer.shared.overlay, o.window === self {
+            if o.takesPointer(event) { return }
+            super.sendEvent(event)
+            o.pointerAfter(event)
+            return
+        }
         // the picture viewer's lightbox is up in this panel: no key is read for the chat behind the dim (⌃ digits, fn arrows,
         // ⇧fn, Esc's bars); it goes on as it is, to the lightbox (QCViewerOverlay, QuickChatPanel.performKeyEquivalent)
         if event.type == .keyDown, let o = QCImageViewer.shared.overlay, o.window === self { super.sendEvent(event); return }
