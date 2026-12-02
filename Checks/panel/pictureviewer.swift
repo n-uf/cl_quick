@@ -81,30 +81,52 @@ func imageViewerChecks() {
     let P2 = QCViewerLayout.place(in: CGSize(width: 520, height: 369), editable: true, pencil: true)
     check("viewer (strip): the capsule is centred in the strip in its short state (173 wide at 173, 5 pt from the top: the sketch's numbers)",
           P1.capsule == CGRect(x: 173, y: 5, width: 173, height: 34), "\(P1.capsule)")
-    check("viewer (strip): drawing opened on a 520 bar: the left edge is kept as far as the ✕ allows, so it moves left only as much as it must (173 to 109: the right end 8 pt off the ✕)",
-          P2.capsule == CGRect(x: 109, y: 5, width: 369, height: 34) && P2.capsule.maxX == P2.close.minX - QCViewerLayout.edge, "\(P2.capsule) \(P2.close)")
+    let cancelSlot520 = QCViewerLayout.cancel(in: CGSize(width: 520, height: 369))
+    check("viewer (strip): drawing opened on a 520 bar: the left edge is kept as far as the ✕ and the Cancel key's room allow, so it moves left only as much as it must (173 to 41: the right end 8 pt off the Cancel key's place)",
+          P2.capsule == CGRect(x: 41, y: 5, width: 369, height: 34) && P2.capsule.maxX == cancelSlot520.minX - QCViewerLayout.edge && cancelSlot520 == CGRect(x: 418, y: 8, width: 62, height: 28),
+          "\(P2.capsule) \(cancelSlot520)")
     let wideShort = QCViewerLayout.place(in: CGSize(width: 800, height: 400), editable: true, pencil: false)
     let wideDraw = QCViewerLayout.place(in: CGSize(width: 800, height: 400), editable: true, pencil: true)
     let pencilX = { (p: QCViewerLayout.Placed, pencil: Bool) in p.capsule.minX + (QCViewerBar.offset(of: .pencil, in: QCViewerBar.items(editable: true, pencil: pencil)) ?? 0) }
     check("viewer (strip): on a panel with room (800) the pencil, and the zoom group, do not move when drawing opens: the capsule keeps its left edge and grows to the right",
           wideShort.capsule.minX == 313 && wideDraw.capsule.minX == 313 && pencilX(wideShort, false) == pencilX(wideDraw, true) && wideDraw.capsule.width == 369
-          && wideDraw.capsule.maxX < wideDraw.close.minX - QCViewerLayout.edge, "\(wideShort.capsule) \(wideDraw.capsule)")
-    check("viewer (strip): …on a 520 bar it has to shift, by the least that fits (64 pt: the pencil from 315 to 251), and never under the ✕",
-          pencilX(P1, false) == 315 && pencilX(P2, true) == 251 && P2.capsule.maxX <= P2.close.minX - QCViewerLayout.edge && P2.capsule.minX >= QCViewerLayout.edge,
+          && wideDraw.capsule.maxX < QCViewerLayout.cancel(in: CGSize(width: 800, height: 400)).minX - QCViewerLayout.edge, "\(wideShort.capsule) \(wideDraw.capsule)")
+    check("viewer (strip): …on a 520 bar it has to shift, by the least that fits (132 pt: the pencil from 315 to 183), and never under the Cancel key's room or the ✕",
+          pencilX(P1, false) == 315 && pencilX(P2, true) == 183 && P2.capsule.maxX <= cancelSlot520.minX - QCViewerLayout.edge && P2.capsule.minX >= QCViewerLayout.edge,
           "\(pencilX(P1, false)) \(pencilX(P2, true))")
     check("viewer (strip): the round ✕ at the strip's right end, level with the capsule, 6 pt in from the edge (off macOS's resize zone)",
           P1.close == CGRect(x: 486, y: 8, width: 28, height: 28) && P1.close.midY == P1.capsule.midY, "\(P1.close)")
     check("viewer (strip): the surface is all of the panel under the strip, edge to edge (no margin)", P1.surface == CGRect(x: 0, y: 44, width: 520, height: 325), "\(P1.surface)")
-    let narrowDraw = QCViewerLayout.place(in: CGSize(width: 430, height: 400), editable: true, pencil: true)
-    check("viewer (strip): in a panel too narrow to centre the drawing capsule it moves left, never under the ✕",
-          narrowDraw.capsule.maxX <= narrowDraw.close.minX - QCViewerLayout.edge && narrowDraw.capsule.minX >= QCViewerLayout.edge, "\(narrowDraw)")
+    let narrowDraw = QCViewerLayout.place(in: CGSize(width: 500, height: 400), editable: true, pencil: true, marks: true)
+    check("viewer (strip): in a panel too narrow to centre the drawing capsule it moves left, never under the Cancel key (out with marks) or the ✕, which are apart",
+          narrowDraw.capsule.maxX <= narrowDraw.cancel.minX - QCViewerLayout.edge && narrowDraw.capsule.minX >= QCViewerLayout.edge
+          && narrowDraw.cancel.maxX == narrowDraw.close.minX - QCViewerLayout.cancelGap && narrowDraw.cancel.height == narrowDraw.close.height && narrowDraw.cancel.midY == narrowDraw.close.midY,
+          "\(narrowDraw)")
+    check("viewer (strip): the Cancel key is out only with marks not yet saved, and only on a picture that can be drawn on (the ✕ stands alone otherwise); its room is kept all the same, so the capsule does not move when it comes out",
+          QCViewerLayout.place(in: CGSize(width: 520, height: 369), editable: true, pencil: true, marks: false).cancel == .zero
+          && QCViewerLayout.place(in: CGSize(width: 520, height: 369), editable: true, pencil: true, marks: true).cancel == cancelSlot520
+          && QCViewerLayout.place(in: CGSize(width: 520, height: 369), editable: false, pencil: false, marks: true).cancel == .zero
+          && QCViewerLayout.place(in: CGSize(width: 520, height: 369), editable: true, pencil: true, marks: true).capsule == P2.capsule)
     check("viewer (strip): a sent picture has the zoom group alone, centred", QCViewerLayout.place(in: CGSize(width: 520, height: 300), editable: false, pencil: false).capsule
           == CGRect(x: 192, y: 5, width: 136, height: 34))
     check("viewer (strip): a press in the clear strip, off the capsule and the ✕, drags the window; the capsule, the ✕, and the surface are their own",
           QCViewerLayout.dragsWindow(at: CGPoint(x: 20, y: 20), in: P1) && QCViewerLayout.dragsWindow(at: CGPoint(x: 510, y: 40), in: P1)
-          && QCViewerLayout.dragsWindow(at: CGPoint(x: 260, y: 2), in: P1) && QCViewerLayout.dragsWindow(at: CGPoint(x: 172, y: 22), in: P1)
+          && QCViewerLayout.dragsWindow(at: CGPoint(x: 260, y: 8), in: P1) && QCViewerLayout.dragsWindow(at: CGPoint(x: 172, y: 22), in: P1)
           && !QCViewerLayout.dragsWindow(at: CGPoint(x: 260, y: 22), in: P1) && !QCViewerLayout.dragsWindow(at: CGPoint(x: 500, y: 22), in: P1)
           && !QCViewerLayout.dragsWindow(at: CGPoint(x: 260, y: 44), in: P1) && !QCViewerLayout.dragsWindow(at: CGPoint(x: 260, y: 200), in: P1))
+    // the window's resize zones are the window server's: a band inside every edge and a square at every corner. A press there
+    // never starts the strip's drag (it was the strip's top few points and its corners that took it, so the top edge and the
+    // two top corners could not be pulled), and the Cancel key's place is its own
+    check("viewer (resize): a press in a resize zone of the strip (the top edge, the top corners, the sides) is no drag of the window: it is the window server's, to resize with",
+          [CGPoint(x: 260, y: 1), CGPoint(x: 260, y: 5), CGPoint(x: 1, y: 22), CGPoint(x: 5, y: 30), CGPoint(x: 519, y: 22), CGPoint(x: 515, y: 40), CGPoint(x: 3, y: 3),
+           CGPoint(x: 12, y: 12), CGPoint(x: 508, y: 3), CGPoint(x: 508, y: 12)].allSatisfy { !QCViewerLayout.dragsWindow(at: $0, in: P1) }
+          && QCViewerLayout.dragsWindow(at: CGPoint(x: 20, y: 20), in: P1) && QCViewerLayout.dragsWindow(at: CGPoint(x: 260, y: 7), in: P1),
+          "\(QCViewerLayout.resizeBand) \(QCViewerLayout.resizeCorner)")
+    check("viewer (resize): the zones: a 6 pt band inside every edge and a 14 pt square at every corner (the sides and the bottom as well), none in the middle",
+          [CGPoint(x: 0, y: 200), CGPoint(x: 519, y: 200), CGPoint(x: 260, y: 368), CGPoint(x: 260, y: 0), CGPoint(x: 2, y: 360), CGPoint(x: 510, y: 360), CGPoint(x: 10, y: 10), CGPoint(x: 510, y: 10),
+           CGPoint(x: 10, y: 360), CGPoint(x: 510, y: 360)].allSatisfy { QCViewerLayout.inResizeZone($0, in: CGSize(width: 520, height: 369)) }
+          && ![CGPoint(x: 20, y: 200), CGPoint(x: 260, y: 20), CGPoint(x: 20, y: 20), CGPoint(x: 260, y: 340), CGPoint(x: 20, y: 340), CGPoint(x: 500, y: 20)].contains { QCViewerLayout.inResizeZone($0, in: CGSize(width: 520, height: 369)) }
+          && !QCViewerLayout.inResizeZone(CGPoint(x: -1, y: 5), in: CGSize(width: 520, height: 369)))
     // a key of the capsule, its padding, the divider
     let zItems = QCViewerBar.zoom, dItems = QCViewerBar.items(editable: true, pencil: true)
     check("viewer (capsule): the keys: − on its 28 pt square, the percent, Fit; nothing on the padding (all round)",
@@ -121,7 +143,7 @@ func imageViewerChecks() {
     let dotA = CGRect(x: P2.capsule.minX + colourAt, y: P2.capsule.minY + 3, width: 28, height: 28)
     let cardA = QCViewerLayout.card(QCPenCard.size, dot: dotA, in: CGSize(width: 520, height: 369))
     check("viewer (card): it drops down off the colour dot, 4 pt under the strip (the sketch's 48), centred on the dot, over the picture",
-          cardA == CGRect(x: 313, y: 48, width: 184, height: 112) && cardA.minY >= QCViewerLayout.strip && abs(cardA.midX - dotA.midX) <= 0.5
+          cardA == CGRect(x: 245, y: 48, width: 184, height: 112) && cardA.minY >= QCViewerLayout.strip && abs(cardA.midX - dotA.midX) <= 0.5
           && CGRect(x: 0, y: 44, width: 520, height: 325).contains(cardA), "\(cardA) \(dotA)")
     let cardEdge = QCViewerLayout.card(QCPenCard.size, dot: CGRect(x: 480, y: 5, width: 28, height: 28), in: CGSize(width: 520, height: 369))
     check("viewer (card): …kept 8 pt inside the panel at its side, and never up in the strip", cardEdge.maxX == 520 - QCViewerLayout.edge && cardEdge.minY == 48
@@ -148,9 +170,9 @@ func imageViewerChecks() {
           && sizeAt(wide, 50) == CGSize(width: 520, height: 244) && sizeAt(wide, 100) == CGSize(width: 600, height: 344), "\(sizeAt(wide, 150)) \(sizeAt(wide, 50))")
     check("viewer (growth): the picture's surface is never under 200 pt (25 %: 122 pt of picture, 244 tall), and the width never under the bar's",
           sizeAt(landscape, 25) == CGSize(width: 520, height: 244) && sizeAt(landscape, 25, saved: 700).width == 700)
-    check("viewer (growth): a portrait picture hugs its width, with a floor (300, or the chat's own least width 320; drawing: the capsule's 419)",
+    check("viewer (growth): a portrait picture hugs its width, with a floor (300, or the chat's own least width 320; drawing: the capsule, the Cancel key's room and the ✕: 487)",
           sizeAt(portrait, 100, editable: false) == CGSize(width: 320, height: 743) && sizeAt(portrait, 50, editable: false) == CGSize(width: 320, height: 394)
-          && sizeAt(portrait, 100) == CGSize(width: 419, height: 743) && sizeAt(CGSize(width: 500, height: 800), 100, editable: false).width == 500
+          && sizeAt(portrait, 100) == CGSize(width: 487, height: 743) && sizeAt(CGSize(width: 500, height: 800), 100, editable: false).width == 500
           && sizeAt(CGSize(width: 500, height: 800), 50, editable: false).width == 320, "\(sizeAt(portrait, 100, editable: false)) \(sizeAt(portrait, 50, editable: false))")
     check("viewer (cap): past 85 % of the screen the panel stops, strip included (400 %: 1224 × 743) and the picture pans inside",
           sizeAt(landscape, 400) == bigCap && sizeAt(portrait, 400) == CGSize(width: 1200, height: 743)
@@ -178,9 +200,9 @@ func imageViewerChecks() {
     let second = QCViewerLayout.frame(size: sizeAt(landscape, 100, cap: QCViewerLayout.cap(of: offsetScreen)), saved: CGRect(x: 1700, y: 300, width: 520, height: 140), visible: offsetScreen)
     check("viewer (screens): the cap and the slide are those of the panel's own screen (a second screen's visible frame)",
           offsetScreen.contains(second) && QCViewerLayout.cap(of: offsetScreen) == CGSize(width: 1088, height: 612) && second.height == 534, "\(second)")
-    check("viewer: the least panel by hand: the longest capsule and the ✕ across (419; a sent picture's 186), the strip and the card's reach down (168)",
-          QCViewerLayout.least(editable: true) == CGSize(width: 419, height: 168) && QCViewerLayout.least(editable: false) == CGSize(width: 186, height: 164)
-          && QCViewerLayout.leastWidth(editable: true) == 419)
+    check("viewer: the least panel by hand: the longest capsule, the Cancel key's room and the ✕ across (487; a sent picture's 186), the strip and the card's reach down (168)",
+          QCViewerLayout.least(editable: true) == CGSize(width: 487, height: 168) && QCViewerLayout.least(editable: false) == CGSize(width: 186, height: 164)
+          && QCViewerLayout.leastWidth(editable: true) == 487)
 
     // ── the marks, flattened into the picture ────────────────────────────────────────────────────────────────────────
     let redRGB = clay
@@ -341,6 +363,8 @@ func imageViewerChecks() {
         m.newChat(); m.field = ""
         m.images = [blue]
         spinQuiet(panel)
+        // (what the window's resizing rests on, as it is closed: the lightbox must leave it as it is)
+        let styleClosed = panel.styleMask, levelClosed = panel.level, movableClosed = panel.isMovable, childrenClosed = panel.childWindows?.count ?? 0
         // (the colour sampled where the card is, closed: the composite is read the right way up)
         let barCard = cardRects(host).first
         let closedLook = composite()
@@ -410,6 +434,27 @@ func imageViewerChecks() {
                   "\(String(describing: look?(centre)))")
             check("viewer (press): a press in the clear strip, on the card's place or on the field's goes to the lightbox, never to what is behind it",
                   [dimAt, card.map { NSPoint(x: $0.midX, y: $0.midY) } ?? dimAt, NSPoint(x: host.bounds.midX, y: 30)].allSatisfy { p in QCDragView.hit(at: p, in: panel).map { $0 === o || $0.isDescendant(of: o) } == true })
+
+            // can every edge and corner be pulled? What the window's own resizing rests on (macOS's resize zones of a titled,
+            // resizable panel: a band inside every edge and a square at each corner, which the frame view hit-tests first) is
+            // as it was closed: the lightbox is a view in the panel, no window over it, the style, level and movability are
+            // the same, and the frame view's hit test at every edge and corner gives nothing of the lightbox
+            let fw = host.bounds.width, fh = host.bounds.height
+            let windowZones = [NSPoint(x: fw / 2, y: fh - 2), NSPoint(x: fw / 2, y: 2), NSPoint(x: 2, y: fh / 2), NSPoint(x: fw - 2, y: fh / 2),
+                               NSPoint(x: 6, y: fh - 6), NSPoint(x: fw - 6, y: fh - 6), NSPoint(x: 6, y: 6), NSPoint(x: fw - 6, y: 6)]
+            check("viewer (resize): the lightbox is a view inside the panel, not a window over its resize zones; the panel's style (titled, resizable), level and movability are as closed",
+                  o.window === panel && (panel.childWindows?.count ?? 0) == childrenClosed && panel.styleMask == styleClosed && panel.styleMask.contains(.resizable) && panel.styleMask.contains(.titled)
+                  && panel.level == levelClosed && panel.isMovable == movableClosed && !panel.ignoresMouseEvents && NSApp.windows.count == windowsBefore,
+                  "\(panel.styleMask) \(styleClosed) \(panel.level.rawValue) \(levelClosed.rawValue) \(panel.isMovable) \(movableClosed)")
+            check("viewer (resize): the frame view's hit test at every edge and corner point (top, bottom, both sides, the four corners) is nothing of the lightbox, as in the chat: the press is the window's to resize with",
+                  windowZones.allSatisfy { p in QCDragView.hit(at: p, in: panel).map { $0 !== o && !$0.isDescendant(of: o) } ?? true },
+                  "\(windowZones.map { p in QCDragView.hit(at: p, in: panel).map { String(describing: type(of: $0)) } ?? "nil" })")
+            let here = panel.frame
+            let grow = panel.delegate?.windowWillResize?(panel, to: NSSize(width: here.width + 40, height: here.height + 40))
+            let shrink = panel.delegate?.windowWillResize?(panel, to: NSSize(width: here.width - 20, height: here.height - 20))
+            check("viewer (resize): the resize guard lets the panel grow (a drag of any edge outward is the size proposed) and shrink to what the layout needs, never handing back the size it has",
+                  grow == NSSize(width: here.width + 40, height: here.height + 40) && shrink.map { $0.width >= QCViewerLayout.leastWidth(editable: true) && $0.height >= QCViewerLayout.least(editable: true).height && $0.width < here.width } == true,
+                  "\(here) \(String(describing: grow)) \(String(describing: shrink))")
 
             // the pointer is the lightbox's alone while it is up (no cursor is put on the real pointer here: applyCursor)
             var applied: [NSCursor] = []
@@ -693,7 +738,7 @@ func imageViewerChecks() {
         let target = NSPoint(x: grown.minX + 200, y: grown.minY - 120)
         let wasDrag = QCViewerOverlay.drag
         QCViewerOverlay.drag = { w, _ in w.setFrameOrigin(target) }
-        o.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: o.convert(NSPoint(x: 10, y: 10), to: nil), modifierFlags: [], timestamp: 0,
+        o.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: o.convert(NSPoint(x: 30, y: 22), to: nil), modifierFlags: [], timestamp: 0,
                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
         QCViewerOverlay.drag = wasDrag
         let moved = panel.frame
@@ -760,19 +805,19 @@ func imageViewerChecks() {
         // dragged under the bar's width (but over the least the guard allows): the panel hugs the picture at that size, it does
         // not spring back to the bar's 520 with bands
         v.fit()
-        userSize(450, 400)
+        userSize(500, 400)
         panel.endResize(); spin(0.15)
-        check("viewer (resize): a landscape dragged to 450 pt wide (under the bar's 520, over the 419 least) hugs the picture when it ends: 450 wide, no band on either axis (±1 pt), not sprung back to the bar's width",
-              panel.frame.width == 450 && abs(o.canvas.display.width - o.canvas.bounds.width) <= 1 && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01 && !o.canvas.pannable,
+        check("viewer (resize): a landscape dragged to 500 pt wide (under the bar's 520, over the 487 least) hugs the picture when it ends: 500 wide, no band on either axis (±1 pt), not sprung back to the bar's width",
+              panel.frame.width == 500 && abs(o.canvas.display.width - o.canvas.bounds.width) <= 1 && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01 && !o.canvas.pannable,
               "\(panel.frame) \(o.canvas.display) \(o.canvas.bounds)")
         // a zoom step asked during the drag is sized after the re-fit by the same floors, the user's: down to 50 % the picture is
-        // 392 pt wide, which the bar's 520 would pad with bands; the guard's least (419) is the floor
+        // 392 pt wide, which the bar's 520 would pad with bands; the guard's least (487) is the floor
         v.fit()
-        userSize(450, 400)
+        userSize(500, 400)
         v.zoomOut()
         panel.endResize(); spin(0.15)
-        check("viewer (resize): a zoom step (57 → 50 %) during a drag to 450 pt, then release: the panel is sized by the user's floors (419 wide, the least, not the bar's 520) and 289 tall, the height without a band",
-              abs(v.percent - 50) < 0.01 && panel.frame.size == CGSize(width: 419, height: 289) && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01,
+        check("viewer (resize): a zoom step (64 → 50 %) during a drag to 500 pt, then release: the panel is sized by the user's floors (487 wide, the least, not the bar's 520) and 289 tall, the height without a band",
+              abs(v.percent - 50) < 0.01 && panel.frame.size == CGSize(width: 487, height: 289) && abs(o.canvas.display.height - o.canvas.bounds.height) <= 1.01,
               "\(v.percent) \(panel.frame) \(o.canvas.display) \(o.canvas.bounds)")
         // dragged past the cap: the guard stops the drag at 85 % of the screen, so the zoom that filled the surface is the one
         // the panel keeps when it ends (no shrink after release that would crop the picture)
@@ -782,7 +827,7 @@ func imageViewerChecks() {
         let capNow = QCViewerLayout.cap(of: QCQuiet.screen)
         let asked = panel.delegate?.windowWillResize?(panel, to: NSSize(width: 2000, height: 1500))
         check("viewer (resize): the guard stops a drag past 85 % of the screen (935 × 807 on this one) and keeps the least on the other side", asked == NSSize(width: capNow.width, height: capNow.height)
-              && panel.delegate?.windowWillResize?(panel, to: NSSize(width: 300, height: 100)) == NSSize(width: 419, height: 168), "\(String(describing: asked)) \(capNow)")
+              && panel.delegate?.windowWillResize?(panel, to: NSSize(width: 300, height: 100)) == NSSize(width: 487, height: 168), "\(String(describing: asked)) \(capNow)")
         userSize(asked?.width ?? 0, asked?.height ?? 0)
         panel.endResize(); spin(0.15)
         check("viewer (resize): …so after release the panel is within the cap, there is no jump, and the picture is whole: zoom × picture fits the surface, nothing cropped",
@@ -819,8 +864,8 @@ func imageViewerChecks() {
     }
     if let tallPic = solid(600, 1400) {
         autoreleasepool { v.show(tallPic, edit: take) }
-        check("viewer (growth): another picture pressed, a portrait one (300 × 700 pt): the panel hugs its width (419: the drawing capsule's least) and the strip, from the frame the bar had",
-              panel.frame.size == CGSize(width: 419, height: 744) && panel.frame == wantFrame(portrait, 100) && panel.frame.maxY == bar0.maxY + 44
+        check("viewer (growth): another picture pressed, a portrait one (300 × 700 pt): the panel hugs its width (487: the drawing capsule's least) and the strip, from the frame the bar had",
+              panel.frame.size == CGSize(width: 487, height: 744) && panel.frame == wantFrame(portrait, 100) && panel.frame.maxY == bar0.maxY + 44
               && QuickChat.shared.lightboxFrame == bar0 && v.fitting, "\(panel.frame) \(v.percent)")
         check("viewer (strip): …the capsule is where the drawing capsule needs it (not under the ✕), the ✕ at the right end, the surface under the strip",
               v.overlay.map { o in o.capsule.frame.maxX <= o.closeKey.frame.minX - QCViewerLayout.edge && o.closeKey.frame == QCViewerLayout.close(in: o.bounds.size)
@@ -845,8 +890,8 @@ func imageViewerChecks() {
     check("viewer: with no lightbox up a resize by hand is the user's (the panel's delegate changes nothing)",
           panel.delegate?.windowWillResize?(panel, to: askSmall) == askSmall)
     autoreleasepool { v.show(p2, edit: take) }
-    check("viewer: with it up a resize by hand stops at the layout's least (419 × 168 for a picture that can be drawn on), and a larger one goes through",
-          panel.delegate?.windowWillResize?(panel, to: askSmall) == NSSize(width: 419, height: 168)
+    check("viewer: with it up a resize by hand stops at the layout's least (487 × 168 for a picture that can be drawn on), and a larger one goes through",
+          panel.delegate?.windowWillResize?(panel, to: askSmall) == NSSize(width: 487, height: 168)
           && panel.delegate?.windowWillResize?(panel, to: askBig) == askBig, "\(String(describing: panel.delegate?.windowWillResize?(panel, to: askSmall)))")
     panel.setFrame(NSRect(x: grown.minX, y: grown.minY, width: 700, height: 500), display: true)
     chat.fit()
@@ -1280,9 +1325,19 @@ func imageViewerChecks() {
         o.frame = NSRect(origin: .zero, size: panelSize)
         func hit(_ p: NSPoint) -> NSView? { o.hitTest(o.convert(p, to: o.superview)) }
         check("viewer (strip): the clear strip is the lightbox itself to a press; the surface (the picture), the ✕ and the capsule are their own",
-              hit(NSPoint(x: 10, y: 10)) === o && hit(NSPoint(x: 260, y: 2)) === o && hit(NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === o.canvas
+              hit(NSPoint(x: 30, y: 22)) === o && hit(NSPoint(x: 260, y: 8)) === o && hit(NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)) === o.canvas
               && hit(NSPoint(x: o.capsule.frame.midX, y: o.capsule.frame.midY)).map { $0 !== o } == true
               && hit(NSPoint(x: o.closeKey.frame.midX, y: o.closeKey.frame.midY)).map { $0 !== o } == true)
+        // every edge and corner is the window's to resize from: nothing of the lightbox takes a press in a resize zone (the top
+        // edge under the strip, the sides, the bottom, the four corners), while the ✕ beside the top right corner is still its own
+        let ow = o.bounds.width, oh = o.bounds.height
+        let zonePoints = [NSPoint(x: ow / 2, y: 2), NSPoint(x: ow / 2, y: oh - 2), NSPoint(x: 2, y: oh / 2), NSPoint(x: ow - 2, y: oh / 2), NSPoint(x: 6, y: 6), NSPoint(x: ow - 6, y: 6),
+                          NSPoint(x: 6, y: oh - 6), NSPoint(x: ow - 6, y: oh - 6), NSPoint(x: 2, y: 30), NSPoint(x: ow - 2, y: 30), NSPoint(x: 12, y: 3), NSPoint(x: ow - 12, y: 3)]
+        check("viewer (resize): a press at every edge and corner (top under the strip, bottom, both sides, all four corners) hits nothing of the lightbox: the window's own resize zones are free",
+              zonePoints.allSatisfy { hit($0) == nil }, "\(zonePoints.map { p in hit(p).map { String(describing: type(of: $0)) } ?? "nil" })")
+        check("viewer (resize): …the ✕ beside the top right corner and the capsule keep their presses, and a press just inside the zones is the lightbox's",
+              hit(NSPoint(x: o.closeKey.frame.maxX - 2, y: o.closeKey.frame.minY + 2)).map { $0 !== o } == true && hit(NSPoint(x: o.closeKey.frame.midX, y: o.closeKey.frame.midY)) != nil
+              && hit(NSPoint(x: ow / 2, y: 8)) === o && hit(NSPoint(x: 8, y: oh / 2)) === o.canvas && hit(NSPoint(x: ow / 2, y: oh - 8)) === o.canvas)
         o.canvas.mouseDown(with: mouse(.leftMouseDown, o.canvas.convert(NSPoint(x: 100, y: 75), to: nil)))
         check("viewer: a press on the picture (pencil off) leaves it open", v.overlay === o && v.strokeCount == 0)
         o.canvas.mouseUp(with: mouse(.leftMouseUp, o.canvas.convert(NSPoint(x: 100, y: 75), to: nil)))
@@ -1290,14 +1345,19 @@ func imageViewerChecks() {
         let drag = QCViewerOverlay.drag
         var dragged = 0
         QCViewerOverlay.drag = { _, _ in dragged += 1 }
-        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 10, y: 10), to: nil)))
+        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 30, y: 22), to: nil)))
         o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: o.capsule.frame.minX - 8, y: 30), to: nil)))
         check("viewer (strip): a press in the strip off the capsule and the ✕ drags the window, and leaves the lightbox open (not a close)", dragged == 2 && v.overlay === o, "\(dragged)")
+        // …but not in a resize zone: the top edge's 6 pt and the corners' squares start no drag of the window (they resize it)
+        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: ow / 2, y: 2), to: nil)))
+        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 8, y: 8), to: nil)))
+        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: ow - 10, y: 4), to: nil)))
+        check("viewer (resize): a press in the strip's top edge or at its corners starts no window drag (it is the resize's)", dragged == 2 && v.overlay === o, "\(dragged)")
         o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: o.capsule.frame.midX, y: o.capsule.frame.midY), to: nil)))
         o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 100, y: 100), to: nil)))
         check("viewer (strip): …a press that lands on the overlay on the capsule's or the surface's place starts no drag", dragged == 2 && v.overlay === o, "\(dragged)")
         v.togglePencil()
-        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 10, y: 10), to: nil)))
+        o.mouseDown(with: mouse(.leftMouseDown, o.convert(NSPoint(x: 30, y: 22), to: nil)))
         check("viewer (strip): …drawing too: a press in the strip neither closes nor draws", v.overlay === o && v.pencil && v.strokeCount == 0 && dragged == 3)
         v.togglePencil()
         QCViewerOverlay.drag = drag
@@ -1579,6 +1639,68 @@ func imageViewerChecks() {
             check("viewer: …whatever the mark (pen, highlighter, box, arrow)", every)
         } else { check("viewer: the opaque fixture is made", false) }
     }
+    // ── Cancel: closes without saving the marks drawn since the picture was last saved ───────────────────────────────────────
+    // (✕, Esc and ⌘W keep them, as before; Cancel drops this picture's unsaved marks only: what was saved into the attachment
+    // earlier stays, and so do the marks of other pictures)
+    QCImageViewer.enlargesSmall = false
+    v.close(keepStrokes: false)          // (no picture drawn on earlier in these checks is remembered by its id)
+    m.newChat(); m.images = [a, b, c]; m.field = ""; spin(0.3)
+    let recvB: (QCImage?) -> QCEditResult = { m.receiveDrawing(b.id, $0) }
+    let recvC: (QCImage?) -> QCEditResult = { m.receiveDrawing(c.id, $0) }
+    autoreleasepool { v.show(b, edit: recvB) }
+    if let o = v.overlay {
+        check("viewer (cancel): with nothing drawn there is no Cancel key: the ✕ stands alone in the strip",
+              o.cancelKey.isHidden && o.placed?.cancel == .zero && !v.hasUnsavedMarks && !o.closeKey.isHidden)
+        v.togglePencil(); v.strokes = [line]
+        let slot = QCViewerLayout.cancel(in: o.bounds.size)
+        check("viewer (cancel): with marks not yet saved it is out just left of the ✕: the same height, on the same line, 6 pt off it, 62 pt wide, the word \"Cancel\"; the capsule did not move for it",
+              !o.cancelKey.isHidden && v.hasUnsavedMarks && o.cancelKey.frame == slot && slot.maxX == o.closeKey.frame.minX - QCViewerLayout.cancelGap && slot.height == o.closeKey.frame.height
+              && slot.midY == o.closeKey.frame.midY && slot.width == QCViewerLayout.cancelWidth && o.capsule.frame.maxX <= slot.minX - QCViewerLayout.edge,
+              "\(o.cancelKey.frame) \(slot) \(o.closeKey.frame) \(o.capsule.frame)")
+        check("viewer (cancel): …its press is its own: the pointing hand, and a press on it is the lightbox's (not the strip's drag)",
+              o.cursor(at: NSPoint(x: slot.midX, y: slot.midY)) === NSCursor.pointingHand && !QCViewerLayout.dragsWindow(at: CGPoint(x: slot.midX, y: slot.midY), in: o.placed ?? QCViewerLayout.place(in: o.bounds.size, editable: true, pencil: true, marks: true)))
+        v.strokes = []
+        check("viewer (cancel): …and it goes again when the marks do (undone or reset): the ✕ alone", o.cancelKey.isHidden && !v.hasUnsavedMarks)
+        v.strokes = [line]
+    } else { check("viewer (cancel): the lightbox opens", false) }
+    let beforeCancel = m.images[1], countBefore = handed.count
+    v.cancel()
+    spin(0.5)
+    check("viewer (cancel): drawn on, then Cancel: the viewer is closed, the picture is unchanged and the attachment is the original (the same picture, nothing handed on, nothing flattened later)",
+          v.overlay == nil && !v.isOpen && m.images[1] === b && beforeCancel === b && handed.count == countBefore && v.strokeCount == 0 && m.images.map(\.id) == [a.id, b.id, c.id],
+          "\(v.isOpen) \(m.images[1] === b) \(handed.count) \(countBefore)")
+    check("viewer (cancel): …and the panel is back as it was, the chat shown", !QCLightboxState.shared.up && QuickChat.shared.lightboxFrame == nil)
+    // ✕ keeps the marks, as it always did
+    autoreleasepool { v.show(b, edit: recvB) }
+    v.togglePencil(); v.strokes = [line]
+    v.close()
+    spinUntil(10) { m.images[1] !== b }
+    let saved1 = m.images[1]
+    check("viewer (cancel): drawn on, then ✕: the marks are kept, drawn into the picture which took the attachment's place (as before)",
+          saved1 !== b && saved1.id == b.id && near(pixel(saved1, 100, 50), clay), "\(saved1 === b)")
+    // an edit saved earlier stays through a later Cancel
+    autoreleasepool { v.show(saved1, edit: recvB) }
+    v.togglePencil()
+    v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 80), CGPoint(x: 180, y: 80)])]
+    v.cancel()
+    spin(0.5)
+    check("viewer (cancel): an edit saved earlier stays: Cancel on a second drawing leaves the first drawn picture in the attachment, the second line is not in it",
+          m.images[1] === saved1 && near(pixel(m.images[1], 100, 50), clay) && near(pixel(m.images[1], 100, 80), grey), "\(m.images[1] === saved1)")
+    // another picture's marks survive a Cancel: b's unsaved marks go into b when another thumbnail is pressed, Cancel on c's
+    // marks leaves them in b
+    autoreleasepool { v.show(m.images[1], edit: recvB) }
+    v.togglePencil()
+    v.strokes = [QCStroke(points: [CGPoint(x: 20, y: 80), CGPoint(x: 180, y: 80)])]
+    autoreleasepool { v.show(c, edit: recvC) }
+    v.togglePencil()
+    v.strokes = [QCStroke(points: [CGPoint(x: 10, y: 30), CGPoint(x: 80, y: 30)])]
+    v.cancel()
+    spinUntil(10) { m.images[1] !== saved1 }
+    spin(0.3)
+    check("viewer (cancel): another picture's marks survive a Cancel: b's (kept when c's thumbnail was pressed) are in b, c's are not in c, which is unchanged",
+          m.images[1] !== saved1 && near(pixel(m.images[1], 100, 80), clay) && near(pixel(m.images[1], 100, 50), clay) && m.images[2] === c && v.overlay == nil, "\(m.images[1] === saved1) \(m.images[2] === c)")
+    m.images = []; m.newChat(); spin(0.3)
+
     // ── small pictures use the room: they open enlarged to fill the bar's width, as a resize does ─────────────────────────────
     // (190 × 150 points is 380 × 300 pixels on the checks' 2x screen; a 40-pixel icon is 20 points)
     QCImageViewer.enlargesSmall = true
