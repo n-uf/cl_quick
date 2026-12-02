@@ -175,31 +175,40 @@ final class QCViewerOverlay: NSView {
     /// What runs a drag from a card zone (a check replaces it: no pointer can be driven there). The default tracks the pointer
     /// until it is let go, step by step through `resizeBegin`, `resizeApply` and `resizeEnd`.
     static var trackResize: (NSWindow, QCViewerOverlay, QCViewerLayout.CardZone) -> Void = { w, o, zone in
-        guard let start = o.resizeBegin() else { return }
-        let from = NSEvent.mouseLocation
+        // the panel is held from the start to the end of the drag: whatever happens to the overlay meanwhile (the viewer closed
+        // by a key, a send, the chat), the panel is told the drag is over, so it is never left "being sized"
+        guard let panel = o.resizeBegin() else { return }
+        defer { o.resizeEnd(panel) }
+        let start = panel.frame, from = pointerLocation()
         resizeCursor(zone).push()
-        while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
-            if e.type == .leftMouseUp { break }
-            let m = NSEvent.mouseLocation
-            o.resizeApply(zone, from: start, dx: m.x - from.x, dy: m.y - from.y)
+        defer { NSCursor.pop() }
+        while let e = nextResizeEvent(w) {
+            if e.type == .leftMouseUp || o.window !== panel { break }          // (let go, or the viewer closed: nothing left to size)
+            let m = pointerLocation()
+            o.resizeApply(zone, on: panel, from: start, dx: m.x - from.x, dy: m.y - from.y)
         }
-        NSCursor.pop()
-        o.resizeEnd()
     }
+    /// The next drag or release of the pointer, waited for in the event-tracking mode (a check replaces both of these).
+    static var nextResizeEvent: (NSWindow) -> NSEvent? = { w in
+        w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true)
+    }
+    static var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
 
-    /// A drag begins: the panel is told it is being sized (nothing else changes its frame meanwhile); its frame at the start.
-    func resizeBegin() -> NSRect? {
+    /// A drag begins: the panel is told it is being sized (nothing else changes its frame meanwhile), and handed back: it is
+    /// the drag's, even if the overlay is gone before it ends.
+    func resizeBegin() -> QuickChatPanel? {
         guard let p = window as? QuickChatPanel else { return nil }
         p.beginResize()
-        return p.frame
+        return p
     }
 
-    /// One step: the pointer is `dx`, `dy` (screen points, y up) from where the drag began. The top edge follows it up or down
-    /// with the bottom fixed; a top corner also takes the width, the left one keeping the right edge, the right one the left.
-    /// The size is the guard's (the least the layout needs, the cap, what the chat's own content needs).
-    func resizeApply(_ zone: QCViewerLayout.CardZone, from start: NSRect, dx: CGFloat, dy: CGFloat) {
-        guard let p = window as? QuickChatPanel else { return }
+    /// One step: the pointer is `dx`, `dy` (screen points, y up) from where the drag began (`start`, the panel's frame then).
+    /// The top edge follows it up or down with the bottom fixed, and never above the screen's visible frame (under the menu
+    /// bar), as AppKit's own top-edge resize stops; a top corner also takes the width, the left one keeping the right edge, the
+    /// right one the left. The size is the guard's (the least the layout needs, the cap, what the chat's own content needs).
+    func resizeApply(_ zone: QCViewerLayout.CardZone, on p: QuickChatPanel, from start: NSRect, dx: CGFloat, dy: CGFloat) {
         var w = start.width, h = start.height + dy
+        if let vis = QuickChat.shared.lightboxVisible { h = min(h, vis.maxY - start.minY) }
         switch zone {
         case .top: break
         case .topLeft: w = start.width - dx
@@ -213,9 +222,9 @@ final class QCViewerOverlay: NSView {
     }
 
     /// The drag is let go: the panel is sized by the hug (and the anchor is where it was left): QuickChat's onResized.
-    func resizeEnd() {
-        (window as? QuickChatPanel)?.endResize()
-        refreshCursor()
+    func resizeEnd(_ p: QuickChatPanel) {
+        p.endResize()
+        if window != nil { refreshCursor() }
     }
 
     /// A press in the clear strip must reach this window, not the one behind it: a non-opaque window passes the mouse through
@@ -727,8 +736,10 @@ struct QCViewerCancel: View {
 /// and keeps the marks (drawn into the picture, which takes the attachment's place). Help "Close and keep the marks".
 struct QCViewerApply: View {
     @ObservedObject var viewer: QCImageViewer
+    /// What a press on it does: what the ✕ does (a check runs it: no pointer can press the hosted key there).
+    func press() { viewer.close() }
     var body: some View {
-        QCCornerButton(symbol: "", help: "Close and keep the marks", key: "apply", title: "Apply", width: QCViewerLayout.applyWidth) { viewer.close() }
+        QCCornerButton(symbol: "", help: "Close and keep the marks", key: "apply", title: "Apply", width: QCViewerLayout.applyWidth) { press() }
             .frame(width: QCViewerLayout.applyWidth, height: QCViewerLayout.closeSide)
             .environment(\.colorScheme, .dark)
             .ignoresSafeArea()
