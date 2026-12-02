@@ -2343,8 +2343,8 @@ struct QCTextField: NSViewRepresentable {
             guard let st = tv.textStorage else { return }
             let now = QCAnchorText.serialize(st)
             // only a change the model said is a chip put in or out (a picture landed, the ✕) is an edit in place
-            let undoable = parent.anchors?.undoableChange ?? false
-            parent.anchors?.undoableChange = false
+            let undoable = parent.anchors?.undoableText == text
+            parent.anchors?.undoableText = nil
             if undoable, let e = Self.chipEdit(old: now, new: text) {
                 let rep = QCAnchorText.attributed(e.replacement, attrs: base, anchors: parent.anchors)
                 if tv.shouldChangeText(in: e.range, replacementString: e.replacement) {
@@ -2702,6 +2702,11 @@ final class QCTextView: NSTextView {
         return true
     }
     private var pressedChip: Int?
+    /// A plain single left click: no Shift, Control, Option or Command (Caps Lock, the numeric pad and the Fn key are not
+    /// modifiers of a click).
+    static func isPlainClick(_ type: NSEvent.EventType, clickCount: Int, flags: NSEvent.ModifierFlags) -> Bool {
+        type == .leftMouseDown && clickCount == 1 && flags.intersection([.shift, .control, .option, .command]).isEmpty
+    }
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         hoverChip(at: convert(event.locationInWindow, from: nil))
@@ -2714,7 +2719,7 @@ final class QCTextView: NSTextView {
         let p = convert(event.locationInWindow, from: nil)
         // only a plain single click is the chip's: a control-click (the menu), a shift-click or a drag that selects, a double
         // click are the text view's own
-        let plain = event.type == .leftMouseDown && event.clickCount == 1 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+        let plain = Self.isPlainClick(event.type, clickCount: event.clickCount, flags: event.modifierFlags)
         if plain, !hasMarkedText(), let c = chip(at: p), c.picture != nil {
             pressedChip = c.chipTag
             window?.makeFirstResponder(self)

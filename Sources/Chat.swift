@@ -483,7 +483,7 @@ final class QuickChatModel: ObservableObject {
     @discardableResult
     func copyQuestion(of turn: QuickChatTurn) -> Bool {
         // (a chip is its picture's name in the copy, never the picture)
-        let s = QCAnchorText.plain(turn.question) { QCAnchorText.title($0, in: turn.images) }
+        let s = QCAnchorText.plain(turn.question, count: turn.images.count) { QCAnchorText.title($0, in: turn.images) }
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return false }
         pasteboard.clearContents()
@@ -509,7 +509,7 @@ final class QuickChatModel: ObservableObject {
     /// The whole open chat as Markdown (QuickChatMarkdown.chat): each message of the user's and each answer.
     var chatMarkdown: String {
         QuickChatMarkdown.chat(turns.map { turn in
-            QuickChatExchange(question: QCAnchorText.plain(turn.question) { QCAnchorText.title($0, in: turn.images) },
+            QuickChatExchange(question: QCAnchorText.plain(turn.question, count: turn.images.count) { QCAnchorText.title($0, in: turn.images) },
                               images: turn.images.count, files: turn.files.map(\.name), answer: turn.answer)
         })
     }
@@ -739,7 +739,7 @@ final class QuickChatModel: ObservableObject {
         // messages hold none of the 32
         let message = QCQueuedMessage(question: QCAnchorText.localized(q, images: images), images: images, files: files, reading: fieldReading)
         recall = nil
-        anchors.undoableChange = false
+        anchors.undoableText = nil
         field = ""
         images = []; files = []; imageNote = nil
         message.images.forEach { $0.releaseTag() }
@@ -951,8 +951,9 @@ final class QuickChatModel: ObservableObject {
         if let img = images.first(where: { $0.id == id }) {
             anchors.keep(img)
             if let t = img.anchorTag, QCAnchorText.tags(in: field).contains(t) {
-                anchors.undoableChange = true          // the field takes the chip out as an edit it can undo
-                field = QCAnchorText.removing(t, from: field)
+                let closed = QCAnchorText.removing(t, from: field)
+                anchors.undoableText = closed          // the field takes the chip out as an edit it can undo
+                field = closed
             }
         }
         if anchors.chipHover == id { anchors.chipHover = nil }
@@ -1106,6 +1107,7 @@ final class QuickChatModel: ObservableObject {
         ended = nil
         if let q = waitingQuestion { field = QCAnchorText.restored(q, images: waitingImages); images = waitingImages; files = waitingFiles }
         turns = []
+        QCSentText.forgetChips()          // the old chat's chip pictures (they hold thumbnails) go with its turns
         takeWebDefault(); takeInstructionsDefault()
         accountNote = nil
         barProblem = nil; screenAccessNote = false
@@ -1150,9 +1152,10 @@ final class QuickChatModel: ObservableObject {
         // (the queued messages are what was typed too: another profile keeps them, a new chat throws them away, with
         // the pictures still being read for them)
         if !keepField {
-            anchors.undoableChange = false
+            anchors.undoableText = nil
             field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []; queueHeld = false
             anchors.forget()
+            QCSentText.forgetChips()          // the bubbles' chip pictures hold their pictures' thumbnails: gone with the chat
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
         }
         // (the chat moved: what is queued waits for the user's Return, nothing goes to the new profile on its own)

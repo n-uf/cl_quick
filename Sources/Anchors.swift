@@ -56,8 +56,10 @@ enum QCAnchorText {
 
     /// The text for reading (the pasteboard, the chat's Markdown, a copy): each chip is its picture's name, or nothing.
     /// With nothing, the chip goes with one of its two spaces, so the words close up (`removing`).
-    static func plain(_ s: String, title: (Int) -> String?) -> String {
+    /// `count`: a message's own text (its chips are indices of its `count` pictures): a chip past them goes with a space beside it.
+    static func plain(_ s: String, count: Int? = nil, title: (Int) -> String?) -> String {
         guard hasChips(s) else { return s }
+        let s = count.map { resolved(s, count: $0) } ?? s
         var out = ""
         for u in s.utf16 {
             if let t = tag(of: u) { out += title(t) ?? "" } else { out += String(utf16CodeUnits: [u], count: 1) }
@@ -242,10 +244,11 @@ final class QCFieldAnchors: ObservableObject {
     var selection = NSRange(location: 0, length: 0)
     /// Where the field puts the caret on its next update (a chip was put in at the caret: the caret goes after it).
     var caretRequest: Int?
-    /// The model's next change of the text is a chip put in or taken out (a picture landed, the ✕): the field makes it as an
-    /// edit in place, so ⌘Z undoes it. Any other change of the text from the model (a send, a new chat, a recalled message)
-    /// sets the text anew and clears the field's undo stack: nothing of it may be undone into text that is not there.
-    var undoableChange = false
+    /// The text the model has just set by putting a chip in or taking one out (a picture landed, the ✕): when the field is
+    /// brought to exactly this text it makes the change as an edit in place, so ⌘Z undoes it. Any other change of the text from
+    /// the model (a send, a new chat, a recalled message) sets the text anew and clears the field's undo stack: nothing of it may
+    /// be undone into text that is not there. Tied to the text, so a mark left over can never carry to a later, other change.
+    var undoableText: String?
     /// The pointer is on this picture's card in the row / on its chip in the text. Either lights both (QCAttachRow, the chip).
     @Published var rowHover: UUID?
     @Published var chipHover: UUID?
@@ -276,7 +279,7 @@ final class QCFieldAnchors: ObservableObject {
         let tags = images.compactMap { $0.tagForChip() }
         guard !tags.isEmpty else { return }
         let r = QCAnchorText.inserting(tags, into: model.field, at: selection.location)
-        undoableChange = true
+        undoableText = r.text
         model.field = r.text
         selection = NSRange(location: r.caret, length: 0)
         caretRequest = r.caret
@@ -502,6 +505,10 @@ enum QCSentText {
     /// The chip pictures made, by picture, name and size (drawn on the main thread; a few dozen at most are kept, then it starts
     /// over: a chip is a few KB).
     private static var chips: [String: NSImage] = [:]
+    /// Lets go of every chip picture (their drawing handlers hold the pictures' thumbnails): a new chat, a chat left.
+    static func forgetChips() { chips = [:] }
+    /// How many chip pictures are held (a check).
+    static var cachedChips: Int { chips.count }
     /// A picture's chip for a message's line, made once per picture and size.
     static func chipImage(_ img: QCImage) -> NSImage {
         let key = "\(img.id.uuidString)|\(img.title)|\(img.sizeText)"
