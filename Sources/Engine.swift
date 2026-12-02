@@ -340,7 +340,8 @@ enum QuickChatParse {
         if parts.contains(where: { if case .attachment = $0 { return true }; return false }) {
             content = parts.compactMap { part -> [String: Any]? in
                 switch part {
-                case .text(let s): return s.isEmpty ? nil : ["type": "text", "text": s]
+                // (the API takes no text block of white space alone)
+                case .text(let s): return s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ["type": "text", "text": s]
                 case .attachment(.image(let i)):
                     return ["type": "image", "source": ["type": "base64", "media_type": i.mediaType, "data": i.data.base64EncodedString()]]
                 case .attachment(.document(let d)):
