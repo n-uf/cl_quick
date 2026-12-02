@@ -1,0 +1,442 @@
+// Anchors: inline picture anchors. A picture attached to the message being written (pasted, dropped, from the camera key)
+// keeps its card over the field and also gets a chip in the text at the caret: a small pill with the picture's own tiny
+// thumbnail, its name and its size (docs/design/inline-picture-anchors-sketch.html, option A). The chip says where in the
+// sentence the picture belongs; the message goes to Claude with the words and the pictures in that order.
+//
+// The chip is ONE character in the text. In the model's text (QuickChatModel.field, a turn's question) it is a
+// noncharacter of the Unicode block U+FDD0–U+FDEF, one per picture (QCAnchorTags hands them out: 32 pictures alive at a
+// time at most; a picture that finds none has no chip). In the field's text view it is the attachment character with a
+// QCChipCell, which draws the pill. Both are one UTF-16 unit, so an offset is the same in either; the view converts at
+// its edges (QCAnchorText.serialize / attributed) and nothing else in the app needs to know: the text moves between the
+// field, the chat, the queue and a retry as the plain string it always was, and the pictures it names move with it.
+//
+// Incognito, like the pictures themselves: nothing here is written anywhere. A picture whose chip is deleted in the text
+// leaves the field, and waits in memory (the stash) until the field is cleared, so ⌘Z, or a cut and a paste elsewhere,
+// brings it back to the place it is put.
+
+import AppKit
+import SwiftUI
+
+// MARK: - The characters
+
+/// The chip characters: 32 noncharacters (U+FDD0–U+FDEF, set aside by Unicode for a program's own use, never in text a
+/// person types or pastes). A picture takes one when its chip is first needed and gives it back when it is gone.
+enum QCAnchorTags {
+    static let first: UInt16 = 0xFDD0
+    static let count = 32
+    private static let lock = NSLock()
+    private static var used = [Bool](repeating: false, count: count)
+
+    static func take() -> Int? {
+        lock.lock(); defer { lock.unlock() }
+        guard let i = used.firstIndex(of: false) else { return nil }
+        used[i] = true
+        return i
+    }
+    static func release(_ tag: Int?) {
+        guard let tag, tag >= 0, tag < count else { return }
+        lock.lock(); used[tag] = false; lock.unlock()
+    }
+    /// How many are taken (a check).
+    static var inUse: Int { lock.lock(); defer { lock.unlock() }; return used.filter { $0 }.count }
+}
+
+// MARK: - Text with chips
+
+enum QCAnchorText {
+    /// The chip's character in the model's text.
+    static func char(_ tag: Int) -> String { String(utf16CodeUnits: [QCAnchorTags.first + UInt16(tag)], count: 1) }
+    /// The tag a character stands for, or nil when it is no chip character.
+    static func tag(of unit: UInt16) -> Int? {
+        unit >= QCAnchorTags.first && unit < QCAnchorTags.first + UInt16(QCAnchorTags.count) ? Int(unit - QCAnchorTags.first) : nil
+    }
+    /// The chips in a text, in the order they stand (a picture's tag twice counts twice).
+    static func tags(in s: String) -> [Int] { s.utf16.compactMap(tag(of:)) }
+    static func hasChips(_ s: String) -> Bool { s.utf16.contains { tag(of: $0) != nil } }
+
+    /// The text for reading (the pasteboard, the chat's Markdown, a copy): each chip is its picture's name, or nothing.
+    /// With nothing, the chip goes with one of its two spaces, so the words close up (`removing`).
+    static func plain(_ s: String, title: (Int) -> String?) -> String {
+        guard hasChips(s) else { return s }
+        var out = ""
+        for u in s.utf16 {
+            if let t = tag(of: u) { out += title(t) ?? "" } else { out += String(utf16CodeUnits: [u], count: 1) }
+        }
+        return out
+    }
+    /// The text with no chips and no gap where they stood.
+    static func stripped(_ s: String) -> String {
+        var t = s
+        for tag in Set(tags(in: s)) { t = removing(tag, from: t) }
+        return t
+    }
+
+    /// `s` without the chip of `tag` (all of its places) and one space beside it: the one after it if there is one, else
+    /// the one before, so "Compare [chip] with" closes up to "Compare with". Other neighbours stay as they are.
+    static func removing(_ tag: Int, from s: String) -> String {
+        let unit = QCAnchorTags.first + UInt16(tag)
+        var u = Array(s.utf16)
+        var i = 0
+        while i < u.count {
+            guard u[i] == unit else { i += 1; continue }
+            if i + 1 < u.count, u[i + 1] == 0x20 { u.removeSubrange(i...(i + 1)) }
+            else if i > 0, u[i - 1] == 0x20 { u.removeSubrange((i - 1)...i); i -= 1 }
+            else { u.remove(at: i) }
+        }
+        return String(utf16CodeUnits: u, count: u.count)
+    }
+
+    /// `s` with chips for `tags` put in at `loc`: side by side with one space between, a space before the first when the
+    /// character before is not white space, and one after the last when the character after is not. The caret ends right
+    /// after the last chip.
+    static func inserting(_ tags: [Int], into s: String, at loc: Int) -> (text: String, caret: Int) {
+        guard !tags.isEmpty else { return (s, loc) }
+        let ns = s as NSString
+        let at = min(max(0, loc), ns.length)
+        func space(_ unit: unichar) -> Bool {
+            guard let scalar = UnicodeScalar(unit) else { return false }
+            return CharacterSet.whitespacesAndNewlines.contains(scalar)
+        }
+        let lead = at > 0 && !space(ns.character(at: at - 1)) ? " " : ""
+        let trail = at < ns.length && !space(ns.character(at: at)) ? " " : ""
+        let chips = tags.map { char($0) }.joined(separator: " ")
+        let piece = lead + chips + trail
+        let text = ns.replacingCharacters(in: NSRange(location: at, length: 0), with: piece)
+        return (text, at + (lead + chips).utf16.count)
+    }
+
+    /// What the message is, in the order it is sent (QuickChatPart): with no chip, the attachments and then the words, as it
+    /// has always been; with chips, the words and the pictures where their chips stand (a picture's first chip only), then
+    /// the pictures with no chip and the files, in the order they were attached.
+    static func parts(_ text: String, images: [QCImage], files: [QCFile]) -> [QuickChatPart] {
+        var byTag: [Int: QCImage] = [:]
+        for img in images { if let t = img.anchorTag { byTag[t] = img } }
+        let chipped = tags(in: text).filter { byTag[$0] != nil }
+        guard !chipped.isEmpty else {
+            return QCAttach.payloads(images: images, files: files).map { .attachment($0) } + (text.isEmpty ? [] : [.text(stripped(text))])
+        }
+        var out: [QuickChatPart] = []
+        var run: [UInt16] = []
+        var placed = Set<Int>()
+        func flush() {
+            if !run.isEmpty { out.append(.text(String(utf16CodeUnits: run, count: run.count))); run = [] }
+        }
+        for u in text.utf16 {
+            if let t = tag(of: u) {
+                // a chip of a picture that isn't there, or a second chip of one that is placed already: nothing
+                guard let img = byTag[t], placed.insert(t).inserted else { continue }
+                flush()
+                out.append(.attachment(.image(img.payload)))
+            } else { run.append(u) }
+        }
+        flush()
+        let rest = images.filter { img in img.anchorTag.map { !placed.contains($0) } ?? true }
+        out += QCAttach.payloads(images: rest, files: files).map { .attachment($0) }
+        return out
+    }
+
+    // MARK: in the text view
+
+    /// The text view's storage as the model holds it: each chip attachment as its chip character.
+    static func serialize(_ storage: NSTextStorage) -> String {
+        var found = false
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, _, stop in
+            if v is NSTextAttachment { found = true; stop.pointee = true }
+        }
+        guard found else { return storage.string }
+        var u = Array(storage.string.utf16)
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, r, _ in
+            guard let a = v as? NSTextAttachment, let cell = a.attachmentCell as? QCChipCell else { return }
+            for i in r.location..<(r.location + r.length) { u[i] = QCAnchorTags.first + UInt16(cell.chipTag) }
+        }
+        return String(utf16CodeUnits: u, count: u.count)
+    }
+
+    /// `s` as the text view holds it: each chip character an attachment with its cell, the rest plain with `attrs`. A chip
+    /// character with no picture behind it (`anchors.image` finds none) is left out.
+    static func attributed(_ s: String, attrs: [NSAttributedString.Key: Any], anchors: QCFieldAnchors?) -> NSAttributedString {
+        guard hasChips(s) else { return NSAttributedString(string: s, attributes: attrs) }
+        let out = NSMutableAttributedString()
+        var run: [UInt16] = []
+        func flush() {
+            if !run.isEmpty { out.append(NSAttributedString(string: String(utf16CodeUnits: run, count: run.count), attributes: attrs)); run = [] }
+        }
+        for u in s.utf16 {
+            if let t = tag(of: u) {
+                flush()
+                guard let anchors, anchors.image(tag: t) != nil else { continue }
+                out.append(chip(t, anchors: anchors, attrs: attrs))
+            } else { run.append(u) }
+        }
+        flush()
+        return out
+    }
+
+    /// One chip as an attributed character.
+    static func chip(_ tag: Int, anchors: QCFieldAnchors?, attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let a = NSTextAttachment()
+        a.attachmentCell = QCChipCell(tag: tag, anchors: anchors)
+        let s = NSMutableAttributedString(attachment: a)
+        s.addAttributes(attrs.filter { $0.key != .attachment }, range: NSRange(location: 0, length: s.length))
+        return s
+    }
+}
+
+// MARK: - The field's anchors: what the text view and the model share
+
+/// What the typing field and the model share about chips: where the caret is (a picture lands at it), which picture is lit by
+/// the pointer on either its card or its chip, the pictures whose chip was deleted (for ⌘Z and a paste elsewhere), and the
+/// two ways round: the text changed (a chip deleted or brought back) and a picture changed (removed, drawn on).
+final class QCFieldAnchors: ObservableObject {
+    weak var model: QuickChatModel?
+    /// Where the caret is in the field (UTF-16 offsets in the model's text), as the text view last said.
+    var selection = NSRange(location: 0, length: 0)
+    /// Where the field puts the caret on its next update (a chip was put in at the caret: the caret goes after it).
+    var caretRequest: Int?
+    /// The pointer is on this picture's card in the row / on its chip in the text. Either lights both (QCAttachRow, the chip).
+    @Published var rowHover: UUID?
+    @Published var chipHover: UUID?
+    var lit: UUID? { rowHover ?? chipHover }
+    /// Opens a picture in the viewer (the card's own press does the same).
+    var open: (QCImage) -> Void = { _ in }
+    /// The pictures whose chip was deleted from the text (and the ones the ✕ removed): kept in memory for ⌘Z and for a paste
+    /// of the cut chip, until the field is cleared. Oldest first.
+    private(set) var stash: [QCImage] = []
+
+    /// The picture a chip stands for: one in the field, else one in the stash (a chip brought back by ⌘Z is drawn before the
+    /// picture is).
+    func image(tag: Int) -> QCImage? {
+        model?.images.first { $0.anchorTag == tag } ?? stash.first { $0.anchorTag == tag }
+    }
+    func image(id: UUID) -> QCImage? { model?.images.first { $0.id == id } }
+
+    func keep(_ img: QCImage) {
+        stash.removeAll { $0 === img }
+        if img.anchorTag != nil { stash.append(img) }
+    }
+    func forget() { stash = [] }
+    func unstash(_ img: QCImage) { stash.removeAll { $0 === img } }
+
+    /// Chips for pictures that just landed in the field, at the caret; the caret goes after the last.
+    func insertChips(for images: [QCImage]) {
+        guard let model else { return }
+        let tags = images.compactMap { $0.tagForChip() }
+        guard !tags.isEmpty else { return }
+        let r = QCAnchorText.inserting(tags, into: model.field, at: selection.location)
+        model.field = r.text
+        selection = NSRange(location: r.caret, length: 0)
+        caretRequest = r.caret
+    }
+
+    /// What the text view's edit did to the chips, called after it has changed the model's text from `old` to `new`:
+    /// a chip that went takes its picture out of the field (and into the stash); one that came back (⌘Z, a paste of a cut
+    /// chip) brings its picture back from there, and goes again when the picture can't (no room) or isn't known. Returns the
+    /// ranges of `new` the text view should delete: those chips, and the space left double where a chip was taken out.
+    func textEdited(old: String, new: String) -> [NSRange] {
+        guard let model else { return [] }
+        let before = Set(QCAnchorText.tags(in: old)), after = Set(QCAnchorText.tags(in: new))
+        var fix: [NSRange] = []
+        for gone in before.subtracting(after).sorted() { model.pictureLeftText(tag: gone) }
+        for back in after.subtracting(before).sorted() {
+            if !model.pictureBackInText(tag: back) {
+                let u = QCAnchorTags.first + UInt16(back)
+                var i = 0
+                for x in new.utf16 { if x == u { fix.append(NSRange(location: i, length: 1)) }; i += 1 }
+            }
+        }
+        if !before.subtracting(after).isEmpty, let r = Self.closedGap(old: old, new: new) { fix.append(r) }
+        return fix
+    }
+
+    /// A deletion that took a chip left two spaces side by side where it stood (or one at the end of the line the chip was
+    /// on): the second is to go. The range in `new`, or nil.
+    static func closedGap(old: String, new: String) -> NSRange? {
+        let o = old as NSString, n = new as NSString
+        guard n.length < o.length else { return nil }
+        var p = 0
+        while p < n.length, p < o.length, o.character(at: p) == n.character(at: p) { p += 1 }
+        // (the deletion's start; the text after it is the same in both)
+        guard p > 0, p < n.length, n.character(at: p - 1) == 0x20, n.character(at: p) == 0x20 else { return nil }
+        return NSRange(location: p, length: 1)
+    }
+}
+
+// MARK: - The chip
+
+/// The chip's measures and look: the sketch's, read from the app's own tokens.
+struct QCChipLook {
+    /// 22 pt in the field (15 pt text), 20 pt in a sent message (14 pt text).
+    let height: CGFloat
+    let thumb: CGFloat
+    let thumbCorner: CGFloat
+    static let corner: CGFloat = 8
+    static let leading: CGFloat = 3
+    static let trailing: CGFloat = 8
+    static let gap: CGFloat = 6
+    /// The room beside the pill, to the text around it.
+    static let margin: CGFloat = 1
+    static let maxWidth: CGFloat = 260
+    static let field = QCChipLook(height: 22, thumb: 16, thumbCorner: 4)
+    static let sent = QCChipLook(height: 20, thumb: 14, thumbCorner: 3)
+
+    static let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    static let sizeFont = NSFont.systemFont(ofSize: 11)
+
+    /// What the chip's pill is made of for one picture: its name, cut in the middle when it is too long for the pill (so the
+    /// extension stays), and its size.
+    struct Words { let name: String; let size: String; let nameWidth: CGFloat; let sizeWidth: CGFloat }
+    func words(title: String, size: String) -> Words {
+        func width(_ s: String, _ f: NSFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) }
+        let sizeW = width(size, Self.sizeFont)
+        let room = Self.maxWidth - Self.leading - thumb - Self.gap - Self.gap - sizeW - Self.trailing - 2 * Self.margin
+        let name = Self.cut(title, fitting: room) { width($0, Self.nameFont) }
+        return Words(name: name, size: size, nameWidth: width(name, Self.nameFont), sizeWidth: sizeW)
+    }
+    func width(_ w: Words) -> CGFloat {
+        Self.leading + thumb + Self.gap + w.nameWidth + Self.gap + w.sizeWidth + Self.trailing + 2 * Self.margin
+    }
+
+    /// `name` cut in the middle until it fits (the start and the end stay, so the extension does).
+    static func cut(_ name: String, fitting room: CGFloat, width: (String) -> CGFloat) -> String {
+        guard width(name) > room else { return name }
+        let chars = Array(name)
+        var head = chars.count / 2, tail = chars.count - head
+        while head + tail > 2 {
+            // the end keeps more than the start while it is cut: the extension is what tells the kind
+            if head >= tail { head -= 1 } else { tail -= 1 }
+            let s = String(chars.prefix(head)) + "…" + String(chars.suffix(tail))
+            if width(s) <= room { return s }
+        }
+        return "…"
+    }
+
+    /// Draws the pill into `frame` (the cell's frame, margin included) in the current graphics context, whose y runs
+    /// down when `flipped`.
+    func draw(in frame: NSRect, words w: Words, image: NSImage?, lit: Bool, flipped: Bool) {
+        let pill = frame.insetBy(dx: Self.margin, dy: 0)
+        let shape = NSBezierPath(roundedRect: pill, xRadius: Self.corner, yRadius: Self.corner)
+        NSColor(lit ? QCCornerKeyStyle.litFill : QCColor.hover).setFill()
+        shape.fill()
+        // the hairline, and while lit the 1.5 pt ring, both inside the pill's edge
+        let line = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.corner - 0.5, yRadius: Self.corner - 0.5)
+        line.lineWidth = 1
+        NSColor(QCColor.line).setStroke()
+        line.stroke()
+        if lit {
+            let ring = NSBezierPath(roundedRect: pill.insetBy(dx: 0.75, dy: 0.75), xRadius: Self.corner - 0.75, yRadius: Self.corner - 0.75)
+            ring.lineWidth = 1.5
+            NSColor(QCColor.soft).setStroke()
+            ring.stroke()
+        }
+        let ty = pill.minY + (pill.height - thumb) / 2
+        let t = NSRect(x: pill.minX + Self.leading, y: ty, width: thumb, height: thumb)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: t, xRadius: thumbCorner, yRadius: thumbCorner).addClip()
+        if let image, image.size.width > 0, image.size.height > 0 {
+            // filled into the square, cropped (as the card does)
+            let k = max(thumb / image.size.width, thumb / image.size.height)
+            let src = NSSize(width: thumb / k, height: thumb / k)
+            let from = NSRect(x: (image.size.width - src.width) / 2, y: (image.size.height - src.height) / 2, width: src.width, height: src.height)
+            image.draw(in: t, from: from, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        } else {
+            NSColor(QCColor.line).setFill(); t.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let edge = NSBezierPath(roundedRect: t.insetBy(dx: 0.25, dy: 0.25), xRadius: thumbCorner, yRadius: thumbCorner)
+        edge.lineWidth = 0.5
+        NSColor.white.withAlphaComponent(0.24).setStroke()
+        edge.stroke()
+        let nameAttrs: [NSAttributedString.Key: Any] = [.font: Self.nameFont, .foregroundColor: NSColor(QCColor.text)]
+        let sizeAttrs: [NSAttributedString.Key: Any] = [.font: Self.sizeFont, .foregroundColor: NSColor(QCColor.muted)]
+        let nameX = t.maxX + Self.gap
+        func y(_ f: NSFont) -> CGFloat { pill.minY + (pill.height - f.boundingRectForFont.height) / 2 }
+        (w.name as NSString).draw(at: NSPoint(x: nameX, y: y(Self.nameFont)), withAttributes: nameAttrs)
+        (w.size as NSString).draw(at: NSPoint(x: nameX + w.nameWidth + Self.gap, y: y(Self.sizeFont)), withAttributes: sizeAttrs)
+    }
+
+    /// The chip as a picture, for a sent message's text (SwiftUI's Text takes an image in the line), drawn in the dark look.
+    func image(title: String, size: String, thumbnail: NSImage?) -> NSImage {
+        let w = words(title: title, size: size)
+        let frame = NSRect(x: 0, y: 0, width: width(w), height: height)
+        let img = NSImage(size: frame.size, flipped: true) { r in
+            NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+                self.draw(in: r, words: w, image: thumbnail, lit: false, flipped: true)
+            }
+            return true
+        }
+        return img
+    }
+}
+
+/// The chip in the field's text: draws the pill and says how big it is. The picture is looked up as it is drawn (the model's
+/// own, or the stash's), so a picture drawn on in the viewer shows its new size and thumbnail.
+final class QCChipCell: NSTextAttachmentCell {
+    /// The picture's chip character (QCAnchorTags); NSCell has a `tag` of its own.
+    let chipTag: Int
+    weak var anchors: QCFieldAnchors?
+    /// Where it was last drawn, in its text view's own space (top left origin): where a pointer is on it.
+    private(set) var lastFrame: NSRect?
+    /// The size the text view last laid it out at (QCTextField refreshes a chip whose size changed).
+    var sizeShown: NSSize?
+    private let look = QCChipLook.field
+
+    init(tag: Int, anchors: QCFieldAnchors?) {
+        self.chipTag = tag; self.anchors = anchors
+        super.init(imageCell: nil)
+    }
+    required init(coder: NSCoder) { fatalError("QCChipCell is made in code") }
+
+    var picture: QCImage? { anchors?.image(tag: chipTag) }
+    var isLit: Bool { picture.map { $0.id == anchors?.lit } ?? false }
+    private var words: QCChipLook.Words {
+        let p = picture
+        return look.words(title: p?.title ?? "image.png", size: p?.sizeText ?? "")
+    }
+    override func cellSize() -> NSSize { NSSize(width: look.width(words), height: look.height) }
+    /// The pill sits a little below the baseline, so its middle is level with the middle of the 15 pt text.
+    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -5) }
+    override func wantsToTrackMouse() -> Bool { false }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        lastFrame = cellFrame
+        look.draw(in: cellFrame, words: words, image: picture?.thumbnail, lit: isLit, flipped: controlView?.isFlipped ?? true)
+    }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
+        draw(withFrame: cellFrame, in: controlView)
+    }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int) {
+        draw(withFrame: cellFrame, in: controlView)
+    }
+}
+
+// MARK: - A sent message's text
+
+/// A message's question as it is shown in a bubble: its words, with a chip (20 pt, in the line) where each picture's chip stood.
+enum QCSentText {
+    /// `highlighted`: the question's attributed string with find's marks, when there are any (the same characters as `question`).
+    static func text(_ question: String, images: [QCImage], highlighted: AttributedString? = nil) -> Text {
+        guard QCAnchorText.hasChips(question) else { return highlighted.map { Text($0) } ?? Text(question) }
+        let attr = highlighted ?? AttributedString(question)
+        var byTag: [Int: QCImage] = [:]
+        for img in images { if let t = img.anchorTag { byTag[t] = img } }
+        var out = Text("")
+        var placed = Set<Int>()
+        var start = 0, n = 0
+        func piece(_ from: Int, _ to: Int) {
+            guard to > from else { return }
+            let a = attr.index(attr.startIndex, offsetByCharacters: from), b = attr.index(attr.startIndex, offsetByCharacters: to)
+            out = out + Text(AttributedString(attr[a..<b]))
+        }
+        for ch in question {
+            if ch.utf16.count == 1, let u = ch.utf16.first, let t = QCAnchorText.tag(of: u) {
+                piece(start, n); start = n + 1
+                if let img = byTag[t], placed.insert(t).inserted {
+                    let chip = QCChipLook.sent.image(title: img.title, size: img.sizeText, thumbnail: img.thumbnail)
+                    out = out + Text(Image(nsImage: chip)).baselineOffset(-5)
+                }
+            }
+            n += 1
+        }
+        piece(start, n)
+        return out
+    }
+}

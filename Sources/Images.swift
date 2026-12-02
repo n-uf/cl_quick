@@ -47,9 +47,37 @@ final class QCImage: Identifiable, Equatable {
     var base64Size: Int { (payload.data.count + 2) / 3 * 4 }
     /// Where it came in among the attachments (images and files share one order: the message lists them in it).
     var order = 0
+    /// The file it came from, or the camera's "screenshot.png"; nil for a picture pasted as data (its chip says "image.png"
+    /// or "image.jpg", whichever was sent).
+    var name: String?
+    /// The one character that stands for this picture's chip in the typing field's text (Anchors.swift); nil until a chip
+    /// asks for one. Handed back when the picture goes.
+    private(set) var anchorTag: Int?
 
     init(payload: QuickChatImageData, thumbnail: NSImage, pixels: CGSize, id: UUID = UUID()) {
         self.id = id; self.payload = payload; self.thumbnail = thumbnail; self.pixels = pixels
+    }
+    deinit { QCAnchorTags.release(anchorTag) }
+
+    /// What the chip and the chat call this picture.
+    var title: String { name ?? "image." + (payload.mediaType == "image/jpeg" ? "jpg" : "png") }
+    /// Its chip's size line: what is sent.
+    var sizeText: String { QCFiles.bytes(payload.data.count) }
+
+    /// The picture's chip character, taking one from the pool when it has none yet; nil when the pool is empty (more than
+    /// 32 pictures are alive: this one has no chip, and goes with the pictures that have none).
+    func tagForChip() -> Int? {
+        if anchorTag == nil { anchorTag = QCAnchorTags.take() }
+        return anchorTag
+    }
+    /// A picture drawn on (QCImageEdit) takes the place of the one it was made from: its place in the text, its name and its
+    /// order too.
+    func takeOver(from old: QCImage) {
+        QCAnchorTags.release(anchorTag)
+        anchorTag = old.anchorTag
+        old.anchorTag = nil
+        name = old.name
+        order = old.order
     }
     static func == (a: QCImage, b: QCImage) -> Bool { a.id == b.id }
 }
@@ -84,6 +112,8 @@ enum QCImages {
     enum Source {
         case data(Data)
         case file(URL)
+        /// The file's name; nil for data.
+        var fileName: String? { if case .file(let u) = self { return u.lastPathComponent }; return nil }
     }
 
     /// What a paste or a drop holds for the chat, in the order it came: images, PDF and text files, and what can't be read
@@ -92,6 +122,9 @@ enum QCImages {
         enum Item { case image(Source), file(URL) }
         var items: [Item] = []
         var unsupported: [String] = []
+        /// The name the pictures that come as data are given (the camera key's "screenshot.png"); nil: none, their chips
+        /// say "image.png".
+        var dataName: String?
 
         init(items: [Item] = [], unsupported: [String] = []) { self.items = items; self.unsupported = unsupported }
         init(sources: [Source] = [], files: [URL] = [], unsupported: [String] = []) {

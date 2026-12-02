@@ -244,7 +244,11 @@ extension QuickChatModel {
             self.shotWindow(true)
             self.shooting = false
             // a new chat or a profile switch during the pick: the picture was for the one before
-            if let data, chat == self.chatGeneration { self.attach(QCImages.Found(sources: [.data(data)])) }
+            if let data, chat == self.chatGeneration {
+                var found = QCImages.Found(sources: [.data(data)])
+                found.dataName = "screenshot.png"
+                self.attach(found)
+            }
         }
     }
 }

@@ -48,6 +48,8 @@ enum QCAttachItem: Identifiable {
 /// keeps the ✕ (the pointer has not moved).
 struct QCAttachRow: View {
     @ObservedObject var model: QuickChatModel
+    /// The pictures' chips in the text (Anchors.swift): the pointer on a chip lights its card, and one on a card lights its chip.
+    @ObservedObject private var anchors: QCFieldAnchors
     @Environment(\.qcRendering) private var rendering
     /// The card the pointer is over, or its ✕ is.
     @State private var hovered: UUID?
@@ -71,6 +73,7 @@ struct QCAttachRow: View {
     /// `hovered`: the card the pointer starts on (a check's own: no pointer can be driven there).
     init(model: QuickChatModel, hovered: UUID? = nil) {
         _model = ObservedObject(wrappedValue: model)
+        _anchors = ObservedObject(wrappedValue: model.anchors)
         _hovered = State(initialValue: hovered)
     }
 
@@ -96,6 +99,10 @@ struct QCAttachRow: View {
             .background { if !rendering { QCWindowProbe(view: $probe) } }          // (a picture can't draw an AppKit view)
             // the cards moved (a removal, a scroll, a card added) under a pointer that did not: the card under it is hovered now
             .onPreferenceChange(QCAttachFramesKey.self) { frames = $0; if hovered != nil { rehover() } }
+            // the pointer on a card lights its chip in the text (the chip's own pointer is the field's: QCTextView.hoverChip)
+            .onChange(of: hovered) { anchors.rowHover = $0 }
+            .onAppear { if hovered != nil { anchors.rowHover = hovered } }
+            .onDisappear { if anchors.rowHover != nil { anchors.rowHover = nil } }
             // the panel hidden or covered sends no mouse exit: no card stays hovered
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
                 if let w = probe?.window, (note.object as? NSWindow) === w { hovered = nil }
@@ -159,8 +166,8 @@ struct QCAttachRow: View {
                 switch item {
                 case .image(let img):
                     // a press on the card opens it big; the ✕ only removes
-                    QCAttachCard(id: item.id, hovered: hovered == item.id, onHover: { hover(item.id, $0) },
-                                 removeLabel: "Remove image", remove: { remove(item) }) {
+                    QCAttachCard(id: item.id, hovered: hovered == item.id, lit: hovered == item.id || anchors.lit == item.id,
+                                 onHover: { hover(item.id, $0) }, removeLabel: "Remove image", remove: { remove(item) }) {
                         QCImageTile(image: img, side: Self.tile, corner: Self.corner, card: true, edit: { model.receiveDrawing(img.id, $0) })
                     }
                 case .file(let file):
@@ -234,6 +241,9 @@ struct QCAttachCard<Content: View>: View {
     /// The attachment's id: the card reports its frame in the row's space under it.
     let id: UUID
     let hovered: Bool
+    /// The card is lit with the sketch's ring: the pointer is on it or on its chip in the text (the ✕ shows only for the
+    /// pointer on the card).
+    var lit = false
     let onHover: (Bool) -> Void
     let removeLabel: String
     let remove: () -> Void
@@ -246,6 +256,13 @@ struct QCAttachCard<Content: View>: View {
 
     var body: some View {
         content
+            // the ring: 1.5 pt of the soft grey just outside the card's edge
+            .overlay {
+                if lit {
+                    RoundedRectangle(cornerRadius: QCAttachRow.corner + 0.75, style: .continuous)
+                        .stroke(QCColor.soft, lineWidth: 1.5).padding(-0.75).allowsHitTesting(false)
+                }
+            }
             .focused($focus, equals: .card)
             .accessibilityAction(named: "Remove") { remove() }
             .padding(.top, QCAttachRow.overhang).padding(.trailing, QCAttachRow.overhang)

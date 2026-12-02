@@ -386,8 +386,23 @@ final class QuickChatModel: ObservableObject {
     /// The images attached to the message being written (cards over the field), up to QCImages.maxCount, in memory only. A
     /// picture that leaves the field (sent, queued, removed) lets go of its card picture (QCImage.card); the small thumbnail stays.
     @Published var images: [QCImage] = [] {
-        didSet { for gone in oldValue where !images.contains(where: { $0 === gone }) { gone.dropCard() } }
+        didSet {
+            for gone in oldValue where !images.contains(where: { $0 === gone }) {
+                gone.dropCard()
+                // a picture that leaves the field (sent, queued, removed) takes its chip out of the text, if it still stands
+                // there (a picture drawn on keeps its place: it has handed its chip over before it is swapped in)
+                if let t = gone.anchorTag, QCAnchorText.tags(in: field).contains(t) { field = QCAnchorText.removing(t, from: field) }
+            }
+        }
     }
+    /// The chips of those pictures in the field's text (Anchors.swift): the caret, the pointer's pairing of a card and its
+    /// chip, and the pictures whose chip was deleted. Watched by the attach row and the field.
+    lazy var anchors: QCFieldAnchors = {
+        let a = QCFieldAnchors()
+        a.model = self
+        a.open = { [weak self] img in QCImageViewer.shared.show(img, edit: { self?.receiveDrawing(img.id, $0) ?? .gone }) }
+        return a
+    }()
     /// The files (PDFs and text files) attached to it: cards next to the pictures, in memory only. Pictures and files
     /// together are at most QCImages.maxCount.
     @Published var files: [QCFile] = []
@@ -467,7 +482,9 @@ final class QuickChatModel: ObservableObject {
     /// it has no text (pictures or files alone).
     @discardableResult
     func copyQuestion(of turn: QuickChatTurn) -> Bool {
-        let s = turn.question.trimmingCharacters(in: .whitespacesAndNewlines)
+        // (a chip is its picture's name in the copy, never the picture)
+        let s = QCAnchorText.plain(turn.question) { t in turn.images.first { $0.anchorTag == t }?.title }
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return false }
         pasteboard.clearContents()
         guard pasteboard.setString(s, forType: .string) else { return false }
@@ -491,8 +508,9 @@ final class QuickChatModel: ObservableObject {
 
     /// The whole open chat as Markdown (QuickChatMarkdown.chat): each message of the user's and each answer.
     var chatMarkdown: String {
-        QuickChatMarkdown.chat(turns.map {
-            QuickChatExchange(question: $0.question, images: $0.images.count, files: $0.files.map(\.name), answer: $0.answer)
+        QuickChatMarkdown.chat(turns.map { turn in
+            QuickChatExchange(question: QCAnchorText.plain(turn.question) { t in turn.images.first { $0.anchorTag == t }?.title },
+                              images: turn.images.count, files: turn.files.map(\.name), answer: turn.answer)
         })
     }
 
@@ -687,7 +705,8 @@ final class QuickChatModel: ObservableObject {
             return true
         }
         recall = nil
-        guard older, field.isEmpty, let r = QCRecall.start(turns.map(\.question) + queued.map(\.question)) else { return false }
+        // (the pictures are not recalled, so neither are their chips)
+        guard older, field.isEmpty, let r = QCRecall.start((turns.map(\.question) + queued.map(\.question)).map(QCAnchorText.stripped)) else { return false }
         recall = r
         field = r.shown
         return true
@@ -704,7 +723,9 @@ final class QuickChatModel: ObservableObject {
         returnHeld = false
         // what was dictated is sent: Dictation stops first, so the field holds its last words before it is read
         if dictation != .off { dictate(false) }
-        let q = field.trimmingCharacters(in: .whitespacesAndNewlines)
+        var q = field.trimmingCharacters(in: .whitespacesAndNewlines)
+        // chips with no words are no words: the pictures alone are the message, as ever (no bubble; their thumbnails above)
+        if QCAnchorText.stripped(q).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { q = "" }
         // images or files alone are a message too (Claude Code takes a message of documents with no text block); so are
         // pictures still being read, they come with it
         guard !q.isEmpty || !images.isEmpty || !files.isEmpty || preparing > 0 else {
@@ -718,6 +739,7 @@ final class QuickChatModel: ObservableObject {
         recall = nil
         field = ""
         images = []; files = []; imageNote = nil
+        anchors.forget()          // what was cut from the text is sent or gone with the message
         fieldReading = [:]; preparing = 0
         barProblem = nil; screenAccessNote = false
         if front { queued.insert(message, at: 0) } else { queued.append(message) }
@@ -834,7 +856,7 @@ final class QuickChatModel: ObservableObject {
         attachBatch += 1
         let batch = attachBatch
         fieldReading[batch] = take.count
-        let unsupported = f.unsupported
+        let unsupported = f.unsupported, dataName = f.dataName
         let generation = attachGeneration
         // each item's place in the order is reserved now, not when its read lands: a slow PDF lands after a fast picture
         // and still goes first
@@ -845,7 +867,10 @@ final class QuickChatModel: ObservableObject {
                 switch $0 {
                 case .image(let s):
                     let r = QCImages.prepare(s)
-                    if case .success(let img) = r { _ = img.card }          // the card's picture, made here and not by the row's draw
+                    if case .success(let img) = r {
+                        img.name = s.fileName ?? dataName          // what its chip says
+                        _ = img.card          // the card's picture, made here and not by the row's draw
+                    }
                     return .image(r)
                 case .file(let u): return .file(QCFiles.prepare(u))
                 }
@@ -902,7 +927,10 @@ final class QuickChatModel: ObservableObject {
                     if self.queued[o].isReady, !self.queued[o].hasText, landedImages.isEmpty, landedFiles.isEmpty { self.queued.remove(at: o) }
                     self.pumpQueue()
                 } else {
+                    let had = Set(self.images.map(\.id))
                     self.images = landedImages; self.files = landedFiles
+                    // each picture that landed in the field gets its chip in the text, at the caret
+                    self.anchors.insertChips(for: landedImages.filter { !had.contains($0.id) })
                 }
                 self.say(QCAttach.note(unsupported: unsupported, failures: failures, refusals: refusals, overCount: overflow,
                                        chatFull: chatFull, pagesFull: pagesFull, textFull: textFull, files: withFiles))
@@ -911,11 +939,43 @@ final class QuickChatModel: ObservableObject {
         }
     }
 
+    /// The ✕ on a picture's card (and the keyboard's, VoiceOver's "Remove"): the picture goes, and so does its chip, the text
+    /// closing up. The picture waits in the stash, so ⌘Z in the field (which puts the chip back) brings it back too.
     func removeImage(_ id: UUID) {
         QCImageViewer.shared.detach(ids: [id])
+        if let img = images.first(where: { $0.id == id }) {
+            anchors.keep(img)
+            if let t = img.anchorTag, QCAnchorText.tags(in: field).contains(t) { field = QCAnchorText.removing(t, from: field) }
+        }
         images.removeAll { $0.id == id }
         imageNote = nil
         focusTick += 1
+    }
+
+    /// The chip of a picture was deleted in the field's text (Backspace, Delete, a cut): the picture and its card go with it.
+    /// The text is the field's own already; the picture waits in the stash (⌘Z, a paste of the cut chip).
+    func pictureLeftText(tag: Int) {
+        guard let i = images.firstIndex(where: { $0.anchorTag == tag }) else { return }
+        let img = images[i]
+        anchors.keep(img)
+        QCImageViewer.shared.detach(ids: [img.id])
+        images.remove(at: i)
+        imageNote = nil
+    }
+
+    /// A chip is in the field's text again (⌘Z of its deletion, a paste of the cut chip): its picture comes back to its place
+    /// among the cards. True when the chip stays: its picture is in the field. False when there is no such picture, or no room
+    /// for it any more (the text view then takes the chip out again).
+    func pictureBackInText(tag: Int) -> Bool {
+        if images.contains(where: { $0.anchorTag == tag }) { return true }
+        guard let img = anchors.stash.first(where: { $0.anchorTag == tag }) else { return false }
+        guard images.count + files.count + preparing < QCImages.maxCount, sentImageBytes + waitingBytes + img.base64Size <= imageCap else {
+            say(QCAttach.note(overCount: 1, files: !files.isEmpty))
+            return false
+        }
+        anchors.unstash(img)
+        images.insert(img, at: images.firstIndex { $0.order > img.order } ?? images.count)
+        return true
     }
 
     /// A picture drawn on in the viewer (QCImageViewer, QCImageEdit.flatten) takes the place of the one it was made from,
@@ -928,7 +988,7 @@ final class QuickChatModel: ObservableObject {
             say("The drawing doesn't fit: this chat holds as many pictures as it can. Start a new chat (⌘N) for more.")
             return .noRoom
         }
-        new.order = old.order
+        new.takeOver(from: old)          // its order, its name and its chip
         images[i] = new
         return .replaced
     }
@@ -1078,6 +1138,7 @@ final class QuickChatModel: ObservableObject {
         // the pictures still being read for them)
         if !keepField {
             field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []; queueHeld = false
+            anchors.forget()
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
         }
         // (the chat moved: what is queued waits for the user's Return, nothing goes to the new profile on its own)
@@ -1297,7 +1358,8 @@ final class QuickChatModel: ObservableObject {
         }
         idleTimer?.invalidate()
         // queued: the line is written off the main thread; a write that then fails comes back through onSendFailed
-        messageSent = process?.send(q, attachments: QCAttach.payloads(images: images, files: files)) == true
+        // the words and the pictures in the order written: a picture with a chip in the text sits where its chip is
+        messageSent = process?.send(parts: QCAnchorText.parts(q, images: images, files: files)) == true
         if messageSent {
             sentImageBytes += images.reduce(0) { $0 + $1.base64Size } + files.reduce(0) { $0 + $1.size }
             sentPages += files.reduce(0) { $0 + ($1.pages ?? 0) }

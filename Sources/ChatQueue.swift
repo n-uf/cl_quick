@@ -16,7 +16,7 @@ struct QCQueuedView: View {
             VStack(alignment: .trailing, spacing: 6) {
                 if !message.images.isEmpty || !message.files.isEmpty { QCSentAttachments(images: message.images, files: message.files) }
                 if message.hasText {
-                    Text(message.question)
+                    QCSentText.text(message.question, images: message.images)
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .foregroundColor(QCColor.text)
