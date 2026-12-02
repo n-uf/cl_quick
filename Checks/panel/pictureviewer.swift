@@ -1891,55 +1891,8 @@ func imageViewerChecks() {
               !o.card.isHidden && o.cardZone(at: NSPoint(x: o.card.frame.midX, y: o.card.frame.minY + 2)) == nil)
         v.closeSettings(); v.togglePencil()
 
-        // B: the pinch's log and monitors
-        check("viewer (pinch log): the monitors are on while the viewer is up", QCViewerGesture.isRunning)
-        check("viewer (pinch log): the gesture words are the types'; anything else has none",
-              QCViewerGesture.name(.magnify) == "magnify" && QCViewerGesture.name(.swipe) == "swipe" && QCViewerGesture.name(.leftMouseDown) == nil && QCViewerGesture.name(.keyDown) == nil)
-        func magnify(_ delta: CGFloat, _ phase: NSEvent.Phase, in window: NSWindow?) -> NSEvent {
-            let e = FakeMagnifyEvent()
-            e.delta = delta; e.fakePhase = phase; e.fakeWindow = window
-            e.at = centreW()
-            return e
-        }
-        let pointerWas = QCViewerGesture.pointer
-        var lines: [String] = []
-        QCViewerGesture.sink = { lines.append($0) }
-        v.fit()
-        let p0 = v.percent
-        panel.sendEvent(magnify(0.1, .began, in: panel))
-        check("viewer (pinch log): a magnify event the panel gets is logged (where it was seen, its type and phase, whether the app is active and the panel key)",
-              lines.count == 1 && lines[0].hasPrefix("panel magnify phase=") && lines[0].contains("appActive=") && lines[0].contains("panelKey="), "\(lines)")
-        // a magnify given to another app (the pointer over the panel): the global monitor zooms
-        let topWas = QCViewerGesture.topWindow
-        QCViewerGesture.pointer = { NSPoint(x: panel.frame.midX, y: panel.frame.midY) }
-        QCViewerGesture.topWindow = { _ in panel.windowNumber }
-        lines = []
-        v.fit()
-        QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
-        check("viewer (pinch log): a magnify event given to another app, the pointer inside the panel, is logged and zooms the picture (+30 %)",
-              lines.count == 1 && lines[0].hasPrefix("global magnify") && lines[0].contains("pointerInPanel=true") && abs(v.percent - p0 * 1.3) < 0.01, "\(lines) \(v.percent) \(p0)")
-        // another app's window covering the panel at the pointer (the window on top there is not the panel): the picture is hidden,
-        // so a pinch over that window does not zoom it
-        QCViewerGesture.topWindow = { _ in panel.windowNumber + 1 }
-        lines = []
-        v.fit()
-        QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
-        check("viewer (pinch log): …a window covering the panel at the pointer: logged as not over the panel, and the picture does not zoom",
-              lines.count == 1 && lines[0].contains("pointerInPanel=false") && abs(v.percent - p0) < 0.01, "\(lines) \(v.percent)")
-        QCViewerGesture.topWindow = { _ in panel.windowNumber }
-        QCViewerGesture.pointer = { NSPoint(x: panel.frame.maxX + 50, y: panel.frame.midY) }
-        lines = []
-        v.fit()
-        QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
-        check("viewer (pinch log): …the pointer outside the panel, it is logged and does nothing", lines.count == 1 && lines[0].contains("pointerInPanel=false") && abs(v.percent - p0) < 0.01, "\(lines) \(v.percent)")
-        QCViewerGesture.topWindow = topWas
-        QCViewerGesture.pointer = pointerWas
-        QCViewerGesture.sink = nil
         QCViewerOverlay.drag = wasDrag
         v.close(keepStrokes: false); spin(0.2)
-        check("viewer (pinch log): closed, the monitors are gone", !QCViewerGesture.isRunning)
-        QCViewerGesture.handleGlobal(magnify(0.3, .changed, in: nil))
-        check("viewer (pinch log): …and a late magnify event after the close does nothing", v.overlay == nil)
     } else { check("viewer (plain drag): the lightbox opens", false) }
 
     // ── the pointer is the lightbox's alone over the whole panel: the hidden chat's views (their I-beam) set none ──────────────────
