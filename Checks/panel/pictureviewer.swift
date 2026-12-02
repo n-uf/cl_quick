@@ -1972,7 +1972,7 @@ func imageViewerChecks() {
         check("viewer (pointer): the hidden chat has views with cursor-updating tracking areas under the lightbox (what the gate is for)", !chatViews.isEmpty, "\(chatViews.count)")
         // a grid of points over the whole panel: for every chat area that covers one, its event is not delivered, and the pointer set
         // is the lightbox's for that point
-        var covering = 0, delivered = 0, wrong = 0
+        var covering = 0, gridDelivered = 0, wrong = 0
         let cols = 9, rows = 7
         for i in 0..<cols { for j in 0..<rows {
             let p = NSPoint(x: (CGFloat(i) + 0.5) * ow / CGFloat(cols), y: (CGFloat(j) + 0.5) * oh / CGFloat(rows))
@@ -1982,12 +1982,12 @@ func imageViewerChecks() {
                 covering += 1
                 QCViewerOverlay.areaOwner = { _ in view }
                 last = nil
-                if !o.takesPointer(cursorEvent(.cursorUpdate, p)) { delivered += 1 }
+                if !o.takesPointer(cursorEvent(.cursorUpdate, p)) { gridDelivered += 1 }
                 if last !== o.cursor(at: p) { wrong += 1 }
             }
         } }
         check("viewer (pointer): over a grid of points on the panel, no cursor-update event of the hidden chat's areas is delivered, and the pointer set is the lightbox's for the point",
-              delivered == 0 && wrong == 0, "covering \(covering) delivered \(delivered) wrong \(wrong)")
+              gridDelivered == 0 && wrong == 0, "covering \(covering) delivered \(gridDelivered) wrong \(wrong)")
         QCViewerOverlay.areaOwner = { _ in o.canvas }
         check("viewer (pointer): …an event of the lightbox's own area (the canvas, a key) goes on as it is", !o.takesPointer(cursorEvent(.cursorUpdate, NSPoint(x: ow / 2, y: oh / 2))))
         QCViewerOverlay.areaOwner = { _ in nil }
@@ -2023,6 +2023,68 @@ func imageViewerChecks() {
         check("viewer (pointer): the window's zones: edges 6 pt, corner squares 14 pt, as the window's own resize (the hit test agrees)",
               zones.allSatisfy { QCViewerLayout.windowZone(at: $0.0, in: o.bounds.size) == $0.1 && (QCViewerLayout.inResizeZone($0.0, in: o.bounds.size) == ($0.1 != nil)) },
               "\(zones.map { String(describing: QCViewerLayout.windowZone(at: $0.0, in: o.bounds.size)) })")
+        // the wiring, through the panel's own sendEvent: a spy view of the chat's tree (outside the lightbox) owns a tracking area, and
+        // events that carry it (as AppKit's own do: the area is the event's user data) are handed to the panel. (AppKit dispatches a
+        // made-up event to no owner, so what the gate lets through is read at the panel's hand-over to the window's dispatch.)
+        var delivered: [NSEvent.EventType] = []
+        QuickChatPanel.pointerDelivered = { delivered.append($0.type) }
+        let spy = PointerSpy(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        let spyArea = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: spy, userInfo: nil)
+        spy.addTrackingArea(spyArea)
+        panel.contentView?.addSubview(spy)
+        func toSpy(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.enterExitEvent(with: type, location: win(p), modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0,
+                                   trackingNumber: 1, userData: Unmanaged.passUnretained(spyArea).toOpaque())!
+        }
+        QCViewerOverlay.areaOwner = { _ in spy }
+        let inside = NSPoint(x: o.canvas.frame.midX, y: o.canvas.frame.midY)
+        last = nil
+        panel.sendEvent(toSpy(.cursorUpdate, inside))
+        check("viewer (pointer): a cursor-update of a chat view's area handed to the panel itself is not handed on to the window's dispatch (the I-beam's event), and the lightbox's pointer is set for the point",
+              delivered.isEmpty && last === o.cursor(at: inside), "\(delivered) \(String(describing: last))")
+        last = nil
+        panel.sendEvent(toSpy(.mouseEntered, inside))
+        check("viewer (pointer): …an enter event is handed on (its hover states start as anywhere), and the lightbox's pointer is set after it", delivered == [.mouseEntered] && last === o.cursor(at: inside), "\(delivered) \(String(describing: last))")
+        last = nil
+        panel.sendEvent(toSpy(.mouseExited, inside))
+        check("viewer (pointer): …and so is an exit (a card's ✕ shown by the hover under the pointer when the viewer opened goes when the pointer leaves it), the pointer set after it",
+              delivered == [.mouseEntered, .mouseExited] && last === o.cursor(at: inside), "\(delivered) \(String(describing: last))")
+        last = nil
+        panel.sendEvent(toSpy(.mouseExited, NSPoint(x: -60, y: -60)))
+        check("viewer (pointer): …an exit that leaves the panel is handed on too and sets no pointer (the window it went to has its own)", delivered.count == 3 && last == nil, "\(delivered) \(String(describing: last))")
+        // (the control: a cursor-update of the lightbox's own area is handed on, so the drop above is the gate's)
+        QCViewerOverlay.areaOwner = { _ in o.canvas }
+        delivered = []
+        panel.sendEvent(toSpy(.cursorUpdate, inside))
+        check("viewer (pointer): …while a cursor-update of the lightbox's own area is handed on", delivered == [.cursorUpdate], "\(delivered)")
+        QCViewerOverlay.areaOwner = ownerWas
+        // hover on the viewer's own keys: an enter event that carries the key's hosting view's tracking area goes through the panel's
+        // gate, and its owner is given it as AppKit's dispatch would (a made-up event is dispatched to no one): the key's fill lights,
+        // and goes at the exit
+        let keyItems = QCViewerBar.items(editable: v.editable, pencil: v.pencil)
+        let keyPoint = NSPoint(x: o.capsule.frame.minX + (QCViewerBar.offset(of: .pencil, in: keyItems) ?? 0) + 3, y: o.capsule.frame.midY)          // (the pencil: a key that is always on, off the glyph)
+        var keyAreas: [NSTrackingArea] = []
+        func collect(_ view: NSView) { keyAreas += view.trackingAreas.filter { $0.options.contains(.mouseEnteredAndExited) || $0.options.contains(.mouseMoved) }; view.subviews.forEach(collect) }
+        o.capsule.layoutSubtreeIfNeeded(); o.capsule.updateTrackingAreas()
+        collect(o.capsule)
+        delivered = []
+        for area in keyAreas {
+            let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: win(keyPoint), modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                               eventNumber: 0, trackingNumber: 2, userData: Unmanaged.passUnretained(area).toOpaque())!
+            panel.sendEvent(enter)
+        }
+        let entersHandedOn = delivered.filter { $0 == .mouseEntered }.count == keyAreas.count
+        for area in keyAreas {
+            let leave = NSEvent.enterExitEvent(with: .mouseExited, location: win(NSPoint(x: -60, y: -60)), modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                               eventNumber: 0, trackingNumber: 2, userData: Unmanaged.passUnretained(area).toOpaque())!
+            panel.sendEvent(leave)
+        }
+        let exitsHandedOn = delivered.filter { $0 == .mouseExited }.count == keyAreas.count
+        // (SwiftUI's hover is not started by a made-up event even when its owner is handed it, so the key's lit fill is not read
+        // here: it is the existing state-driven check above and a real pointer; what is shown here is that the gate hands the
+        // hover events of the capsule's own hosting views on, enter and exit)
+        check("viewer (pointer): the enter and exit events of the capsule keys' hosting views (the hover of a key) are handed on by the gate, not dropped",
+              !keyAreas.isEmpty && entersHandedOn && exitsHandedOn, "areas \(keyAreas.count) \(delivered)")
         QCViewerOverlay.applyCursor = applyWas
         v.close(keepStrokes: false); spin(0.2)
         // closed: the chat is as it was (nothing was removed from it: its cursor rectangles are back and none of its areas is held)
@@ -2031,6 +2093,14 @@ func imageViewerChecks() {
         panel.sendEvent(cursorEvent(.cursorUpdate, NSPoint(x: ow / 2, y: oh / 2)))
         check("viewer (pointer): closed, the window's events go to the chat as before (the lightbox sets no pointer, no cursor rectangle is held off) and its views are no longer covered",
               sets == 0 && QCCursorRects.count(panel) == 0 && chatViews.allSatisfy { !QCImageViewer.shared.covers($0) } && v.overlay == nil, "\(sets) \(QCCursorRects.count(panel))")
+        // (no viewer up: the panel's gate is off, nothing is handed on through it)
+        delivered = []
+        QCViewerOverlay.areaOwner = { _ in spy }
+        panel.sendEvent(toSpy(.cursorUpdate, inside))
+        check("viewer (pointer): …and a cursor-update of a chat view's area is no business of the gate any more (nothing is taken or handed through it)", delivered.isEmpty && sets == 0, "\(delivered) \(sets)")
+        QCViewerOverlay.areaOwner = ownerWas
+        QuickChatPanel.pointerDelivered = nil
+        spy.removeFromSuperview()
         QCViewerOverlay.applyCursor = applyWas
     } else { check("viewer (pointer): the lightbox opens", false) }
 
@@ -2197,6 +2267,11 @@ func imageViewerChecks() {
         let capsuleItems = QCViewerBar.items(editable: v.editable, pencil: v.pencil)
         check("viewer (copy): the Copy key can be pressed (enabled) and is a key for the pointer: the pointing hand",
               v.enabled(.copy) && o.cursor(at: NSPoint(x: o.capsule.frame.minX + (QCViewerBar.offset(of: .copy, in: capsuleItems) ?? 0) + 4, y: o.capsule.frame.midY)) === NSCursor.pointingHand)
+        // the checkmark is for the picture copied: another picture opened in the same lightbox starts with the copy symbol
+        v.copyPicture()
+        let flagged = v.copied
+        autoreleasepool { v.show(p2, edit: take) }
+        check("viewer (copy): the checkmark of a copy does not carry over to the next picture opened", flagged && !v.copied && v.overlay === o)
         v.close(keepStrokes: false); spin(0.2)
     } else { check("viewer (copy): the lightbox opens", false) }
     check("viewer (copy): …and a copy with no viewer up copies nothing", !v.copyPicture())
@@ -2341,6 +2416,14 @@ private func overlayPictures(into dir: String, take: @escaping (QCImage?) -> QCE
     png("overlay-marks.png")
     v.close(keepStrokes: false)
     win.contentView = nil
+}
+
+/// A view of the chat's tree that counts the pointer events its tracking area is given.
+private final class PointerSpy: NSView {
+    var updates = 0, enters = 0, exits = 0
+    override func cursorUpdate(with event: NSEvent) { updates += 1 }
+    override func mouseEntered(with event: NSEvent) { enters += 1 }
+    override func mouseExited(with event: NSEvent) { exits += 1 }
 }
 
 /// A view that takes the keyboard, standing for a button of the lightbox that holds it.
