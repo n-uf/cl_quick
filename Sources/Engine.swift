@@ -76,6 +76,13 @@ enum QuickChatAttachment: Equatable {
     case document(QuickChatDocumentData)
 }
 
+/// A piece of a message's content, in the order it goes to Claude: a run of words, or an attachment. A picture with a chip in
+/// the text sits between the words around its chip (Anchors.swift).
+enum QuickChatPart: Equatable {
+    case text(String)
+    case attachment(QuickChatAttachment)
+}
+
 /// One model Claude Code offers: what `--model` and `set_model` take ("claude-fable-5-2", "opus"), its name ("Fable 5.2")
 /// and the thinking efforts it takes ("low" … "max"; nil when Claude Code doesn't say).
 struct QuickChatModelEntry: Codable, Equatable {
@@ -322,13 +329,21 @@ enum QuickChatParse {
     /// the file's name). Checked against Claude Code 2.1.318 (2026-11-12): it takes both shapes, and a message of
     /// documents alone with no text block.
     static func userLine(_ text: String, attachments: [QuickChatAttachment]) -> Data {
-        var content: Any = text
-        if !attachments.isEmpty {
-            var blocks: [[String: Any]] = attachments.map {
-                switch $0 {
-                case .image(let i):
+        userLine(parts: attachments.map { .attachment($0) } + (text.isEmpty ? [] : [.text(text)]))
+    }
+
+    /// The same, in the order the parts are given: words and attachments interleaved (a picture's chip in the text puts it
+    /// where it was written, so "this one" and "the second" point at the right picture). With no attachment among them the
+    /// content is the plain text (a string), as it always was; with one, a list of blocks in that order.
+    static func userLine(parts: [QuickChatPart]) -> Data {
+        var content: Any = parts.compactMap { if case .text(let s) = $0 { return s }; return nil }.joined()
+        if parts.contains(where: { if case .attachment = $0 { return true }; return false }) {
+            content = parts.compactMap { part -> [String: Any]? in
+                switch part {
+                case .text(let s): return s.isEmpty ? nil : ["type": "text", "text": s]
+                case .attachment(.image(let i)):
                     return ["type": "image", "source": ["type": "base64", "media_type": i.mediaType, "data": i.data.base64EncodedString()]]
-                case .document(let d):
+                case .attachment(.document(let d)):
                     let source: [String: Any]
                     switch d.source {
                     case .pdf(let bytes): source = ["type": "base64", "media_type": "application/pdf", "data": bytes.base64EncodedString()]
@@ -337,8 +352,6 @@ enum QuickChatParse {
                     return ["type": "document", "title": d.title, "source": source]
                 }
             }
-            if !text.isEmpty { blocks.append(["type": "text", "text": text]) }
-            content = blocks
         }
         let o: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
         var d = (try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes])) ?? Data()
@@ -737,9 +750,15 @@ final class QuickChatProcess {
     /// The same with files too (images and documents in attach order).
     @discardableResult
     func send(_ text: String, attachments: [QuickChatAttachment]) -> Bool {
+        send(parts: attachments.map { .attachment($0) } + (text.isEmpty ? [] : [.text(text)]))
+    }
+
+    /// The same with the words and attachments interleaved, in the order given (QuickChatParse.userLine(parts:)).
+    @discardableResult
+    func send(parts: [QuickChatPart]) -> Bool {
         guard !isStopping, process.isRunning else { return false }
         writes.async { [self] in
-            if !write(QuickChatParse.userLine(text, attachments: attachments)) {
+            if !write(QuickChatParse.userLine(parts: parts)) {
                 DispatchQueue.main.async { [self] in if !isStopping { onSendFailed() } }
             }
         }
