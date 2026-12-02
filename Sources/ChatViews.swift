@@ -2086,6 +2086,10 @@ struct QCCornerButton: View {
     let help: String
     /// "new" or "close": its name in a picture's hover ("header-hover-close", "header-press-new").
     let key: String
+    /// A word in place of the symbol, `width` wide (the picture viewer's Cancel): the same height, text size and fills; its
+    /// VoiceOver name is the word and the help is its hint.
+    var title: String? = nil
+    var width: CGFloat = QCSpace.row
     let action: () -> Void
     @State private var hover = false
     @Environment(\.qcCornerHover) private var picture
@@ -2098,15 +2102,18 @@ struct QCCornerButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
-                .frame(width: QCSpace.row, height: QCSpace.row)
+            Group {
+                if let title { Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1) }
+                else { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
+            }
+            .frame(width: width, height: QCSpace.row)
         }
         .buttonStyle(Style(hover: hover || picture == "hover-" + key, pressed: picture == "press-" + key))
         .help(help)
         .onHover { hover = $0 }
-        // VoiceOver: the name alone ("New chat"), the shortcut as the hint
-        .accessibilityLabel(help.components(separatedBy: " (").first ?? help)
-        .accessibilityHint(help.components(separatedBy: " (").dropFirst().first.map { String($0.dropLast()) } ?? "")
+        // VoiceOver: the name alone ("New chat"), the shortcut as the hint (a word key: the word, and the help as the hint)
+        .accessibilityLabel(title ?? help.components(separatedBy: " (").first ?? help)
+        .accessibilityHint(title != nil ? help : help.components(separatedBy: " (").dropFirst().first.map { String($0.dropLast()) } ?? "")
     }
 
     private struct Style: ButtonStyle {

@@ -136,10 +136,33 @@ enum QCViewerLayout {
     static let portraitFloor: CGFloat = 300
     /// The share of the screen's visible frame the panel may take, strip included.
     static let capShare: CGFloat = 0.85
+    /// The Cancel key, just left of the ✕ (the same height): its width and its gap to the ✕. A picture that can be drawn on
+    /// keeps its room in the strip all the time, so the capsule never moves when the first mark brings the key out.
+    static let cancelWidth: CGFloat = 62
+    static let cancelGap: CGFloat = 6
+    /// The window's resize zones, which are macOS's: a band this wide inside every edge and a square this size at every
+    /// corner. A press there is the window server's to resize with, so nothing of the lightbox takes it (not the strip's drag,
+    /// not the overlay's views).
+    static let resizeBand: CGFloat = 6
+    static let resizeCorner: CGFloat = 14
 
     /// The ✕, at the right end of the strip, level with the capsule.
     static func close(in size: CGSize) -> CGRect {
         CGRect(x: size.width - closeInset - closeSide, y: ((strip - closeSide) / 2).rounded(.down), width: closeSide, height: closeSide)
+    }
+
+    /// The Cancel key's place (whether it is shown or not): just left of the ✕, level with it.
+    static func cancel(in size: CGSize) -> CGRect {
+        let x = close(in: size)
+        return CGRect(x: x.minX - cancelGap - cancelWidth, y: x.minY, width: cancelWidth, height: closeSide)
+    }
+
+    /// Whether a point of the panel (flipped: from its top left) is in a resize zone of the window.
+    static func inResizeZone(_ p: CGPoint, in size: CGSize) -> Bool {
+        guard p.x >= 0, p.y >= 0, p.x <= size.width, p.y <= size.height else { return false }
+        if p.x < resizeBand || p.x > size.width - resizeBand || p.y < resizeBand || p.y > size.height - resizeBand { return true }
+        let nearX = p.x < resizeCorner || p.x > size.width - resizeCorner, nearY = p.y < resizeCorner || p.y > size.height - resizeCorner
+        return nearX && nearY
     }
 
     /// The picture's surface: all of the panel under the strip.
@@ -160,7 +183,7 @@ enum QCViewerLayout {
 
     /// The least width the capsule and the ✕ need (the capsule's longest state, so the pencil never changes the panel's width).
     static func leastWidth(editable: Bool) -> CGFloat {
-        edge + QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: true)) + edge + closeSide + closeInset
+        edge + QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: true)) + edge + (editable ? cancelWidth + cancelGap : 0) + closeSide + closeInset
     }
 
     /// The least panel the lightbox lays out in (a user's live resize stops there while it is up): the longest capsule and
@@ -210,25 +233,33 @@ enum QCViewerLayout {
         /// The capsule, centred in the strip.
         var capsule: CGRect
         var close: CGRect
+        /// The Cancel key left of the ✕; .zero while it is not shown (no marks not yet saved).
+        var cancel: CGRect = .zero
+        /// The panel's size.
+        var size: CGSize { CGSize(width: surface.width, height: surface.maxY) }
     }
 
     /// Everything's place. The capsule is centred in the strip in its short state (zoom group and the pencil). When drawing
     /// opens it keeps its left edge, so the zoom group and the pencil stay where they are, and grows to the right; only as
-    /// far as it must, it is moved left to clear the ✕ (and the panel's edge), so on a narrow panel the pencil shifts by
-    /// the least that fits.
-    static func place(in size: CGSize, editable: Bool, pencil: Bool) -> Placed {
-        let x = close(in: size)
+    /// far as it must, it is moved left to clear the ✕ and the room of the Cancel key (and the panel's edge), so on a narrow
+    /// panel the pencil shifts by the least that fits. A picture that can be drawn on keeps the Cancel key's room whether the
+    /// key is shown (`marks`: some not yet saved) or not.
+    static func place(in size: CGSize, editable: Bool, pencil: Bool, marks: Bool = false) -> Placed {
+        let x = close(in: size), c = cancel(in: size)
         let len = QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: pencil)), t = QCViewerBar.thickness
         let short = QCViewerBar.length(QCViewerBar.items(editable: editable, pencil: false))
         var x0 = ((size.width - short) / 2).rounded(.down)
-        x0 = min(x0, x.minX - edge - len)
+        x0 = min(x0, (editable ? c.minX : x.minX) - edge - len)
         x0 = max(x0, edge)
-        return Placed(surface: surface(in: size), capsule: CGRect(x: x0, y: ((strip - t) / 2).rounded(.down), width: len, height: t), close: x)
+        return Placed(surface: surface(in: size), capsule: CGRect(x: x0, y: ((strip - t) / 2).rounded(.down), width: len, height: t), close: x,
+                      cancel: editable && marks ? c : .zero)
     }
 
-    /// A press in the clear strip, off the capsule and the ✕: the window is dragged (nothing else happens, and it never closes).
+    /// A press in the clear strip, off the capsule, the ✕ and the Cancel key, and off the window's resize zones (a press there
+    /// is the window server's: it resizes): the window is dragged (nothing else happens, and it never closes).
     static func dragsWindow(at p: CGPoint, in placed: Placed) -> Bool {
-        p.y >= 0 && p.y < strip && !placed.capsule.contains(p) && !placed.close.contains(p)
+        p.y >= 0 && p.y < strip && !placed.capsule.contains(p) && !placed.close.contains(p) && !placed.cancel.contains(p)
+            && !inResizeZone(p, in: placed.size)
     }
 
     /// The colour card's frame: it drops down off the colour dot, centred on it, `cardGap` under the strip, over the picture

@@ -43,7 +43,8 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// What the toolbar shows.
     @Published private(set) var percent: Double = 100
     @Published private(set) var fitting = true
-    @Published private(set) var strokeCount = 0
+    /// The marks on the picture not yet saved into it. The Cancel key is out while there are some (the strip lays out again).
+    @Published private(set) var strokeCount = 0 { didSet { if (oldValue > 0) != (strokeCount > 0) { overlay?.relayout() } } }
     /// The marks each Reset all took off, the last one last: undo brings them back as one step, once the marks drawn since
     /// are undone. Gone with the picture's marks (another picture, closed, flattened).
     @Published private var resets: [[QCStroke]] = []
@@ -393,6 +394,21 @@ final class QCImageViewer: NSObject, ObservableObject {
         canvas?.pencil = false
         if overlay != nil { sizePanel() }          // a picture that can't be drawn on needs less width than one that can
         overlay?.relayout()
+    }
+
+    /// Marks not yet saved into the picture on view (what Cancel would drop): only a picture that can be drawn on has any.
+    var hasUnsavedMarks: Bool { editable && strokeCount > 0 }
+
+    /// Cancel: closes the viewer without keeping the marks drawn on this picture since they were last saved. What was saved
+    /// into the attachment before stays (the pictures drawn earlier are in `drawn` and in their attachments), and so do the
+    /// marks of other pictures (flattened in the background from an earlier close or another thumbnail: `jobs`). Only this
+    /// canvas's strokes go; the attachment is not touched (nothing is handed to `onEdit`).
+    func cancel() {
+        guard overlay != nil else { return }
+        canvas?.strokes = []
+        canvas?.needsDisplay = true
+        strokeCount = 0; resets = []
+        close()
     }
 
     /// These pictures leave the field (sent, or taken off with ✕): what is open on one of them can no longer be kept, so it

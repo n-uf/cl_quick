@@ -17,6 +17,8 @@ final class QCViewerOverlay: NSView {
     let canvas = QCCanvasView(frame: .zero)
     /// The ✕, at the right end of the strip.
     let closeKey: QCViewerHost<QCViewerClose>
+    /// Cancel, just left of the ✕: out only while the picture has marks not yet saved.
+    let cancelKey: QCViewerHost<QCViewerCancel>
     /// The capsule: the zoom group, a divider, and the drawing group (not for a picture that can't be drawn on).
     let capsule: QCViewerHost<QCViewerCapsule>
     let card: QCViewerHost<QCPenCard>
@@ -49,6 +51,7 @@ final class QCViewerOverlay: NSView {
     init(viewer: QCImageViewer, frame: NSRect) {
         self.viewer = viewer
         closeKey = QCViewerHost(rootView: QCViewerClose(viewer: viewer))
+        cancelKey = QCViewerHost(rootView: QCViewerCancel(viewer: viewer))
         capsule = QCViewerHost(rootView: QCViewerCapsule(viewer: viewer))
         card = QCViewerHost(rootView: QCPenCard(viewer: viewer))
         super.init(frame: frame)
@@ -58,6 +61,8 @@ final class QCViewerOverlay: NSView {
         addSubview(canvas)
         addSubview(capsule)
         addSubview(closeKey)
+        addSubview(cancelKey)
+        cancelKey.isHidden = true
         addSubview(card)
         card.isHidden = true
         setAccessibilityRole(.group)
@@ -89,6 +94,15 @@ final class QCViewerOverlay: NSView {
         Self.drag(w, event)
         QuickChat.shared.lightboxMoved()
         refreshCursor()
+    }
+
+    /// The window's resize zones (a band inside every edge, a square at every corner: QCViewerLayout.inResizeZone) are the
+    /// window server's: nothing of the lightbox (the strip's drag, the canvas, a key) takes a press there, so every edge and
+    /// corner resizes. (The ✕ keeps its own place, which a corner square touches.)
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        if QCViewerLayout.inResizeZone(p, in: bounds.size), !closeKey.frame.contains(p) { return nil }
+        return super.hitTest(point)
     }
 
     /// A press in the clear strip must reach this window, not the one behind it: a non-opaque window passes the mouse through
@@ -125,7 +139,7 @@ final class QCViewerOverlay: NSView {
         if !card.isHidden, card.frame.contains(p) {
             return QCPenCard.key(at: CGPoint(x: p.x - card.frame.minX, y: p.y - card.frame.minY)) != nil ? .pointingHand : .arrow
         }
-        if closeKey.frame.contains(p) { return .pointingHand }
+        if closeKey.frame.contains(p) || (!cancelKey.isHidden && cancelKey.frame.contains(p)) { return .pointingHand }
         if capsule.frame.contains(p) {
             let items = QCViewerBar.items(editable: viewer.editable, pencil: viewer.pencil)
             let item = QCViewerBar.item(at: CGPoint(x: p.x - capsule.frame.minX, y: p.y - capsule.frame.minY), in: items)
@@ -253,12 +267,14 @@ final class QCViewerOverlay: NSView {
     /// inside it), the ✕ and the capsule in the strip, and the card dropped from the colour dot.
     func relayout() {
         let size = bounds.size
-        let p = QCViewerLayout.place(in: size, editable: viewer.editable, pencil: viewer.pencil)
+        let p = QCViewerLayout.place(in: size, editable: viewer.editable, pencil: viewer.pencil, marks: viewer.hasUnsavedMarks)
         placed = p
         if canvas.frame != p.surface { canvas.frame = p.surface }
         canvas.clampCentre()
         canvas.needsDisplay = true
         closeKey.frame = p.close
+        cancelKey.isHidden = p.cancel.isEmpty
+        if !p.cancel.isEmpty { cancelKey.frame = p.cancel }
         capsule.frame = p.capsule
         let showCard = viewer.settingsOpen && viewer.pencil && viewer.editable
         card.isHidden = !showCard
@@ -562,6 +578,20 @@ struct QCViewerClose: View {
         QCCornerButton(symbol: "xmark", help: "Close (Esc)", key: "close") { viewer.close() }
             .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
             .frame(width: QCViewerLayout.closeSide, height: QCViewerLayout.closeSide)
+            .environment(\.colorScheme, .dark)
+            .ignoresSafeArea()
+    }
+}
+
+/// Cancel, just left of the ✕ and out only while the picture has marks not yet saved: the same height, fills and corner as the
+/// ✕ (the chat's corner button, a word in it, on the same darker capsule). It closes the viewer without keeping the marks drawn
+/// since they were last saved (QCImageViewer.cancel). Help "Close without saving the marks".
+struct QCViewerCancel: View {
+    @ObservedObject var viewer: QCImageViewer
+    var body: some View {
+        QCCornerButton(symbol: "", help: "Close without saving the marks", key: "cancel", title: "Cancel", width: QCViewerLayout.cancelWidth) { viewer.cancel() }
+            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
+            .frame(width: QCViewerLayout.cancelWidth, height: QCViewerLayout.closeSide)
             .environment(\.colorScheme, .dark)
             .ignoresSafeArea()
     }
