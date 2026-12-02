@@ -175,6 +175,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         pencil = false
         settingsOpen = false
         strokeCount = 0; resets = []
+        copiedReset?.cancel(); copied = false                // (a checkmark from the last picture's Copy does not carry over)
         backing = Self.backingScale()
         percent = fitPercent ?? 100; fitting = true          // the panel is sized for the picture as it opens: fitted
         let o: QCViewerOverlay
