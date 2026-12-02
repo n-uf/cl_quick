@@ -112,8 +112,8 @@ enum QCViewerBar {
 
 /// Where the picture's surface, the capsule and the ✕ lie in the overlay that fills the chat panel (a flipped space: y grows
 /// downward), and how big the panel itself is while the viewer is up. One window with a clear top strip:
-///   - The top `strip` (44 pt) is transparent and part of the same panel window: the capsule is centred in it, the round ✕
-///     at its right end. Pressed anywhere else in it, the window is dragged (`dragsWindow`).
+///   - The top `strip` (44 pt) is transparent and part of the same panel window: the tools capsule is centred in it, the ✕
+///     (the chat's close button, with Cancel beside it while marks are unsaved) at its right end. Pressed anywhere else in it, the window is dragged (`dragsWindow`).
 ///   - Under it the picture's surface: edge to edge, rounded corners, no frame round it. The picture is drawn in it at the
 ///     zoom (a smaller one in the middle, on a dark ground; a larger one pans inside).
 ///   - The panel follows the picture at the zoom (`panelSize`, `frame`): the zoomed picture's height and the strip, a surface
@@ -264,8 +264,7 @@ enum QCViewerLayout {
     /// A press in the clear strip, off the capsule, the ✕ and the Cancel key, and off the window's resize zones (a press there
     /// is the window server's: it resizes): the window is dragged (nothing else happens, and it never closes).
     static func dragsWindow(at p: CGPoint, in placed: Placed) -> Bool {
-        p.y >= 0 && p.y < strip && !placed.capsule.contains(p) && !placed.close.contains(p) && !placed.cancel.contains(p)
-            && !inResizeZone(p, in: placed.size)
+        p.y >= 0 && p.y < strip && !placed.capsule.contains(p) && !placed.corner.contains(p) && !inResizeZone(p, in: placed.size)
     }
 
     /// The colour card's frame: it drops down off the colour dot, centred on it, `cardGap` under the strip, over the picture

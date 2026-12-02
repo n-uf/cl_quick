@@ -1,6 +1,7 @@
 // ImageOverlay: the picture viewer's lightbox (ImageViewer.swift holds its state). A view over the whole content of the chat
 // panel, inside QuickChatPanel and never a window of its own. The panel is one window with a clear top strip: the capsule
-// (zoom group, divider, drawing group) centred in it and the round ✕ at its right end, then the picture's surface under it,
+// (zoom group, divider, drawing group) centred in it and the ✕ (the chat's own close button, with Cancel left of it while
+// there are marks not yet saved) at its right end, then the picture's surface under it,
 // edge to edge with rounded corners, no frame, no dim. The chat's own content is hidden under it (QCLightboxState), so
 // nothing but the capsule, the ✕ and the surface is drawn. A picture larger than the surface moves inside it, clipped to
 // its corners; nothing else moves. A press in the clear strip, off the capsule and the ✕, drags the window, and so does a press
@@ -287,9 +288,8 @@ final class QCViewerOverlay: NSView {
         super.setFrameSize(newSize)
         needsDisplay = true          // (the strip's near-invisible fill is as wide as the panel)
         guard viewer.overlay === self else { return }
-        relayout()          // (the fit does not depend on the panel's size: it is what fits the most the panel may be)
-        // the user is sizing the panel (not the lightbox: it sizes it only when the panel is idle): the picture takes the most room
-        if let panel = window as? QuickChatPanel, !panel.isIdle, !panel.isMoving { viewer.fillSurface(of: newSize) }
+        relayout()          // (the fit does not depend on the panel's size: it is what fits the most the panel may be; while the user
+                            // sizes the panel the zoom fills the surface from the window's own size: QCLightboxResizeGuard.windowDidResize)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -507,13 +507,9 @@ final class QCCanvasView: NSView {
 
     /// ⌘ held at the press: the whole window is dragged from anywhere on the picture (as the strip's drag does), whatever the
     /// pencil or the zoom would do with it: nothing is drawn and nothing is panned. The window server's drag keeps the mouse
-    /// until it is let go; the events that may still arrive meanwhile are not the picture's.
-    private var windowDragging = false
-
+    /// until it is let go and returns then, with nothing of the gesture left for the picture.
     override func mouseDown(with event: NSEvent) {
-        windowDragging = false
         if event.modifierFlags.contains(.command), let overlay = superview as? QCViewerOverlay {
-            windowDragging = true
             drawing = nil
             overlay.dragWindow(event)
             return
@@ -529,7 +525,6 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if windowDragging { return }
         guard pencil else { return pan(byPoints: CGPoint(x: event.deltaX, y: event.deltaY)) }
         guard var s = drawing else { return }
         let p = point(event)
@@ -542,7 +537,6 @@ final class QCCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if windowDragging { windowDragging = false; return }
         if panning {
             panning = false
             (superview as? QCViewerOverlay)?.panEnded()
@@ -594,7 +588,7 @@ struct QCViewerKey: View {
     var enabled = true
     var lit = false
     var accent = false
-    var key = "tool"
+    let key: String
     let action: () -> Void
     @State private var hover = false
     @Environment(\.qcCornerHover) private var picture
@@ -613,7 +607,7 @@ struct QCViewerKey: View {
 }
 
 /// The ✕ at the right end of the strip: the chat's own corner button (QCCornerButton: the xmark at 12 pt semibold in a 28 pt
-/// square, the hover and press fills, no border), on the chat's darker capsule behind it (QViewerOverlay.cornerCap, shared with
+/// square, the hover and press fills, no border), on the chat's darker capsule behind it (QCViewerOverlay.cornerCap, shared with
 /// Cancel, its corner the window's less the inset), so it looks and behaves as the chat's close does. It never moves. It
 /// carries the keyboard's focus ring: it is the button Return presses. Help "Close (Esc)", VoiceOver "Close". (The pointer over
 /// it is the lightbox's: cursor(at:).)
@@ -663,7 +657,7 @@ struct QCViewerCapsule: View {
         let on = viewer.enabled(item)
         switch item {
         case .zoomOut:
-            QCViewerKey(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", label: "Zoom out", enabled: on) { viewer.zoomOut() }
+            QCViewerKey(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", label: "Zoom out", enabled: on, key: "zoom-out") { viewer.zoomOut() }
         case .percent:
             Text(QCZoom.label(viewer.percent))
                 .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCColor.soft)
@@ -671,24 +665,24 @@ struct QCViewerCapsule: View {
                 .frame(width: QCViewerBar.percentWidth, height: QCViewerBar.key)
                 .accessibilityLabel("Zoom \(QCZoom.label(viewer.percent))")
         case .zoomIn:
-            QCViewerKey(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)", label: "Zoom in", enabled: on) { viewer.zoomIn() }
+            QCViewerKey(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)", label: "Zoom in", enabled: on, key: "zoom-in") { viewer.zoomIn() }
         case .fit:
             // greyed while fitted, never taken away: the capsule keeps its length when you zoom
-            QCViewerKey(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", label: "Fit", enabled: on) { viewer.fit() }
+            QCViewerKey(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", label: "Fit", enabled: on, key: "fit") { viewer.fit() }
         case .divider:
             Rectangle().fill(Color.white.opacity(0.22)).frame(width: 1, height: 16)
                 .frame(width: QCViewerBar.divider, height: QCViewerBar.key)
                 .accessibilityHidden(true)
         case .pencil:
-            QCViewerKey(symbol: "pencil", help: viewer.pencil ? "Stop drawing" : "Draw", label: "Pencil", accent: viewer.pencil) { viewer.togglePencil() }
+            QCViewerKey(symbol: "pencil", help: viewer.pencil ? "Stop drawing" : "Draw", label: "Pencil", accent: viewer.pencil, key: "pencil") { viewer.togglePencil() }
         case .tool(let tool):
-            QCViewerKey(symbol: tool.symbol, help: tool.name, label: tool.name, lit: viewer.pen.tool == tool) { viewer.pen.tool = tool }
+            QCViewerKey(symbol: tool.symbol, help: tool.name, label: tool.name, lit: viewer.pen.tool == tool, key: "tool-\(tool.name.lowercased())") { viewer.pen.tool = tool }
         case .colour:
             QCPenDot(viewer: viewer)
         case .undo:
-            QCViewerKey(symbol: "arrow.uturn.backward", help: "Undo (⌘Z)", label: "Undo", enabled: on) { viewer.undo() }
+            QCViewerKey(symbol: "arrow.uturn.backward", help: "Undo (⌘Z)", label: "Undo", enabled: on, key: "undo") { viewer.undo() }
         case .reset:
-            QCViewerKey(symbol: "eraser", help: "Reset all", label: "Reset all", enabled: on) { viewer.resetAll() }
+            QCViewerKey(symbol: "eraser", help: "Reset all", label: "Reset all", enabled: on, key: "reset") { viewer.resetAll() }
         }
     }
 }

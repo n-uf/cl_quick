@@ -2,7 +2,7 @@
 // in the chat panel (ImageOverlay.swift: a view inside QuickChatPanel, never a window of its own): the panel's own content
 // is hidden behind it, and the panel is one window with a clear top strip (QCViewerLayout) and the picture's surface under
 // it, edge to edge with rounded corners, the picture drawn from the bytes that are sent (up to 1568 px, already in memory),
-// never from a thumbnail. In the strip: one translucent capsule, centred, and the round ✕ at its right end. Esc, ⌘W or ✕
+// never from a thumbnail. In the strip: the tools capsule (the ✕'s look), centred, and the ✕ at its right end. Esc, ⌘W or ✕
 // closes it. The capsule holds the zoom group − % + Fit (steps 25 to 400 %; ⌘− ⌘+ ⌘0; a pinch, and a drag or the trackpad's
 // scroll pan a picture larger than its surface; Fit greyed while fitted), a divider, and for a picture not sent yet the
 // drawing group: a pencil, then pen, highlighter, box and arrow, the pen's colour and thickness (a small card that drops
@@ -206,7 +206,9 @@ final class QCImageViewer: NSObject, ObservableObject {
         let room = QCViewerLayout.room(cap: QCViewerLayout.cap(of: visibleFrame))
         let whole = QCZoom.fit(pixels: image.pixels, viewport: room, backing: backing)
         guard Self.enlargesSmall else { return whole }
-        let bar = QuickChat.shared.lightboxBarWidth.map { min($0, room.width) } ?? room.width
+        // the width to fill: the bar's, or the least the panel can be for this picture when the chat is narrower than that (the
+        // panel is then wider than the bar, so a picture filling only the bar's width would start with bands at its sides)
+        let bar = min(max(QuickChat.shared.lightboxBarWidth ?? room.width, QCViewerLayout.leastWidth(editable: editable)), room.width)
         return max(whole, QCZoom.fill(pixels: image.pixels, viewport: CGSize(width: bar, height: room.height), backing: backing))
     }
 
