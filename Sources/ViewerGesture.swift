@@ -69,10 +69,17 @@ enum QCViewerGesture {
         local = nil; global = nil
     }
 
-    /// Whether the pointer is inside the panel the viewer is in.
+    /// The number of the window on top at a point of the screen (a check replaces it).
+    static var topWindow: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+
+    /// Whether the pointer is over the panel the viewer is in: inside its frame, the panel on screen, and the panel the window on
+    /// top there. A window covering the panel does not count: the picture under it is hidden, and a pinch over that window is
+    /// that window's. (A global monitor only sees the event: it cannot take it away from the app it is given to, so over a
+    /// covering window both that app and this picture would zoom, which is why this one does not.)
     static func insidePanel() -> Bool {
-        guard let w = QCImageViewer.shared.overlay?.window else { return false }
-        return w.frame.contains(pointer())
+        guard let w = QCImageViewer.shared.overlay?.window, w.isVisible else { return false }
+        let p = pointer()
+        return w.frame.contains(p) && topWindow(p) == w.windowNumber
     }
 
     /// A magnify event given to another app (the app is not active, or the pointer is over another window): logged, and, with
