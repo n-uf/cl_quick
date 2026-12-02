@@ -7,6 +7,13 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [inline-picture-anchors-sketch.html](inline-picture-anchors-sketch.html): a pasted or dropped picture gets an inline
+  chip in the typing field's text at the caret, as in T3 Code (a tiny rounded thumbnail, the name and the size in muted
+  text, in a pill with a hairline border); removing the picture removes its chip. A (recommended): the thumbnail row
+  stays and each picture also has its chip, hover lights the pair, the thumbnail's ✕ or Delete after the chip removes
+  both; B: chips only, no row, a click opens the viewer and the thumbnail turns into a small ✕ on hover. Each at real
+  size in the 520 pt chat window (one picture, two, hover, one removed), the sent message in the chat, and what
+  Claude receives (words and pictures in the written order). Proposed 2026-12-01, not approved yet.
 - [picture-viewer-tools-style-sketch.html](picture-viewer-tools-style-sketch.html): the picture viewer's tools in the
   ✕'s look, with the new Cancel key beside it. A (recommended): the tools capsule in the ✕'s capsule look (#1C1C1A,
   28 pt keys, the same hover and press fills and corner), ✕ and Cancel in their own capsule at the right; B: one
