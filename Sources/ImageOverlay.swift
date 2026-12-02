@@ -16,6 +16,16 @@ import SwiftUI
 final class QCViewerOverlay: NSView {
     unowned let viewer: QCImageViewer
     let canvas = QCCanvasView(frame: .zero)
+    /// The chat's darker capsule at the strip's right end, behind the ✕ and (when it is shown) Cancel; the ✕ never moves, the
+    /// capsule grows to its left. (A plain layer: the keys are transparent hosts on it.)
+    let cornerCap: NSView = {
+        let v = NSView(frame: .zero)
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor(QCCornerButton.capsuleFill).cgColor
+        v.layer?.cornerRadius = QCCornerButton.radius
+        if #available(macOS 10.15, *) { v.layer?.cornerCurve = .continuous }
+        return v
+    }()
     /// The ✕, at the right end of the strip.
     let closeKey: QCViewerHost<QCViewerClose>
     /// Cancel, just left of the ✕: out only while the picture has marks not yet saved.
@@ -61,6 +71,7 @@ final class QCViewerOverlay: NSView {
         canvas.viewer = viewer
         addSubview(canvas)
         addSubview(capsule)
+        addSubview(cornerCap)
         addSubview(closeKey)
         addSubview(cancelKey)
         cancelKey.isHidden = true
@@ -295,6 +306,7 @@ final class QCViewerOverlay: NSView {
         if canvas.frame != p.surface { canvas.frame = p.surface }
         canvas.clampCentre()
         canvas.needsDisplay = true
+        cornerCap.frame = p.corner
         closeKey.frame = p.close
         cancelKey.isHidden = p.cancel.isEmpty
         if !p.cancel.isEmpty { cancelKey.frame = p.cancel }
@@ -556,27 +568,25 @@ final class QCCanvasView: NSView {
 
 // MARK: - The ✕ and the capsule
 
-/// The look of the strip's capsule: one translucent dark capsule (the app is dark, so there is no light variant), white
-/// icons, a soft lighter disc under the pointer, and the accent only on an icon (the pencil while drawing, never a fill).
-/// (The ✕ is the chat's own corner button: QCViewerClose.)
+/// The look of the strip's tools capsule: the ✕'s (the chat's corner button, QCCornerButton and QCCornerKeyStyle): the darker
+/// capsule (QCCornerButton.capsuleFill, its corner QCCornerButton.radius), 28 pt keys on a 2 pt gap, glyphs semibold at the ✕'s
+/// size, soft at rest and in the text colour under the pointer or pressed, the same hover and press fills; and the viewer's own
+/// states: the chosen tool a neutral highlight with a white glyph, the drawing toggle on by its accent glyph with no fill, a key
+/// that can't be pressed greyed. (The app is dark, so there is no light variant.)
 enum QCViewerLook {
-    /// The capsule's fill: near-black (#20201F) at 90 %, with a hairline of light round it.
-    static let fill = Color(.sRGB, red: 0x20 / 255, green: 0x20 / 255, blue: 0x1F / 255, opacity: 0.9)
-    static let edge = Color.white.opacity(0.14)
-    static let icon = Color.white.opacity(0.92)
-    /// A key under the pointer: a soft lighter disc, no border.
-    static let hoverDisc = Color.white.opacity(0.16)
     /// The chosen tool, and the card's chosen thickness: a neutral highlight, white 14 % on dark.
-    static let lit = Color.white.opacity(0.14)
+    static let lit = QCCornerKeyStyle.litFill
     /// A key that can't be pressed now.
     static let off = 0.38
-    static let iconSize: CGFloat = 16
-    static let iconWeight = Font.Weight.bold
+    /// The glyphs: the ✕'s size and weight.
+    static let iconSize: CGFloat = 12
+    static let iconWeight = Font.Weight.semibold
 }
 
-/// One key of the capsule: a 28 pt round hit area with a 16 pt icon. `lit`: the chosen tool, a neutral rounded square behind
-/// a white icon; `accent`: the drawing toggle while it is on, its icon in the accent colour and no fill. (The pointer over
-/// it is the lightbox's: cursor(at:).)
+/// One key of the capsule: a 28 pt square in the ✕'s look (QCCornerKeyStyle, the same fills and code path as QCCornerButton).
+/// `lit`: the chosen tool, a neutral highlight behind a white glyph; `accent`: the drawing toggle while it is on, its glyph in
+/// the accent colour and no fill. `key` names it in a picture's hover, as the chat's corner buttons are named. (The pointer
+/// over it is the lightbox's: cursor(at:).)
 struct QCViewerKey: View {
     let symbol: String
     let help: String
@@ -584,21 +594,18 @@ struct QCViewerKey: View {
     var enabled = true
     var lit = false
     var accent = false
+    var key = "tool"
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.qcCornerHover) private var picture
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: QCViewerLook.iconSize, weight: QCViewerLook.iconWeight))
                 .frame(width: QCViewerBar.key, height: QCViewerBar.key)
-                .foregroundColor(accent ? QCColor.accent : QCViewerLook.icon)
-                .background {
-                    if lit { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(QCViewerLook.lit) }
-                    else if hover && enabled { Circle().fill(QCViewerLook.hoverDisc) }
-                }
-                .opacity(enabled ? 1 : QCViewerLook.off)
-                .qcControl()     // the whole target
         }
-        .buttonStyle(.plain).help(help).onHover { hover = $0 }
+        .buttonStyle(QCCornerKeyStyle(hover: (hover && enabled) || picture == "hover-" + key, pressed: picture == "press-" + key, lit: lit, accent: accent))
+        .opacity(enabled ? 1 : QCViewerLook.off)
+        .help(help).onHover { hover = $0 }
         .disabled(!enabled)
         .accessibilityLabel(Text(label ?? help))
         .accessibilityAddTraits(lit || accent ? .isSelected : [])
@@ -606,49 +613,48 @@ struct QCViewerKey: View {
 }
 
 /// The ✕ at the right end of the strip: the chat's own corner button (QCCornerButton: the xmark at 12 pt semibold in a 28 pt
-/// square, the hover and press fills, no border) in the chat's darker capsule (QCCornerButton.capsuleFill, its corner the
-/// window's less the inset), so it looks and behaves as the chat's close does. It carries the keyboard's focus ring: it is the
-/// button Return presses. Help "Close (Esc)", VoiceOver "Close". (The pointer over it is the lightbox's: cursor(at:).)
+/// square, the hover and press fills, no border), on the chat's darker capsule behind it (QViewerOverlay.cornerCap, shared with
+/// Cancel, its corner the window's less the inset), so it looks and behaves as the chat's close does. It never moves. It
+/// carries the keyboard's focus ring: it is the button Return presses. Help "Close (Esc)", VoiceOver "Close". (The pointer over
+/// it is the lightbox's: cursor(at:).)
 struct QCViewerClose: View {
     @ObservedObject var viewer: QCImageViewer
     var body: some View {
         QCCornerButton(symbol: "xmark", help: "Close (Esc)", key: "close") { viewer.close() }
-            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
             .frame(width: QCViewerLayout.closeSide, height: QCViewerLayout.closeSide)
             .environment(\.colorScheme, .dark)
             .ignoresSafeArea()
     }
 }
 
-/// Cancel, just left of the ✕ and out only while the picture has marks not yet saved: the same height, fills and corner as the
-/// ✕ (the chat's corner button, a word in it, on the same darker capsule). It closes the viewer without keeping the marks drawn
-/// since they were last saved (QCImageViewer.cancel). Help "Close without saving the marks".
+/// Cancel, just left of the ✕ in the same capsule, out only while the picture has marks not yet saved: the same height, fills
+/// and corner as the ✕ (the chat's corner button with a word: 12.5 pt semibold, 8 pt of padding each side). It closes the
+/// viewer without keeping the marks drawn since they were last saved (QCImageViewer.cancel). Help "Close without saving the
+/// marks".
 struct QCViewerCancel: View {
     @ObservedObject var viewer: QCImageViewer
     var body: some View {
         QCCornerButton(symbol: "", help: "Close without saving the marks", key: "cancel", title: "Cancel", width: QCViewerLayout.cancelWidth) { viewer.cancel() }
-            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
             .frame(width: QCViewerLayout.cancelWidth, height: QCViewerLayout.closeSide)
             .environment(\.colorScheme, .dark)
             .ignoresSafeArea()
     }
 }
 
-/// The capsule (QCViewerBar): one translucent dark capsule, 34 pt tall, with the zoom group, a thin divider and the drawing
-/// group. The same item list gives it its keys, the layout its length and the pointer its keys (QCViewerOverlay.cursor), so
-/// the three always agree. The pointer is the lightbox's: no key here sets one.
+/// The tools capsule (QCViewerBar), in the ✕'s look: the chat's darker capsule, 28 pt tall, the zoom group, a thin divider and
+/// the drawing group on a 2 pt gap. The same item list gives it its keys, the layout its length and the pointer its keys
+/// (QCViewerOverlay.cursor), so the three always agree. The pointer is the lightbox's: no key here sets one.
 struct QCViewerCapsule: View {
     @ObservedObject var viewer: QCImageViewer
 
     var body: some View {
         let items = QCViewerBar.items(editable: viewer.editable, pencil: viewer.pencil)
-        HStack(spacing: 0) {
+        HStack(spacing: QCViewerBar.spacing) {
             ForEach(items, id: \.self) { cell($0) }
         }
         .padding(QCViewerBar.pad)
         .frame(width: QCViewerBar.length(items), height: QCViewerBar.thickness)
-        .background(Capsule().fill(QCViewerLook.fill))
-        .overlay(Capsule().strokeBorder(QCViewerLook.edge, lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
@@ -660,7 +666,7 @@ struct QCViewerCapsule: View {
             QCViewerKey(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", label: "Zoom out", enabled: on) { viewer.zoomOut() }
         case .percent:
             Text(QCZoom.label(viewer.percent))
-                .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCViewerLook.icon)
+                .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCColor.soft)
                 .lineLimit(1)
                 .frame(width: QCViewerBar.percentWidth, height: QCViewerBar.key)
                 .accessibilityLabel("Zoom \(QCZoom.label(viewer.percent))")
@@ -670,7 +676,7 @@ struct QCViewerCapsule: View {
             // greyed while fitted, never taken away: the capsule keeps its length when you zoom
             QCViewerKey(symbol: "arrow.up.left.and.down.right.magnifyingglass", help: "Fit (⌘0)", label: "Fit", enabled: on) { viewer.fit() }
         case .divider:
-            Rectangle().fill(Color.white.opacity(0.22)).frame(width: 1, height: 18)
+            Rectangle().fill(Color.white.opacity(0.22)).frame(width: 1, height: 16)
                 .frame(width: QCViewerBar.divider, height: QCViewerBar.key)
                 .accessibilityHidden(true)
         case .pencil:
@@ -696,15 +702,15 @@ extension QCInk {
 struct QCPenDot: View {
     @ObservedObject var viewer: QCImageViewer
     @State private var hover = false
+    @Environment(\.qcCornerHover) private var picture
     var body: some View {
         Button { viewer.toggleSettings() } label: {
             Circle().fill(viewer.pen.ink.color).frame(width: 15, height: 15)
                 .overlay(Circle().strokeBorder(viewer.settingsOpen ? QCColor.accent : Color.white.opacity(0.85), lineWidth: 1.5).padding(-1.5))
                 .frame(width: QCViewerBar.key, height: QCViewerBar.key)
-                .background { if hover { Circle().fill(QCViewerLook.hoverDisc) } }
-                .qcControl()
         }
-        .buttonStyle(.plain).onHover { hover = $0 }
+        .buttonStyle(QCCornerKeyStyle(hover: hover || picture == "hover-colour", pressed: picture == "press-colour"))
+        .onHover { hover = $0 }
         .help("Colour and thickness")
         .accessibilityLabel("Pen colour and thickness")
     }
@@ -776,7 +782,7 @@ struct QCPenCard: View {
         .padding(10)
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.sRGB, red: 0x22 / 255, green: 0x22 / 255, blue: 0x21 / 255, opacity: 0.92)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(QCViewerLook.edge, lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }

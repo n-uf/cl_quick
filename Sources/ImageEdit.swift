@@ -55,14 +55,16 @@ enum QCZoom {
 enum QCViewerBar {
     enum Item: Hashable { case zoomOut, percent, zoomIn, fit, divider, pencil, tool(QCTool), colour, undo, reset }
 
-    /// A key, the capsule's padding round its keys, the capsule's height.
-    static let key: CGFloat = 28
-    static let pad: CGFloat = 3
+    /// A key (the chat's corner buttons' square), the gap between two items, the capsule's padding round its keys (none) and its
+    /// height. The capsule takes the ✕'s look: the chat's darker capsule, 28 pt keys on a 2 pt gap.
+    static let key: CGFloat = QCSpace.row
+    static let spacing: CGFloat = 2
+    static let pad: CGFloat = 0
     static let thickness: CGFloat = key + 2 * pad
     /// The percent's width: fixed, so "100 %" and "25 %" take the same room.
     static let percentWidth: CGFloat = 46
-    /// The divider: a hairline with 4 pt at each side of it.
-    static let divider: CGFloat = 9
+    /// The divider: a hairline with 3 pt at each side of it.
+    static let divider: CGFloat = 7
 
     static let zoom: [Item] = [.zoomOut, .percent, .zoomIn, .fit]
     /// The drawing group: none for a picture that can't be drawn on (a sent one); the pencil alone while not drawing.
@@ -87,22 +89,22 @@ enum QCViewerBar {
     /// The capsule's length (0: nothing).
     static func length(_ items: [Item]) -> CGFloat {
         guard !items.isEmpty else { return 0 }
-        return items.reduce(2 * pad) { $0 + extent($1) }
+        return items.reduce(2 * pad) { $0 + extent($1) } + spacing * CGFloat(items.count - 1)
     }
     /// Where an item starts along the capsule.
     static func offset(of item: Item, in items: [Item]) -> CGFloat? {
         guard let i = items.firstIndex(of: item) else { return nil }
-        return items[..<i].reduce(pad) { $0 + extent($1) }
+        return items[..<i].reduce(pad) { $0 + extent($1) + spacing }
     }
-    /// The item at `p` (a point of the capsule, from its top left); nil on the capsule's padding (all round) and on the
-    /// divider (which is no key).
+    /// The item at `p` (a point of the capsule, from its top left): its own square and half the gap to each neighbour, so the
+    /// pointer runs from key to key along the capsule with no flicker; nil on the divider (which is no key).
     static func item(at p: CGPoint, in items: [Item]) -> Item? {
         guard p.y >= pad, p.y < pad + key, p.x >= pad, p.x < length(items) - pad else { return nil }
         var at = pad
         for item in items {
-            let end = at + extent(item)
+            let end = at + extent(item) + spacing / 2
             if p.x < end { return item == .divider ? nil : item }
-            at = end
+            at = end + spacing / 2
         }
         return nil
     }
@@ -138,8 +140,10 @@ enum QCViewerLayout {
     static let capShare: CGFloat = 0.85
     /// The Cancel key, just left of the ✕ (the same height): its width and its gap to the ✕. A picture that can be drawn on
     /// keeps its room in the strip all the time, so the capsule never moves when the first mark brings the key out.
-    static let cancelWidth: CGFloat = 62
-    static let cancelGap: CGFloat = 6
+    /// Cancel and the ✕ share their own capsule at the strip's right end (the chat's darker capsule, a 2 pt gap between them);
+    /// Cancel is the word at 12.5 pt semibold with 8 pt of padding each side: 58 pt.
+    static let cancelWidth: CGFloat = 58
+    static let cancelGap: CGFloat = 2
     /// The window's resize zones, which are macOS's: a band this wide inside every edge and a square this size at every
     /// corner. A press there is the window server's to resize with, so nothing of the lightbox takes it (not the strip's drag,
     /// not the overlay's views).
@@ -235,6 +239,8 @@ enum QCViewerLayout {
         var close: CGRect
         /// The Cancel key left of the ✕; .zero while it is not shown (no marks not yet saved).
         var cancel: CGRect = .zero
+        /// The capsule behind the ✕, and Cancel when it is shown: the ✕ never moves, the capsule grows to its left.
+        var corner: CGRect { cancel.isEmpty ? close : close.union(cancel) }
         /// The panel's size.
         var size: CGSize { CGSize(width: surface.width, height: surface.maxY) }
     }

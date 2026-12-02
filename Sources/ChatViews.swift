@@ -2103,12 +2103,12 @@ struct QCCornerButton: View {
     var body: some View {
         Button(action: action) {
             Group {
-                if let title { Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1) }
+                if let title { Text(title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1) }
                 else { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
             }
             .frame(width: width, height: QCSpace.row)
         }
-        .buttonStyle(Style(hover: hover || picture == "hover-" + key, pressed: picture == "press-" + key))
+        .buttonStyle(QCCornerKeyStyle(hover: hover || picture == "hover-" + key, pressed: picture == "press-" + key))
         .help(help)
         .onHover { hover = $0 }
         // VoiceOver: the name alone ("New chat"), the shortcut as the hint (a word key: the word, and the help as the hint)
@@ -2116,19 +2116,29 @@ struct QCCornerButton: View {
         .accessibilityHint(title != nil ? help : help.components(separatedBy: " (").dropFirst().first.map { String($0.dropLast()) } ?? "")
     }
 
-    private struct Style: ButtonStyle {
-        let hover: Bool
-        let pressed: Bool
-        func makeBody(configuration: Configuration) -> some View {
-            let down = configuration.isPressed || pressed
-            configuration.label
-                .foregroundColor(down || hover ? QCColor.text : QCColor.soft)
-                .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous)
-                    .fill(down ? QCCornerButton.pressFill : hover ? QCCornerButton.hoverFill : .clear))
-                .scaleEffect(down ? 0.92 : 1)          // the glyph and its fill together, pressed in
-                .contentShape(Rectangle())
-                .qcControl()
-        }
+}
+
+/// The look of a corner key, shared by the chat's New chat and Hide (QCCornerButton) and the picture viewer's keys: the glyph
+/// soft at rest and in the text colour under the pointer or pressed, the hover and press fills (QCCornerButton.hoverFill,
+/// pressFill) in the key's rounded square (QCCornerButton.radius), pressed in to 92 %, the whole frame a control. `lit`: the
+/// viewer's chosen tool, a white 14 % fill and a white glyph; `accent`: the viewer's drawing toggle while it is on, its glyph
+/// in the accent colour and no fill at rest.
+struct QCCornerKeyStyle: ButtonStyle {
+    let hover: Bool
+    let pressed: Bool
+    var lit = false
+    var accent = false
+    /// The chosen tool's highlight: neutral white at 14 %.
+    static let litFill = Color.white.opacity(0.14)
+    func makeBody(configuration: Configuration) -> some View {
+        let down = configuration.isPressed || pressed
+        configuration.label
+            .foregroundColor(accent ? QCColor.accent : lit ? Color.white : down || hover ? QCColor.text : QCColor.soft)
+            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous)
+                .fill(lit ? Self.litFill : down ? QCCornerButton.pressFill : hover ? QCCornerButton.hoverFill : .clear))
+            .scaleEffect(down ? 0.92 : 1)          // the glyph and its fill together, pressed in
+            .contentShape(Rectangle())
+            .qcControl()
     }
 }
 
