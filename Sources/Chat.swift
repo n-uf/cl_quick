@@ -1143,6 +1143,7 @@ final class QuickChatModel: ObservableObject {
         ended = nil
         QCSpeech.shared.stop()
         turns = []
+        QCSentText.forgetChips()          // the bubbles' chip pictures hold their pictures' thumbnails: gone with the turns (a kept queue redraws its own)
         recall = nil
         followTick += 1
         returnHeld = false
@@ -1155,7 +1156,6 @@ final class QuickChatModel: ObservableObject {
             anchors.undoableText = nil
             field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []; queueHeld = false
             anchors.forget()
-            QCSentText.forgetChips()          // the bubbles' chip pictures hold their pictures' thumbnails: gone with the chat
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
         }
         // (the chat moved: what is queued waits for the user's Return, nothing goes to the new profile on its own)
