@@ -476,7 +476,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         strokeCount = 0; resets = []
         copiedReset?.cancel(); copied = false
         // the panel back to its frame first, then the pointer handed back where it is over the chat as it is now
-        if o != nil { QCViewerGesture.stop(); QCLightboxState.shared.up = false; QuickChat.shared.lightbox(false) }
+        if o != nil { QCLightboxState.shared.up = false; QuickChat.shared.lightbox(false) }
         o?.tearDown()
         if o != nil { DispatchQueue.main.async { QCViewerOverlay.panel()?.invalidateShadow() } }     // (the chat is drawn again a turn later)
     }
@@ -509,7 +509,6 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// where it would not be drawn (`show` found it, and opens nothing in a panel without one). (No panel made yet, as in a
     /// check without one: a panel-sized stand-in that is attached to nothing.)
     private func makeOverlay(in slot: QCLightboxSlotView?) -> QCViewerOverlay {
-        QCViewerGesture.start()                       // gestures are logged, and a pinch the app would miss is taken (ViewerGesture.swift)
         QCLightboxState.shared.up = true              // the chat's own content is hidden under it (the strip and the corners are clear)
         QuickChat.shared.flushContent()               // …before the panel is sized, so the chat is never drawn stretched for a frame
         sizePanel()                                 // the panel follows the picture (its frame is given back when it closes)
