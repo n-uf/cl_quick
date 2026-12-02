@@ -2621,6 +2621,9 @@ final class QuickChatPanel: NSPanel {
     var isIdle: Bool { !isMoving && !isResizing && !inLiveResize }
     /// The user finished sizing it.
     var onResized: () -> Void = {}
+    /// Told of every pointer event the panel hands on to the window's own dispatch while the lightbox is up (a check reads it:
+    /// a made-up event is dispatched to no tracking area's owner, so what the gate lets through is seen here); nil in the app.
+    static var pointerDelivered: ((NSEvent) -> Void)?
     func beginResize() { isResizing = true }
     func endResize() {
         isResizing = false
@@ -2772,9 +2775,11 @@ final class QuickChatPanel: NSPanel {
             if event.type == .magnify { QCImageViewer.shared.pinch(event); return }
         }
         // while the lightbox is up the pointer is its alone: the hidden chat's views (the messages' selectable text: an I-beam)
-        // get no cursor-update, enter or exit event, and the lightbox sets the pointer last after any other (QCViewerOverlay)
+        // get no cursor-update event (enter and exit go on, so their hover states end), and the lightbox sets the pointer last
+        // after any other event (QCViewerOverlay)
         if QCViewerOverlay.pointerEvents.contains(event.type), let o = QCImageViewer.shared.overlay, o.window === self {
             if o.takesPointer(event) { return }
+            Self.pointerDelivered?(event)
             super.sendEvent(event)
             o.pointerAfter(event)
             return

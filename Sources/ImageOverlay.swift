@@ -364,9 +364,11 @@ final class QCViewerOverlay: NSView {
     // The window hands the pointer's events to the owners of tracking areas, and the hidden chat's views (the selectable text of
     // the messages is a SwiftUI view with an I-beam of its own, whatever SwiftUI's hit testing says) still own some, over the
     // whole picture. So the lightbox decides at the window (QuickChatPanel.sendEvent), where every such event passes:
-    //   - a cursor-update, enter or exit event of an area that is not the lightbox's is not delivered (the lightbox's pointer is
-    //     set from where the pointer is instead);
-    //   - anything else is delivered, and then the lightbox sets the pointer again, so its is the last word.
+    //   - a cursor-update event of an area that is not the lightbox's is not delivered (the lightbox's pointer is set from where
+    //     the pointer is instead): that event is what puts an I-beam on;
+    //   - anything else is delivered, enter and exit included (the chat's hover states, a card's ✕ under the pointer when the
+    //     viewer opened, must end when the pointer leaves, as they do anywhere), and then the lightbox sets the pointer again,
+    //     so its is the last word.
     // Nothing of the chat is removed or turned off: it is back the moment the lightbox goes (the window sends it all again).
 
     /// The kinds of event that can set the pointer.
@@ -380,17 +382,18 @@ final class QCViewerOverlay: NSView {
         return v === self || v.isDescendant(of: self)
     }
 
-    /// Whether the event is the chat's (it comes from an area that is not the lightbox's) and is not to be delivered; the
-    /// pointer is set for the lightbox where the pointer is, unless it is leaving. An event with no area (a plain move) goes on.
+    /// Whether the event is a cursor-update of an area that is not the lightbox's (the chat's): it is not to be delivered, and
+    /// the pointer is set for the lightbox where the pointer is. Enter and exit events, a plain move, and every event of the
+    /// lightbox's own areas go on.
     func takesPointer(_ event: NSEvent) -> Bool {
-        guard [.cursorUpdate, .mouseEntered, .mouseExited].contains(event.type), let owner = Self.areaOwner(event), !owns(owner) else { return false }
-        if event.type != .mouseExited { setCursor(event) }
+        guard event.type == .cursorUpdate, let owner = Self.areaOwner(event), !owns(owner) else { return false }
+        setCursor(event)
         return true
     }
 
-    /// An event of the pointer was delivered: the lightbox's pointer is the last word (never while it is leaving).
+    /// An event of the pointer was delivered: the lightbox's pointer is the last word, where the pointer still is inside the
+    /// lightbox (an exit that leaves the panel sets none: another window's pointer is its own).
     func pointerAfter(_ event: NSEvent) {
-        guard event.type != .mouseExited else { return }
         let p = convert(event.locationInWindow, from: nil)
         if bounds.contains(p) { Self.applyCursor(cursor(at: p)) }
     }
