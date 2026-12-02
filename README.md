@@ -344,7 +344,9 @@ too, and reads nothing of its own.
   attaches it; so does dropping image files or a picture from a page on the bar or the chat window. Each shows as a
   large card over the field (a ✕ shows on its corner while the pointer is over it; Delete in an empty field removes the last one); up to 5 go with a message,
   and a sixth is left out with a line saying so. Text on the clipboard always pastes as text. An image alone is a
-  message too. Each is scaled down in memory to 1568 px on its long side and sent as PNG (JPEG for a large photo) in
+  message too. A picture also stands in the text at the caret as a chip (a tiny thumbnail, its name and size): the
+  pointer on a chip lights its card and the other way round, a click opens it, and deleting the chip or the card removes
+  both; Claude receives the words and the pictures in the order the chips stand. Each is scaled down in memory to 1568 px on its long side and sent as PNG (JPEG for a large photo) in
   the same connection as the text, so it stays incognito: no file is made for it, and the chat shows it only as a
   thumbnail until it ends. A file you drop is read, never copied; a picture file over 256 MB is refused unread.
   The camera key in the bar takes a screenshot: the chat steps aside, macOS's own picker comes up (drag an area, Space

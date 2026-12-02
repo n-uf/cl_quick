@@ -4,6 +4,19 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A picture has its chip in the text.** A picture pasted, dropped or taken with the camera key still joins the cards over
+  the field, and now also stands in the text at the caret as a chip: a small pill, 22 pt high, with a tiny thumbnail, the
+  file's name (a pasted picture is "image.png", the camera's "screenshot.png"; a long name is cut in the middle, so the
+  extension stays) and its size in muted type, and the caret ends right after it. Several pictures at once go in side by
+  side. The pointer on a chip lights the picture's card with a ring, and the pointer on a card lights its chip; a click on a
+  chip opens the picture in the viewer, as a click on the card does. The ✕ on a card takes the picture and its chip away
+  and the text closes up; so does deleting the chip in the text (Backspace after it, Delete before it, cutting a selection
+  that holds it), which takes the card away too, and ⌘Z brings the picture and its chip back. A cut chip pasted elsewhere
+  moves the picture's place in the sentence. Copying text with chips gives the words with the pictures' names, never a
+  picture; pasting it again never doubles one. The sent message shows its chips in the question where they were written (20
+  pt, the cards above the bubble stay), and **Claude gets the words and the pictures in that order**, so "this one" and
+  "the second" point at the right picture: text and image blocks interleaved. Pictures with no chip go after them, and a
+  message with no chip is sent as before. Nothing is written to disk.
 - **The picture viewer is one window that follows the picture.** The window is the chat panel itself, with a clear 44 pt strip
   on top and the picture under it, edge to edge with rounded corners: no dim, no frame, nothing of the chat behind it. In
   the strip is one translucent capsule, centred (zoom: −, the percent, +, Fit, greyed while fitted; a divider; drawing: the
