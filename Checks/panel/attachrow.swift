@@ -6,6 +6,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 @MainActor func attachRowChecks() {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!

@@ -3,6 +3,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 /// One file: its symbol, its name (cut in the middle when long, so the extension stays) and under it its page count or
 /// size. `card`: a square card of a picture's size over the field (symbol on top, the name on up to two lines, the

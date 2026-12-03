@@ -16,6 +16,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 /// One piece of text in a turn: the message (block -1) or the sub-th text of an answer's block.
 struct QCSegKey: Hashable { var block: Int; var sub: Int }

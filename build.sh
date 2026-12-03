@@ -22,10 +22,11 @@ build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 rm -rf "$out"; mkdir -p "$out"
 # The shared modules (ProfileCore, Runs, ClaudeAuth with ClaudeSignIn, and AddressPrivacy) from the vendored cl_kit tag
-# (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh); never the Keychain read.
+# (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh); never the Keychain read. Then cl_quick's own UI
+# module, cl_quick_ui (UI/, scripts/ui.sh), the same way, before Sources/ and linked with it.
 repo="$here"
 . "$here/scripts/modules.sh"
-echo "compiling the shared modules…"
+echo "compiling the shared modules and the UI module…"
 build_modules "$out/modules" -O
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules")
 echo "compiling…"

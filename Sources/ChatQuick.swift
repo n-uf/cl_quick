@@ -16,6 +16,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
+import cl_quick_ui
 
 enum QCQuickAction { case explain, shorter, ask }
 

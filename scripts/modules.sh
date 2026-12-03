@@ -11,7 +11,7 @@
 # and MenuRows, a fifth, on top of AddressPrivacy (cl_kit's MenuRows/, vendored): the menu bar menu's account
 # rows. Built by the copy's own kit_build_menurows, after the two it imports, into the same OUT.
 #
-#   build_modules OUT [swiftc flags...]               builds the five into OUT
+#   build_modules OUT [swiftc flags...]               builds the five, then cl_quick_ui (UI/), into OUT
 #   build_address_privacy OUT [swiftc flags...]       builds AddressPrivacy alone into OUT (its own suite)
 #   modules_link OUT                                  prints the flags that link them
 #   module_sources Core|Run|Auth|Privacy|MenuRows [left-out names...]  a module's vendored sources, one path per line
@@ -30,13 +30,19 @@ module_sources() { kit_sources "$@"; }
 # ours), from the vendored copy's Privacy/
 build_address_privacy() { kit_build_privacy "$@"; }
 
+# and cl_quick_ui, a sixth, cl_quick's own (UI/, not vendored; scripts/ui.sh): the app's UI as a module of this repo, the start
+# of the shared library. It is built last, after the kit's modules it may import, and linked with them, so every script that
+# builds the modules (build.sh and each Checks/*.sh that compiles Sources/) builds and links it with no line of its own.
+. "$repo/scripts/ui.sh"
+
 build_modules() {
   local out="$1"; shift
   kit_build "$out" "$@" || return 1
   build_address_privacy "$out" "$@" || return 1
-  kit_build_menurows "$out" "$@"
+  kit_build_menurows "$out" "$@" || return 1
+  build_ui "$out" "$@"
 }
 
 # MenuRows' flags come BEFORE ProfileCore's and AddressPrivacy's (a static library comes before the ones it needs); MenuRows
-# needs AddressPrivacy only
-modules_link() { kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; }
+# needs AddressPrivacy only; cl_quick_ui needs none of them today
+modules_link() { kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; ui_link "$1"; }

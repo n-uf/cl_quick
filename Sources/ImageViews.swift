@@ -5,6 +5,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 /// One picture: it is filled into a rounded square. A press opens the picture big (QCImageViewer): `edit` is told
 /// the picture drawn on when the viewer leaves it with strokes (nil: a sent picture, which can't be drawn on). `card`: a

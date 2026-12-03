@@ -13,31 +13,7 @@ import MenuRows
 import PDFKit
 import ProfileCore
 import SwiftUI
-
-/// Claude's dark colours.
-enum QCColor {
-    static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
-        Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
-    }
-    static let window = hex(0x262624)
-    static let surface = hex(0x30302E)
-    static let bubble = hex(0x141413)
-    /// A message's bubble while it is lit (scrolled to with ▲ ▼): lighter than the window behind it.
-    static let lit = hex(0x4A4945)
-    static let code = hex(0x1F1E1D)
-    static let line = hex(0xDEDCD1, 0.16)
-    static let text = hex(0xFAF9F5)
-    static let soft = hex(0xC2C0B6)
-    static let muted = hex(0x9C9A92)
-    static let accent = hex(0xD97757)
-    /// The steps that use the limits faster (Fable, Extra, Max): their bars, and the warm control's edge.
-    static let ember = hex(0xE8875F)
-    static let send = hex(0xC6613F)
-    static let hover = hex(0xFAF9F5, 0.07)
-    static let inlineCode = hex(0xF0B39A)
-    static let codeText = hex(0xE8E6DC)
-    static let crimson = hex(0xEB445B)
-}
+import cl_quick_ui
 
 /// Set while drawing to a picture (`--render-quick-chat`): the field is drawn as text, the chat without a scroll view.
 private struct QCRenderingKey: EnvironmentKey { static let defaultValue = false }

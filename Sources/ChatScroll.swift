@@ -33,6 +33,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 /// The keys that move in the chat (the panel's performKeyEquivalent, exact modifiers): ⌘J the latest, ⇧⌘J the start of the answer
 /// in view, ⌘[ ⌘] the previous and next message of the user's, ⌥⌘[ ⌥⌘] the previous and next answer; ⇧fn↑ and ⇧fn↓ (⇧Page Up,

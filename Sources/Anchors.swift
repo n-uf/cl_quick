@@ -16,6 +16,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 // MARK: - The characters
 

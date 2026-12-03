@@ -4,6 +4,7 @@
 
 import AppKit
 import ImageIO
+import cl_quick_ui
 
 /// The viewer's zoom, in percent of the picture's own pixels (100 % = one picture pixel for one pixel of the screen).
 enum QCZoom {

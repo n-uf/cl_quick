@@ -9,6 +9,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 /// A solid sample picture, PNG, drawn here.
 func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {

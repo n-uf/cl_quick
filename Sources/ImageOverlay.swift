@@ -12,6 +12,7 @@
 
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 /// The lightbox: the picture's surface, the capsule, the ✕ and (while the pen's settings are out) their card.
 final class QCViewerOverlay: NSView {
