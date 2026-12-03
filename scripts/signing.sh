@@ -23,8 +23,14 @@ sign() {
   if [ -z "$sign_id" ]; then
     codesign --force --sign - "$@" "$path" 2>/dev/null
   else
-    codesign --force --sign "$sign_id" --options runtime --timestamp --entitlements "$sign_entitlements" "$@" "$path"
+    codesign --force --sign "$sign_id" --options runtime --timestamp "$@" "$path"
   fi
+}
+# sign_app PATH: the app itself: sign() with the entitlements under a Developer ID (ad hoc has no hardened runtime and takes none).
+# Only the app entry of sign_plan gets them; a nested piece added later is signed with plain sign().
+sign_app() {
+  local path="$1"; shift
+  if [ -z "$sign_id" ]; then sign "$path" "$@"; else sign "$path" --entitlements "$sign_entitlements" "$@"; fi
 }
 
 # What gets signed, in order (inside out), relative to build/: what --check-signing lists. build.sh follows this order.
