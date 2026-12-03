@@ -19,10 +19,13 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   button is on, to turn your words into text on this Mac." Audio and text live in memory only: nothing is written to disk. The
   mic keeps today's look and words with SpeechTranscriber; when the next start would use Dictation it carries a tiny muted dot
   at its lower-right corner, and its tooltip and VoiceOver label say "Dictation (macOS)" (tooltip: "Dictation (macOS) · ⌘D");
-  while SpeechTranscriber starts the tooltip says "Starting…". A trial switch compares the two on the
-  same phrases: `defaults write local.n-uf.cl-quick voiceEngine auto|transcriber|dictation` (`auto` by default; `transcriber`
-  also installs missing assets first and waits for them). Developer ID builds carry the audio-input entitlement
-  (`Signing/cl_quick.entitlements`).
+  while SpeechTranscriber starts the tooltip says "Starting…". **Settings ▸ General ▸ Chat has a Voice input row** to choose
+  and compare: **Automatic** (the default: on this Mac when it can, else macOS Dictation), **On this Mac** (installs the
+  language first when it is missing, and waits for it) and **macOS Dictation** (as before). With "On this Mac" chosen and no
+  way to run it (macOS before 26, a language it doesn't support such as Russian, the microphone not allowed) the row says so
+  in one quiet line, for example "Not available for Russian on this Mac. Using macOS Dictation.", and macOS Dictation is
+  used. The choice is saved with the other settings; no command or hidden switch is involved. Developer ID builds carry the
+  audio-input entitlement (`Signing/cl_quick.entitlements`).
 - **A picture has its chip in the text.** A picture pasted, dropped or taken with the camera key still joins the cards over
   the field, and now also stands in the text at the caret as a chip: a small pill, 19 pt high, with a tiny thumbnail, the
   file's name (a pasted picture is "image.png", the camera's "screenshot.png"; a long name is cut in the middle, so the
