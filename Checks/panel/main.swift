@@ -5765,6 +5765,7 @@ quickActionChecks()
 
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
+waitingChecks()
 
 // The camera key (Sources/Screenshot.swift): the picker is a stand-in, so `screencapture` never starts and nothing shows
 func screenshotChecks() {
