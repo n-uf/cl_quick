@@ -2129,7 +2129,8 @@ final class QuickChat {
         model.returnHeld = false
         guard let p = panel, p.isVisible else { return }
         endVoice()
-        let mode = Self.voiceMode()
+        voiceAsked = false
+        let mode = voiceModeNow
         // Dictation as ever, with nothing asked of SpeechTranscriber: the switch says so, or macOS is older than 26
         if mode == .dictation || !Self.voiceSystem.osSupported() {
             model.voiceEngine = .dictation(mode == .dictation ? .chosen : .oldMacOS)
@@ -2137,6 +2138,7 @@ final class QuickChat {
             return
         }
         // the choice reads what the Mac says (supported locales, installed assets): a moment, the button shows `starting`
+        voiceAsked = Self.voiceSystem.mic() == .undetermined          // macOS's microphone question is coming with this press
         voiceChoosing = true
         let generation = voiceGeneration
         if !p.isKeyWindow { p.makeKey() }
@@ -2273,6 +2275,9 @@ final class QuickChat {
     static var voiceFlush: TimeInterval = 0.5
     /// True while a stop waits for those: callbacks still come, and nothing else ends the run meanwhile.
     private var voiceFlushing = false
+    /// This start is the first press of all: the microphone permission was undecided at it, so macOS asks, and the question
+    /// takes the keyboard. Used by the start's ready and fallback steps; cleared when either has used it.
+    private var voiceAsked = false
 
     /// Starts listening for the field with SpeechTranscriber; the button turns on when it does.
     private func beginVoice(_ locale: Locale, installFirst: Bool, panel p: QuickChatPanel) {
@@ -2292,12 +2297,17 @@ final class QuickChat {
             self.voiceTimer?.cancel(); self.voiceTimer = nil
             // the microphone question (or anything else) may have taken the keyboard while it started: no listening to
             // another window
-            guard let p = self.panel, p.isKeyWindow else {
+            // — unless this was the very first press, which macOS answered with its microphone question: the person just
+            // pressed the button and answered it, so the panel takes the keyboard back and listens
+            let asked = self.voiceAsked
+            self.voiceAsked = false
+            guard let p = self.panel, p.isKeyWindow || asked else {
                 self.endVoice()
                 self.setDictation(.off)
                 self.refreshVoiceEngine()
                 return
             }
+            if !p.isKeyWindow { p.makeKey(); p.focusField() }
             self.model.dictation = .on
         }
         run.onVolatile = { [weak self] text in
@@ -2320,7 +2330,12 @@ final class QuickChat {
     /// (up to `voiceFlush` s), so Return and Send keep the last words. Whether there was one.
     @discardableResult
     func endVoice(graceful: Bool = false) -> Bool {
-        if voiceFlushing { return true }
+        if voiceFlushing {
+            // a stop at once (a new chat, hiding) while a user's stop waits for the last words: from here nothing the run
+            // delivers may reach the field, which is the new chat's
+            if !graceful { voiceGeneration += 1; voiceField = nil }
+            return true
+        }
         voiceTimer?.cancel(); voiceTimer = nil
         let choosing = voiceChoosing
         voiceChoosing = false
@@ -2344,8 +2359,11 @@ final class QuickChat {
         endVoice()
         setDictation(.off)
         model.voiceEngine = .dictation(failure == .microphoneDenied ? .microphoneDenied : .failed(failure.words))
-        // Dictation follows the keyboard: it starts only if the panel still has it (the microphone question may have taken it)
-        guard let p = panel, p.isVisible, p.isKeyWindow else { return }
+        // Dictation follows the keyboard: it starts only if the panel still has it (the microphone question may have taken it),
+        // except after the first press, whose question the person just answered
+        let asked = voiceAsked
+        voiceAsked = false
+        guard let p = panel, p.isVisible, p.isKeyWindow || asked else { return }
         model.returnHeld = false
         startDictation(p)
     }
@@ -2354,7 +2372,7 @@ final class QuickChat {
     /// asks for nothing here). Not while a run or a start is under way: those say what they use.
     func refreshVoiceEngine() {
         guard !voiceBusy, model.dictation == .off else { return }
-        let mode = Self.voiceMode()
+        let mode = voiceModeNow
         if mode == .dictation { setEngine(.dictation(.chosen)); return }
         if !Self.voiceSystem.osSupported() { setEngine(.dictation(.oldMacOS)); return }
         voicePreview += 1
