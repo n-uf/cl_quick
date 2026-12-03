@@ -2,15 +2,17 @@
 # block, nested) are cut and string literals emptied first (a `//` inside a string is not a comment, a declaration inside
 # a string or comment is no declaration; interpolations are code again), one output line per input line.
 #   awk -v mode=clean -f swift-scan.awk File.swift...          the cleaned code, line for line
-#   awk -v mode=scan -v baseline=scripts/ui-legacy.txt -f swift-scan.awk Sources/*.swift
+#   awk -v mode=scan -f swift-scan.awk Sources/*.swift
 #         prints `type Sources/File.swift Name` for each view type and `file Sources/File.swift` for each file that imports
 #         SwiftUI. A view type is a struct, class, enum, extension, actor or protocol with a view parent: a SwiftUI View,
 #         ViewModifier, Shape, *Style or Layout, an NSViewRepresentable, an AppKit view, panel, window, button, control,
-#         slider ..., a CALayer; or a parent that is itself a view type (a name in the baseline, or found in this run, to a
-#         fixed point: `final class X: QCDragView`, a local `protocol P: View` and its conformers). A declaration's header
-#         may run over lines up to its `{`. The same name twice in one file (nested types) is Name, Name#2, Name#3.
+#         slider ..., a CALayer; or a parent that is itself a top-level view type found in this run (to a fixed point:
+#         `final class X: QCDragView`, a local `protocol P: View` and its conformers). A nested view type is no parent:
+#         `enum Kind: Anchor` is not a view because some other type nests an `Anchor`. (The baseline always equals the
+#         tree, so the types found here are the baseline's.) A declaration's header may run over lines up to its `{`.
+#         The same name twice in one file (nested types) is Name, Name#2, Name#3. Raw strings (#"..."#) are read as such.
 
-function clean(s,   out, i, n, c, c2, c3) {
+function clean(s,   out, i, n, k, c, c2, c3) {
   out = ""; n = length(s)
   for (i = 1; i <= n; i++) {
     c = substr(s, i, 1); c2 = substr(s, i, 2); c3 = substr(s, i, 3)
@@ -19,26 +21,38 @@ function clean(s,   out, i, n, c, c2, c3) {
       continue
     }
     if (instr) {
-      if (c == "\\") {
-        if (c2 == "\\(") { nst++; saved[nst] = instr; pd[nst] = 0; instr = 0 }
-        i++
+      # a raw string #"..."# (hn hashes): a backslash is an escape, and \( an interpolation, only with hn hashes after it;
+      # it closes only on a quote with hn hashes after it
+      if (c == "\\" && (hn == 0 || substr(s, i + 1, hn) == hs)) {
+        i += hn
+        if (substr(s, i + 1, 1) == "(") { nst++; saved[nst] = instr; savedh[nst] = hn; saveds[nst] = hs; pd[nst] = 0; instr = 0; i++ }
+        else i++
         continue
       }
-      if (instr == 1 && c == "\"") { instr = 0; out = out "\""; continue }
-      if (instr == 2 && c3 == "\"\"\"") { instr = 0; out = out "\"\"\""; i += 2; continue }
+      if (instr == 1 && c == "\"" && substr(s, i + 1, hn) == hs) { instr = 0; out = out "\""; i += hn; continue }
+      if (instr == 2 && c3 == "\"\"\"" && substr(s, i + 3, hn) == hs) { instr = 0; out = out "\"\"\""; i += 2 + hn; continue }
       continue
     }
     if (c2 == "//") break
     if (c2 == "/*") { blk++; i++; continue }
-    if (c3 == "\"\"\"") { instr = 2; out = out "\"\"\""; i += 2; continue }
-    if (c == "\"") { instr = 1; out = out "\""; continue }
+    if (c == "#") {
+      # #"..."#, ##"..."##, #"""...""" : count the hashes
+      for (k = 0; substr(s, i + k, 1) == "#"; k++) {}
+      if (substr(s, i + k, 1) == "\"") {
+        hn = k; hs = substr(s, i, k)
+        if (substr(s, i + k, 3) == "\"\"\"") { instr = 2; out = out "\"\"\""; i += k + 2 } else { instr = 1; out = out "\""; i += k }
+        continue
+      }
+    }
+    if (c3 == "\"\"\"") { hn = 0; hs = ""; instr = 2; out = out "\"\"\""; i += 2; continue }
+    if (c == "\"") { hn = 0; hs = ""; instr = 1; out = out "\""; continue }
     if (nst > 0) {
       if (c == "(") pd[nst]++
-      else if (c == ")") { if (pd[nst] == 0) { instr = saved[nst]; nst--; continue } pd[nst]-- }
+      else if (c == ")") { if (pd[nst] == 0) { instr = saved[nst]; hn = savedh[nst]; hs = saveds[nst]; nst--; continue } pd[nst]-- }
     }
     out = out c
   }
-  if (instr == 1) { instr = 0; nst = 0 }
+  if (instr == 1) { instr = 0; nst = 0; hn = 0; hs = "" }
   return out
 }
 
@@ -63,7 +77,7 @@ function seed(p) {
 }
 
 # one declaration that starts `text` (line i of the file, or what follows a `{` or `;` on it); its header may run on
-function decl(text, i,   j, name, rest, np, k, parts, p, hit) {
+function decl(text, i, depth,   j, name, rest, np, k, parts, p, hit) {
   text = strip_mods(text)
   if (!match(text, /^(struct|class|enum|extension|actor|protocol)[[:space:]]+/)) return
   for (j = i; text !~ /\{/ && j < i + 10 && j < n; j++) text = text " " strip_mods(cl[j + 1])
@@ -84,30 +98,26 @@ function decl(text, i,   j, name, rest, np, k, parts, p, hit) {
     dpar[dn] = dpar[dn] "," p
     if (seed(p)) hit = 1
   }
-  dfile[dn] = rel; dname[dn] = name; dview[dn] = hit
+  dfile[dn] = rel; dname[dn] = name; dview[dn] = hit; dnest[dn] = (depth > 0)
 }
 
-function finish_file(   i, line, rest) {
+function finish_file(   i, p, line, ch, depth) {
+  depth = 0
   for (i = 1; i <= n; i++) {
     line = cl[i]
     if (line ~ /(^|[;{])[[:space:]]*(@[A-Za-z_][A-Za-z0-9_]*[[:space:]]+)*import[[:space:]]+((struct|class|enum|protocol|typealias|func|var|let)[[:space:]]+)?SwiftUI([^A-Za-z0-9_]|$)/) files[rel] = 1
-    decl(line, i)
-    rest = line
-    while (match(rest, /[{;]/)) { rest = substr(rest, RSTART + 1); decl(rest, i) }
+    decl(line, i, depth)
+    for (p = 1; p <= length(line); p++) {
+      ch = substr(line, p, 1)
+      if (ch == "}") depth--
+      else if (ch == "{" || ch == ";") { if (ch == "{") depth++; decl(substr(line, p + 1), i, depth) }
+    }
   }
 }
 
-BEGIN {
-  if (mode == "scan" && baseline != "") {
-    while ((getline l < baseline) > 0) {
-      if (l ~ /^type /) { split(l, f, " "); b = f[3]; sub(/#.*$/, "", b); known[b] = 1 }
-    }
-    close(baseline)
-  }
-}
 FNR == 1 {
   if (mode == "scan" && NR > 1) finish_file()
-  blk = 0; instr = 0; nst = 0; n = 0
+  blk = 0; instr = 0; nst = 0; n = 0; hn = 0; hs = ""
   m = split(FILENAME, fa, "/"); rel = "Sources/" fa[m]
 }
 mode == "clean" { print clean($0); next }
@@ -115,13 +125,15 @@ mode == "clean" { print clean($0); next }
 END {
   if (mode != "scan") exit
   finish_file()
-  for (d = 1; d <= dn; d++) if (dview[d]) known[dname[d]] = 1
+  # only a top-level view type is a parent others are matched against: a nested one (`Anchor` inside another type) is
+  # no `Anchor` the rest of the file's `: Anchor` means
+  for (d = 1; d <= dn; d++) if (dview[d] && !dnest[d]) known[dname[d]] = 1
   do {
     changed = 0
     for (d = 1; d <= dn; d++) {
       if (dview[d]) continue
       np = split(dpar[d], ps, ",")
-      for (k = 2; k <= np; k++) if (ps[k] in known) { dview[d] = 1; known[dname[d]] = 1; changed = 1; break }
+      for (k = 2; k <= np; k++) if (ps[k] in known) { dview[d] = 1; if (!dnest[d]) known[dname[d]] = 1; changed = 1; break }
     }
   } while (changed)
   for (d = 1; d <= dn; d++) {

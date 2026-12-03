@@ -142,15 +142,40 @@ enum PlantedB { struct Item: View { var body: some View { Text("b") } } }
 /* struct PlantedInBlock: View {} */
 let plantedString = "struct PlantedInString: View {}"
 struct PlantedNotAView: ShapeStyle {}
+enum PlantedKind: Anchor {}
+enum PlantedHolder2 { struct PlantedInner: View { var body: some View { Text("i") } } }
+final class PlantedUsesInner: PlantedInner {}
 EOF
 out="$(guard 2>&1)"; rc=$?
 ok=1
 for t in PlantedSub PlantedSub2 PlantedWrapped PlantedStyle PlantedLayout PlantedProto PlantedConformer PlantedSlider PlantedLayer PlantedPackage PlantedNonisolated PlantedAfterString 'Item' 'Item#2'; do
   grep -q "view type $t in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed $t"; }
 done
-for t in PlantedInBlock PlantedInString PlantedNotAView; do grep -q "$t" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
-if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "the guard sees view-parent subclasses (to a fixed point), wrapped headers, *Style, Layout, a local view protocol and its conformers, NSSlider, CALayer, package/nonisolated, same-named nested types; it ignores comments and strings"
+grep -q "view type PlantedInner in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed PlantedInner (a nested view is still a view type)"; }
+for t in PlantedInBlock PlantedInString PlantedNotAView PlantedKind PlantedUsesInner; do grep -q "$t" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
+if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "the guard sees view-parent subclasses (to a fixed point), wrapped headers, *Style, Layout, a local view protocol and its conformers, NSSlider, CALayer, package/nonisolated, same-named nested types; it ignores comments and strings; a nested view type (Anchor) is no parent (enum Kind: Anchor is not a view)"
 else fail "planted misses: rc=$rc ok=$ok out=$out"; fi
+
+# 7e. raw strings: #"..."# closes only on a quote and its hashes, and a backslash is an escape only with the hashes
+fresh
+cat > "$work/Sources/PlantedRaw.swift" <<'EOF'
+import SwiftUI
+let rawOne = #"a \"# ; struct PlantedAfterRaw: View { var body: some View { Text("x") } }
+let rawTwo = #"say "hi" struct PlantedInRaw: View"#
+let rawThree = ##"a "# b \##(rawTwo) struct PlantedInRaw2: View"##
+let rawFour = #"""
+struct PlantedInRawMulti: View {}
+"""#
+let rawFive = #"a \#" struct PlantedInRawEscape: View"#
+let rawSix = #"\#(rawOne) struct PlantedInRawInterp: View"#
+struct PlantedAfterRawStrings: View { var body: some View { Text("y") } }
+EOF
+out="$(guard 2>&1)"; rc=$?
+ok=1
+for t in PlantedAfterRaw PlantedAfterRawStrings; do grep -q "view type $t in Sources/PlantedRaw.swift" <<< "$out" || { ok=0; echo "  missed $t"; }; done
+for t in PlantedInRaw PlantedInRaw2 PlantedInRawMulti PlantedInRawEscape PlantedInRawInterp; do grep -q "view type $t in" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
+if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "raw strings: a view declared after a raw string that ends in \\\" is seen, text inside raw strings is not"
+else fail "raw strings: rc=$rc ok=$ok out=$out"; fi
 for form in 'import SwiftUI;' 'import struct SwiftUI.Text' '@_exported import SwiftUI'; do
   fresh
   printf '%s\nlet plantedValue = 1\n' "$form" > "$work/Sources/PlantedForm.swift"
@@ -179,7 +204,8 @@ if "$lint" "$repo/$ui_module_dir" > /dev/null 2>&1; then pass "the UI module pas
 for rule in 'import Runs' 'import ClaudeAuth' 'import Combine' 'let d = UserDefaults.standard' '@AppStorage("k") var k = 1' 'let m = FileManager.default' 'let p = Process()' \
             'let w = NSWorkspace.shared' 'let n = DistributedNotificationCenter.default()' 'let o = NSOpenPanel()' 'let s = NSSavePanel()' \
             'let q = DispatchQueue.global()' 'let m = QuickChatModel.shared' 'NSApp.terminate(nil)' '@SceneStorage("k") var k = 1' \
-            'import SwiftUI; import Runs' 'import struct Runs.Thing' 'let w = NSApplication.shared' 'let s = "\(UserDefaults.standard)"'; do
+            'import SwiftUI; import Runs' 'import struct Runs.Thing' 'let w = NSApplication.shared' 'let s = "\(UserDefaults.standard)"' \
+            'let r = #"a \"# ; let d = UserDefaults.standard' 'let r = ##"a "# b"## ; let d = FileManager.default' 'let r = #"\#(UserDefaults.standard)"#'; do
   rm -rf "$work/mod"; mkdir -p "$work/mod"
   printf 'import SwiftUI\n// import Runs in a comment is fine\n%s\n' "$rule" > "$work/mod/Planted.swift"
   if "$lint" "$work/mod" > /dev/null 2>&1; then fail "the import lint accepted: $rule"; else pass "the import lint refuses: $rule"; fi
@@ -198,6 +224,8 @@ import struct SwiftUI.Text
    /* nested */ and Process() after it */
 let ok = 1
 let word = "FileManager.default, UserDefaults, NSApp.x and .shared are only words here"
+let rawWord = #"say "UserDefaults" and \"Process()" here"#
+let rawTwo = ##"a "# FileManager \#(x) is still a string"##
 let multi = """
   Process() NSWorkspace.shared
   """
