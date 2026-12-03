@@ -1381,8 +1381,8 @@ struct ChatCard: View {
                 // has two lines of its own, and the page is held to General's height
                 SSwitch(isOn: Binding(get: { state.settings.webLinks },
                                       set: { state.settings.webLinks = $0; state.save() }),
-                        on: "Claude can open links and search the web. Pages count toward your usage.",
-                        off: "Claude can't open links or search the web; a link in a message is only text.")
+                        on: "Claude can open links and search; pages count toward usage.",
+                        off: "Claude can't open links or search; links stay text.")
             }
             // the row is quick_ui's (QCVoiceInputRow): the choices drawn like the rows above (this page's track and key), a choice
             // that can't work here dimmed, and a quiet line under them
@@ -1467,6 +1467,9 @@ struct ChatCard: View {
 
 enum SettingsRender {
     @MainActor static func write(to path: String, page: String) {
+        // "<page>-narrow": the window at its least width, 600 pt less a scroll bar's 15 (SettingsRoot's minWidth)
+        let narrow = page.hasSuffix("-narrow")
+        let page = narrow ? String(page.dropLast("-narrow".count)) : page
         let st = SettingsState()
         SField.drawing = true
         let view: AnyView
@@ -1646,7 +1649,7 @@ enum SettingsRender {
             SettingsTiles(profiles: tiles, page: at, tab: .constant(st.generalTab))
             view
         }
-        let r = ImageRenderer(content: whole.padding(18).frame(width: 640).face(.std)
+        let r = ImageRenderer(content: whole.padding(18).frame(width: narrow ? 585 : 640).face(.std)
             .background(RaisedShape(finish: FaceTheme.std.chassis, radius: 0)))
         r.scale = 2
         if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {

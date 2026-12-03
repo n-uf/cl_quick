@@ -180,9 +180,9 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     let allFine = QCVoiceInputAvailability()
     check("setting: what each choice says and when to choose it, in plain words (Automatic picks for you; no Recommended tag)",
           QCVoiceInputWords.description(.automatic) == "Picks for you: on-device recognition when your language supports it, otherwise macOS Dictation."
-            && QCVoiceInputWords.description(.onThisMac) == "Apple's speech recognizer runs on this Mac only; your voice never leaves it. Choose it for privacy; fewer languages are supported."
-            && QCVoiceInputWords.description(.onThisMac, needsDownload: true) == "Apple's speech recognizer runs on this Mac only; your voice never leaves it. Your language is downloaded from Apple first."
-            && QCVoiceInputWords.description(.dictation) == "Same as the Dictation key. Choose it for languages On this Mac doesn't support. Depending on language and settings, macOS may send your voice to Apple."
+            && QCVoiceInputWords.description(.onThisMac) == "Apple's recognizer runs on this Mac only; your voice never leaves it. Choose it for privacy; supports fewer languages."
+            && QCVoiceInputWords.description(.onThisMac, needsDownload: true) == "Apple's recognizer runs on this Mac only; your voice never leaves it. Your language is downloaded from Apple first."
+            && QCVoiceInputWords.description(.dictation) == "Same as the Dictation key. Use it for languages On this Mac doesn't support. Depending on settings, macOS may send your voice to Apple."
             && QCVoiceInputChoice.allCases.allSatisfy { !QCVoiceInputWords.description($0).contains("Recommended") && !QCVoiceInputWords.description($0).contains("Best for most") })
     check("setting: with everything working the line is the chosen choice's description, and each tooltip repeats its own",
           QCVoiceInputChoice.allCases.allSatisfy { c in
@@ -196,7 +196,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
           QCVoiceInputWords.line(.onThisMac, russian).text == "On this Mac isn't available for Russian. Using macOS Dictation instead."
             && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .language(nil))).text == "On this Mac isn't available for this language. Using macOS Dictation instead."
             && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .oldMacOS)).text == "On this Mac needs macOS 26 or later. Using macOS Dictation instead."
-            && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .thisMac)).text == "On this Mac isn't supported by this Mac. Using macOS Dictation instead."
+            && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .thisMac)).text == "Not supported on this Mac. Using macOS Dictation instead."
             && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .microphone))
                 == QCVoiceInputLine(text: "cl_quick can't use the microphone. Using macOS Dictation instead.", fix: .microphone))
     let dictationOff = QCVoiceInputAvailability(dictation: .off)
@@ -209,12 +209,27 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
           QCVoiceInputWords.line(.automatic, dictationOff) == QCVoiceInputLine(text: "macOS Dictation is turned off. Using On this Mac.", fix: .keyboard)
             && QCVoiceInputWords.line(.automatic, russian) == QCVoiceInputLine(text: "On this Mac isn't available for Russian. Using macOS Dictation.", fix: nil)
             && QCVoiceInputWords.line(.automatic, QCVoiceInputAvailability(onThisMac: .microphone)).fix == .microphone
-            && QCVoiceInputWords.line(.onThisMac, dictationOff) == QCVoiceInputLine(text: "macOS Dictation is turned off.", fix: .keyboard)
-            && QCVoiceInputWords.line(.dictation, russian) == QCVoiceInputLine(text: "On this Mac isn't available for Russian.", fix: nil))
-    check("setting: both can't work: one line that says nothing works and why Dictation is off, with its link (whichever is chosen)",
+            && QCVoiceInputWords.line(.automatic, QCVoiceInputAvailability(dictation: .off, needsDownload: true)).text == "macOS Dictation is turned off. Using On this Mac.")
+    check("setting: On this Mac or Dictation chosen keep their own words while the other can't work (its reason is in its tooltip)",
+          QCVoiceInputWords.line(.onThisMac, dictationOff) == QCVoiceInputLine(text: QCVoiceInputWords.description(.onThisMac), fix: nil)
+            && QCVoiceInputWords.line(.dictation, russian) == QCVoiceInputLine(text: QCVoiceInputWords.description(.dictation), fix: nil)
+            && QCVoiceInputWords.help(.dictation, dictationOff) == "macOS Dictation is turned off."
+            && QCVoiceInputWords.help(.onThisMac, russian) == "On this Mac isn't available for Russian.")
+    check("setting: only a lasting reason makes a choice unpickable (older macOS, not supported, microphone refused; Dictation off or forbidden); a language that isn't supported leaves On this Mac pickable",
+          QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .oldMacOS)) && QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .thisMac))
+            && QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .microphone))
+            && QCVoiceInputWords.blocked(.dictation, dictationOff) && QCVoiceInputWords.blocked(.dictation, QCVoiceInputAvailability(dictation: .blocked))
+            && !QCVoiceInputWords.blocked(.onThisMac, russian) && !QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .language(nil)))
+            && !QCVoiceInputWords.blocked(.onThisMac, allFine) && !QCVoiceInputWords.blocked(.dictation, allFine)
+            && QCVoiceInputChoice.allCases.allSatisfy { !QCVoiceInputWords.blocked(.automatic, $0 == .automatic ? dictationOff : allFine) })
+    check("setting: both can't work: one line that says nothing works and names what its link fixes (Dictation off with the Keyboard link; the microphone with the Microphone link)",
           QCVoiceInputChoice.allCases.allSatisfy { c in
               QCVoiceInputWords.line(c, QCVoiceInputAvailability(onThisMac: .oldMacOS, dictation: .off))
-                == QCVoiceInputLine(text: "Nothing works right now. macOS Dictation is turned off.", fix: .keyboard) })
+                == QCVoiceInputLine(text: "Nothing works right now. macOS Dictation is turned off.", fix: .keyboard)
+                && QCVoiceInputWords.line(c, QCVoiceInputAvailability(onThisMac: .microphone, dictation: .blocked))
+                == QCVoiceInputLine(text: "Nothing works right now. cl_quick can't use the microphone.", fix: .microphone)
+                && QCVoiceInputWords.line(c, QCVoiceInputAvailability(onThisMac: .thisMac, dictation: .blocked))
+                == QCVoiceInputLine(text: "Nothing works right now. macOS Dictation is turned off by your administrator.", fix: nil) })
     check("setting: what is used: the choice itself, else the other one that works, nil with neither; Automatic waits for a download with Dictation",
           QCVoiceInputWords.used(.automatic, allFine) == .onThisMac && QCVoiceInputWords.used(.automatic, russian) == .dictation
             && QCVoiceInputWords.used(.automatic, QCVoiceInputAvailability(needsDownload: true)) == .dictation
@@ -256,9 +271,31 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     check("setting: Dictation turned off in macOS is read (and On this Mac still works)", availability() == dictationOff)
     mac.dictation = .blocked
     check("setting: …or not allowed by an administrator", availability() == QCVoiceInputAvailability(dictation: .blocked))
-    // the engine follows what the row says: macOS Dictation chosen but off is what Automatic would pick (without asking for an install
-    // twice), and Dictation when nothing else can run
+    reset(); mac.dictation = .off; mac.installedIDs = []
+    check("setting: Dictation off and the language still to be downloaded: both are said (the look asks as if Dictation could run), nothing installed",
+          availability() == QCVoiceInputAvailability(dictation: .off, needsDownload: true) && mac.installs.isEmpty)
+    // the two preferences: `Dictation Enabled` is trusted when it is there, `AppleDictationAutoEnable` only when it is missing
+    check("setting: Dictation's preferences: Dictation Enabled decides when present, AppleDictationAutoEnable only when it is missing; nothing found is on",
+          QCDictation.state(enabled: false, autoEnable: true) == .off && QCDictation.state(enabled: true, autoEnable: false) == nil
+            && QCDictation.state(enabled: nil, autoEnable: false) == .off && QCDictation.state(enabled: nil, autoEnable: true) == nil
+            && QCDictation.state(enabled: true, autoEnable: true) == nil && QCDictation.state(enabled: nil, autoEnable: nil) == nil)
+    do {
+        let keepBlocked = QCDictation.isBlocked
+        defer { QCDictation.isBlocked = keepBlocked }
+        QCDictation.isBlocked = { false }
+        let off = QCDictation.offNote
+        QCDictation.isBlocked = { true }
+        check("setting: the quiet line when Dictation is off says where to turn it on; when an administrator forbids it, it says so instead",
+              off == QCDictation.offWords && QCDictation.offNote == "Dictation is turned off by your administrator." && !QCDictation.blockedWords.contains("System Settings"))
+    }
+    // the engine follows what the row says: macOS Dictation chosen but off is On this Mac, and so is Automatic (which doesn't give up
+    // on a missing language: the run installs it first, Dictation being off), Dictation when nothing else can run
     reset(); mac.dictation = .off
+    check("engine: Automatic with Dictation off and the language still to be downloaded is On this Mac (its run installs first), never Dictation, no install asked of the Mac here",
+          voiceWords(choose(.auto)) == "transcriber(en-US)" && mac.installs.isEmpty)
+    mac.installedIDs = []
+    check("engine: …Automatic with Dictation off and no assets is On this Mac; so is Dictation chosen but off", voiceWords(choose(.auto)) == "transcriber(en-US)" && voiceWords(choose(.dictation)) == "transcriber(en-US)" && mac.installs.isEmpty)
+    mac.installedIDs = ["en-US", "en-GB", "de-DE"]
     check("engine: macOS Dictation chosen but turned off: SpeechTranscriber when it can run (what the row says is used instead)", voiceWords(choose(.dictation)) == "transcriber(en-US)")
     mac.keyboard = "ru"; mac.preferred = ["ru-RU"]
     check("engine: …Dictation anyway when nothing else can run", voiceWords(choose(.dictation)) == "dictation(chosen)")
@@ -292,6 +329,20 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         let withLink = MainActor.assumeIsolated { lit(row(.automatic, dictationOff)) }
         check("setting: the row draws one note under the choices: two lines of words for a description, one for a reason; the link is drawn as text",
               short > 40 && long > short && long < short + 20 && plain > 100 && withLink > 100, "\(long) \(short) \(plain) \(withLink)")
+        // at the window's least width (600 pt, less a scroll bar and the page's padding and label: the control column is about 406 pt)
+        // no note is longer than two lines: the page is held to a height
+        func heightAt(_ w: CGFloat, _ v: some View) -> CGFloat {
+            let r = ImageRenderer(content: v.frame(width: w, alignment: .leading)); r.scale = 1
+            return CGFloat(r.cgImage?.height ?? -1)
+        }
+        let samples = [allFine, russian, dictationOff, QCVoiceInputAvailability(dictation: .blocked), QCVoiceInputAvailability(onThisMac: .oldMacOS),
+                       QCVoiceInputAvailability(onThisMac: .thisMac), QCVoiceInputAvailability(onThisMac: .microphone), QCVoiceInputAvailability(needsDownload: true),
+                       QCVoiceInputAvailability(dictation: .off, needsDownload: true), QCVoiceInputAvailability(onThisMac: .oldMacOS, dictation: .off),
+                       QCVoiceInputAvailability(onThisMac: .microphone, dictation: .blocked), QCVoiceInputAvailability(onThisMac: .thisMac, dictation: .blocked)]
+        let one = MainActor.assumeIsolated { heightAt(406, row(.automatic, allFine)) }
+        var worst: CGFloat = 0
+        for c in QCVoiceInputChoice.allCases { for a in samples { worst = max(worst, MainActor.assumeIsolated { heightAt(406, row(c, a)) }) } }
+        check("setting: at the window's least width no note is longer than two lines (picker, gaps and two 11 pt lines)", one > 40 && worst > 0 && worst <= 68, "\(one) \(worst)")
     }
 
     // ── the language ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -798,6 +849,38 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     m.dictate(true); waitDictationSent()
     check("setting: macOS Dictation starts Dictation and never asks the Mac", sent.count == 1 && sent[0].0 == QCDictation.start && mac.supportedCalls == 0 && voiceWords(m.voiceEngine) == "dictation(chosen)")
     m.dictate(false)
+    // macOS Dictation can't run on this Mac (off): the same presses, through the button's real start, reach On this Mac (what the
+    // Settings row says), also while the language still has to be downloaded (its run installs it first), and never Dictation
+    do {
+        func press(_ why: String, mode wanted: QCVoiceMode, installed: Bool, expectRun: Bool = true, russian: Bool = false) {
+            reset(); sent = []; mode = wanted; mac.dictation = .off
+            if !installed { mac.installedIDs = [] }
+            if russian { mac.keyboard = "ru"; mac.preferred = ["ru-RU"] }
+            let n = runs.count
+            m.dictate(true)
+            if expectRun { spinUntil(5) { runs.count == n + 1 } } else { waitDictationSent() }
+            let r = runs.count == n + 1 ? runs[n] : nil
+            check("engine (the button): \(why)",
+                  expectRun ? (r != nil && sent.isEmpty && r?.installFirst == true && mac.installs.isEmpty && voiceWords(m.voiceEngine) == "transcriber(en-US)")
+                            : (sent.count == 1 && sent[0].0 == QCDictation.start && runs.count == n && voiceWords(m.voiceEngine) == "dictation(chosen)"),
+                  "\(runs.count - n) \(sent.count) \(voiceWords(m.voiceEngine)) \(String(describing: r?.installFirst))")
+            r?.running()
+            m.dictate(false)
+            spin(0.05)
+        }
+        press("macOS Dictation chosen but turned off starts On this Mac, not Dictation", mode: .dictation, installed: true)
+        press("…also when the language still has to be downloaded: the run installs it first, nothing is asked of Dictation", mode: .dictation, installed: false)
+        press("Automatic with Dictation off and the language still to be downloaded: On this Mac too, installing first", mode: .auto, installed: false)
+        press("Automatic with Dictation off and the language installed: On this Mac", mode: .auto, installed: true)
+        // nothing else can run (Russian on the keyboard): Dictation is tried anyway, as it says
+        press("macOS Dictation chosen, off, and a language On this Mac doesn't have: Dictation is tried anyway", mode: .dictation, installed: true, expectRun: false, russian: true)
+        reset(); mode = .dictation; mac.dictation = .off
+        m.voiceEngine = nil
+        chat.refreshVoiceEngine()
+        spinUntil(5) { m.voiceEngine != nil }
+        check("preview: macOS Dictation chosen but off shows On this Mac before any press", voiceWords(m.voiceEngine) == "transcriber(en-US)" && mac.installs.isEmpty)
+        reset()
+    }
     mode = .auto
 
     // ── what the button knows before the press ──────────────────────────────────────────────────────────────────────────

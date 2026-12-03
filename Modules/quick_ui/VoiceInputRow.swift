@@ -100,10 +100,10 @@ public enum QCVoiceInputWords {
         case .automatic: return "Picks for you: on-device recognition when your language supports it, otherwise macOS Dictation."
         case .onThisMac:
             return needsDownload
-                ? "Apple's speech recognizer runs on this Mac only; your voice never leaves it. Your language is downloaded from Apple first."
-                : "Apple's speech recognizer runs on this Mac only; your voice never leaves it. Choose it for privacy; fewer languages are supported."
+                ? "Apple's recognizer runs on this Mac only; your voice never leaves it. Your language is downloaded from Apple first."
+                : "Apple's recognizer runs on this Mac only; your voice never leaves it. Choose it for privacy; supports fewer languages."
         case .dictation:
-            return "Same as the Dictation key. Choose it for languages On this Mac doesn't support. Depending on language and settings, macOS may send your voice to Apple."
+            return "Same as the Dictation key. Use it for languages On this Mac doesn't support. Depending on settings, macOS may send your voice to Apple."
         }
     }
 
@@ -117,7 +117,7 @@ public enum QCVoiceInputWords {
             case nil: return nil
             case .oldMacOS?: return "On this Mac needs macOS 26 or later."
             case .language(let name)?: return "On this Mac isn't available for \(name ?? "this language")."
-            case .thisMac?: return "On this Mac isn't supported by this Mac."
+            case .thisMac?: return "Not supported on this Mac."
             case .microphone?: return "cl_quick can't use the microphone."
             }
         case .dictation:
@@ -149,25 +149,44 @@ public enum QCVoiceInputWords {
         }
     }
 
-    /// The quiet line under the row (what the page's height is held to: at most two short lines of text). Normally what the
-    /// chosen choice does and when to choose it. When something can't work here it is that instead, with what is used in its
-    /// place: the chosen choice's reason first, else a reason of one that isn't chosen (so it is never hidden), and the small
-    /// link where a system setting fixes it. Both can't work: that said, with the fixable one's link.
+    /// Whether a choice can't be picked: it can't work for a lasting reason (an older macOS, a Mac that doesn't support it, a
+    /// refused microphone; Dictation turned off or forbidden). A language that isn't supported is no such reason: the
+    /// keyboard may change before the next press, which looks at the language again, so On this Mac stays pickable then.
+    public static func blocked(_ choice: QCVoiceInputChoice, _ a: QCVoiceInputAvailability) -> Bool {
+        switch choice {
+        case .automatic: return false
+        case .onThisMac:
+            switch a.onThisMac {
+            case .oldMacOS?, .thisMac?, .microphone?: return true
+            case .language?, nil: return false
+            }
+        case .dictation: return a.dictation != nil
+        }
+    }
+
+    /// The quiet line under the row (what the page's height is held to: at most two short lines of text). The chosen choice's
+    /// own words (what it does and when to choose it), kept visible; only these replace them: Automatic when it uses the other
+    /// one because of a reason (the reason and what Automatic uses), a chosen choice that can't work (why, and what is used
+    /// instead), and both out (nothing works, and why). The small link goes where a system setting fixes it. The reason of a
+    /// choice that isn't chosen is in its own segment's tooltip.
     public static func line(_ choice: QCVoiceInputChoice, _ a: QCVoiceInputAvailability) -> QCVoiceInputLine {
-        if reason(.onThisMac, a) != nil, let dictation = reason(.dictation, a) {
-            return QCVoiceInputLine(text: "Nothing works right now. \(dictation)", fix: fix(.dictation, a) ?? fix(.onThisMac, a))
+        let mac = reason(.onThisMac, a), dictation = reason(.dictation, a)
+        if let mac, let dictation {
+            // the reason that the link fixes, so the line names what the link opens (the microphone, or Dictation)
+            let micLink = fix(.dictation, a) == nil && fix(.onThisMac, a) != nil
+            return QCVoiceInputLine(text: "Nothing works right now. \(micLink ? mac : dictation)", fix: fix(.dictation, a) ?? fix(.onThisMac, a))
         }
         if let why = reason(choice, a) {
             let instead = used(choice, a).map { " Using \($0.title) instead." } ?? ""
             return QCVoiceInputLine(text: why + instead, fix: fix(choice, a))
         }
-        if let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { $0 != choice && reason($0, a) != nil }), let why = reason(other, a) {
-            // Automatic then really uses the other one of the two
-            let instead = choice == .automatic ? used(choice, a).map { " Using \($0.title)." } ?? "" : ""
-            return QCVoiceInputLine(text: why + instead, fix: fix(other, a))
-        }
-        if choice == .automatic, a.needsDownload {
-            return QCVoiceInputLine(text: "Your language isn't set up on this Mac yet: macOS Dictation is used until it is.", fix: nil)
+        if choice == .automatic {
+            if let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { reason($0, a) != nil }), let why = reason(other, a) {
+                return QCVoiceInputLine(text: why + (used(choice, a).map { " Using \($0.title)." } ?? ""), fix: fix(other, a))
+            }
+            if a.needsDownload {
+                return QCVoiceInputLine(text: "Your language isn't set up on this Mac yet: macOS Dictation is used until it is.", fix: nil)
+            }
         }
         return QCVoiceInputLine(text: description(choice, needsDownload: a.needsDownload), fix: nil)
     }
@@ -212,8 +231,9 @@ struct QCVoiceInputPicker<Track: View, Key: View>: View {
         HStack(spacing: 2) {
             ForEach(QCVoiceInputChoice.allCases, id: \.self) { c in
                 let on = c == choice
-                let off = QCVoiceInputWords.reason(c, availability) != nil
-                Button { pick(c) } label: {
+                let off = QCVoiceInputWords.blocked(c, availability)
+                // (not `.disabled`: a disabled button may show no tooltip, and the tooltip is where the reason is)
+                Button { if !off { pick(c) } } label: {
                     Text(c.title)
                         .font(.system(size: 11.5, weight: .semibold)).lineLimit(1).fixedSize()
                         .foregroundStyle(on ? look.legend : look.trackLegend)
@@ -224,7 +244,6 @@ struct QCVoiceInputPicker<Track: View, Key: View>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(off)
                 .opacity(off ? 0.4 : 1)
                 .help(QCVoiceInputWords.help(c, availability))
                 .accessibilityHint(QCVoiceInputWords.help(c, availability))
