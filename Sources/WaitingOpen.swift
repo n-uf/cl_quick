@@ -318,15 +318,16 @@ enum OpenLog {
 
     static var url: URL { Files.folder.appendingPathComponent("waiting").appendingPathComponent("open.log") }
 
+    private static let stamp = ISO8601DateFormatter()
+
     static func line(_ text: String, at date: Date = Date()) -> String {
-        let f = ISO8601DateFormatter()
-        return f.string(from: date) + " " + text.replacingOccurrences(of: "\n", with: " ") + "\n"
+        stamp.string(from: date) + " " + text.replacingOccurrences(of: "\n", with: " ") + "\n"
     }
 
     static func write(_ text: String, to file: URL = OpenLog.url, at date: Date = Date()) {
         lock.lock(); defer { lock.unlock() }
         let fm = FileManager.default
-        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if let size = (try? fm.attributesOfItem(atPath: file.path))?[.size] as? Int, size > limit {
             let old = file.appendingPathExtension("1")
             try? fm.removeItem(at: old)
@@ -338,7 +339,7 @@ enum OpenLog {
             _ = try? h.seekToEnd()
             try? h.write(contentsOf: data)
         } else {
-            try? data.write(to: file)
+            fm.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])          // owner only, like the rest of cl_quick's waiting folder
         }
     }
 }

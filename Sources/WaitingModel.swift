@@ -61,9 +61,8 @@ final class WaitingModel: ObservableObject {
         var app: String? = Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.bundlePath : nil
         var now: () -> Date = Date.init
         var alive: (Int32) -> Bool = Waiting.isAlive
-        /// When a process started, and when a folder's status file says it did: a number given to a later process never keeps a row alive.
+        /// When a process started: a number given to a later process never keeps a row alive.
         var startedAt: (Int32) -> Date? = { WaitingLive.startOf(pid: $0) }
-        var recordedStart: (_ folder: String, _ pid: Int32) -> Date? = { WaitingLive.procStart(folder: $0, pid: $1) }
         var system: WaitingOpen.System = .real
         /// The queue the listeners renew their heartbeat on (the main queue in the app).
         var beatQueue: DispatchQueue = .main
@@ -101,6 +100,8 @@ final class WaitingModel: ObservableObject {
     /// "<profile>|<session>" → the time up to which its rows were cleared: a row whose event is later (something new in the session) shows.
     private var cleared: [String: Date] = [:]
     private var wakeWatch: NSObjectProtocol?
+    /// Row id → the event time behind the row as the view last drew it (main thread, set with `rows`): what Clear hides up to.
+    private var drawnSince: [String: Date] = [:]
     private var transcripts: [String: (stamp: String, look: WaitingTranscript.Look)] = [:]
     private var timer: DispatchSourceTimer?
     private var lastSettingsLook: Date = .distantPast
@@ -220,12 +221,12 @@ final class WaitingModel: ObservableObject {
             capUpgrading.insert(key)
             let cfg = config
             DispatchQueue.global(qos: .utility).async {
-                let r = WaitingSetup.upgradeCap(folder: p.auth, paths: cfg.paths, profile: key, claude: cfg.claude(), now: cfg.now(), version: cfg.version)
+                let r = WaitingSetup.upgradeCap(folder: p.auth, paths: cfg.paths, profile: key, claude: cfg.claude(), now: cfg.now(), version: cfg.version, managed: cfg.managed)
                 self.q.async {
                     self.capUpgrading.remove(key)
                     switch r {
-                    case .success(let did): if did { cfg.system.log("ask entry rewritten to cap \(WaitingSetup.askCap) s") }
-                    case .failure(let f): self.capFailed.insert(key); cfg.system.log("ask entry not rewritten to cap \(WaitingSetup.askCap) s: \(f.words)")
+                    case .success(let did): if did { cfg.system.log("setup: ask entry rewritten to cap \(WaitingSetup.askCap) s") }
+                    case .failure(let f): self.capFailed.insert(key); cfg.system.log("setup: ask entry not rewritten to cap \(WaitingSetup.askCap) s: \(f.words)")
                     }
                     self.reloadSettingsLocked()
                 }
@@ -301,10 +302,9 @@ final class WaitingModel: ObservableObject {
         // one input per folder's slot (its id is the folder's key), named by the first profile on it that has it on
         // every row's process looked at again each time (no process run): a session that ended, or whose number a later process has,
         // is no row; a request whose helper is gone can no longer be answered, so its session's row stays, Open only
-        let check = WaitingLive(alive: config.alive, startedAt: config.startedAt, recordedStart: config.recordedStart)
+        let check = WaitingLive(alive: config.alive, startedAt: config.startedAt)
         let inputs = slots.keys.sorted().compactMap { key -> WaitingProfileInput? in
             guard let s = slots[key] else { return nil }
-            let folder = s.profile.auth.path
             var requests: [Waiting.Ask.Request] = []
             for r in s.requests {
                 switch check.request(r) {
@@ -316,7 +316,7 @@ final class WaitingModel: ObservableObject {
                 }
             }
             return WaitingProfileInput(id: key, name: s.profile.name, folder: s.profile.folder,
-                                       board: s.boardRows.filter { check.sessionOK($0, folder: folder) }, requests: requests)
+                                       board: s.boardRows.filter { check.sessionOK($0) }, requests: requests)
         }
         var m = WaitingMerge.merge(inputs, now: t, states: states, look: { [unowned self] in self.transcriptLocked($0) },
                                    ended: endedAt)
@@ -336,7 +336,9 @@ final class WaitingModel: ObservableObject {
         guard m != merged else { return }
         merged = m
         let rows = m.rows, strip = m.strip
+        let since = m.bindings.mapValues(\.since)
         DispatchQueue.main.async {
+            self.drawnSince = since
             if self.rows != rows { self.rows = rows }
             if self.strip != strip { self.strip = strip }
         }
@@ -405,6 +407,13 @@ final class WaitingModel: ObservableObject {
         apply(s.listener.poll(), to: b.profile)
         guard let now = slots[b.profile] else { return }
         s = now
+        // the look recomputed the rows: the row must still stand for this very request (not turned into its Open-only twin because its
+        // helper's number went to another process meanwhile)
+        guard let nb = bindings[id], nb.request == rid, nb.digest == shown else {
+            states[id] = nil
+            say(waitingNotSent)
+            return
+        }
         guard let r = s.requests.first(where: { $0.id == rid }) else {          // ended meanwhile: its row has gone, or turned into its Open-only twin
             states[id] = nil
             recomputeLocked()
@@ -444,30 +453,36 @@ final class WaitingModel: ObservableObject {
 
     /// Clear on a row: it is hidden until something new happens in its session (a later event: another ask, a finished turn, a new wait).
     /// It only hides: an ask is never answered or denied by it, and the dialog in the terminal stays as it is.
+    /// Only what the view drew is hidden: each row's own event time as it was drawn (`drawnSince`, main thread), so an ask that arrives
+    /// between the draw and the click is a new event and shows.
     func clear(_ id: String) {
+        let drawn = onMain { self.drawnSince[id] }
         q.async {
-            guard let b = self.bindings[id] else { return }
-            self.hideLocked(b)
+            guard let drawn, let b = self.bindings[id] else { return }
+            self.hideLocked(b, upTo: drawn)
             self.recomputeLocked()
         }
     }
 
-    /// Clear on every row shown now.
+    /// Clear on every row the view drew.
     func clearAll() {
+        let drawn = onMain { self.drawnSince }
         q.async {
-            for b in self.bindings.values { self.hideLocked(b) }
+            for (id, since) in drawn { if let b = self.bindings[id] { self.hideLocked(b, upTo: since) } }
             self.recomputeLocked()
         }
     }
 
-    private func hideLocked(_ b: WaitingBinding) {
+    /// The session's rows up to `since` (its own event as drawn) are hidden; its board row told right after a request (the helper stamps
+    /// the request about 6 s before the hook's event) is the same wait, so it goes too: an Open-only twin of a cleared ask never returns.
+    private func hideLocked(_ b: WaitingBinding, upTo since: Date) {
+        var upTo = since
+        if let twin = slots[b.profile]?.boardRows.first(where: { $0.session == b.session }), twin.since <= since.addingTimeInterval(30) { upTo = max(upTo, twin.since) }
         let k = b.profile + "|" + b.session
-        cleared[k] = max(cleared[k] ?? .distantPast, max(config.now(), b.since))
+        cleared[k] = max(cleared[k] ?? .distantPast, upTo)
     }
 
-    /// The two as closures for a view's host (a view takes values and closures, never the model).
-    var clearRow: (String) -> Void { { [weak self] id in self?.clear(id) } }
-    var clearAllRows: () -> Void { { [weak self] in self?.clearAll() } }
+    private func onMain<T>(_ body: @escaping () -> T) -> T { Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body) }
 
     /// Every row's process looked at again now, without waiting for the next tick: the panel opened, the Mac woke. Not waited for.
     func recheck() { q.async { self.refreshLocked() } }
@@ -508,7 +523,9 @@ final class WaitingModel: ObservableObject {
     /// Another profile on the same folder is turning it on or off right now: two changes to one folder's settings must not overlap, so
     /// the second is refused (in plain words, to be tried again in a moment).
     private func siblingBusyLocked(_ profile: String, key: String) -> Bool {
-        profiles.contains { $0.id != profile && $0.key == key && (setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff) }
+        // (a cap rewrite under way is a change to the folder's entries too: an Off or an On waits for it, so it can't be undone by it)
+        capUpgrading.contains(key)
+            || profiles.contains { $0.id != profile && $0.key == key && (setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff) }
     }
 
     private static let busyWords = "Another change to this Claude Code folder is still under way. Try again in a moment."

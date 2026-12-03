@@ -69,6 +69,8 @@ enum WaitingSetup {
     /// is only a safety net and as long as it can be: the helper takes up to 900 s, but the kit's API clamps to
     /// `Waiting.Ask.capRange` (540 s today; its `timeout(cap:)` adds the 15 s margin), so this is 540 until the kit's range is raised
     /// (then it follows, up to 900). The kit's default (`Waiting.Ask.defaultCap`, 120 s) is what older entries hold.
+    // TODO(cl_kit): the kit will take `cap 0` = no deadline (the helper ends only on the real signals; hook timeout 3600). When that kit
+    // tag is vendored, switch this to 0 so a row lives exactly as long as Claude Code's own dialog, and drop the legacy-cap rewrite's 120.
     static let askCap = Waiting.Ask.clamp(900)
 
     enum State: Equatable {
@@ -117,11 +119,15 @@ enum WaitingSetup {
     /// version is asked): off the main thread. A running session keeps the hook it started with until it is restarted.
     static func upgradeCap(folder: AuthFolder, paths: WaitingPaths, profile id: String, claude: String?,
                            base: [String: String] = ProcessInfo.processInfo.environment, now: Date = Date(),
-                           version: ((String) -> String?)? = nil) -> Result<Bool, Failure> {
+                           version: ((String) -> String?)? = nil, managed: Waiting.Managed = .mac) -> Result<Bool, Failure> {
         guard legacyCap(folder: folder, paths: paths, profile: id) else { return .success(false) }
+        // an administrator's "no add-ons" policy holds for this too: nothing is written
+        if let off = Waiting.hooksOff(folder: folder, managed: managed) { return .failure(.hooksOff(words(off))) }
         guard let claude else { return .failure(.claudeNotFound) }
         let v = version?(claude) ?? Waiting.claudeVersion(claude: claude, folder: folder, base: base)
         guard Waiting.versionOK(v) else { return .failure(.claudeTooOld(Waiting.Refusal.claudeTooOld(found: v, minimum: Waiting.minimumClaude).reason)) }
+        // the version question takes a while: the person may have turned it off meanwhile, and Off must stay off
+        guard legacyCap(folder: folder, paths: paths, profile: id) else { return .success(false) }
         try? FileManager.default.createDirectory(at: paths.backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { paths.pruneBackups(id) }
         do {
