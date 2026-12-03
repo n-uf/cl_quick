@@ -7,6 +7,7 @@
 import AddressPrivacy
 import AppKit
 import SwiftUI
+import cl_quick_ui
 
 struct QCDragSurface: NSViewRepresentable {
     /// Set: the pointer being over this area is told to it (a tracking area, so SwiftUI's hit-testing, which would
@@ -150,31 +151,6 @@ private struct QCDraggable: ViewModifier {
 extension View {
     /// The panel can be dragged from this view's empty areas. `hover`: also tells whether the pointer is over the view.
     func qcDraggable(hover: Binding<Bool>? = nil) -> some View { modifier(QCDraggable(hover: hover)) }
-}
-
-/// A control (a button, a picker, the address's hover zone): its whole frame takes the press, so no part of it, its
-/// clear padding, the gaps between its glyphs and its rounded corners included, is left to the drag surface behind it
-/// (a plain-style button otherwise takes the press only where it draws). An inert AppKit marker of its frame goes with
-/// it (never hit, no tracking), so Checks/panel can prove no point of a control starts a move.
-private struct QCControl: ViewModifier {
-    @Environment(\.qcRendering) private var rendering
-    func body(content: Content) -> some View {
-        let shaped = content.contentShape(Rectangle())
-        if rendering { shaped } else { shaped.background(QCControlMarkView.Mark()) }
-    }
-}
-
-final class QCControlMarkView: NSView {
-    struct Mark: NSViewRepresentable {
-        func makeNSView(context: Context) -> NSView { QCControlMarkView() }
-        func updateNSView(_ view: NSView, context: Context) {}
-    }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-extension View {
-    /// This view is a control: all of its frame takes the press, never the drag surface behind it.
-    func qcControl() -> some View { modifier(QCControl()) }
 }
 
 /// The pointing hand over a view that does something when clicked. A tracking area (cursor updates, active always), so
