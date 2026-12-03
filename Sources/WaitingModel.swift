@@ -1,0 +1,404 @@
+// Waiting on you, the model the app owns. Per profile that has it on: the kit's Board (the Claude Code sessions waiting for the
+// person: a permission, a question, a finished turn, read from the log the helper writes and Claude Code's own status files) and
+// the kit's Ask listener (a terminal session's pending permission request, whole, which Allow and Deny answer). `WaitingMerge`
+// turns both into the rows and the strip the UI module draws; this class keeps them, runs the two keys' states and Open.
+//
+// Threads: one serial queue holds all the state (the boards and listeners are one-caller-at-a-time); what the views read is
+// published on the main thread, only when it changed. The listener's heartbeat is renewed on the main queue (the kit's rule: an
+// app whose main thread hangs stops being asked).
+//
+// Incognito: a request's text is in memory only. cl_quick writes nothing of it anywhere: the kit's helper keeps a request file in
+// the ask folder (owner only) while it waits and removes it when it ends; the transcript is read for Claude's last words from
+// its tail, in memory, capped, and never kept.
+
+import ClaudeAuth
+import Combine
+import Foundation
+
+/// A profile as the model needs it.
+struct WaitingProfile: Equatable {
+    var id: String
+    var name: String
+    /// The Claude Code folder.
+    var folder: String
+    var isDefault: Bool
+    var auth: AuthFolder { AuthFolder(path: folder, isDefault: isDefault) }
+}
+
+/// What the Settings switch shows for a profile.
+struct WaitingSetupValue: Equatable {
+    enum Phase: Equatable { case off, on, turningOn, turningOff }
+    var phase: Phase = .off
+    /// The one-time Allow is open (the person flipped the switch on).
+    var asking = false
+    /// Why the last change didn't happen, in plain words; kept until the next try.
+    var problem: String?
+    var isOn: Bool { phase == .on || phase == .turningOff }
+}
+
+final class WaitingModel: ObservableObject {
+    /// The app's one model.
+    static let shared = WaitingModel()
+
+    /// What the strip and the list draw (main thread).
+    @Published private(set) var rows: [WaitingRowValue] = []
+    @Published private(set) var strip = WaitingStripValue(needYou: 0, waiting: 0)
+    /// A quiet note about what a key couldn't do ("No terminal window with this session is open."); clears by itself.
+    @Published private(set) var notice: String?
+    /// Each profile's switch (main thread).
+    @Published private(set) var setup: [String: WaitingSetupValue] = [:]
+
+    /// What the model needs from the outside; the checks give their own.
+    struct Config {
+        var paths = WaitingPaths(root: Files.folder.appendingPathComponent("waiting"))
+        /// The app's bundle (the helper does nothing once it is gone); nil when not running as an app.
+        var app: String? = Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.bundlePath : nil
+        var now: () -> Date = Date.init
+        var alive: (Int32) -> Bool = Waiting.isAlive
+        var system: WaitingOpen.System = .real
+        /// The queue the listeners renew their heartbeat on (the main queue in the app).
+        var beatQueue: DispatchQueue = .main
+        /// The seconds between looks at the boards, and between looks at the settings (a switch changed outside cl_quick).
+        var every: TimeInterval = 2
+        var settingsEvery: TimeInterval = 30
+        var claude: () -> String? = { ClaudeFinder.find()?.path }
+        var version: ((String) -> String?)? = nil
+        /// Where an administrator's settings may be (the checks give an empty place).
+        var managed: Waiting.Managed = .mac
+        /// How long a notice stays.
+        var noticeSeconds: TimeInterval = 6
+    }
+
+    let config: Config
+    let q = DispatchQueue(label: "cl_quick.waiting", qos: .utility)
+
+    // all of this on `q`
+    private struct Slot {
+        var profile: WaitingProfile
+        var board: Waiting.Board
+        var listener: Waiting.Ask.Listener
+        var boardRows: [Waiting.Row] = []
+        var requests: [Waiting.Ask.Request] = []
+    }
+    private var profiles: [WaitingProfile] = []
+    private var slots: [String: Slot] = [:]
+    private var states: [String: WaitingRowValue.ActionState] = [:]
+    private var bindings: [String: WaitingBinding] = [:]
+    private var merged = WaitingMerged(rows: [], bindings: [:])
+    /// "<profile>|<session>" → when its request ended: the board's permission row of the same wait is not shown after it.
+    private var endedAt: [String: Date] = [:]
+    private var transcripts: [String: (stamp: String, look: WaitingTranscript.Look)] = [:]
+    private var timer: DispatchSourceTimer?
+    private var lastSettingsLook: Date = .distantPast
+    private var setupValues: [String: WaitingSetupValue] = [:]
+    private var noticeGen = 0
+
+    init(config: Config = Config()) { self.config = config }
+
+    // MARK: running
+
+    /// The app started: the profiles known now, and the timer. Safe to call again.
+    func start(profiles list: [WaitingProfile]) {
+        q.async { [weak self] in
+            guard let self else { return }
+            self.profiles = list
+            self.reloadSettingsLocked()
+            guard self.timer == nil else { return }
+            let t = DispatchSource.makeTimerSource(queue: self.q)
+            t.schedule(deadline: .now() + self.config.every, repeating: self.config.every)
+            t.setEventHandler { [weak self] in self?.tickLocked() }
+            self.timer = t
+            t.resume()
+        }
+    }
+
+    /// The profiles changed (added, renamed, removed).
+    func profilesChanged(_ list: [WaitingProfile]) {
+        q.async {
+            self.profiles = list
+            self.reloadSettingsLocked()
+        }
+    }
+
+    /// The app quits: the listeners stop beating (so no helper asks again), nothing else changes.
+    func stop() {
+        q.sync {
+            timer?.cancel(); timer = nil
+            for (_, s) in slots { s.listener.stop() }
+            slots = [:]
+        }
+    }
+
+    /// Looks at the folders' settings again now (the Settings page opened).
+    func reload() { q.async { self.reloadSettingsLocked() } }
+
+    /// Runs `body` on the model's queue and waits (checks).
+    func sync<T>(_ body: () -> T) -> T { q.sync(execute: body) }
+
+    // MARK: the looks (on q)
+
+    private func tickLocked() {
+        if config.now().timeIntervalSince(lastSettingsLook) >= config.settingsEvery { reloadSettingsLocked() }
+        refreshLocked()
+    }
+
+    /// Which profiles have it on, by what their settings hold now; their slots started and stopped to match.
+    func reloadSettingsLocked() {
+        lastSettingsLook = config.now()
+        var values = setupValues.filter { id, v in profiles.contains { $0.id == id } && (v.phase == .turningOn || v.phase == .turningOff) }
+        for p in profiles {
+            if let busy = values[p.id], busy.phase == .turningOn || busy.phase == .turningOff { continue }
+            let state = WaitingSetup.state(folder: p.auth, paths: config.paths, profile: p.id, app: config.app)
+            var v = setupValues[p.id] ?? WaitingSetupValue()
+            v.phase = state == .on ? .on : .off
+            v.asking = v.asking && state != .on
+            values[p.id] = v
+        }
+        setupValues = values
+        syncSlotsLocked()
+        publishSetup()
+        refreshLocked()
+    }
+
+    private func syncSlotsLocked() {
+        let want = Set(profiles.filter { setupValues[$0.id]?.isOn == true }.map(\.id))
+        for id in slots.keys where !want.contains(id) {
+            slots[id]?.listener.stop(); slots[id] = nil
+        }
+        for p in profiles where want.contains(p.id) {
+            if var s = slots[p.id] {
+                if s.profile != p { s.profile = p; slots[p.id] = s }
+                continue
+            }
+            startSlotLocked(p)
+        }
+    }
+
+    private func startSlotLocked(_ p: WaitingProfile) {
+        let board = Waiting.Board(log: config.paths.log(p.id), folder: p.auth, now: config.now, alive: config.alive)
+        let listener = Waiting.Ask.Listener(folder: config.paths.ask(p.id), alive: config.alive, now: config.now)
+        let id = p.id
+        let started = listener.start(every: 1, queue: q, beatQueue: config.beatQueue) { [weak self] update in
+            self?.apply(update, to: id)
+        }
+        // not started: no one listens, so no request is asked; the board still shows what waits
+        _ = started
+        slots[p.id] = Slot(profile: p, board: board, listener: listener)
+    }
+
+    /// The board looked at again, the rows merged.
+    private func refreshLocked() {
+        for id in slots.keys {
+            guard var s = slots[id] else { continue }
+            s.boardRows = s.board.refresh().rows
+            slots[id] = s
+        }
+        recomputeLocked()
+    }
+
+    /// One look of a listener (on q): the requests waiting now; the ones that ended leave their rows, whatever the end word.
+    private func apply(_ update: Waiting.Ask.Update, to profile: String) {
+        guard var s = slots[profile] else { return }
+        let before = Dictionary(uniqueKeysWithValues: s.requests.map { ($0.id, $0) })
+        for e in update.ended { if let r = before[e.id] { endedAt[profile + "|" + r.session] = config.now() } }
+        s.requests = update.requests
+        slots[profile] = s
+        recomputeLocked()
+    }
+
+    private func recomputeLocked() {
+        let t = config.now()
+        endedAt = endedAt.filter { t.timeIntervalSince($0.value) < 600 }
+        let inputs = profiles.compactMap { p -> WaitingProfileInput? in
+            guard let s = slots[p.id] else { return nil }
+            return WaitingProfileInput(id: p.id, name: p.name, folder: p.folder, board: s.boardRows, requests: s.requests)
+        }
+        let m = WaitingMerge.merge(inputs, now: t, states: states, look: { [unowned self] in self.transcriptLocked($0) },
+                                   ended: endedAt)
+        // a row's keys state is only kept while the row is
+        let live = Set(m.rows.map(\.id))
+        states = states.filter { live.contains($0.key) }
+        bindings = m.bindings
+        guard m != merged else { return }
+        merged = m
+        let rows = m.rows, strip = m.strip
+        DispatchQueue.main.async {
+            if self.rows != rows { self.rows = rows }
+            if self.strip != strip { self.strip = strip }
+        }
+    }
+
+    /// The tail of a transcript, read again only when the file changed.
+    private func transcriptLocked(_ path: String) -> WaitingTranscript.Look? {
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let stamp = "\(st.st_size).\(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
+        if let c = transcripts[path], c.stamp == stamp { return c.look }
+        guard let look = WaitingTranscript.look(path: path) else { return nil }
+        if transcripts.count > 64 { transcripts = [:] }
+        transcripts[path] = (stamp, look)
+        return look
+    }
+
+    private func publishSetup() {
+        let v = setupValues
+        DispatchQueue.main.async { if self.setup != v { self.setup = v } }
+    }
+
+    private func say(_ text: String?) {
+        noticeGen += 1
+        let gen = noticeGen
+        DispatchQueue.main.async { self.notice = text }
+        guard text != nil else { return }
+        q.asyncAfter(deadline: .now() + config.noticeSeconds) { [weak self] in
+            guard let self, self.noticeGen == gen else { return }
+            DispatchQueue.main.async { self.notice = nil }
+        }
+    }
+
+    // MARK: the keys
+
+    /// Allow or Deny on a permission row: the answer goes to the helper with the digest of the request the row showed. The row
+    /// goes to "sending", then "sent"; it leaves when the request ends, whatever the word. Never claims what happened.
+    func allow(_ id: String) { decide(id, .allow) }
+    func deny(_ id: String) { decide(id, .deny) }
+
+    func decide(_ id: String, _ d: Waiting.Ask.Decision) {
+        q.async { self.decideLocked(id, d) }
+    }
+
+    func decideLocked(_ id: String, _ d: Waiting.Ask.Decision) {
+        guard let b = bindings[id], let rid = b.request, let shown = b.digest, var s = slots[b.profile] else { return }
+        // one answer per row: a row already sending or sent, or one that can't be answered, is left alone
+        if let st = states[id], st != .ready { return }
+        // the newest look first (it also reads what ended), then the request must still be the one the row showed
+        apply(s.listener.poll(), to: b.profile)
+        guard let now = slots[b.profile] else { return }
+        s = now
+        guard let r = s.requests.first(where: { $0.id == rid }) else { return }          // ended meanwhile: its row has gone
+        guard r.digest == shown else {
+            states[id] = WaitingRowValue.ActionState.none
+            recomputeLocked()
+            say("That request changed, so it wasn't answered. Look at it again in the session.")
+            return
+        }
+        states[id] = .sending
+        recomputeLocked()
+        if s.listener.answer(id: rid, d) {
+            states[id] = .sent
+        } else {
+            // not written: the request ended, was answered, or the helper has gone. Its end comes with the next look.
+            states[id] = WaitingRowValue.ActionState.none
+            say("It couldn't be sent. Answer it in the session.")
+        }
+        recomputeLocked()
+    }
+
+    /// Open on a row: its terminal window, or the Claude app, forward. Asks macOS for permission the first time (off this queue:
+    /// the question waits for the person).
+    func open(_ id: String) {
+        q.async {
+            guard let b = self.bindings[id] else { return }
+            let system = self.config.system
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome = WaitingOpen.open(b, system: system)
+                self.q.async { self.say(outcome.message) }
+            }
+        }
+    }
+
+    /// The row as the views last drew it (main thread).
+    func row(_ id: String) -> WaitingRowValue? { rows.first { $0.id == id } }
+
+    // MARK: the switch
+
+    /// The switch flipped on: only asks. The Allow dialog is open until `allowTurnOn` or `cancelTurnOn`.
+    func askToTurnOn(_ profile: String) {
+        q.async {
+            var v = self.setupValues[profile] ?? WaitingSetupValue()
+            guard !v.isOn, v.phase != .turningOn else { return }
+            v.asking = true
+            v.problem = nil
+            self.setupValues[profile] = v
+            self.publishSetup()
+        }
+    }
+
+    func cancelTurnOn(_ profile: String) {
+        q.async {
+            self.setupValues[profile]?.asking = false
+            self.publishSetup()
+        }
+    }
+
+    /// Allow: the entries are added (off this queue: Claude Code's version is asked), then the listener starts.
+    func allowTurnOn(_ profile: String, done: @escaping (Bool) -> Void = { _ in }) {
+        q.async {
+            guard let p = self.profiles.first(where: { $0.id == profile }), self.setupValues[profile]?.asking == true else { done(false); return }
+            self.setupValues[profile] = WaitingSetupValue(phase: .turningOn, asking: false)
+            self.publishSetup()
+            let cfg = self.config
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = WaitingSetup.turnOn(folder: p.auth, paths: cfg.paths, profile: p.id, app: cfg.app, claude: cfg.claude(),
+                                                 now: cfg.now(), version: cfg.version, managed: cfg.managed)
+                self.q.async {
+                    switch result {
+                    case .success: self.setupValues[profile] = WaitingSetupValue(phase: .on)
+                    case .failure(let f): self.setupValues[profile] = WaitingSetupValue(phase: .off, problem: f.words)
+                    }
+                    self.syncSlotsLocked()
+                    self.publishSetup()
+                    self.refreshLocked()
+                    done(self.setupValues[profile]?.phase == .on)
+                }
+            }
+        }
+    }
+
+    /// The switch flipped off: the Ask entry goes (the listener stops at once, so no request is asked meanwhile).
+    func turnOff(_ profile: String, done: @escaping (Bool) -> Void = { _ in }) {
+        q.async {
+            guard let p = self.profiles.first(where: { $0.id == profile }) else { done(false); return }
+            self.setupValues[profile] = WaitingSetupValue(phase: .turningOff)
+            self.slots[profile]?.listener.stop()
+            self.publishSetup()
+            let cfg = self.config
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = WaitingSetup.turnOff(folder: p.auth, paths: cfg.paths, profile: p.id, now: cfg.now())
+                self.q.async {
+                    var ok = false
+                    switch result {
+                    case .success: self.setupValues[profile] = WaitingSetupValue(phase: .off); ok = true
+                    case .failure(let f):
+                        // still on: the entry is there, so a new listener takes the place of the one stopped when the switch flipped
+                        self.setupValues[profile] = WaitingSetupValue(phase: .on, problem: f.words)
+                        self.slots[profile] = nil
+                    }
+                    self.syncSlotsLocked()
+                    self.publishSetup()
+                    self.refreshLocked()
+                    done(ok)
+                }
+            }
+        }
+    }
+
+    // MARK: for the checks
+
+    /// A look now: the settings, the boards and the listeners (on the model's queue, waited for).
+    func lookNow() {
+        q.sync {
+            reloadSettingsLocked()
+            for id in slots.keys {
+                guard let s = slots[id] else { continue }
+                apply(s.listener.poll(), to: id)
+            }
+            refreshLocked()
+        }
+    }
+
+    /// What the views would draw (waited for).
+    var snapshot: (rows: [WaitingRowValue], strip: WaitingStripValue) { q.sync { (merged.rows, merged.strip) } }
+    var setupSnapshot: [String: WaitingSetupValue] { q.sync { setupValues } }
+    var bindingSnapshot: [String: WaitingBinding] { q.sync { bindings } }
+}
