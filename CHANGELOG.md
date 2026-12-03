@@ -4,6 +4,33 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Waiting on you, the logic (the views are the UI module's).** cl_kit v26.12.0 is vendored (`Waiting.Ask`). Per profile,
+  Settings ▸ the profile ▸ In the chat has one switch, **Waiting on you**. Flipped on, it asks once (Cancel / Allow, a
+  collapsed Details, in plain words) and only then adds two small entries to that profile's Claude Code settings, through the
+  kit's own writer with a backup of the file as it was (kept in cl_quick's folder): one notes when a session waits, finishes or
+  fails (the kit's shared Waiting entries, with cl_quick's own helper and log), one hands a permission request to cl_quick
+  while it runs and waits for your answer (the kit's `Waiting.Ask`). Off, it removes the second only; the first only writes a
+  short line to a small file and does nothing once cl_quick is gone. Refused, in plain words and with nothing written, for
+  a Claude Code older than 2.1.326, for settings that switch add-ons off (also an administrator's), and for a settings file
+  that can't be changed safely (a link, not valid). The listener runs while cl_quick runs and a profile's switch is on; if
+  cl_quick isn't running, or you don't answer, Claude Code asks you in the session as usual. **`WaitingModel`** merges each
+  profile's sessions that wait (a permission, a question, a finished turn, a paused one, a failed one) with the pending
+  requests into rows, by session (and process): a terminal session's permission with its request is **one** row with Allow and
+  Deny (its board row, told some 6 s later, is not a second); every row has Open; the longest waiting comes first; the strip
+  counts what needs you (a permission or a question) and everything waiting. A row's line and detail come from the request
+  itself (the command, or the tool and the file; every field, whole; Claude's own one-line description; the folder and the
+  mode), a question's text and a finished turn's last words from the session's transcript (its tail, in memory, capped, never
+  kept), secrets masked as best effort (tokens, keys, `password=`, a bearer header, a URL's password, a private key), and a
+  plain danger word for `rm -r` (Deletes files), `push --force` or `-f` (Force push), `sudo`, a download piped to a shell,
+  `chmod -R` and `dd of=`. **Allow and Deny** answer with the digest of the request the row showed (never one that changed
+  after), go to "sending" and "sent" (never "Allowed"), and the row leaves when the request ends, whatever the end word.
+  **Open** brings the Terminal or iTerm window forward whose tab's tty is the session's (the tty is compared in cl_quick, from
+  the terminal's own list; one tab is then selected), the Claude app as an app, and for anything else says so quietly; macOS
+  asks once for permission to control the terminal, the first time Open is pressed on a terminal session, and a "no" is said
+  in plain words with the terminal still brought forward. **Ask Claude** puts the row's context into the chat as a quoted block
+  (masked) with a ready question ("What does this do? Is it safe?", "Help me answer") and sends it through the chat's own
+  account and model; with a draft in the field it only adds the block to it. Request text lives in memory only: the kit's
+  helper keeps a request in a private file in cl_quick's folder while it waits and removes it when it ends.
 - **A picture has its chip in the text.** A picture pasted, dropped or taken with the camera key still joins the cards over
   the field, and now also stands in the text at the caret as a chip: a small pill, 19 pt high, with a tiny thumbnail, the
   file's name (a pasted picture is "image.png", the camera's "screenshot.png"; a long name is cut in the middle, so the

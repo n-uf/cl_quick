@@ -56,7 +56,11 @@ the account in use. A profile's page has:
   known here. **Sign in again…** appears only when the sign-in is broken (or the folder has no account signed in).
   **Add an account…** takes an address and signs in as it; the account in use then goes to standby. Accounts are
   read from the folder's own `.claude.json`, never the Keychain.
-- **In the chat**: Make default (the profile the shortcut opens on), and whether the chat's profile picker offers it.
+- **In the chat**: Make default (the profile the shortcut opens on), whether the chat's profile picker offers it, and
+  **Waiting on you**: one switch that, after a one-time Allow (nothing is added before it), lets cl_quick tell you in the
+  chat which Claude Code sessions on this profile wait for you (a permission, a question, a finished turn), with Open on every
+  row and Allow and Deny on a terminal session's permission (what it asks is shown whole before Allow; secrets are masked;
+  a list of what each key does is in the CHANGELOG). Off removes what it added for the permission requests.
 - **Remove from cl_quick…**, which leaves the folder, its sign-in and its sessions as they are.
 
 **Forget…** asks first, then drops a standby account from the profile's list. Nothing is signed out and no session is
@@ -479,6 +483,13 @@ cl_quick's data to the Trash.
   Chats saved by earlier versions are Claude Code sessions in the profile's folder under
   `projects/<cl_quick's work folder>/`, deleted after 30 days by default; cl_quick doesn't touch them except in
   Settings ▸ General ▸ Remove….
+- Waiting on you (Settings ▸ a profile ▸ In the chat, off by default): once allowed, it adds two small entries to that
+  profile's Claude Code settings (a copy of the file as it was is kept first, under `waiting/backups/` in cl_quick's folder).
+  One writes a short line per event (the session, its folder, the time; never what was said) to `waiting/<profile>/`; the
+  other hands a terminal session's permission request to cl_quick and waits for your answer, keeping the request in a private
+  file in the same folder only until it ends. A request's text, Claude's last words (read from the session's transcript) and
+  everything the list shows are in memory only and are masked for obvious secrets. Opening a terminal session asks macOS once
+  for permission to control Terminal or iTerm.
 - Custom instructions (Settings ▸ General ▸ Chat): your text is kept in settings.json and sent to Claude Code, with the
   fixed instructions, as the chat's system prompt, so it goes to the model with every new chat; nothing else.
 - Remove… (it asks "Move cl_quick's data to the Trash?") moves cl_quick's folder and any old quick chats to the Trash, turns the login item off and
