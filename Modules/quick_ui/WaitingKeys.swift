@@ -16,10 +16,10 @@ struct WaitingKeyStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(role: role, enabled: enabled, label: configuration.label, pressed: configuration.isPressed)
+        KeyFace(role: role, enabled: enabled, label: configuration.label, pressed: configuration.isPressed)
     }
 
-    struct Face<L: View>: View {
+    struct KeyFace<L: View>: View {
         let role: WaitingKeyRole
         let enabled: Bool
         let label: L
