@@ -5766,6 +5766,9 @@ quickActionChecks()
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
 
+// ── voice input: the engine choice, the words in the field, stopping, the fallback, the mic's mark (Checks/panel/voicechecks.swift) ──
+MainActor.assumeIsolated { voiceChecks() }
+
 // The camera key (Sources/Screenshot.swift): the picker is a stand-in, so `screencapture` never starts and nothing shows
 func screenshotChecks() {
     func png(_ w: Int, _ h: Int) -> Data {

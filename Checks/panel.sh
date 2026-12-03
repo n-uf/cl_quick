@@ -8,6 +8,12 @@ repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
 "$repo/scripts/ui-guard.sh"           # new UI goes in Modules/quick_ui/, not Sources/ (the baseline is scripts/ui-legacy.txt)
+# Voice input keeps audio and text in memory only (Incognito): Sources/Voice.swift names no file, no audio file or writer, no
+# temporary folder (comments cut off).
+if sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -nE 'AVAudioFile|AVAssetWriter|AVAssetExportSession|FileHandle|FileManager|NSTemporaryDirectory|createFile|\.write\(|writeToFile|URL\(fileURLWithPath|outputFileURL|SFSpeechURLRecognitionRequest'; then
+  echo "FAIL voice lint: Sources/Voice.swift touches a file (the lines above): audio and text stay in memory"
+  exit 1
+fi
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 build_modules "$out/modules-panel" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-panel")
@@ -16,7 +22,7 @@ build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/panel" "${sources[@]}" "$here/quiet.swift" "$here/panel/inline.swift" "$here/panel/toolsa.swift" "$here/panel/pictureviewer.swift" "$here/panel/sendqueue.swift" "$here/panel/attachrow.swift" "$here/panel/anchorchips.swift" "$here/panel/main.swift" "${link[@]}" \
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/panel" "${sources[@]}" "$here/quiet.swift" "$here/panel/inline.swift" "$here/panel/toolsa.swift" "$here/panel/pictureviewer.swift" "$here/panel/sendqueue.swift" "$here/panel/attachrow.swift" "$here/panel/anchorchips.swift" "$here/panel/voicechecks.swift" "$here/panel/main.swift" "${link[@]}" \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
 chmod +x "$here/stub-claude"
 QC_STUB_PATH="$here/stub-claude" QC_SAMPLE_DIR="$out/sample-claude" "$out/panel"
