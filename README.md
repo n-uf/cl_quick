@@ -296,6 +296,11 @@ too, and reads nothing of its own.
   profile, its week under the name, and its account in use's address, blurred until the pointer is on it, with a copy
   button beside it (the copy shows "Copied" for a moment); below, **Settings for <profile>…** and **Add a profile…**.
   The address is nowhere else in the chat.
+- Voice input (trial): on macOS 26 and later the mic button first tries Apple's on-device speech-to-text (SpeechTranscriber) for
+  the language of your keyboard, with its words shown at the caret as you speak; where that isn't possible (an older macOS, a
+  language it doesn't support, its language assets not installed yet, no microphone permission) it uses macOS Dictation as
+  below, and the mic then carries a tiny muted dot. Nothing is recorded or kept. To compare the two:
+  `defaults write local.n-uf.cl-quick voiceEngine auto|transcriber|dictation`.
 - The mic button left of Send starts macOS Dictation into the field (cl_quick stays in the background: the panel takes
   the keyboard as it does for the shortcut, so Dictation types into the field, not the app behind); ⌘D does the same
   as a click, on and off (also for a Dictation macOS's own shortcut started); a click again,

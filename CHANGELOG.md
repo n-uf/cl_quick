@@ -4,6 +4,22 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Voice input trial: Apple's on-device speech-to-text, with Dictation as the fallback.** The mic button (and ⌘D) now picks its
+  engine each time it starts. On macOS 26 and later, when the current keyboard's language (else the first preferred language)
+  is one SpeechTranscriber supports and its language assets are installed, your words are turned into text on this Mac by
+  SpeechTranscriber (SpeechAnalyzer): they show at the caret as provisional text, replaced in place as you speak, and become
+  plain text as each phrase ends; text after the caret and picture chips stay where they are. If the language is supported but
+  its assets aren't installed yet, macOS Dictation is used this time and the assets are asked for in the background (Apple's
+  own, system-managed; cl_quick never bundles or downloads a speech model). With an older macOS, an unsupported language
+  (Russian, Ukrainian), no microphone permission or any error, macOS Dictation works exactly as before. Stops on the mic button,
+  ⌘D, Esc (the first Esc ends it, the next hides the chat), hiding, Send, a new chat, or the chat losing the keyboard; the
+  words so far stay in the field. The microphone question appears the first time, with "cl_quick listens only while the mic
+  button is on, to turn your words into text on this Mac." Audio and text live in memory only: nothing is written to disk. The
+  mic keeps today's look and words with SpeechTranscriber; when the next start would use Dictation it carries a tiny muted dot
+  at its lower-right corner, and its tooltip and VoiceOver label say "Dictation (macOS)". A trial switch compares the two on the
+  same phrases: `defaults write local.n-uf.cl-quick voiceEngine auto|transcriber|dictation` (`auto` by default; `transcriber`
+  also installs missing assets first and waits for them). Developer ID builds carry the audio-input entitlement
+  (`Signing/cl_quick.entitlements`).
 - **A picture has its chip in the text.** A picture pasted, dropped or taken with the camera key still joins the cards over
   the field, and now also stands in the text at the caret as a chip: a small pill, 19 pt high, with a tiny thumbnail, the
   file's name (a pasted picture is "image.png", the camera's "screenshot.png"; a long name is cut in the middle, so the
