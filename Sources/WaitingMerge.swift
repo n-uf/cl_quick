@@ -39,7 +39,8 @@ struct WaitingMerged: Equatable {
     var rows: [WaitingRowValue]
     var bindings: [String: WaitingBinding]
     var strip: WaitingStripValue {
-        WaitingStripValue(needYou: rows.filter { $0.kind == .permission || $0.kind == .question }.count, waiting: rows.count)
+        WaitingStripValue(needYou: rows.filter { $0.kind == .permission || $0.kind == .question }.count, waiting: rows.count,
+                          questions: rows.filter { $0.kind == .question }.count, failed: rows.filter { $0.kind == .failed }.count)
     }
 }
 
@@ -77,7 +78,8 @@ enum WaitingMerge {
                                           place: WaitingWords.place(entrypoint: b?.entrypoint ?? "cli"), kind: .permission,
                                           waitingFor: WaitingWords.since(r.time, now: now), summary: WaitingRequestText.summary(r),
                                           detail: detail, actions: states[id] ?? .ready, needsFullView: r.needsFullView || hidden,
-                                          warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)), digest: r.digest)
+                                          warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)), digest: r.digest,
+                                          title: said?.title)
                 entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: row.place, request: r.id,
                                                             digest: r.digest, pid: r.claudePid, tty: r.tty)))
             }
@@ -94,12 +96,23 @@ enum WaitingMerge {
                 let row = WaitingRowValue(id: id, folder: b.folder, profile: showProfile ? p.name : nil,
                                           place: WaitingWords.place(entrypoint: b.entrypoint), kind: kind,
                                           waitingFor: WaitingWords.since(b.since, now: now), summary: summary, detail: detail,
-                                          actions: .none, needsFullView: false, warning: nil)
+                                          actions: .none, needsFullView: false, warning: nil, title: seen?.title)
                 entries.append((b.since, row, WaitingBinding(profile: p.id, session: b.session, place: row.place, request: nil,
                                                              digest: nil, pid: b.pid, tty: nil)))
             }
         }
-        entries.sort { ($0.since, $0.row.id) < ($1.since, $1.row.id) }
+        // what needs the person's OK or answer first, the newest first (it is the one just asked); then the sessions that ended
+        // their turn, the longest waiting first
+        func needs(_ k: WaitingRowValue.Kind) -> Bool { k == .permission || k == .question }
+        entries.sort { a, b in
+            let na = needs(a.row.kind), nb = needs(b.row.kind)
+            if na != nb { return na }
+            if na { return (b.since, a.row.id) < (a.since, b.row.id) }
+            return (a.since, a.row.id) < (b.since, b.row.id)
+        }
+        // two rows of one name (a folder several sessions share, or one title twice): the age tells them apart
+        let names = Dictionary(grouping: entries.indices, by: { entries[$0].row.name })
+        for (_, at) in names where at.count > 1 { for i in at { entries[i].row.hint = entries[i].row.waitingFor } }
         return WaitingMerged(rows: entries.map(\.row), bindings: Dictionary(entries.map { ($0.row.id, $0.binding) }, uniquingKeysWith: { a, _ in a }))
     }
 

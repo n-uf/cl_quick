@@ -6,10 +6,11 @@
 import AppKit
 import SwiftUI
 
-enum WaitingKeyRole { case open, deny, allow, allowQuiet, text }
+enum WaitingKeyRole { case open, deny, allow, allowQuiet, review, text }
 
-/// A key on a row. Open is the plain fill, Deny a little softer, Allow the lit one (white at 18 %, the brighter words), and quiet
-/// (a warned row) the same as Deny. `text` is a words-only key (Show all, Show fewer lines).
+/// A key on a row. Open is the plain fill, Deny a little softer, Allow the primary one (the accent's tint, the brighter words), and
+/// quiet (a warned row) the same as Deny; Review (a closed permission row's one key) is as quiet as Deny. `text` is a words-only
+/// key (Show all, Show fewer lines).
 struct WaitingKeyStyle: ButtonStyle {
     let role: WaitingKeyRole
     @Environment(\.isEnabled) private var enabled
@@ -30,15 +31,15 @@ struct WaitingKeyStyle: ButtonStyle {
             if hover && enabled { return QCCornerButton.hoverFill }
             switch role {
             case .open: return Color.white.opacity(0.12)
-            case .allow: return Color.white.opacity(0.18)
-            case .deny, .allowQuiet: return Color.white.opacity(0.07)
+            case .allow: return QCColor.accent.opacity(0.30)             // the primary key: the accent's tint, the same as the mic's lit fill
+            case .deny, .allowQuiet, .review: return Color.white.opacity(0.07)
             case .text: return .clear
             }
         }
         private var ink: Color {
             switch role {
             case .allow, .open: return QCColor.text
-            case .deny, .allowQuiet, .text: return QCColor.soft
+            case .deny, .allowQuiet, .review, .text: return QCColor.soft
             }
         }
         var body: some View {
@@ -46,7 +47,7 @@ struct WaitingKeyStyle: ButtonStyle {
                 .font(.system(size: role == .open ? 12 : 11.5, weight: role == .open || role == .allow ? .semibold : .medium))
                 .foregroundColor(ink)
                 .lineLimit(1)
-                .frame(height: role == .open ? WaitingMetrics.openHeight : WaitingMetrics.smallKeyHeight)
+                .frame(height: role == .text ? WaitingMetrics.smallKeyHeight : WaitingMetrics.openHeight)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill))
                 .opacity(enabled ? 1 : 0.35)
                 .contentShape(Rectangle())

@@ -27,6 +27,7 @@ public enum WaitingMetrics {
     public static let rowInset: CGFloat = 10
     public static let line1: CGFloat = 26
     public static let line2: CGFloat = 22
+    public static let line3: CGFloat = 18
 }
 
 public struct WaitingListState: Equatable {
@@ -138,13 +139,23 @@ public struct WaitingListState: Equatable {
     }
 }
 
-/// What the strip says: "3 need you · 4 waiting", "1 waiting on you", "4 waiting". Nothing waits: nil (no strip at all).
+/// What the strip says, naming what waits: a permission ask "needs your OK", a question "has a question", a session whose turn
+/// ended "finished" (it waits for the next message), one that stopped on an error "failed".
+/// "2 need your OK", "4 sessions finished", "1 needs your OK · 4 finished", "1 has a question · 3 finished · 1 failed".
+/// What needs the person leads (the semibold part); the ended ones follow. Nothing waits: nil (no strip at all).
 public func waitingStripText(_ v: WaitingStripValue) -> (lead: String, rest: String)? {
     guard v.waiting > 0 || v.needYou > 0 else { return nil }
     let all = max(v.waiting, v.needYou)
-    if v.needYou == 0 { return ("\(all) waiting", "") }
-    if v.needYou == 1 && all == 1 { return ("1 waiting on you", "") }
-    return (v.needYou == 1 ? "1 needs you" : "\(v.needYou) need you", " · \(all) waiting")
+    let questions = min(max(v.questions, 0), v.needYou), asks = v.needYou - questions
+    let failed = min(max(v.failed, 0), max(0, all - v.needYou)), ended = max(0, all - v.needYou - failed)
+    var need: [String] = []
+    if asks > 0 { need.append(asks == 1 ? "1 needs your OK" : "\(asks) need your OK") }
+    if questions > 0 { need.append(questions == 1 ? "1 has a question" : "\(questions) have questions") }
+    var done: [String] = []
+    if ended > 0 { done.append(need.isEmpty && failed == 0 ? (ended == 1 ? "1 session finished" : "\(ended) sessions finished") : "\(ended) finished") }
+    if failed > 0 { done.append("\(failed) failed") }
+    if need.isEmpty { return (done.joined(separator: " · "), "") }
+    return (need.joined(separator: " · "), done.isEmpty ? "" : " · " + done.joined(separator: " · "))
 }
 
 /// A folder path shortened for the row: the last two folders, "…/website/api".

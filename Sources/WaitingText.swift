@@ -227,9 +227,36 @@ enum WaitingTranscript {
         var said: String?
         /// A question Claude put to the person (AskUserQuestion), as text, masked and capped.
         var question: String?
+        /// The session's own title (its `custom-title` or `agent-name` line, the last of them in the tail), masked and capped.
+        var title: String?
     }
 
     static let tailBytes = 256 << 10
+    static let titleChars = 60
+
+    /// The session's title from the transcript's tail: the last `custom-title` (a name the person gave), else the last `agent-name`,
+    /// else the last `summary` line. Title lines are short and written again and again, so the tail holds one; nothing else of the
+    /// lines is read.
+    static func title(in lines: [ArraySlice<UInt8>]) -> String? {
+        var custom: String?, agent: String?, summary: String?
+        for line in lines.reversed() where line.count < 4096 && !line.isEmpty {
+            let s = String(decoding: line, as: UTF8.self)
+            guard s.contains("-title\"") || s.contains("\"agent-name\"") || s.contains("\"summary\""),
+                  let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { continue }
+            func text(_ key: String) -> String? {
+                guard let t = (o[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                return cap(t.replacingOccurrences(of: "\n", with: " "), titleChars)
+            }
+            switch o["type"] as? String {
+            case "custom-title": if custom == nil { custom = text("customTitle") }
+            case "agent-name": if agent == nil { agent = text("agentName") }
+            case "summary": if summary == nil { summary = text("summary") }
+            default: break
+            }
+            if custom != nil { break }
+        }
+        return custom ?? agent ?? summary
+    }
     static let maxLine = 1 << 20
     static let saidChars = 800
     static let questionChars = 1200
@@ -282,6 +309,7 @@ enum WaitingTranscript {
         for (i, c) in bytes.enumerated() where c == 0x0A { lines.append(bytes[start..<i]); start = i + 1 }
         if start < bytes.count { lines.append(bytes[start...]) }
         var out = Look()
+        out.title = title(in: lines)
         for line in lines.reversed() {
             guard !line.isEmpty, line.count <= maxLine,
                   let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { continue }

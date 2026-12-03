@@ -1,7 +1,9 @@
-// The UI module (Modules/quick_ui): "Waiting on you", one row, collapsed and opened. Two lines. The first: a dot, the folder, what
-// kind of wait, a warning tag if there is one, who and where and how long, and Open at the right edge. The second: what is asked,
-// and under Open the small Deny and Allow keys (or "Sending…", or "Sent"). Open is on every row, the same width, at the same edge, on
-// the same line, so the eye finds it. Values and closures only.
+// The UI module (Modules/quick_ui): "Waiting on you", one row, collapsed and opened. Line 1: a dot, the session's name (its title, else
+// its folder), a warning tag if there is one, and Open at the right edge. Line 2: one quiet line of facts ("Paused · Claude app ·
+// 3 min", the profile too when two are on) and under Open the small Deny and Allow keys (or "Sending…", or "Sent"). Line 3, only
+// while the row is closed: what is asked, the preview (an opened row shows the whole text below, so the preview would repeat it).
+// A short note about the row (Open failed) belongs between line 2 and line 3. Open is on every row, the same width, at the same
+// edge, on the same line, so the eye finds it. Values and closures only.
 
 import AppKit
 import SwiftUI
@@ -26,8 +28,13 @@ enum WaitingStyle {
     static func placeLabel(_ p: WaitingRowValue.Place) -> String {
         switch p { case .terminal: return "Terminal"; case .claudeApp: return "Claude app"; case .elsewhere: return "Elsewhere" }
     }
+    /// The row's one quiet line of facts: what it waits for, who, where, how long. "Paused · Claude app · 3 min".
     static func meta(_ r: WaitingRowValue) -> String {
-        [r.profile, placeLabel(r.place), r.waitingFor].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        [kindLabel(r.kind), r.profile, placeLabel(r.place), r.waitingFor].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    /// The words after the name: the folder when a title is the name, and the hint that tells two rows of one name apart.
+    static func nameNote(_ r: WaitingRowValue) -> String {
+        [r.name != r.folder ? r.folder : nil, r.hint].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
     static func dot(_ k: WaitingRowValue.Kind) -> Color {
         switch k {
@@ -39,12 +46,12 @@ enum WaitingStyle {
     }
     /// A request that is answered where the session runs: cl_quick can't see it, so the row says so and keeps Open.
     static func answeredThere(_ r: WaitingRowValue) -> Bool { r.kind == .permission && r.place == .elsewhere }
-    /// What the request box is called, by what is asked.
+    /// What the text box is called, by what is asked.
     static func boxLabel(_ k: WaitingRowValue.Kind) -> String {
-        switch k { case .permission: return "Request"; case .question: return "Question"; case .finished: return "Last answer"; case .paused: return "Paused at"; case .failed: return "What happened" }
+        switch k { case .permission: return "Request"; case .question: return "Question"; case .finished, .paused: return "Claude's last message"; case .failed: return "What happened" }
     }
     static func voice(_ r: WaitingRowValue) -> String {
-        "\(r.folder), \(kindLabel(r.kind).lowercased()), waiting \(r.waitingFor)" + (r.profile.map { ", \($0)" } ?? "") + ", \(placeLabel(r.place)). " + r.summary
+        "\(r.name), \(kindLabel(r.kind).lowercased()), waiting \(r.waitingFor)" + (r.profile.map { ", \($0)" } ?? "") + ", \(placeLabel(r.place)). " + r.summary
     }
 }
 
@@ -62,19 +69,33 @@ struct WaitingRowView: View {
     let onAsk: (String) -> Void
     let onToggle: (String) -> Void
     let onShowFull: (String) -> Void
+    /// Hides the row until its session does something new (nil: the host has no such thing, no key).
+    let onClear: ((String) -> Void)?
     @State private var hover = false
 
     private var expandable: Bool { row.detail != nil }
     private var lit: Bool { hover || selected }
+    /// A row with a note about it (Open failed, the time to answer ran out) shows Open only: no Review, Deny or Allow.
+    private var keys: WaitingRowValue.ActionState { row.note?.isEmpty == false ? .none : actions }
+
+    /// The optional short note under the facts.
+    @ViewBuilder private var noteLine: some View {
+        if let n = row.note, !n.isEmpty {
+            Text(n).font(.system(size: 11.5)).foregroundColor(WaitingStyle.amber).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 2)
+                .accessibilityLabel(n)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 9) {
                 Circle().fill(WaitingStyle.dot(row.kind)).frame(width: 7, height: 7).padding(.top, 9.5)
-                VStack(alignment: .leading, spacing: 0) { first; second }
+                VStack(alignment: .leading, spacing: 0) { first; facts; noteLine; if !expanded || WaitingStyle.answeredThere(row) { preview } }
             }
             if expanded, let d = row.detail {
-                WaitingDetailView(row: row, detail: d, fullShown: fullShown, onAsk: onAsk, onShowFull: onShowFull).padding(.leading, 16)
+                WaitingDetailView(row: row, detail: d, fullShown: fullShown, actions: keys, allowEnabled: allowEnabled,
+                                  onAsk: onAsk, onShowFull: onShowFull, onAllow: onAllow, onDeny: onDeny).padding(.leading, 16)
             }
         }
         .padding(.horizontal, WaitingMetrics.rowInset).padding(.top, 6).padding(.bottom, 7)
@@ -89,17 +110,13 @@ struct WaitingRowView: View {
         .accessibilityAction(named: expanded ? "Hide details" : "Show details") { if expandable { onToggle(row.id) } }
     }
 
-    /// Line 1: the folder, the kind of wait, a warning, then who, where and how long; the chevron; Open at the edge.
+    /// Line 1: the session's name (its title, else its folder; the folder and a hint after a title), a warning, the chevron, Open at
+    /// the edge.
     private var first: some View {
-        // the kind of wait goes first when the line is too full (a long folder, a warning, two profiles); the dot and the summary say it too
-        ViewThatFits(in: .horizontal) { line1(showKind: true); line1(showKind: false) }
-            .frame(height: WaitingMetrics.line1)
-    }
-
-    private func line1(showKind: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text(row.folder).font(.system(size: 13, weight: .medium)).foregroundColor(QCColor.text).lineLimit(1).truncationMode(.middle).layoutPriority(2)
-            if showKind { Text(WaitingStyle.kindLabel(row.kind)).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1).fixedSize() }
+        let note = WaitingStyle.nameNote(row)
+        return HStack(spacing: 8) {
+            Text(row.name).font(.system(size: 13, weight: .medium)).foregroundColor(QCColor.text).lineLimit(1).truncationMode(.middle).layoutPriority(2)
+            if !note.isEmpty { Text(note).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.middle) }
             if let w = row.warning {
                 Text(w).font(.system(size: 11.5)).foregroundColor(WaitingStyle.amber).lineLimit(1).fixedSize()
                     .padding(.horizontal, 6).frame(height: 17)
@@ -107,7 +124,20 @@ struct WaitingRowView: View {
                     .accessibilityLabel("Warning: \(w)")
             }
             Spacer(minLength: 6)
-            Text(WaitingStyle.meta(row)).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1).fixedSize().layoutPriority(3)
+            // Clear: a small ×, left of the chevron, so Open never moves; it is there (and takes its room) always, drawn only on hover,
+            // on a chosen or opened row and on a row with a note
+            if let onClear {
+                let shown = lit || expanded || row.note?.isEmpty == false
+                Button { onClear(row.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).frame(width: 22, height: WaitingMetrics.smallKeyHeight)
+                }
+                .buttonStyle(WaitingKeyStyle(role: .text))
+                .opacity(shown ? 1 : 0).allowsHitTesting(shown)
+                .help("Hide this until the session does something new")
+                .accessibilityLabel("Clear \(row.name)")
+                .accessibilityHint("Hides this until the session does something new")
+                .accessibilityHidden(!shown)
+            }
             if expandable {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(QCColor.muted)
                     .rotationEffect(.degrees(expanded ? 180 : 0)).frame(width: 14, height: 14)
@@ -116,66 +146,77 @@ struct WaitingRowView: View {
             Button { onOpen(row.id) } label: { Text("Open").frame(width: WaitingMetrics.openWidth) }
                 .buttonStyle(WaitingKeyStyle(role: .open))
                 .help(row.place == .elsewhere ? "Bring forward the window that holds this session" : "Bring this session's window forward")
-                .accessibilityLabel("Open \(row.folder)")
+                .accessibilityLabel("Open \(row.name)")
                 .accessibilityHint(row.place == .claudeApp ? "Brings the Claude app forward" : row.place == .terminal ? "Brings the Terminal forward" : "Brings the window that holds the session forward")
         }
+        .frame(height: WaitingMetrics.line1)
     }
 
-    /// Line 2: what is asked, and at the right edge, under Open, Deny and Allow, or what became of the click.
-    private var second: some View {
+    /// Line 2: one quiet line of facts ("Paused · Claude app · 3 min"). A closed permission row has one key at the right, under Open:
+    /// Review (it opens the row, where Deny and Allow are); what became of a click ("Sending…", "Sent") shows here too.
+    private var facts: some View {
         HStack(spacing: 10) {
-            Group {
-                if WaitingStyle.answeredThere(row) {
-                    Text("Answered there. cl_quick can't see this request.").font(.system(size: 12)).foregroundColor(QCColor.muted)
-                } else {
-                    Text(row.summary)
-                        .font(row.kind == .permission ? .system(size: 12, design: .monospaced) : .system(size: 12))
-                        .foregroundColor(row.kind == .permission ? QCColor.soft : QCColor.muted)
+            Text(WaitingStyle.meta(row)).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !expanded {
+                switch keys {
+                case .ready:
+                    Button { onToggle(row.id) } label: { Text("Review").padding(.horizontal, 9) }
+                        .buttonStyle(WaitingKeyStyle(role: .review))
+                        .help("Show the whole request, then answer it")
+                        .accessibilityLabel("Review the request in \(row.name)")
+                        .accessibilityHint("Shows the whole request, with Deny and Allow")
+                case .sending, .sent: WaitingAnswerNote(actions: actions)
+                case .none: EmptyView()
                 }
             }
-            .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-            trailing
         }
         .frame(height: WaitingMetrics.line2)
     }
 
-    @ViewBuilder private var trailing: some View {
-        switch actions {
-        case .ready:
-            HStack(spacing: 6) {
-                Button { onDeny(row.id) } label: { Text("Deny").padding(.horizontal, 9) }
-                    .buttonStyle(WaitingKeyStyle(role: .deny))
-                    .accessibilityLabel("Deny the request in \(row.folder)")
-                    .help("Says no to this request")
-                Button { onAllow(row.id) } label: { Text("Allow").padding(.horizontal, 9) }
-                    .buttonStyle(WaitingKeyStyle(role: row.warning == nil ? .allow : .allowQuiet))
-                    .disabled(!allowEnabled)
-                    .accessibilityLabel("Allow the request in \(row.folder)")
-                    .accessibilityHint(allowEnabled ? "" : "Open the row and read the whole request first")
-                    .help(allowEnabled ? "Says yes to this request" : "Open the row and read the whole request first")
+    /// Line 3, only while the row is closed: what is asked (the command in mono), or what the logic says of the row.
+    @ViewBuilder private var preview: some View {
+        Group {
+            if WaitingStyle.answeredThere(row) {
+                Text("Answered there. cl_quick can't see this request.").font(.system(size: 12)).foregroundColor(QCColor.muted)
+            } else {
+                Text(row.summary)
+                    .font(row.kind == .permission ? .system(size: 12, design: .monospaced) : .system(size: 12))
+                    .foregroundColor(row.kind == .permission ? QCColor.soft : QCColor.muted)
             }
-        case .sending:
+        }
+        .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).frame(height: WaitingMetrics.line3)
+    }
+}
+
+/// What became of a click on Allow or Deny, in the keys' place: "Sending…" until the answer has gone, then "Sent".
+struct WaitingAnswerNote: View {
+    let actions: WaitingRowValue.ActionState
+    var body: some View {
+        if actions == .sending {
             Text("Sending…").font(.system(size: 12)).foregroundColor(QCColor.muted).accessibilityLabel("Sending the answer")
-        case .sent:
+        } else if actions == .sent {
             Text("Sent").font(.system(size: 12)).foregroundColor(QCColor.soft).accessibilityLabel("Answer sent")
-        case .none:
-            EmptyView()
         }
     }
 }
 
-/// What an opened row shows: why Claude asks, the request in a box capped at six lines, what Claude says it does, the folder and mode,
-/// and Ask Claude.
+/// What an opened row shows: why Claude asks, the whole text (a request is held to six lines until "Show all", so Allow is only on for
+/// a request that was seen whole; any other text is shown whole, the list scrolls, not the box), what Claude says it does, the folder
+/// and mode, Ask Claude, and at the end Deny and Allow (or what became of the click) for a request.
 struct WaitingDetailView: View {
     let row: WaitingRowValue
     let detail: WaitingDetailValue
     let fullShown: Bool
+    let actions: WaitingRowValue.ActionState
+    let allowEnabled: Bool
     let onAsk: (String) -> Void
     let onShowFull: (String) -> Void
-    @Environment(\.qcRendering) private var rendering
+    let onAllow: (String) -> Void
+    let onDeny: (String) -> Void
 
     private var lines: [Substring] { detail.fullText.split(separator: "\n", omittingEmptySubsequences: false) }
-    private var capped: Bool { detail.lineCount > WaitingMetrics.boxLines }
+    private var capped: Bool { row.kind == .permission && detail.lineCount > WaitingMetrics.boxLines }
     private var shown: String {
         let l = (capped && !fullShown) ? Array(lines.prefix(WaitingMetrics.boxLines)) : lines
         return l.joined(separator: "\n")
@@ -190,10 +231,7 @@ struct WaitingDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(WaitingStyle.tint))
             }
-            HStack(spacing: 6) {
-                label(WaitingStyle.boxLabel(row.kind))
-                if detail.lineCount > 1 { Text("\(detail.lineCount) lines").font(.system(size: 11)).foregroundColor(QCColor.muted).padding(.top, 8) }
-            }
+            label(WaitingStyle.boxLabel(row.kind))
             box
             if detail.hidden && row.kind == .permission {
                 Text("Some of this is hidden (it looks like a password or key). Answer it in the session if you need to see it.")
@@ -205,9 +243,33 @@ struct WaitingDetailView: View {
             }
             facts
             if row.kind == .permission && row.place != .elsewhere { ask }
+            if actions != .none { answer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 2)
+    }
+
+    /// Deny and Allow at the end of the opened row, right-aligned under Open (the same height); Allow is the primary key (the accent's
+    /// tint, quiet on a warned request), Deny the quiet one. A click is shown in their place ("Sending…", "Sent"), the row the same height.
+    private var answer: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            if actions == .ready {
+                Button { onDeny(row.id) } label: { Text("Deny").padding(.horizontal, 9) }
+                    .buttonStyle(WaitingKeyStyle(role: .deny))
+                    .help("Refuse it; Claude will be told no")
+                    .accessibilityLabel("Deny the request in \(row.name)")
+                Button { onAllow(row.id) } label: { Text("Allow").padding(.horizontal, 9) }
+                    .buttonStyle(WaitingKeyStyle(role: row.warning == nil ? .allow : .allowQuiet))
+                    .disabled(!allowEnabled)
+                    .help(allowEnabled ? "Let this command run in the session" : "Show all of the request first")
+                    .accessibilityLabel("Allow the request in \(row.name)")
+                    .accessibilityHint(allowEnabled ? "" : "Show all of the request first")
+            } else {
+                WaitingAnswerNote(actions: actions)
+            }
+        }
+        .frame(height: WaitingMetrics.openHeight).padding(.top, 10)
     }
 
     private func label(_ s: String) -> some View {
@@ -216,13 +278,8 @@ struct WaitingDetailView: View {
 
     private var box: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let text = Text(shown).font(mono ? .system(size: 12, design: .monospaced) : .system(size: 12.5)).foregroundColor(QCColor.soft)
+            Text(shown).font(mono ? .system(size: 12, design: .monospaced) : .system(size: 12.5)).foregroundColor(QCColor.soft)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 9).padding(.vertical, 6)
-            if fullShown && lines.count > WaitingMetrics.boxMaxLines && !rendering {
-                ScrollView(.vertical) { text }.frame(maxHeight: CGFloat(WaitingMetrics.boxMaxLines) * 17 + 12)
-            } else {
-                text
-            }
             if capped {
                 Rectangle().fill(WaitingStyle.rule).frame(height: 1)
                 Button { onShowFull(row.id) } label: {

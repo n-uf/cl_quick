@@ -34,14 +34,25 @@ public struct WaitingRowValue: Identifiable, Equatable {
     /// The digest of the request as this row shows it: the view hands it back with Allow and Deny, so the answer is for exactly what was
     /// drawn. nil: the row has no request to answer.
     public var digest: String?
+    /// The session's own title (the name it was given in the Claude app or Claude Code): the row's name when there is one; the
+    /// folder is the name otherwise. Never the binary's name.
+    public var title: String?
+    /// A short word that tells two rows of one name apart (set by the logic only when the names would be the same).
+    public var hint: String?
+    /// One short plain line about the row, under its facts ("Couldn't open that window"). Set on a permission row, the row shows Open
+    /// only: no Review, Deny or Allow.
+    public var note: String?
 
     public init(id: String, folder: String, profile: String? = nil, place: Place, kind: Kind, waitingFor: String, summary: String,
                 detail: WaitingDetailValue? = nil, actions: ActionState = .none, needsFullView: Bool = false, warning: String? = nil,
-                digest: String? = nil) {
+                digest: String? = nil, title: String? = nil, hint: String? = nil, note: String? = nil) {
         self.id = id; self.folder = folder; self.profile = profile; self.place = place; self.kind = kind; self.waitingFor = waitingFor
         self.summary = summary; self.detail = detail; self.actions = actions; self.needsFullView = needsFullView; self.warning = warning
-        self.digest = digest
+        self.digest = digest; self.title = title; self.hint = hint; self.note = note
     }
+
+    /// What the row is called: the session's title, else its folder.
+    public var name: String { (title?.isEmpty == false ? title : nil) ?? folder }
 }
 
 /// What an opened row shows besides the row itself.
@@ -67,9 +78,14 @@ public struct WaitingDetailValue: Equatable {
     }
 }
 
-/// The strip's two counts: what needs the person (a permission or a question) and everything that waits.
+/// The strip's counts: what needs the person (a permission or a question; `questions` of them are questions) and everything that
+/// waits (`failed` of them stopped on an error; the rest of the others ended their turn).
 public struct WaitingStripValue: Equatable {
     public var needYou: Int
     public var waiting: Int
-    public init(needYou: Int, waiting: Int) { self.needYou = needYou; self.waiting = waiting }
+    public var questions: Int
+    public var failed: Int
+    public init(needYou: Int, waiting: Int, questions: Int = 0, failed: Int = 0) {
+        self.needYou = needYou; self.waiting = waiting; self.questions = questions; self.failed = failed
+    }
 }

@@ -159,6 +159,15 @@ func waitingLogicChecks() {
         check("transcript: a secret in Claude's words is masked", look([user("x"), said("Use TOKEN=abc123 for this")]).said == "Use TOKEN=\(WaitingMask.bullets) for this")
         check("transcript: half a line, lines that aren't JSON, an empty file: no look, no crash",
               look(["{\"type\":\"assis", "not json"]).said == nil && WaitingTranscript.look(lines: []).said == nil)
+        // the session's title: the last custom-title (a name the person gave), else the last agent-name; found before the turn's start, never read from a long line
+        func titleLine(_ type: String, _ key: String, _ t: String) -> String { line(["type": type, key: t, "sessionId": "s1"]) }
+        check("transcript: the session's title is the last custom-title, found even before this turn's start",
+              look([titleLine("custom-title", "customTitle", "Old name"), titleLine("custom-title", "customTitle", "pdf1 design"), user("go"), said("Done.")]).title == "pdf1 design"
+              && look([titleLine("custom-title", "customTitle", "pdf1 design"), user("go"), said("Done.")]).said == "Done.")
+        check("transcript: no custom-title: the agent-name is the title; neither: none; a secret in it is masked",
+              look([titleLine("agent-name", "agentName", "SEO"), user("go"), said("Done.")]).title == "SEO"
+              && look([user("go"), said("Done.")]).title == nil
+              && look([titleLine("custom-title", "customTitle", "fix TOKEN=abc123")]).title == "fix TOKEN=\(WaitingMask.bullets)")
         // files: the tail of a big file, a link, a path outside the folder
         let folder = tmp.appendingPathComponent("tfolder").path
         let proj = folder + "/projects/-work-website"
@@ -239,8 +248,19 @@ func waitingLogicChecks() {
 
         // a question, a finished turn, a paused one and a failed one: board rows, Open only; the strip counts what needs you
         let c = merged([p(board: [row("q", .question, ago: 600), row("f", .finished, ago: 60), row("pz", .paused, ago: 30), row("fl", .failed, ago: 10)], requests: [req("r1", "s1", ago: 90), req("r2", "s3", ago: 80)])])
-        check("merge: every kind, the longest waiting first", c.rows.map(\.kind) == [.question, .permission, .permission, .finished, .paused, .failed], "\(c.rows.map(\.kind))")
-        check("merge: the strip counts a permission or a question as needing you, everything as waiting", c.strip == WaitingStripValue(needYou: 3, waiting: 6), "\(c.strip)")
+        check("merge: what needs an OK or an answer first, the newest first; then the ended turns, the longest waiting first",
+              c.rows.map(\.kind) == [.permission, .permission, .question, .finished, .paused, .failed] && c.rows.prefix(2).map(\.waitingFor) == ["1 min", "1 min"], "\(c.rows.map(\.kind)) \(c.rows.map(\.waitingFor))")
+        check("merge: the strip counts a permission or a question as needing you (and which are questions), everything as waiting (and which failed)",
+              c.strip == WaitingStripValue(needYou: 3, waiting: 6, questions: 1, failed: 1), "\(c.strip)")
+        let late = merged([p(board: [row("f1", .finished, ago: 600), row("f2", .finished, ago: 60)], requests: [req("r1", "s1", ago: 300), req("r2", "s3", ago: 30)])])
+        check("merge: a permission ask sorts above older finished rows, the newer ask above the older", late.rows.map(\.kind) == [.permission, .permission, .finished, .finished]
+              && late.rows[0].waitingFor == "now" && late.rows[1].waitingFor == "5 min" && late.rows[2].waitingFor == "10 min", "\(late.rows.map { ($0.kind, $0.waitingFor) })")
+        // a session's own title is its name; two rows of one name get the age as a hint
+        let named = merged([p(board: [row("f1", .finished, ago: 600), row("f2", .finished, ago: 60), row("f3", .finished, ago: 120)])],
+                           look: { path in path.hasSuffix("/f1.jsonl") ? WaitingTranscript.Look(said: "Done.", question: nil, title: "pdf1 design") : nil })
+        check("merge: a session's title is the row's name, the folder stays; rows with no title and one folder get the age as a hint",
+              named.rows.contains { $0.title == "pdf1 design" && $0.name == "pdf1 design" && $0.hint == nil }
+              && named.rows.filter { $0.title == nil }.count == 2 && named.rows.filter { $0.title == nil }.allSatisfy { $0.hint == $0.waitingFor && $0.name == $0.folder }, "\(named.rows.map { ($0.name, $0.hint) })")
         check("merge: a question, finished, paused and failed row have no Allow and Deny and say what they are",
               c.rows.filter { $0.kind != .permission }.allSatisfy { $0.actions == ActionNone } && c.rows.first { $0.kind == .question }?.summary == "Asks you a question"
               && c.rows.first { $0.kind == .paused }?.summary == "Finished its turn, background tasks still running" && c.rows.first { $0.kind == .failed }?.summary == "Stopped on an error")
@@ -262,12 +282,12 @@ func waitingLogicChecks() {
 
         // two profiles name themselves, one doesn't
         let two = merged([p("main", "Main", requests: [req("r1", "s1", ago: 50)]), p("work", "Work", requests: [req("r2", "s2", ago: 100)])])
-        check("merge: two profiles on: each row says which, the longest waiting first", two.rows.map(\.profile) == ["Work", "Main"], "\(two.rows.map(\.profile))")
+        check("merge: two profiles on: each row says which, the newest ask first", two.rows.map(\.profile) == ["Main", "Work"], "\(two.rows.map(\.profile))")
         check("merge: the same session id in two profiles stays two rows", two.rows.count == 2 && Set(two.rows.map(\.id)).count == 2)
 
         // two requests of one session
         let both = merged([p(board: [row("s1", .needsPermission, ago: 100)], requests: [req("r1", "s1", ago: 100), req("r2", "s1", input: ["command": "ls"], ago: 90)])])
-        check("merge: two requests of one session are two rows (the board's row of the wait is neither)", both.rows.count == 2 && both.rows.map(\.summary) == ["npm test", "ls"] && both.bindings.values.compactMap(\.request).sorted() == ["r1", "r2"])
+        check("merge: two requests of one session are two rows (the board's row of the wait is neither)", both.rows.count == 2 && both.rows.map(\.summary) == ["ls", "npm test"] && both.bindings.values.compactMap(\.request).sorted() == ["r1", "r2"])
 
         // a request the session has gone past
         let stale = merged([p(board: [row("s1", .finished, ago: 10)], requests: [req("r1", "s1", ago: 100)])])
