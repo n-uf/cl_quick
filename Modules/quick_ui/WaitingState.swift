@@ -70,6 +70,8 @@ public struct WaitingListState: Equatable {
     public var open: Bool { didSet { if oldValue && !open { chosen = nil } } }
     /// The kinds the person chose with the chips; nil: the default, `WaitingGroup.needYou`.
     public var chosen: Set<WaitingGroup>?
+    /// The ids of the rows the list last saw (toggleChip, reconcile): a permission row not among them is a new ask.
+    public private(set) var known: Set<String> = []
     public var selected: String?
     public var expanded: String?
     /// Opened rows whose request box shows every line (not only `WaitingMetrics.boxLines`).
@@ -111,9 +113,18 @@ public struct WaitingListState: Equatable {
             if s.contains(g) { s.remove(g) } else { s.insert(g) }
             chosen = s.isEmpty || s == WaitingGroup.needYou ? nil : s
         }
+        dropEmptyKinds(rows)
+        known = Set(rows.map(\.id))          // (what is on the list now: reconcile tells a new ask from these)
         page = 0; expanded = nil; fullShown = []; showAll = false
         let ids = Set(filtered(rows).map(\.id))
         if let s = selected, !ids.contains(s) { selected = nil }
+    }
+
+    /// A chosen kind that no row has any more has no chip: it is let go of (nothing left chosen: the default).
+    mutating func dropEmptyKinds(_ all: [WaitingRowValue]) {
+        guard let c = chosen else { return }
+        let kept = c.filter { g in all.contains { WaitingGroup.of($0.kind) == g } }
+        chosen = kept.isEmpty ? nil : kept
     }
 
     /// The words of an open list with nothing in it under the filter.
@@ -140,7 +151,10 @@ public struct WaitingListState: Equatable {
     /// to list: the list closes (a row that comes later finds it closed, not open over the conversation).
     public mutating func reconcile(_ all: [WaitingRowValue]) {
         // a chosen kind that no row has any more has no chip: it is let go of (nothing chosen: the default)
-        if let c = chosen { let kept = c.filter { g in all.contains { WaitingGroup.of($0.kind) == g } }; chosen = kept.isEmpty ? nil : kept }
+        dropEmptyKinds(all)
+        // a new ask must not arrive hidden: with the filter on other kinds, the OK kind is added when a permission row appears
+        if var c = chosen, !c.contains(.ok), all.contains(where: { $0.kind == .permission && !known.contains($0.id) }) { c.insert(.ok); chosen = c }
+        known = Set(all.map(\.id))
         let rows = filtered(all)
         let ids = Set(rows.map(\.id))
         if let s = selected, !ids.contains(s) { selected = nil }

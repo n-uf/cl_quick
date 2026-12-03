@@ -27,7 +27,8 @@ public struct WaitingSectionView: View {
     let onExpandedChange: (Bool) -> Void
     /// Hide one row, or every row listed, until its session does something new (never answers an ask); nil: no such key.
     let onClear: ((String) -> Void)?
-    let onClearAll: (() -> Void)?
+    /// Hide the rows the list shows now (their ids: what the filter hides stays), until their sessions do something new.
+    let onClearAll: (([String]) -> Void)?
     @State private var state: WaitingListState
     @State private var focusTick = 0
     @Environment(\.qcRendering) private var rendering
@@ -38,7 +39,7 @@ public struct WaitingSectionView: View {
                 onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
                 onClose: @escaping () -> Void = {}, notice: String? = nil, listHeight: CGFloat? = nil,
                 onExpandedChange: @escaping (Bool) -> Void = { _ in },
-                onClear: ((String) -> Void)? = nil, onClearAll: (() -> Void)? = nil) {
+                onClear: ((String) -> Void)? = nil, onClearAll: (([String]) -> Void)? = nil) {
         self.strip = strip; self.rows = rows; self.onOpen = onOpen; self.onAllow = onAllow; self.onDeny = onDeny; self.onAsk = onAsk
         self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose; self.notice = notice
         self.listHeight = listHeight; self.onExpandedChange = onExpandedChange; self.onClear = onClear; self.onClearAll = onClearAll
@@ -112,7 +113,7 @@ public struct WaitingSectionView: View {
                 .qcControl()
                 .accessibilityHidden(true)
             if state.open, let onClearAll {
-                Button(action: onClearAll) { Text("Clear all").padding(.horizontal, 8) }
+                Button { onClearAll(state.filtered(rows).map(\.id)) } label: { Text("Clear all").padding(.horizontal, 8) }
                     .buttonStyle(WaitingKeyStyle(role: .text))
                     .fixedSize()
                     .help("Hide everything listed. Permission asks stay open in Terminal.")
