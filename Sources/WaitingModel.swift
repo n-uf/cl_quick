@@ -464,22 +464,20 @@ final class WaitingModel: ObservableObject {
         }
     }
 
-    /// Clear on every row the view drew.
-    func clearAll() {
+    /// Clear all: the rows the view listed (what was shown, not every row: kinds the filter hides stay), each up to what was drawn.
+    func clearAll(_ ids: [String]) {
         let drawn = onMain { self.drawnSince }
         q.async {
-            for (id, since) in drawn { if let b = self.bindings[id] { self.hideLocked(b, upTo: since) } }
+            for id in ids { if let since = drawn[id], let b = self.bindings[id] { self.hideLocked(b, upTo: since) } }
             self.recomputeLocked()
         }
     }
 
-    /// The session's rows up to `since` (its own event as drawn) are hidden; its board row told right after a request (the helper stamps
-    /// the request about 6 s before the hook's event) is the same wait, so it goes too: an Open-only twin of a cleared ask never returns.
+    /// The session's rows up to `since` are hidden: the row's own event as drawn, which for a request is the later of the request and
+    /// the board row it covers (the same wait), so an Open-only twin of a cleared ask never returns but a later event does.
     private func hideLocked(_ b: WaitingBinding, upTo since: Date) {
-        var upTo = since
-        if let twin = slots[b.profile]?.boardRows.first(where: { $0.session == b.session }), twin.since <= since.addingTimeInterval(30) { upTo = max(upTo, twin.since) }
         let k = b.profile + "|" + b.session
-        cleared[k] = max(cleared[k] ?? .distantPast, upTo)
+        cleared[k] = max(cleared[k] ?? .distantPast, since)
     }
 
     private func onMain<T>(_ body: @escaping () -> T) -> T { Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body) }

@@ -54,7 +54,7 @@ struct QuickChatRoot: View {
 /// "Waiting on you" for the chat and the bar: what the module's section shows and does, wired to the waiting model (the one place
 /// that does, so the two hosts say the same). `listHeight`: nil, the list takes all the room it is given (the chat); else its height.
 func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CGFloat?, onExpandedChange: @escaping (Bool) -> Void,
-                    onClear: ((String) -> Void)? = nil, onClearAll: (() -> Void)? = nil) -> WaitingSectionView {
+                    onClear: ((String) -> Void)? = nil, onClearAll: (([String]) -> Void)? = nil) -> WaitingSectionView {
     WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
                        onOpen: { waiting.open($0) },
                        onAllow: { id, digest in waiting.allow(id, digest: digest) },
@@ -62,7 +62,7 @@ func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CG
                        onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
                        onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice,
                        listHeight: listHeight, onExpandedChange: onExpandedChange,
-                       onClear: onClear ?? { waiting.clear($0) }, onClearAll: onClearAll ?? { waiting.clearAll() })          // Clear only hides (WaitingModel.clear)
+                       onClear: onClear ?? { waiting.clear($0) }, onClearAll: onClearAll ?? { waiting.clearAll($0) })          // Clear only hides (WaitingModel.clear)
 }
 
 struct QCBar: View {

@@ -108,7 +108,7 @@ enum WaitingMerge {
                                           warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)), digest: r.digest,
                                           title: said?.title)
                 entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: row.place, request: r.id,
-                                                            digest: r.digest, pid: r.claudePid, tty: r.tty, since: r.time)))
+                                                            digest: r.digest, pid: r.claudePid, tty: r.tty, since: max(r.time, b?.since ?? r.time))))          // (the board row it covers is the same wait: Clear hides up to both)
             }
             for b in p.board {
                 guard !covered.contains(b.session + "|" + (b.pid.map(String.init) ?? "")) else { continue }
