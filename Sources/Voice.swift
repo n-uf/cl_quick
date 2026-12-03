@@ -15,7 +15,9 @@
 // Automatic (`auto`, the default), On this Mac (`transcriber`) or macOS Dictation (`dictation`). `transcriber` is `auto` that
 // doesn't give up on missing assets: it installs them first and then starts (the button stays "starting" until they are in).
 // Everything else that makes SpeechTranscriber impossible (an older macOS, a language it doesn't support, a refused
-// microphone) still ends in Dictation, and the Settings row says so in one quiet line (QCVoice.unavailability).
+// microphone) still ends in Dictation, and the Settings row says so in one quiet line (QCVoice.availability, which also
+// reads whether macOS Dictation can run: a choice that can't is shown dimmed there, and with Dictation chosen but off the
+// engine is what Automatic would pick).
 //
 // The words arrive as marked (provisional) text at the caret, replaced in place by each newer volatile result, and a final
 // result commits (QCVoiceInsert). Audio lives in memory only: AVAudioEngine buffers go straight to the analyzer; nothing is
@@ -117,6 +119,8 @@ struct QCVoiceSystem {
     var mic: () -> QCMicAccess
     /// Asks for a locale's assets to be installed, in the background (returns at once).
     var install: (Locale) -> Void
+    /// Why macOS Dictation can't run (off in System Settings, or not allowed); nil when it can.
+    var dictation: () -> QCDictationUnavailable? = { nil }
 
     static let live = QCVoiceSystem(
         osSupported: { if #available(macOS 26, *) { return true } else { return false } },
@@ -139,7 +143,8 @@ struct QCVoiceSystem {
             }
         },
         // (the choice runs on the main actor and asks for the install from there)
-        install: { locale in if #available(macOS 26, *) { MainActor.assumeIsolated { QCVoice.installInBackground(locale) } } })
+        install: { locale in if #available(macOS 26, *) { MainActor.assumeIsolated { QCVoice.installInBackground(locale) } } },
+        dictation: { QCDictation.systemState() })
 }
 
 enum QCVoice {
@@ -173,7 +178,13 @@ enum QCVoice {
     /// next start would use asks for nothing).
     @MainActor
     static func choose(_ system: QCVoiceSystem, mode: QCVoiceMode, install: Bool = true) async -> QCVoiceEngine {
-        if mode == .dictation { return .dictation(.chosen) }
+        if mode == .dictation {
+            if system.dictation() == nil { return .dictation(.chosen) }
+            // macOS Dictation is off (or not allowed) on this Mac: the Settings row says what is used instead, which is what
+            // Automatic would pick; Dictation it is anyway when nothing else can run
+            let other = await choose(system, mode: .auto, install: install)
+            return other.isTranscriber ? other : .dictation(.chosen)
+        }
         guard system.osSupported() else { return .dictation(.oldMacOS) }
         guard system.available() else { return .dictation(.unavailable) }
         guard let wanted = wanted(keyboard: system.keyboardLanguage(), preferred: system.preferred()) else {
@@ -189,22 +200,38 @@ enum QCVoice {
         return .dictation(.assetsMissing(locale))
     }
 
-    /// Why "On this Mac" can't work now, for the Settings row's quiet line: nil when it can (assets still to be installed count as
-    /// can: that choice installs them). Looks only; nothing is installed or asked of the person.
+    /// What the Settings row shows about this Mac: which choices can work and why one can't. "On this Mac" can work when the
+    /// language is supported and its assets are installed, or can still be installed (that choice downloads them from Apple
+    /// itself, so it counts as can, with `needsDownload`). Looks only: nothing is installed, recorded or asked of the person
+    /// (the supported and installed lists, the microphone's permission status, two preferences).
     @MainActor
-    static func unavailability(_ system: QCVoiceSystem) async -> QCVoiceInputUnavailable? {
+    static func availability(_ system: QCVoiceSystem) async -> QCVoiceInputAvailability {
+        var out = QCVoiceInputAvailability(dictation: system.dictation())
         switch await choose(system, mode: .auto, install: false) {
-        case .transcriber, .dictation(.assetsMissing): return nil
+        case .transcriber: break
+        case .dictation(.assetsMissing): out.needsDownload = true
         case .dictation(let reason):
             switch reason {
-            case .oldMacOS: return .oldMacOS
-            case .unavailable: return .thisMac
-            case .microphoneDenied: return .microphone
+            case .oldMacOS: out.onThisMac = .oldMacOS
+            case .unavailable: out.onThisMac = .thisMac
+            case .microphoneDenied: out.onThisMac = .microphone
             case .unsupportedLanguage(let code):
-                return .language(code.isEmpty ? nil : Locale(identifier: "en").localizedString(forLanguageCode: code))
-            case .chosen, .assetsMissing, .failed: return nil
+                out.onThisMac = .language(code.isEmpty ? nil : Locale(identifier: "en").localizedString(forLanguageCode: code))
+            case .chosen, .assetsMissing, .failed: break
             }
         }
+        return out
+    }
+
+    /// Opens the System Settings pane that fixes an unavailable choice (the Keyboard pane, where Dictation is switched on, or
+    /// Privacy ▸ Microphone).
+    static func openSettings(_ fix: QCVoiceInputFix) {
+        let pane: String
+        switch fix {
+        case .keyboard: pane = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+        case .microphone: pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        }
+        if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
     }
 
     // MARK: Apple's assets (macOS 26+)

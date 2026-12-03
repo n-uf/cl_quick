@@ -26,6 +26,7 @@
 // the panel losing the keyboard turn starting or on back to off (the ones from our side also stop Dictation).
 
 import AppKit
+import quick_ui
 
 /// Dictation ending, whatever ended it: a click on its floating mic, Esc, the Dictation key, its own timeout. Dictation's
 /// input method (DictationIM) posts the distributed notification `DictationIMNotificationDidExitDictationMode` when it
@@ -109,11 +110,23 @@ enum QCDictation {
         inputSource((field as? NSTextView)?.inputContext) == sourceID
     }
 
-    /// Whether Dictation is turned off in macOS (System Settings ▸ Keyboard ▸ Dictation); a setting not found counts as
-    /// on, and starting it then simply does nothing.
-    static var isOff: () -> Bool = {
-        (UserDefaults(suiteName: "com.apple.HIToolbox")?.object(forKey: "AppleDictationAutoEnable") as? Int) == 0
+    /// Whether Dictation is turned off in macOS, and by whom: read-only, from the system's own preferences, nothing started
+    /// and no permission asked. System Settings ▸ Keyboard ▸ Dictation writes `AppleDictationAutoEnable` (HIToolbox) and
+    /// `Dictation Enabled` (assistant.support); either one saying 0 is off. An administrator's profile can forbid it
+    /// (`allowDictation` false in com.apple.applicationaccess, a managed preference). A setting not found counts as on, and
+    /// starting it then simply does nothing.
+    static func systemState() -> QCDictationUnavailable? {
+        func flag(_ domain: String, _ key: String) -> Bool? {
+            (UserDefaults(suiteName: domain)?.object(forKey: key) as? NSNumber)?.boolValue
+        }
+        if CFPreferencesCopyAppValue("allowDictation" as CFString, "com.apple.applicationaccess" as CFString) as? Bool == false { return .blocked }
+        if flag("com.apple.HIToolbox", "AppleDictationAutoEnable") == false { return .off }
+        if flag("com.apple.assistant.support", "Dictation Enabled") == false { return .off }
+        return nil
     }
+
+    /// Whether Dictation can't run (off in macOS or not allowed); a check replaces it.
+    static var isOff: () -> Bool = { systemState() != nil }
 
     /// The one line said when it is off (once a run), and when it didn't start.
     static let offWords = "Dictation is off: System Settings ▸ Keyboard ▸ Dictation."

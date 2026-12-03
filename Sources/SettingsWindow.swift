@@ -1135,6 +1135,8 @@ struct GeneralSample {
     var models: [QuickChatModelEntry]? = nil
     /// The part of the Instructions box a picture shows (scrolled to).
     var part: QuickChatInstructions.Part = .custom
+    /// What the Voice input row finds about this Mac (a picture holds no Mac's facts: everything works unless it says so).
+    var voice = QCVoiceInputAvailability()
 }
 
 /// General: the sub-page the strip's track chose, APP (one card, one grid: every label on the left, every control in the
@@ -1353,8 +1355,8 @@ struct ChatCard: View {
     @State private var active: QuickChatInstructions.Part = .custom
     @State private var jump: SJump?
     @State private var jumpID = 0
-    /// Why "On this Mac" can't run here, once looked at (nil: it can, or not looked at yet).
-    @State private var voiceUnavailable: QCVoiceInputUnavailable?
+    /// Which Voice input choices can work here, once looked at (everything can until then, and in pictures and checks).
+    @State private var voiceAvailability = QCVoiceInputAvailability()
     @Environment(\.face) private var face
 
     var body: some View {
@@ -1375,23 +1377,23 @@ struct ChatCard: View {
                 }
             }
             GridLine(label: "Links and search") {
-                VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { state.settings.webLinks },
-                                          set: { state.settings.webLinks = $0; state.save() }), on: "", off: "")
-                    note(state.settings.webLinks
-                         ? "Claude can open links and search the web. Pages count toward your usage."
-                         : "Claude can't open links or search the web; a link in a message is only text.", face.muted)
-                }
+                // the words beside the switch (its own way of saying what it does), not under it: the Voice input row below now
+                // has two lines of its own, and the page is held to General's height
+                SSwitch(isOn: Binding(get: { state.settings.webLinks },
+                                      set: { state.settings.webLinks = $0; state.save() }),
+                        on: "Claude can open links and search the web. Pages count toward your usage.",
+                        off: "Claude can't open links or search the web; a link in a message is only text.")
             }
-            // the row is quick_ui's (QCVoiceInputRow); the choices are this page's own KeySegments, like the rows above
+            // the row is quick_ui's (QCVoiceInputRow): the choices drawn like the rows above (this page's track and key), a choice
+            // that can't work here dimmed, and a quiet line under them
             GridLine(label: "Voice input") {
-                QCVoiceInputRow(note: QCVoiceInputWords.note(state.settings.voiceInput, unavailable: voiceUnavailable), noteColor: face.muted,
-                                help: QCVoiceInputWords.help(state.settings.voiceInput)) {
-                    KeySegments(choices: QCVoiceInputChoice.allCases.map { .init(id: $0.rawValue, title: $0.title) },
-                                selected: state.settings.voiceInput.rawValue) { id in
-                        if let c = QCVoiceInputChoice(rawValue: id) { state.settings.voiceInput = c; state.save() }
-                    }
-                }
+                QCVoiceInputRow(choice: state.settings.voiceInput, availability: voiceNow,
+                                look: QCVoiceInputLook(legend: face.legend, trackLegend: face.trackLegend, legendShadow: face.legendShadow,
+                                                       legendShadowY: face.legendShadowY, note: face.muted, link: face.soft),
+                                track: { WellShape(well: face.track, radius: 5) },
+                                key: { RaisedShape(finish: face.key, radius: 3) },
+                                pick: { c in state.settings.voiceInput = c; state.save() },
+                                open: { QCVoice.openSettings($0) })
             }
             GridLine(label: "Instructions", fill: true) { instructionsField }
         }
@@ -1401,14 +1403,22 @@ struct ChatCard: View {
         .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))) { _ in
             Task { await lookAtVoice() }
         }
+        // Dictation or the microphone switched on in System Settings (the row's link opens it): coming back looks again
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await lookAtVoice() }
+        }
     }
 
-    /// Whether "On this Mac" can run here, looked at when the page opens (the language, macOS, the microphone's permission):
-    /// the row's quiet line says so when it can't. Not in a picture of the settings or in a check (they hold no Mac's facts).
+    /// Which Voice input choices can work here, looked at when the page opens (macOS, the language, the microphone's permission,
+    /// whether Dictation is on): a choice that can't is dimmed and its reason is in the row. Not in a picture of the settings or
+    /// in a check (they hold no Mac's facts).
     private func lookAtVoice() async {
         guard sample == nil, !QCQuiet.on else { return }
-        voiceUnavailable = await QCVoice.unavailability(QuickChat.voiceSystem)
+        voiceAvailability = await QCVoice.availability(QuickChat.voiceSystem)
     }
+
+    /// What the row shows: a picture's own sample, else what was looked at.
+    private var voiceNow: QCVoiceInputAvailability { sample?.voice ?? voiceAvailability }
 
     /// Claude Code's list for the default profile's account in use (new chats start there), as last given; nil before
     /// a chat on it has started once.
@@ -1450,13 +1460,6 @@ struct ChatCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func note(_ t: String, _ c: Color, lamp: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if lamp { LED(color: c, size: 6).alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 } }
-            Text(t).font(.system(size: 11)).foregroundStyle(c == face.muted ? c : c.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 
@@ -1596,6 +1599,16 @@ enum SettingsRender {
                 .init(value: "fable", displayName: "Fable 5.1", efforts: ["low", "medium", "high", "xhigh", "max"]),
                 .init(value: "claude-opus-4-8", displayName: "Opus 4.8", efforts: ["low", "medium", "high"])]
             if page == "general-fable" { st.settings.model = .fable; st.settings.thinking = .max }
+            // the Voice input row's cases (chat-voice-off: Automatic with macOS Dictation turned off and its link, chat-voice-ru:
+            // On this Mac chosen with Russian on the keyboard, chat-voice-mic: its microphone refused, with its link,
+            // chat-voice-none: Russian and Dictation off too)
+            // (a picture holds the choice with the longest note, macOS Dictation's two lines, not the one saved on this Mac)
+            var voice = QCVoiceInputAvailability()
+            st.settings.voiceInput = .dictation
+            if page == "chat-voice-off" { st.settings.voiceInput = .automatic; voice.dictation = .off }
+            if page == "chat-voice-mic" { st.settings.voiceInput = .onThisMac; voice.onThisMac = .microphone }
+            if page == "chat-voice-ru" || page == "chat-voice-none" { st.settings.voiceInput = .onThisMac; voice.onThisMac = .language("Russian") }
+            if page == "chat-voice-none" { voice.dictation = .off }
             if page == "general-haiku" { st.settings.thinking = .max }
             if page.hasSuffix("noweb") { st.settings.webLinks = false }
             // General ▸ Chat, with Custom instructions in sample text only: chat (empty box), chat-custom (the example),
@@ -1625,7 +1638,8 @@ enum SettingsRender {
                                            : page == "general-kept" ? QuickChatShortcut.controlSpace.title + " switches to the previous input source in macOS." : nil,
                                        registered: page == "general-taken" ? QuickChatShortcut.optionSpace.title + " is taken by another app." : nil,
                                        models: page == "general-nolist" ? nil : models,
-                                       part: page.contains("builtin") ? .builtIn : .custom)
+                                       part: page.contains("builtin") ? .builtIn : .custom,
+                                       voice: voice)
             view = AnyView(GeneralPage(state: st, store: ProfileStore.shared, sample: sample))
         }
         let whole = VStack(alignment: .leading, spacing: 14) {
