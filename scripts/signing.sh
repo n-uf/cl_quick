@@ -15,13 +15,15 @@ notary_profile="${CL_NOTARY_PROFILE:-}"
 # sign PATH [codesign options...]: ad hoc without CL_SIGN_ID, the very command build.sh always ran (its errors hidden, as
 # before); with it, the Developer ID, the hardened runtime and a secure timestamp, errors shown. Never --deep: build.sh
 # signs inside out, each nested piece before the bundle that seals it (today there is only the app: see sign_plan).
-# No entitlements are passed: under the hardened runtime cl_quick needs none (docs/signing.md ▸ Entitlements).
+# Under the hardened runtime cl_quick needs one entitlement, Apple Events (Open on a Waiting on you row brings a Terminal or
+# iTerm window forward): Signing/cl_quick.entitlements, passed under a Developer ID only (docs/signing.md ▸ Entitlements).
+sign_entitlements="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Signing/cl_quick.entitlements"
 sign() {
   local path="$1"; shift
   if [ -z "$sign_id" ]; then
     codesign --force --sign - "$@" "$path" 2>/dev/null
   else
-    codesign --force --sign "$sign_id" --options runtime --timestamp "$@" "$path"
+    codesign --force --sign "$sign_id" --options runtime --timestamp --entitlements "$sign_entitlements" "$@" "$path"
   fi
 }
 
@@ -30,7 +32,7 @@ sign() {
 # linked into it), so the app is the one thing to sign. A nested piece added later goes into this list and into build.sh,
 # before the app.
 sign_plan=(
-  "cl_quick.app|the app (local.n-uf.cl-quick), no entitlements"
+  "cl_quick.app|the app (local.n-uf.cl-quick), one entitlement: Apple Events (Signing/cl_quick.entitlements)"
 )
 
 # The identity's line in this Mac's Keychain, or nothing (no secret read: find-identity lists names and hashes only).

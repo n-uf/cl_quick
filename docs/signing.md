@@ -67,14 +67,15 @@ commit and tag, as today):
 
 ## Entitlements under the hardened runtime
 
-cl_quick needs **none**, so there is no entitlements file and none is passed to `codesign`. The hardened runtime blocks a
-few things unless an entitlement allows them; what cl_quick does, checked one by one in `Sources/` and in the cl_kit
-modules it links:
+cl_quick needs **one**, Apple Events (since "Waiting on you": Open brings a Terminal or iTerm window forward), in
+`Signing/cl_quick.entitlements`, which `scripts/signing.sh` passes to `codesign` under a Developer ID only (an ad hoc build has no
+hardened runtime and needs none). The hardened runtime blocks a few things unless an entitlement allows them; what cl_quick
+does, checked one by one in `Sources/` and in the cl_kit modules it links:
 
 | What cl_quick does | Under the hardened runtime | Entitlement |
 |---|---|---|
 | Receives a `cl-quick://` link (`kAEGetURL`, `handleURLEvent`) | Receiving Apple Events is allowed | None |
-| Sends Apple Events | It doesn't: no `NSAppleScript`, no `AESend`, no Scripting Bridge in `Sources/`. cl_kit's sign-in can open Terminal through `/usr/bin/osascript`, but only for its `.scripted` window, which cl_quick doesn't use: it takes the default `.settingsFile` window (Terminal opens a settings file like any document) | None: no `com.apple.security.automation.apple-events`, no `NSAppleEventsUsageDescription` |
+| Sends Apple Events | Only for Open on a Waiting on you row of a terminal session (`Sources/WaitingOpen.swift`): `AEDeterminePermissionToAutomateTarget` (macOS asks the person once) and `NSAppleScript` to the running Terminal or iTerm, to read its tabs' ttys and select one; never at launch, never to an app that isn't running. cl_kit's sign-in can open Terminal through `/usr/bin/osascript`, but only for its `.scripted` window, which cl_quick doesn't use: it takes the default `.settingsFile` window (Terminal opens a settings file like any document) | `com.apple.security.automation.apple-events`, and `NSAppleEventsUsageDescription` in Info.plist (`build.sh`) |
 | Runs `claude` (the chat, the sign-in) and other tools as child processes | Allowed: they are separate programs with their own signatures; the runtime's limits don't pass to them | None |
 | WebKit (`WKWebView` in the HTML preview and the inline pages) | The page runs in WebKit's own processes, which hold their own JIT rights; the app itself maps no executable memory | None (no `allow-jit`) |
 | Carbon hot key (`RegisterEventHotKey`, `Shortcut.swift`) | Allowed, and needs no Accessibility permission | None |
@@ -88,8 +89,8 @@ modules it links:
 This is read from the code, not yet tried under a Developer ID. The first hardened build should be tried once: a chat
 (starts `claude`), Add an account… (the sign-in's Terminal window), the HTML preview, the global shortcut, Dictation and
 Read aloud, Open at login, the Ask cl_quick service. If a feature is blocked, macOS's log says which entitlement
-(`log stream --predicate 'process == "cl_quick"'`), and it goes into a `Signing/cl_quick.entitlements` file that
-`build.sh` passes under a Developer ID only.
+(`log stream --predicate 'process == "cl_quick"'`), and it goes into `Signing/cl_quick.entitlements`, which `build.sh`
+passes under a Developer ID only.
 
 **Bundle identifier** stays `local.n-uf.cl-quick`. A Developer ID signature doesn't need it registered with Apple.
 
