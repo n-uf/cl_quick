@@ -61,7 +61,8 @@ func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CG
                        onDeny: { id, digest in waiting.deny(id, digest: digest) },
                        onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
                        onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice,
-                       listHeight: listHeight, onExpandedChange: onExpandedChange, onClear: onClear, onClearAll: onClearAll)
+                       listHeight: listHeight, onExpandedChange: onExpandedChange,
+                       onClear: onClear ?? { waiting.clear($0) }, onClearAll: onClearAll ?? { waiting.clearAll() })          // Clear only hides (WaitingModel.clear)
 }
 
 struct QCBar: View {
