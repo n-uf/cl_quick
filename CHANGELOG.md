@@ -4,6 +4,18 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Waiting on you, after the review.** Allow is live only once the row is opened and its whole request is on screen, for every
+  permission row (the row's own line is cut at about 45 characters, so a command that ends "npm publish" past the cut used to get
+  a live Allow). A value that runs code (`$(…)`, a backtick, `<(`, `;`, `|`, `&`, `${`) is never masked, so what runs is what is
+  read (`GITHUB_TOKEN="$(… | sh)"` was shown as `GITHUB_TOKEN=••••••`); when something was masked, the opened row says in one plain line
+  that part of it is hidden. Open finds the Terminal tab: the separator in its list scripts is made by its code outside the `tell`
+  (inside it, a bare `tab` is the terminal's class). The row carries the digest it shows and Allow and Deny hand it back; a notice
+  (why a key couldn't do its job) is drawn as one quiet line under the strip and clears itself. Profiles on one Claude folder share
+  one log, one ask folder, one listener and one pair of entries (keyed by the folder's real path); turning one off leaves them to
+  the other, and an undo after a refused install never removes entries another profile relies on. The switch flipped off while the
+  Allow is open cancels it; removing a profile turns it off first; the settings backups keep the newest three per folder and kind;
+  a turn-on that finishes after quit starts no listener; a transcript is read only as a real file under the real
+  `<Claude folder>/projects/` (links resolved).
 - **Waiting on you, the logic (the views are the UI module's).** cl_kit v26.12.0 is vendored (`Waiting.Ask`). Per profile,
   Settings ▸ the profile ▸ In the chat has one switch, **Waiting on you**. Flipped on, it asks once (Cancel / Allow, a
   collapsed Details, in plain words) and only then adds two small entries to that profile's Claude Code settings, through the
