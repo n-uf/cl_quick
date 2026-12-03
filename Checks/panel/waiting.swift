@@ -213,7 +213,7 @@ import quick_ui
     let whole = look("3b-script-whole", [long, edit], WaitingListState(open: true, selected: "w3", expanded: "w3", fullShown: ["w3"]), openRows: 2, keyRows: 2)
     if let c = capped, let w = whole, c.smalls.count == 2, w.smalls.count == 2 {
         check("waiting script: the box is capped at six lines of the 34, Allow is dimmed (under Open's own lift)", c.smalls[0].lift < c.openLift && c.smalls[0].lift > 1, "\(c.smalls[0].lift) open \(c.openLift)")
-        check("waiting script: with the whole request on screen Allow is the lit key", w.smalls[0].lift > w.openLift + 3 && abs(w.smalls[0].lift - w.smalls[1].lift) < 6,   // the opened row's fill is lighter, so its step reads a little smaller "\(w.smalls[0].lift) \(w.smalls[1].lift)")
+        check("waiting script: with the whole request on screen Allow is the lit key", w.smalls[0].lift > w.openLift + 3 && abs(w.smalls[0].lift - w.smalls[1].lift) < 6, "\(w.smalls[0].lift) \(w.smalls[1].lift)")   // the opened row's fill is lighter, so its step reads a little smaller
         check("waiting script: the whole box is taller than the capped one by the 10 lines past the sixth (up to the sixteen-line cap)", CGFloat(w.rep.pixelsHigh - c.rep.pixelsHigh) / scale >= 10 * 17 - 4, "\(w.rep.pixelsHigh) \(c.rep.pixelsHigh)")
         check("waiting script: another row's Allow is not dimmed by it", c.smalls[1].lift > c.openLift + 3, "\(c.smalls[1].lift)")
     }
