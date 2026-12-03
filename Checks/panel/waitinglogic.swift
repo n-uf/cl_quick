@@ -394,10 +394,16 @@ func waitingLogicChecks() {
 
         // the decision, with a stand-in for the system
         final class Sys {
-            var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:], logs: [String] = [], refuseActivate = false
+            var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:], logs: [String] = [], refuseActivate = false, listFails: WaitingOpen.Script?, focusFails: WaitingOpen.Script?
             var system: WaitingOpen.System {
                 WaitingOpen.System(isRunning: { self.running.contains($0) }, permission: { self.permAsked.append($0); return self.perm[$0] ?? .allowed },
-                                   run: { s in self.scripts.append(s); if s.contains("repeat with w in windows") { return self.lists[s.contains("iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"] }; return "" },
+                                   run: { s in
+                                       self.scripts.append(s)
+                                       let isList = s.contains("repeat with w in windows")
+                                       if let f = isList ? self.listFails : self.focusFails { return f }
+                                       if isList { return self.lists[s.contains("iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"].map { .ok($0) } ?? .failed(code: -1, message: "no list") }
+                                       return .ok("")
+                                   },
                                    activate: { self.activated.append($0); return self.running.contains($0) && !self.refuseActivate }, ttyOfProcess: { self.ttys[$0] },
                                    log: { self.logs.append($0) })
             }
@@ -434,6 +440,19 @@ func waitingLogicChecks() {
         s = Sys()
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: the Claude app not running: a note, it is not started", { if case .note = o { return s.activated.isEmpty }; return false }())
+        // AppleScript errors are never swallowed: said in words, logged with the error number
+        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list; s.listFails = .failed(code: -1743, message: "Not authorized to send Apple events to Terminal.")
+        o = WaitingOpen.open(bind(.terminal), system: s.system)
+        check("open: macOS refusing the Apple events (-1743) at the list script is the Automation note, logged with its number", { if case .needsAutomation = o { return s.logs.contains { $0.contains("-1743") } && s.activated == ["com.apple.Terminal"] }; return false }(), "\(o) \(s.logs)")
+        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list; s.listFails = .failed(code: -600, message: "Application isn't running.")
+        o = WaitingOpen.open(bind(.terminal), system: s.system)
+        check("open: another failure of the list script says the terminal didn't answer, brings it forward and logs the error", { if case .terminalOnly(let w) = o { return w.contains("didn't answer") && s.logs.contains { $0.contains("error=-600") } && s.activated == ["com.apple.Terminal"] }; return false }(), "\(o) \(s.logs)")
+        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list; s.focusFails = .failed(code: -1728, message: "Can't get window.")
+        o = WaitingOpen.open(bind(.terminal), system: s.system)
+        check("open: the focus script failing: the terminal comes forward as an app, a note says so and the error is logged", { if case .terminalOnly = o { return s.logs.contains { $0.contains("focus error=-1728") } && s.activated == ["com.apple.Terminal"] }; return false }(), "\(o) \(s.logs)")
+        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list
+        o = WaitingOpen.open(bind(.terminal), system: s.system)
+        check("open: a found tab is logged with its tty and place, no row text", o == .shown && s.logs.contains { $0.contains("tty=ttys007") && $0.contains("window=11") && $0.contains("focus ok") }, "\(s.logs)")
         s = Sys(); s.running = ["com.anthropic.claudefordesktop"]; s.refuseActivate = true
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: LaunchServices refusing the Claude app is said (never a silent nothing) and logged", { if case .note(let w) = o { return !w.isEmpty && s.logs.contains { $0.contains("claudeApp") && $0.contains("refused") } }; return false }(), "\(o) \(s.logs)")

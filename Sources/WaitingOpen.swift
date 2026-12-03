@@ -140,13 +140,27 @@ enum WaitingOpen {
 
     enum Permission: Equatable { case allowed, denied, notRunning }
 
+    /// What an AppleScript came to.
+    enum Script: Equatable {
+        case ok(String)
+        case failed(code: Int, message: String)
+        /// -1743 (not allowed to send Apple events to the app) and -1744 (it would need the person's consent).
+        var isRefusal: Bool { if case .failed(let c, _) = self { return c == -1743 || c == -1744 }; return false }
+        var logWords: String {
+            switch self {
+            case .ok: return "ok"
+            case .failed(let c, let m): return "error=\(c) \(m.prefix(120))"
+            }
+        }
+    }
+
     /// What Open needs from the system.
     struct System {
         var isRunning: (String) -> Bool
         /// Asks macOS whether cl_quick may control the app; it asks the person the first time (and only then).
         var permission: (String) -> Permission
-        /// Runs an AppleScript; nil when it failed.
-        var run: (String) -> String?
+        /// Runs an AppleScript: its text result, or the error macOS gave (number and message).
+        var run: (String) -> Script
         /// Brings an app forward as an app; false when it isn't running or LaunchServices refused.
         var activate: (String) -> Bool
         /// The terminal a process is on (`ttys003`), when the request didn't say.
@@ -185,27 +199,49 @@ enum WaitingOpen {
             return .note("This one can't be brought forward from here.")
         case .terminal:
             guard let tty = normalize(b.tty) ?? b.pid.flatMap({ s.ttyOfProcess($0) }) else {
+                s.log("open place=terminal result=no-tty pid=\(b.pid.map(String.init) ?? "none")")
                 return .note("cl_quick can't tell which window this session is in.")
             }
             var anyRunning = false
             var denied: Terminal?
+            var broke: (Terminal, String)?          // a terminal that didn't answer: which, and its error
             for t in Terminal.allCases where s.isRunning(t.bundleID) {
                 anyRunning = true
                 switch s.permission(t.bundleID) {
                 case .notRunning: continue
-                case .denied: denied = denied ?? t; continue
+                case .denied: s.log("open place=terminal app=\(t.name) permission=denied"); denied = denied ?? t; continue
                 case .allowed: break
                 }
-                guard let listed = s.run(listScript(t)) else { continue }
-                if let tab = pick(parse(listed, terminal: t), tty: tty) {
-                    return s.run(focusScript(tab)) != nil ? .shown : .terminalOnly("\(t.name) didn't bring the window forward.")
+                let listed = s.run(listScript(t))
+                guard case .ok(let out) = listed else {
+                    s.log("open place=terminal app=\(t.name) list \(listed.logWords)")
+                    if listed.isRefusal { denied = denied ?? t } else { broke = broke ?? (t, listed.logWords) }
+                    continue
                 }
+                let tabs = parse(out, terminal: t)
+                if let tab = pick(tabs, tty: tty) {
+                    let focused = s.run(focusScript(tab))
+                    s.log("open place=terminal app=\(t.name) tty=\(tty) window=\(tab.window) tab=\(tab.tab) focus \(focused.logWords)")
+                    if case .ok = focused { return .shown }
+                    _ = s.activate(t.bundleID)
+                    return focused.isRefusal
+                        ? .needsAutomation("To bring the exact window forward, allow cl_quick to control \(t.name): System Settings, Privacy & Security, Automation.")
+                        : .terminalOnly("\(t.name) didn't bring the window forward.")
+                }
+                s.log("open place=terminal app=\(t.name) tty=\(tty) tabs=\(tabs.count) result=not-found")
             }
             if let d = denied {
                 _ = s.activate(d.bundleID)
                 return .needsAutomation("To bring the exact window forward, allow cl_quick to control \(d.name): System Settings, Privacy & Security, Automation.")
             }
-            if !anyRunning { return .note("No terminal window with this session is open.") }
+            if let (t, _) = broke {
+                _ = s.activate(t.bundleID)
+                return .terminalOnly("\(t.name) didn't answer, so its window couldn't be found.")
+            }
+            if !anyRunning {
+                s.log("open place=terminal tty=\(tty) result=no-terminal-running")
+                return .note("No terminal window with this session is open.")
+            }
             return .note("That window wasn't found; it may have been closed.")
         }
     }
@@ -246,13 +282,18 @@ enum WaitingOpen {
     }
 
     /// AppleScript through the system's own interpreter, on the main thread (NSAppleScript's rule).
-    private static func realRun(_ source: String) -> String? {
-        var result: String?
+    private static func realRun(_ source: String) -> Script {
+        var result = Script.failed(code: -1, message: "the script didn't start")
         let work = {
             var error: NSDictionary?
-            guard let script = NSAppleScript(source: source) else { return }
+            guard let script = NSAppleScript(source: source) else { result = .failed(code: -1, message: "the script didn't compile"); return }
             let d = script.executeAndReturnError(&error)
-            if error == nil { result = d.stringValue ?? "" }
+            if let error {
+                result = .failed(code: (error[NSAppleScript.errorNumber] as? Int) ?? -1,
+                                 message: (error[NSAppleScript.errorMessage] as? String) ?? "no message")
+            } else {
+                result = .ok(d.stringValue ?? "")
+            }
         }
         if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
         return result
