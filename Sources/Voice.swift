@@ -7,14 +7,15 @@
 //   - SpeechTranscriber supports that locale and its assets are installed: SpeechTranscriber (`.transcriber(locale)`);
 //   - supported but not installed: Dictation this time, and the assets are asked for in the background (AssetInventory:
 //     Apple's own, system-managed language assets; cl_quick never bundles or downloads a model itself), no waiting;
-//   - an older macOS, an unsupported language (Russian, Ukrainian), no microphone permission, or the trial switch says so:
+//   - an older macOS, an unsupported language (Russian, Ukrainian), no microphone permission, or the Voice input setting says so:
 //     Dictation exactly as before (`.dictation(reason)`).
 // The result is a value (QCVoiceEngine) the model keeps, so the mic button can show it (the mark on the mic for Dictation).
 //
-// The trial switch: the defaults key `voiceEngine` of this app, `auto` (default), `transcriber` or `dictation`:
-//   defaults write local.n-uf.cl-quick voiceEngine dictation
-// `transcriber` is `auto` that doesn't give up on missing assets: it installs them first and then starts (the button stays
-// "starting" until they are in). Everything else that makes SpeechTranscriber impossible still ends in Dictation.
+// The choice is the person's, in Settings ▸ Chat ▸ Voice input (QCVoiceInputChoice, saved with the other settings):
+// Automatic (`auto`, the default), On this Mac (`transcriber`) or macOS Dictation (`dictation`). `transcriber` is `auto` that
+// doesn't give up on missing assets: it installs them first and then starts (the button stays "starting" until they are in).
+// Everything else that makes SpeechTranscriber impossible (an older macOS, a language it doesn't support, a refused
+// microphone) still ends in Dictation, and the Settings row says so in one quiet line (QCVoice.unavailability).
 //
 // The words arrive as marked (provisional) text at the caret, replaced in place by each newer volatile result, and a final
 // result commits (QCVoiceInsert). Audio lives in memory only: AVAudioEngine buffers go straight to the analyzer; nothing is
@@ -31,7 +32,7 @@ import quick_ui
 
 /// Why Dictation is the engine (this time).
 enum QCVoiceReason: Equatable {
-    /// The trial switch says Dictation.
+    /// The Voice input setting says macOS Dictation.
     case chosen
     /// macOS before 26: no SpeechTranscriber.
     case oldMacOS
@@ -55,11 +56,17 @@ enum QCVoiceEngine: Equatable {
     var isTranscriber: Bool { if case .transcriber = self { return true } else { return false } }
 }
 
-/// The trial switch: the `voiceEngine` defaults value.
+/// How the voice engine is picked: the Voice input setting as the engine choice reads it.
 enum QCVoiceMode: String {
     case auto, transcriber, dictation
-    /// A defaults value (nil or anything unknown is `auto`).
-    init(_ raw: String?) { self = QCVoiceMode(rawValue: (raw ?? "").trimmingCharacters(in: .whitespaces).lowercased()) ?? .auto }
+    /// Automatic, On this Mac, macOS Dictation.
+    init(_ choice: QCVoiceInputChoice) {
+        switch choice {
+        case .automatic: self = .auto
+        case .onThisMac: self = .transcriber
+        case .dictation: self = .dictation
+        }
+    }
 }
 
 extension QCVoiceEngine {
@@ -70,14 +77,16 @@ extension QCVoiceEngine {
 enum QCMicAccess: Equatable { case granted, undetermined, denied }
 
 extension QuickChat {
-    /// The trial switch (`defaults write local.n-uf.cl-quick voiceEngine auto|transcriber|dictation`). The checks never read this
-    /// Mac's defaults: with QCQuiet on it is Dictation, as before SpeechTranscriber, until a check sets its own.
+    /// The mode a Voice input setting means.
+    static func voiceInputMode(for settings: QuickChatSettings) -> QCVoiceMode { QCVoiceMode(settings.voiceInput) }
+    /// The mode now: the Voice input setting (Settings ▸ Chat). The checks never read this Mac's own settings: with QCQuiet on
+    /// it is Dictation, as before SpeechTranscriber, until a check sets its own.
     static var voiceMode: () -> QCVoiceMode = {
-        QCQuiet.on ? .dictation : QCVoiceMode(UserDefaults.standard.string(forKey: "voiceEngine"))
+        QCQuiet.on ? .dictation : voiceInputMode(for: QuickChat.shared.settings)
     }
     /// What the engine choice asks the Mac (a check replaces it).
     static var voiceSystem = QCVoiceSystem.live
-    /// A SpeechTranscriber run for a locale (`installFirst`: the trial switch's `transcriber`); nil where there is none. A check
+    /// A SpeechTranscriber run for a locale (`installFirst`: the setting is On this Mac); nil where there is none. A check
     /// replaces it with a stand-in that never touches the microphone.
     static var voiceMake: (Locale, Bool) -> QCVoiceRecognizing? = { locale, installFirst in
         if #available(macOS 26, *) { return QCTranscriberRun(locale: locale, installFirst: installFirst) }
@@ -175,6 +184,24 @@ enum QCVoice {
         if mode == .transcriber { return .transcriber(locale) }          // the run installs them first
         if install { system.install(locale) }
         return .dictation(.assetsMissing(locale))
+    }
+
+    /// Why "On this Mac" can't work now, for the Settings row's quiet line: nil when it can (assets still to be installed count as
+    /// can: that choice installs them). Looks only; nothing is installed or asked of the person.
+    @MainActor
+    static func unavailability(_ system: QCVoiceSystem) async -> QCVoiceInputUnavailable? {
+        switch await choose(system, mode: .auto, install: false) {
+        case .transcriber, .dictation(.assetsMissing): return nil
+        case .dictation(let reason):
+            switch reason {
+            case .oldMacOS: return .oldMacOS
+            case .unavailable: return .thisMac
+            case .microphoneDenied: return .microphone
+            case .unsupportedLanguage(let code):
+                return .language(code.isEmpty ? nil : Locale(identifier: "en").localizedString(forLanguageCode: code))
+            case .chosen, .assetsMissing, .failed: return nil
+            }
+        }
     }
 
     // MARK: Apple's assets (macOS 26+)
@@ -357,7 +384,7 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
     @MainActor private var restarts: [Date] = []
     @MainActor private var chain: Task<Void, Never>?
 
-    /// `installFirst`: the assets are installed first when they aren't (the trial switch's `transcriber`).
+    /// `installFirst`: the assets are installed first when they aren't (the setting is On this Mac).
     init(locale: Locale, installFirst: Bool) { self.locale = locale; self.installFirst = installFirst }
 
     private var isEnded: Bool { lock.lock(); defer { lock.unlock() }; return ended }

@@ -55,6 +55,8 @@ struct QuickChatSettings: Codable, Equatable {
     var thinking: QuickChatThinking = .off
     /// Return during Dictation: shows the transcript first by default (a key missing from the file is the default).
     var dictationReturn: QuickChatDictationReturn = .showFirst
+    /// Voice input (Settings ▸ Chat): Automatic by default (a key missing from the file, or one that isn't a choice, is the default).
+    var voiceInput: QCVoiceInputChoice = .automatic
     /// cl_audit's quick chat settings were looked at once, on the first run.
     var importedFromAudit = false
     /// About once a day, ask GitHub whether a newer release exists (Updates.swift); a key missing from the file is on.
@@ -79,6 +81,7 @@ struct QuickChatSettings: Codable, Equatable {
         model = (try? c.decodeIfPresent(QuickChatModelChoice.self, forKey: .model)) ?? .haiku
         thinking = (try? c.decodeIfPresent(QuickChatThinking.self, forKey: .thinking)) ?? .off
         dictationReturn = (try? c.decodeIfPresent(QuickChatDictationReturn.self, forKey: .dictationReturn)) ?? .showFirst
+        voiceInput = (try? c.decodeIfPresent(QCVoiceInputChoice.self, forKey: .voiceInput)) ?? .automatic
         importedFromAudit = (try? c.decodeIfPresent(Bool.self, forKey: .importedFromAudit)) ?? false
         checkForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)) ?? true
         webLinks = (try? c.decodeIfPresent(Bool.self, forKey: .webLinks)) ?? true
@@ -1928,8 +1931,10 @@ final class QuickChat {
     func settingsChanged(_ s: QuickChatSettings) {
         var rest = s; rest.instructions = settings.instructions
         let onlyInstructions = s.instructions != settings.instructions && rest == settings
+        let voiceChanged = s.voiceInput != settings.voiceInput
         settings = s
         s.save()
+        if voiceChanged { refreshVoiceEngine() }          // the mic shows what its next start would use
         model.webSettingChanged(s.webLinks)
         model.instructionsSettingChanged(s.instructions)
         if onlyInstructions { return }
@@ -2137,8 +2142,8 @@ final class QuickChat {
         if !p.isKeyWindow { p.makeKey() }
         p.focusField()
         model.dictation = .starting
-        // the whole start (the choice, the microphone question, the engine) is timed from here; the trial switch's
-        // `transcriber` may be installing assets, which is as long as it takes
+        // the whole start (the choice, the microphone question, the engine) is timed from here; the setting On this Mac
+        // may be installing a language, which is as long as it takes
         if mode != .transcriber { armVoiceWatchdog(generation) }
         Task { @MainActor [weak self, weak p] in
             let engine = await QCVoice.choose(Self.voiceSystem, mode: mode)
@@ -2261,7 +2266,7 @@ final class QuickChat {
     private var voicePreview = 0
     /// A run, or a start choosing its engine.
     var voiceBusy: Bool { voiceRun != nil || voiceChoosing }
-    /// SpeechTranscriber that doesn't listen within this many seconds (not for the trial switch's `transcriber`, which may be
+    /// SpeechTranscriber that doesn't listen within this many seconds (not for the setting On this Mac, which may be
     /// installing assets first) gives way to Dictation.
     static var voiceStartTimeout: TimeInterval = 10
     /// How long a user's stop waits for SpeechTranscriber's last results (Return and Send keep the last words).

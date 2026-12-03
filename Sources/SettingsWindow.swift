@@ -14,6 +14,7 @@ import ProfileCore
 import Runs
 import ServiceManagement
 import SwiftUI
+import quick_ui
 
 enum SettingsPage: Hashable {
     case general, profile(String), add
@@ -1327,6 +1328,8 @@ struct ChatCard: View {
     @State private var active: QuickChatInstructions.Part = .custom
     @State private var jump: SJump?
     @State private var jumpID = 0
+    /// Why "On this Mac" can't run here, once looked at (nil: it can, or not looked at yet).
+    @State private var voiceUnavailable: QCVoiceInputUnavailable?
     @Environment(\.face) private var face
 
     var body: some View {
@@ -1355,9 +1358,26 @@ struct ChatCard: View {
                          : "Claude can't open links or search the web; a link in a message is only text.", face.muted)
                 }
             }
+            // the row is quick_ui's (QCVoiceInputRow); the choices are this page's own KeySegments, like the rows above
+            GridLine(label: "Voice input") {
+                QCVoiceInputRow(note: QCVoiceInputWords.note(state.settings.voiceInput, unavailable: voiceUnavailable), noteColor: face.muted) {
+                    KeySegments(choices: QCVoiceInputChoice.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                                selected: state.settings.voiceInput.rawValue) { id in
+                        if let c = QCVoiceInputChoice(rawValue: id) { state.settings.voiceInput = c; state.save() }
+                    }
+                }
+            }
             GridLine(label: "Instructions", fill: true) { instructionsField }
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelCatalog.changed)) { _ in modelsTick += 1 }
+        .task { await lookAtVoice() }
+    }
+
+    /// Whether "On this Mac" can run here, looked at when the page opens (the language, macOS, the microphone's permission):
+    /// the row's quiet line says so when it can't. Not in a picture of the settings or in a check (they hold no Mac's facts).
+    private func lookAtVoice() async {
+        guard sample == nil, !QCQuiet.on else { return }
+        voiceUnavailable = await QCVoice.unavailability(QuickChat.voiceSystem)
     }
 
     /// Claude Code's list for the default profile's account in use (new chats start there), as last given; nil before
