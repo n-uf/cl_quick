@@ -79,10 +79,13 @@ enum QCMicAccess: Equatable { case granted, undetermined, denied }
 extension QuickChat {
     /// The mode a Voice input setting means.
     static func voiceInputMode(for settings: QuickChatSettings) -> QCVoiceMode { QCVoiceMode(settings.voiceInput) }
-    /// The mode now: the Voice input setting (Settings ▸ Chat). The checks never read this Mac's own settings: with QCQuiet on
-    /// it is Dictation, as before SpeechTranscriber, until a check sets its own.
-    static var voiceMode: () -> QCVoiceMode = {
-        QCQuiet.on ? .dictation : voiceInputMode(for: QuickChat.shared.settings)
+    /// A check's own answer for the mode (nil: the setting is read).
+    static var voiceMode: (() -> QCVoiceMode)?
+    /// The mode now: the Voice input setting of this chat's own settings (Settings ▸ Chat). The checks never read this Mac's own
+    /// settings: with QCQuiet on it is Dictation, as before SpeechTranscriber, unless a check sets its own.
+    var voiceModeNow: QCVoiceMode {
+        if let own = Self.voiceMode { return own() }
+        return QCQuiet.on ? .dictation : Self.voiceInputMode(for: settings)
     }
     /// What the engine choice asks the Mac (a check replaces it).
     static var voiceSystem = QCVoiceSystem.live
@@ -352,7 +355,9 @@ protocol QCVoiceRecognizing: AnyObject {
     func stop()
     /// A user's stop (the button, ⌘D, Return, Send): stops listening, then waits (the main run loop keeps running, so
     /// callbacks still come) until the analyzer has delivered its last results or `seconds` are up, so the last words are
-    /// in the field before it is read. Returns when that is over; the run is still to be `stop()`ped.
+    /// in the field before it is read. Returns when that is over; the run is still to be `stop()`ped. It runs the main run
+    /// loop itself, so it must never be called from inside a main-queue block or a main-actor Task (the results are delivered
+    /// by the main actor and would wait for the caller).
     func stopGracefully(within seconds: TimeInterval)
 }
 
@@ -414,6 +419,9 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
         }
     }
 
+    /// Must never be called from inside a main-queue block or a main-actor Task: it pumps the main run loop for the analyzer's
+    /// last results, which the main actor delivers, so a caller that holds the main actor or the main queue would starve them
+    /// (QuickChat calls it from event handlers and the model's own synchronous paths only).
     func stopGracefully(within seconds: TimeInterval) {
         guard !isEnded else { return }
         MainActor.assumeIsolated {
@@ -469,7 +477,10 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
                     let final = result.isFinal
-                    self?.deliver { [weak self] in if final { self?.onFinal?(text) } else { self?.onVolatile?(text) } }
+                    // this Task is on the main actor: a result reaches the field right here, in order, and the flushed signal
+                    // below comes after the last of them (a queued block would let the flush end before it ran)
+                    guard let self, !self.isEnded else { continue }
+                    if final { self.onFinal?(text) } else { self.onVolatile?(text) }
                 }
             } catch is CancellationError {} catch { self?.fail(.other(error.localizedDescription)) }
             self?.setFlushed()
