@@ -1360,7 +1360,8 @@ struct ChatCard: View {
             }
             // the row is quick_ui's (QCVoiceInputRow); the choices are this page's own KeySegments, like the rows above
             GridLine(label: "Voice input") {
-                QCVoiceInputRow(note: QCVoiceInputWords.note(state.settings.voiceInput, unavailable: voiceUnavailable), noteColor: face.muted) {
+                QCVoiceInputRow(note: QCVoiceInputWords.note(state.settings.voiceInput, unavailable: voiceUnavailable), noteColor: face.muted,
+                                help: QCVoiceInputWords.help(state.settings.voiceInput)) {
                     KeySegments(choices: QCVoiceInputChoice.allCases.map { .init(id: $0.rawValue, title: $0.title) },
                                 selected: state.settings.voiceInput.rawValue) { id in
                         if let c = QCVoiceInputChoice(rawValue: id) { state.settings.voiceInput = c; state.save() }
