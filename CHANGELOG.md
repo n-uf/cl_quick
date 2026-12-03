@@ -4,6 +4,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Internal: the look comes from cl_ui.** cl_quick now builds the shared look (the faces, keys, wells, switches, settings rows and
+  cards, and the level colours) from [cl_ui](https://github.com/n-uf/cl_ui) v26.12.0, vendored by tag like cl_kit, instead of its
+  own copies; nothing is meant to look or work differently (the recessed tracks and wells of the Std face take cl_ui's lip fix: a
+  shade of 3% or less inside them). The checks and CI now confirm each vendored copy against its tag.
 - **Waiting on you, after the review.** Allow is live only once the row is opened and its whole request is on screen, for every
   permission row (the row's own line is cut at about 45 characters, so a command that ends "npm publish" past the cut used to get
   a live Allow). A value that runs code (`$(…)`, a backtick, `<(`, `;`, `|`, `&`, `${`) is never masked, so what runs is what is
