@@ -70,9 +70,10 @@ jobs:
         if: always()
         run: Checks/silence.sh
 
-      # the shared modules: the vendored cl_kit copy is exactly its tag, and cl_kit's own suites pass on it
-      - name: scripts/vendor.sh --check
-        run: scripts/vendor.sh --check
+      # the shared modules and the look: each vendored copy (cl_kit, cl_ui) is exactly its tag and the tag still names the
+      # recorded commit (network; the build's own `vendor.sh --check` is the offline hash compare), and cl_kit's own suites pass
+      - name: scripts/vendor.sh --check-remote
+        run: scripts/vendor.sh --check-remote
 
       - name: Checks/vendor.sh
         run: Checks/vendor.sh

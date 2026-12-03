@@ -22,6 +22,8 @@
 # CL_NOTARY_PROFILE too, the zip's app and the disk image are notarized and stapled before anything is pushed
 # (scripts/signing.sh, docs/signing.md). Both unset: the build and the release notes are as they always were, with
 # Open Anyway the first time. --local does the same signing and notarizing as --push, only without the push.
+# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh), and
+# it runs scripts/vendor.sh --check-remote first (network: the vendored cl_kit and cl_ui tags still name the recorded commits).
 # Test overrides: CALENDAR_VERSION_TODAY=YYYY-MM-DD, CALENDAR_VERSION_CURRENT=YY.M.R (the second only with --dry-run)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -125,6 +127,13 @@ package() {
   echo "packaged $name $ver: dist/$name.zip $(du -h "dist/$name.zip" | cut -f1), dist/$name.dmg $(du -h "dist/$name.dmg" | cut -f1)"
 }
 
+# What ships is what a tag names: no release, not even --local's zip, while the build would take cl_ui from a worktree (its
+# build.sh --no-install would inherit the variable and build the try into the zip). Found out now, before anything is built.
+if [ -n "${CL_UI_LOCAL:-}" ] && [ $dry = 0 ]; then
+  echo "refusing to release: CL_UI_LOCAL is set ($CL_UI_LOCAL); unset it so the release builds the vendored cl_ui tag" >&2
+  exit 1
+fi
+
 if [ $local_only = 1 ]; then
   package
   exit 0
@@ -164,6 +173,10 @@ else
 fi
 
 if [ $dry = 1 ]; then echo "$next"; exit 0; fi
+
+# the vendored cl_kit and cl_ui are still exactly their tags on the library's side too (the build's own --check is a hash
+# compare of the copy with its pin; the pin and the copy are edited together, so only the tag itself can say it)
+scripts/vendor.sh --check-remote
 
 # Pushing needs the GitHub repo. Refuse before anything changes.
 if [ $push = 1 ]; then

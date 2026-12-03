@@ -3,7 +3,7 @@
 # (scripts/modules.sh) before the module compiles. A module that only draws takes values and closures; it reaches no
 # app state, no file, no process, no other window. Fails with a plain message naming file, line and the rule.
 #   scripts/module-lint.sh <dir>
-# May import: SwiftUI, AppKit, Foundation, and the vendored ProfileCore, AddressPrivacy and MenuRows.
+# May import: SwiftUI, AppKit, Foundation, the vendored cl_ui (the look), and the vendored ProfileCore, AddressPrivacy and MenuRows.
 # Must not contain: import Runs, import ClaudeAuth, UserDefaults, @AppStorage, @SceneStorage, FileManager, Process,
 # NSWorkspace, NSApp, DistributedNotificationCenter, NSOpenPanel, NSSavePanel, DispatchQueue.global, or .shared. The
 # AppKit singletons that are pure UI (NSFontManager.shared, NSColorPanel.shared) are allowed; so is the kit's BlurredAddress,
@@ -12,7 +12,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${1:?usage: module-lint.sh <dir>}"
-allowed='SwiftUI AppKit Foundation ProfileCore AddressPrivacy MenuRows'
+allowed='SwiftUI AppKit Foundation cl_ui ProfileCore AddressPrivacy MenuRows'
 banned='import (Runs|ClaudeAuth)\b|UserDefaults|@AppStorage|@SceneStorage|FileManager|\bProcess\b|NSWorkspace|\bNSApp\b|DistributedNotificationCenter|NSOpenPanel|NSSavePanel|DispatchQueue\.global|\.shared\b'
 fail=0
 for f in "$dir"/*.swift; do
