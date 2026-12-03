@@ -857,7 +857,7 @@ struct ProfilePage: View {
             retry: { _ in switcher.tryAgain(profile, origin: .settings) },
             makeDefault: { state.settings.defaultProfile = profile.id; state.save() },
             setInPicker: { on in var p = profile; p.inPicker = on; store.update(p) },
-            setWaiting: { on in if on { WaitingModel.shared.askToTurnOn(profile.id) } else { WaitingModel.shared.turnOff(profile.id) } },
+            setWaiting: { on in WaitingModel.shared.setSwitch(on, profile.id) },
             cancelWaiting: { WaitingModel.shared.cancelTurnOn(profile.id) },
             allowWaiting: { WaitingModel.shared.allowTurnOn(profile.id) },
             remove: { confirmRemove() })
@@ -934,6 +934,7 @@ struct ProfilePage: View {
         guard a.runModal() == .alertFirstButtonReturn else { return }
         switcher.drop(profile.id)
         switcher.stop(folder: profile.path)          // a sign-in of the signed-out folder too
+        WaitingModel.shared.turnOff(profile.id)          // Waiting on you first (it is queued before the profile list changes); another profile on the same folder keeps its own
         store.remove(profile.id)
         QuickChat.shared.refresh()          // a chat on the removed profile ends with its claude
         state.signingIn.remove(profile.path)

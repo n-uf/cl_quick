@@ -1,5 +1,5 @@
 // Waiting on you, Settings ▸ a profile: the words of its one switch and of the one-time Allow, in plain words (never "hook",
-// the settings file or JSON), and the switch's state as the page draws it. Pure, so Checks/panel/waiting.swift checks them.
+// the settings file or JSON), and the switch's state as the page draws it. Pure, so Checks/panel/waitinglogic.swift checks them.
 
 import Foundation
 import quick_ui

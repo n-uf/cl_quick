@@ -16,10 +16,22 @@
 import ClaudeAuth
 import Foundation
 
-/// Where the pieces for a profile live.
+/// Where the pieces for a Claude Code folder live. Everything is keyed by the folder's real path (links resolved), not by a profile:
+/// two profiles on one folder share one log, one ask folder, one listener and one pair of entries.
 struct WaitingPaths: Equatable {
     var root: URL
-    /// A profile's id as a file name (letters, digits, dashes, dots and underscores; anything else becomes "-").
+
+    /// The key of a Claude Code folder: its last name and eight hex digits of the SHA-256 of its resolved path.
+    static func key(folder: String) -> String {
+        let real = WaitingTranscript.resolved(folder)
+        let name = safe((real as NSString).lastPathComponent)
+        return name + "-" + String(Waiting.Ask.Request.sha256(Data(real.utf8)).prefix(8))
+    }
+
+    /// The profiles that have it on (ids, one per line): which of the profiles sharing a folder asked for it.
+    var onFile: URL { root.appendingPathComponent("profiles-on.txt") }
+
+    /// A name as a file name (letters, digits, dashes, dots and underscores; anything else becomes "-").
     static func safe(_ id: String) -> String {
         let s = String(id.unicodeScalars.map { ($0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0))) ? Character($0) : "-" })
         return s.isEmpty || s.hasPrefix(".") ? "p" + s : s
@@ -32,6 +44,20 @@ struct WaitingPaths: Equatable {
     func backup(_ id: String, _ what: String, at d: Date) -> URL {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"
         return backups.appendingPathComponent("\(Self.safe(id))-\(what)-\(f.string(from: d)).json")
+    }
+
+    /// How many backups of each kind are kept per folder.
+    static let keepBackups = 3
+
+    /// Keeps the newest `keepBackups` backups of each kind of a folder and removes the older ones (the names sort by their time).
+    func pruneBackups(_ id: String) {
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: backups.path)) ?? []
+        for what in ["on-shared", "on-ask", "off-ask", "off-shared", "undo"] {
+            let prefix = "\(Self.safe(id))-\(what)-"
+            let mine = names.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }.sorted()
+            for old in mine.dropLast(Self.keepBackups) { try? fm.removeItem(at: backups.appendingPathComponent(old)) }
+        }
     }
 }
 
@@ -80,7 +106,8 @@ enum WaitingSetup {
     /// `claude`: the `claude` to ask for its version. `now`: for the backups' names.
     static func turnOn(folder: AuthFolder, paths: WaitingPaths, profile id: String, app: String?, claude: String?,
                        base: [String: String] = ProcessInfo.processInfo.environment, now: Date = Date(),
-                       version: ((String) -> String?)? = nil, managed: Waiting.Managed = .mac) -> Result<Void, Failure> {
+                       version: ((String) -> String?)? = nil, managed: Waiting.Managed = .mac,
+                       othersRelyOn: Bool = false) -> Result<Void, Failure> {
         if let off = Waiting.hooksOff(folder: folder, managed: managed) { return .failure(.hooksOff(words(off))) }
         guard let claude else { return .failure(.claudeNotFound) }
         let v = version?(claude) ?? Waiting.claudeVersion(claude: claude, folder: folder, base: base)
@@ -95,6 +122,7 @@ enum WaitingSetup {
             return .failure(.files)
         }
         let wasShared = Waiting.installed(helper: paths.helper, log: paths.log(id), app: app, folder: folder)
+        defer { paths.pruneBackups(id) }
         do {
             try Waiting.install(helper: paths.helper, log: paths.log(id), app: app, folder: folder,
                                 backup: paths.backup(id, "on-shared", at: now), claudeVersion: v)
@@ -103,8 +131,11 @@ enum WaitingSetup {
             try Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask(id), folder: folder,
                                     backup: paths.backup(id, "on-ask", at: now), claudeVersion: v)
         } catch {
-            // never half on: what this call added is taken out again
-            if !wasShared { _ = try? Waiting.remove(helper: paths.helper, folder: folder, backup: paths.backup(id, "undo", at: now)) }
+            // never half on: what this call added is taken out again, but never entries that were there before it, or that another
+            // profile on the same folder relies on
+            if !wasShared && !othersRelyOn {
+                _ = try? Waiting.remove(helper: paths.helper, folder: folder, backup: paths.backup(id, "undo", at: now))
+            }
             return .failure(.settings(settingsWords(error)))
         }
         return .success(())
@@ -115,6 +146,7 @@ enum WaitingSetup {
     /// Turns it off: the Ask entry taken out (and cl_quick's own shared entries too when `removesSharedOnOff`), a backup first.
     static func turnOff(folder: AuthFolder, paths: WaitingPaths, profile id: String, now: Date = Date()) -> Result<Void, Failure> {
         try? FileManager.default.createDirectory(at: paths.backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { paths.pruneBackups(id) }
         do {
             try Waiting.Ask.remove(folder: folder, backup: paths.backup(id, "off-ask", at: now))
             if removesSharedOnOff {

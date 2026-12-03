@@ -23,7 +23,11 @@ struct WaitingProfile: Equatable {
     /// The Claude Code folder.
     var folder: String
     var isDefault: Bool
-    var auth: AuthFolder { AuthFolder(path: folder, isDefault: isDefault) }
+    /// The folder by its real path (links resolved), however the profile spells it: the entries name the folder, so profiles on one
+    /// folder, and a folder reached through a link, must all write and compare the same text.
+    var auth: AuthFolder { AuthFolder(path: WaitingTranscript.resolved(folder), isDefault: isDefault) }
+    /// The folder's key (its real path): everything cl_quick keeps for Waiting is per folder, so profiles on one folder share it.
+    var key: String { WaitingPaths.key(folder: folder) }
 }
 
 /// What the Settings switch shows for a profile.
@@ -93,6 +97,11 @@ final class WaitingModel: ObservableObject {
     private var lastSettingsLook: Date = .distantPast
     private var setupValues: [String: WaitingSetupValue] = [:]
     private var noticeGen = 0
+    /// The profiles that asked for it (ids): of several profiles on one folder, which have it on. Kept in cl_quick's folder.
+    private var onSet: Set<String> = []
+    private var onLoaded = false
+    /// The app is quitting: a change that finishes after `stop()` starts no listener.
+    private var stopped = false
 
     init(config: Config = Config()) { self.config = config }
 
@@ -102,6 +111,7 @@ final class WaitingModel: ObservableObject {
     func start(profiles list: [WaitingProfile]) {
         q.async { [weak self] in
             guard let self else { return }
+            self.stopped = false
             self.profiles = list
             self.reloadSettingsLocked()
             guard self.timer == nil else { return }
@@ -124,6 +134,7 @@ final class WaitingModel: ObservableObject {
     /// The app quits: the listeners stop beating (so no helper asks again), nothing else changes.
     func stop() {
         q.sync {
+            stopped = true
             timer?.cancel(); timer = nil
             for (_, s) in slots { s.listener.stop() }
             slots = [:]
@@ -146,13 +157,28 @@ final class WaitingModel: ObservableObject {
     /// Which profiles have it on, by what their settings hold now; their slots started and stopped to match.
     func reloadSettingsLocked() {
         lastSettingsLook = config.now()
+        loadOnLocked()
         var values = setupValues.filter { id, v in profiles.contains { $0.id == id } && (v.phase == .turningOn || v.phase == .turningOff) }
+        // each folder's settings looked at once: profiles on one folder see the same entries
+        var folderState: [String: WaitingSetup.State] = [:]
+        for p in profiles where folderState[p.key] == nil {
+            folderState[p.key] = WaitingSetup.state(folder: p.auth, paths: config.paths, profile: p.key, app: config.app)
+        }
+        // entries on a folder that no profile of it asked for (the record lost): the folder's first profile keeps them
+        var changed = false
+        for (key, st) in folderState where st == .on {
+            let mine = profiles.filter { $0.key == key }
+            if !mine.contains(where: { onSet.contains($0.id) }), let first = mine.first { onSet.insert(first.id); changed = true }
+        }
+        // profiles that are gone are forgotten
+        let known = Set(profiles.map(\.id))
+        if !onSet.isSubset(of: known) { onSet.formIntersection(known); changed = true }
+        if changed { saveOnLocked() }
         for p in profiles {
             if let busy = values[p.id], busy.phase == .turningOn || busy.phase == .turningOff { continue }
-            let state = WaitingSetup.state(folder: p.auth, paths: config.paths, profile: p.id, app: config.app)
             var v = setupValues[p.id] ?? WaitingSetupValue()
-            v.phase = state == .on ? .on : .off
-            v.asking = v.asking && state != .on
+            v.phase = folderState[p.key] == .on && onSet.contains(p.id) ? .on : .off
+            v.asking = v.asking && v.phase != .on
             values[p.id] = v
         }
         setupValues = values
@@ -161,14 +187,30 @@ final class WaitingModel: ObservableObject {
         refreshLocked()
     }
 
+    /// The profiles that have it on, read once.
+    private func loadOnLocked() {
+        guard !onLoaded else { return }
+        onLoaded = true
+        let text = (try? String(contentsOf: config.paths.onFile, encoding: .utf8)) ?? ""
+        onSet = Set(text.split(separator: "\n").map(String.init).filter { !$0.isEmpty })
+    }
+
+    private func saveOnLocked() {
+        try? FileManager.default.createDirectory(at: config.paths.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? (onSet.sorted().joined(separator: "\n") + "\n").write(to: config.paths.onFile, atomically: true, encoding: .utf8)
+    }
+
+    /// One slot per folder with at least one profile on it that has it on: one board, one listener, whatever the number of profiles.
     private func syncSlotsLocked() {
-        let want = Set(profiles.filter { setupValues[$0.id]?.isOn == true }.map(\.id))
-        for id in slots.keys where !want.contains(id) {
-            slots[id]?.listener.stop(); slots[id] = nil
+        var want: [String: WaitingProfile] = [:]
+        for p in profiles where setupValues[p.id]?.isOn == true && want[p.key] == nil { want[p.key] = p }
+        for key in slots.keys where want[key] == nil || stopped {
+            slots[key]?.listener.stop(); slots[key] = nil
         }
-        for p in profiles where want.contains(p.id) {
-            if var s = slots[p.id] {
-                if s.profile != p { s.profile = p; slots[p.id] = s }
+        guard !stopped else { return }
+        for (key, p) in want {
+            if var s = slots[key] {
+                if s.profile != p { s.profile = p; slots[key] = s }
                 continue
             }
             startSlotLocked(p)
@@ -176,15 +218,15 @@ final class WaitingModel: ObservableObject {
     }
 
     private func startSlotLocked(_ p: WaitingProfile) {
-        let board = Waiting.Board(log: config.paths.log(p.id), folder: p.auth, now: config.now, alive: config.alive)
-        let listener = Waiting.Ask.Listener(folder: config.paths.ask(p.id), alive: config.alive, now: config.now)
-        let id = p.id
+        let key = p.key
+        let board = Waiting.Board(log: config.paths.log(key), folder: p.auth, now: config.now, alive: config.alive)
+        let listener = Waiting.Ask.Listener(folder: config.paths.ask(key), alive: config.alive, now: config.now)
         let started = listener.start(every: 1, queue: q, beatQueue: config.beatQueue) { [weak self] update in
-            self?.apply(update, to: id)
+            self?.apply(update, to: key)
         }
         // not started: no one listens, so no request is asked; the board still shows what waits
         _ = started
-        slots[p.id] = Slot(profile: p, board: board, listener: listener)
+        slots[key] = Slot(profile: p, board: board, listener: listener)
     }
 
     /// The board looked at again, the rows merged.
@@ -210,9 +252,10 @@ final class WaitingModel: ObservableObject {
     private func recomputeLocked() {
         let t = config.now()
         endedAt = endedAt.filter { t.timeIntervalSince($0.value) < 600 }
-        let inputs = profiles.compactMap { p -> WaitingProfileInput? in
-            guard let s = slots[p.id] else { return nil }
-            return WaitingProfileInput(id: p.id, name: p.name, folder: p.folder, board: s.boardRows, requests: s.requests)
+        // one input per folder's slot (its id is the folder's key), named by the first profile on it that has it on
+        let inputs = slots.keys.sorted().compactMap { key -> WaitingProfileInput? in
+            guard let s = slots[key] else { return nil }
+            return WaitingProfileInput(id: key, name: s.profile.name, folder: s.profile.folder, board: s.boardRows, requests: s.requests)
         }
         let m = WaitingMerge.merge(inputs, now: t, states: states, look: { [unowned self] in self.transcriptLocked($0) },
                                    ended: endedAt)
@@ -261,15 +304,23 @@ final class WaitingModel: ObservableObject {
 
     /// Allow or Deny on a permission row: the answer goes to the helper with the digest of the request the row showed. The row
     /// goes to "sending", then "sent"; it leaves when the request ends, whatever the word. Never claims what happened.
-    func allow(_ id: String) { decide(id, .allow) }
-    func deny(_ id: String) { decide(id, .deny) }
+    /// `digest`: the digest the view drew the row with (`WaitingRowValue.digest`); the answer goes only if it is the request's now.
+    func allow(_ id: String, digest: String? = nil) { decide(id, .allow, digest: digest) }
+    func deny(_ id: String, digest: String? = nil) { decide(id, .deny, digest: digest) }
 
-    func decide(_ id: String, _ d: Waiting.Ask.Decision) {
-        q.async { self.decideLocked(id, d) }
+    func decide(_ id: String, _ d: Waiting.Ask.Decision, digest drawn: String? = nil) {
+        q.async { self.decideLocked(id, d, drawn: drawn) }
     }
 
-    func decideLocked(_ id: String, _ d: Waiting.Ask.Decision) {
+    func decideLocked(_ id: String, _ d: Waiting.Ask.Decision, drawn: String? = nil) {
         guard let b = bindings[id], let rid = b.request, let shown = b.digest, var s = slots[b.profile] else { return }
+        // what was drawn must be what the model holds for the row
+        if let drawn, drawn != shown {
+            states[id] = WaitingRowValue.ActionState.none
+            recomputeLocked()
+            say("That request changed after it was shown, so it wasn't answered. Look at it again in the session.")
+            return
+        }
         // one answer per row: a row already sending or sent, or one that can't be answered, is left alone
         if let st = states[id], st != .ready { return }
         // the newest look first (it also reads what ended), then the request must still be the one the row showed
@@ -280,7 +331,7 @@ final class WaitingModel: ObservableObject {
         guard r.digest == shown else {
             states[id] = WaitingRowValue.ActionState.none
             recomputeLocked()
-            say("That request changed, so it wasn't answered. Look at it again in the session.")
+            say("That request changed after it was shown, so it wasn't answered. Look at it again in the session.")
             return
         }
         states[id] = .sending
@@ -290,7 +341,7 @@ final class WaitingModel: ObservableObject {
         } else {
             // not written: the request ended, was answered, or the helper has gone. Its end comes with the next look.
             states[id] = WaitingRowValue.ActionState.none
-            say("It couldn't be sent. Answer it in the session.")
+            say("It couldn't be sent: the request may already have ended, or been answered in the session.")
         }
         recomputeLocked()
     }
@@ -325,6 +376,15 @@ final class WaitingModel: ObservableObject {
         }
     }
 
+    /// The switch moved (the page's one closure): on opens the Allow; off while the Allow is open only cancels it (nothing was added, so
+    /// nothing is taken out); off otherwise takes the Ask entry out (`turnOff`).
+    func setSwitch(_ on: Bool, _ profile: String) {
+        q.async {
+            let asking = self.setupValues[profile]?.asking == true
+            if on { self.askToTurnOn(profile) } else if asking { self.cancelTurnOn(profile) } else { self.turnOff(profile) }
+        }
+    }
+
     func cancelTurnOn(_ profile: String) {
         q.async {
             self.setupValues[profile]?.asking = false
@@ -336,17 +396,30 @@ final class WaitingModel: ObservableObject {
     func allowTurnOn(_ profile: String, done: @escaping (Bool) -> Void = { _ in }) {
         q.async {
             guard let p = self.profiles.first(where: { $0.id == profile }), self.setupValues[profile]?.asking == true else { done(false); return }
+            let cfg = self.config
+            let key = p.key
+            // the folder already has both entries (another profile on it turned them on): only this profile's wish is recorded
+            if WaitingSetup.state(folder: p.auth, paths: cfg.paths, profile: key, app: cfg.app) == .on {
+                self.onSet.insert(profile); self.saveOnLocked()
+                self.setupValues[profile] = WaitingSetupValue(phase: .on)
+                self.syncSlotsLocked(); self.publishSetup(); self.refreshLocked()
+                done(true)
+                return
+            }
+            let others = self.profiles.contains { $0.id != profile && $0.key == key && self.onSet.contains($0.id) }
             self.setupValues[profile] = WaitingSetupValue(phase: .turningOn, asking: false)
             self.publishSetup()
-            let cfg = self.config
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = WaitingSetup.turnOn(folder: p.auth, paths: cfg.paths, profile: p.id, app: cfg.app, claude: cfg.claude(),
-                                                 now: cfg.now(), version: cfg.version, managed: cfg.managed)
+                let result = WaitingSetup.turnOn(folder: p.auth, paths: cfg.paths, profile: key, app: cfg.app, claude: cfg.claude(),
+                                                 now: cfg.now(), version: cfg.version, managed: cfg.managed, othersRelyOn: others)
                 self.q.async {
                     switch result {
-                    case .success: self.setupValues[profile] = WaitingSetupValue(phase: .on)
+                    case .success:
+                        self.onSet.insert(profile); self.saveOnLocked()
+                        self.setupValues[profile] = WaitingSetupValue(phase: .on)
                     case .failure(let f): self.setupValues[profile] = WaitingSetupValue(phase: .off, problem: f.words)
                     }
+                    // (after quit nothing is started: syncSlotsLocked leaves it)
                     self.syncSlotsLocked()
                     self.publishSetup()
                     self.refreshLocked()
@@ -360,20 +433,32 @@ final class WaitingModel: ObservableObject {
     func turnOff(_ profile: String, done: @escaping (Bool) -> Void = { _ in }) {
         q.async {
             guard let p = self.profiles.first(where: { $0.id == profile }) else { done(false); return }
+            // nothing on for this profile: nothing to take out
+            guard self.setupValues[profile]?.isOn == true || self.onSet.contains(profile) else { done(true); return }
+            let key = p.key
+            self.onSet.remove(profile); self.saveOnLocked()
+            // another profile on the same folder still has it on: its entries and its listener stay, only this profile's wish goes
+            if self.profiles.contains(where: { $0.id != profile && $0.key == key && self.onSet.contains($0.id) }) {
+                self.setupValues[profile] = WaitingSetupValue(phase: .off)
+                self.syncSlotsLocked(); self.publishSetup(); self.refreshLocked()
+                done(true)
+                return
+            }
             self.setupValues[profile] = WaitingSetupValue(phase: .turningOff)
-            self.slots[profile]?.listener.stop()
+            self.slots[key]?.listener.stop()
             self.publishSetup()
             let cfg = self.config
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = WaitingSetup.turnOff(folder: p.auth, paths: cfg.paths, profile: p.id, now: cfg.now())
+                let result = WaitingSetup.turnOff(folder: p.auth, paths: cfg.paths, profile: key, now: cfg.now())
                 self.q.async {
                     var ok = false
                     switch result {
                     case .success: self.setupValues[profile] = WaitingSetupValue(phase: .off); ok = true
                     case .failure(let f):
                         // still on: the entry is there, so a new listener takes the place of the one stopped when the switch flipped
+                        self.onSet.insert(profile); self.saveOnLocked()
                         self.setupValues[profile] = WaitingSetupValue(phase: .on, problem: f.words)
-                        self.slots[profile] = nil
+                        self.slots[key]?.listener.stop(); self.slots[key] = nil
                     }
                     self.syncSlotsLocked()
                     self.publishSetup()
