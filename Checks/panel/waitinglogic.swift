@@ -891,7 +891,9 @@ func waitingLogicChecks() {
         let sg1 = rowFor("sg1")
         model.clear(sg1?.id ?? ""); _ = model.sync { 0 }
         check("clear: the ask and the board row it covers are hidden together", sg1?.actions == .ready && rowsOf("sg").isEmpty, "\(model.snapshot.rows.map(\.id))")
-        write(paths.log(k1), text(paths.log(k1)) + waitLine("sg", .needsPermission, pid: 4401, ago: 10) + "\n")
+        // (the first wait ends and a second one begins: the kit keeps a wait's first time while the reason stays, so a clear comes between)
+        let sgClear = Waiting.Event(time: Date().addingTimeInterval(-14), hook: "PostToolBatch", kind: .clear, session: "sg", pid: 4401, attended: true, cwd: "/work/website").line
+        write(paths.log(k1), text(paths.log(k1)) + sgClear + "\n" + waitLine("sg", .needsPermission, pid: 4401, ago: 10) + "\n")
         helperEnds("sg1", "timeout"); model.lookNow()
         check("clear: a second needs-permission event 14 s after the first (inside the old 30 s window) shows", rowsOf("sg").count == 1 && rowsOf("sg")[0].kind == .permission, "\(model.snapshot.rows.map(\.id))")
 
