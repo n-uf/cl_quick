@@ -15,7 +15,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   the other, and an undo after a refused install never removes entries another profile relies on. The switch flipped off while the
   Allow is open cancels it; removing a profile turns it off first; the settings backups keep the newest three per folder and kind;
   a turn-on that finishes after quit starts no listener; a transcript is read only as a real file under the real
-  `<Claude folder>/projects/` (links resolved).
+  `<Claude folder>/projects/` (links resolved). Round two: no answer goes without the digest the view drew (a row no longer on
+  screen is refused with a notice); a value with a call, a redirection or a line break in it (`api_key=eval(atob('…'))`) is
+  code and is never masked; while one profile on a Claude folder is turning it on or off, the same change by another profile on
+  that folder is refused in plain words; and the record of which profiles have it on isn't pruned while the profile list is empty.
 - **Waiting on you, the logic (the views are the UI module's).** cl_kit v26.12.0 is vendored (`Waiting.Ask`). Per profile,
   Settings ▸ the profile ▸ In the chat has one switch, **Waiting on you**. Flipped on, it asks once (Cancel / Allow, a
   collapsed Details, in plain words) and only then adds two small entries to that profile's Claude Code settings, through the
