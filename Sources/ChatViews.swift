@@ -57,8 +57,8 @@ func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CG
                     onClear: ((String) -> Void)? = nil, onClearAll: (() -> Void)? = nil) -> WaitingSectionView {
     WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
                        onOpen: { waiting.open($0) },
-                       onAllow: { id in waiting.allow(id, digest: waiting.row(id)?.digest) },
-                       onDeny: { id in waiting.deny(id, digest: waiting.row(id)?.digest) },
+                       onAllow: { id, digest in waiting.allow(id, digest: digest) },
+                       onDeny: { id, digest in waiting.deny(id, digest: digest) },
                        onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
                        onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice,
                        listHeight: listHeight, onExpandedChange: onExpandedChange, onClear: onClear, onClearAll: onClearAll)

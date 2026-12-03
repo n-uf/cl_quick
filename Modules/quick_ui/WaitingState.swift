@@ -14,14 +14,13 @@ public enum WaitingEffect: Equatable { case open(String), toggled(String), close
 public enum WaitingMetrics {
     /// Rows on a page.
     public static let pageSize = 5
-    /// The lines a request's box shows before "Show all N lines".
+    /// The lines a permission request's box shows before "Show all N lines" (any other text is shown whole).
     public static let boxLines = 6
-    /// An opened box that is shown whole grows to this many lines, then scrolls inside.
-    public static let boxMaxLines = 16
     /// Open: one width on every row, at the row's right edge on its first line.
     public static let openWidth: CGFloat = 50
+    /// The height of every key on a row: Open, Review, Deny and Allow.
     public static let openHeight: CGFloat = 22
-    /// Deny and Allow: smaller, on the row's second line, under Open and ending at the same edge.
+    /// Words-only keys (Show all, Clear, the page keys): smaller.
     public static let smallKeyHeight: CGFloat = 20
     /// The row's inner gap at the left and the right.
     public static let rowInset: CGFloat = 10
@@ -64,7 +63,9 @@ public struct WaitingListState: Equatable {
         return "\(p * WaitingMetrics.pageSize + 1)–\(min(rows.count, (p + 1) * WaitingMetrics.pageSize)) of \(rows.count)"
     }
 
-    /// Rows that left or changed: a chosen or opened row that is gone is let go of, the page stays on the list.
+    /// Rows that left or changed: a chosen or opened row that is gone is let go of; the page stays on the list, and on the page that holds
+    /// the opened row (a new ask sorting first moves it down, and the row being read must not be pushed off the screen). Nothing left
+    /// to list: the list closes (a row that comes later finds it closed, not open over the conversation).
     public mutating func reconcile(_ rows: [WaitingRowValue]) {
         let ids = Set(rows.map(\.id))
         if let s = selected, !ids.contains(s) { selected = nil }
@@ -72,6 +73,8 @@ public struct WaitingListState: Equatable {
         fullShown = fullShown.filter(ids.contains)
         clicked = clicked.filter { id in rows.first { $0.id == id }?.actions == .ready }
         page = min(max(page, 0), Self.pageCount(rows.count) - 1)
+        if let e = expanded, let at = rows.firstIndex(where: { $0.id == e }) { page = at / WaitingMetrics.pageSize }
+        if rows.isEmpty { open = false; expanded = nil; selected = nil; fullShown = []; page = 0; showAll = false }
     }
 
     public mutating func toggleExpanded(_ id: String) {
@@ -97,8 +100,8 @@ public struct WaitingListState: Equatable {
 
     /// Allow is on only once the whole request is on screen, for every permission row: the row's own line is cut at about 45 characters
     /// (a command that ends "npm publish" past the cut would otherwise get a live Allow), so the row must be opened and its box shown
-    /// whole (with "Show all" when it is capped) first, whatever `needsFullView` says. A request over `boxMaxLines` lines scrolls inside
-    /// its box; the view doesn't track the scroll, so it is not asked to reach the end (the box says "N lines" and Show all opens it).
+    /// whole (with "Show all" when it is held to `boxLines` lines) first, whatever `needsFullView` says. The shown text has no scroll of
+    /// its own (the list scrolls as one), so a request shown whole is all in the list; the view doesn't track how far it is scrolled.
     public func allowEnabled(_ row: WaitingRowValue) -> Bool { fullVisible(row) }
     /// What the row's actions say now: a click shows "Sending…" at once, before the logic's value arrives.
     public func effectiveActions(_ row: WaitingRowValue) -> WaitingRowValue.ActionState {

@@ -78,7 +78,7 @@ public struct WaitingDetailValue: Equatable {
     }
 }
 
-/// The strip's counts: what needs the person (a permission or a question; `questions` of them are questions) and everything that
+/// The strip's counts: what needs the person (an OK or a question: `needYou`, with the amber dot; `questions` of them are questions) and everything that
 /// waits (`failed` of them stopped on an error; the rest of the others ended their turn).
 public struct WaitingStripValue: Equatable {
     public var needYou: Int

@@ -1,7 +1,8 @@
 // The UI module (Modules/quick_ui): "Waiting on you", one row, collapsed and opened. Line 1: a dot, the session's name (its title, else
 // its folder), a warning tag if there is one, and Open at the right edge. Line 2: one quiet line of facts ("Paused · Claude app ·
-// 3 min", the profile too when two are on) and under Open the small Deny and Allow keys (or "Sending…", or "Sent"). Line 3, only
-// while the row is closed: what is asked, the preview (an opened row shows the whole text below, so the preview would repeat it).
+// 3 min", the profile too when two are on) and, under Open, a closed permission row's one key, Review (the opened row has Deny and
+// Allow at the end of its detail; a click shows "Sending…" or "Sent" in their place). Line 3, only while the row is closed: what is
+// asked, the preview (an opened row shows the whole text below, so the preview would repeat it).
 // A short note about the row (Open failed) belongs between line 2 and line 3. Open is on every row, the same width, at the same
 // edge, on the same line, so the eye finds it. Values and closures only.
 
@@ -64,8 +65,8 @@ struct WaitingRowView: View {
     let allowEnabled: Bool
     let fullShown: Bool
     let onOpen: (String) -> Void
-    let onAllow: (String) -> Void
-    let onDeny: (String) -> Void
+    let onAllow: (String, String?) -> Void
+    let onDeny: (String, String?) -> Void
     let onAsk: (String) -> Void
     let onToggle: (String) -> Void
     let onShowFull: (String) -> Void
@@ -212,8 +213,8 @@ struct WaitingDetailView: View {
     let allowEnabled: Bool
     let onAsk: (String) -> Void
     let onShowFull: (String) -> Void
-    let onAllow: (String) -> Void
-    let onDeny: (String) -> Void
+    let onAllow: (String, String?) -> Void
+    let onDeny: (String, String?) -> Void
 
     private var lines: [Substring] { detail.fullText.split(separator: "\n", omittingEmptySubsequences: false) }
     private var capped: Bool { row.kind == .permission && detail.lineCount > WaitingMetrics.boxLines }
@@ -255,11 +256,11 @@ struct WaitingDetailView: View {
         HStack(spacing: 6) {
             Spacer(minLength: 0)
             if actions == .ready {
-                Button { onDeny(row.id) } label: { Text("Deny").padding(.horizontal, 9) }
+                Button { onDeny(row.id, row.digest) } label: { Text("Deny").padding(.horizontal, 9) }
                     .buttonStyle(WaitingKeyStyle(role: .deny))
                     .help("Refuse it; Claude will be told no")
                     .accessibilityLabel("Deny the request in \(row.name)")
-                Button { onAllow(row.id) } label: { Text("Allow").padding(.horizontal, 9) }
+                Button { onAllow(row.id, row.digest) } label: { Text("Allow").padding(.horizontal, 9) }
                     .buttonStyle(WaitingKeyStyle(role: row.warning == nil ? .allow : .allowQuiet))
                     .disabled(!allowEnabled)
                     .help(allowEnabled ? "Let this command run in the session" : "Show all of the request first")

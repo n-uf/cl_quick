@@ -11,8 +11,9 @@ public struct WaitingSectionView: View {
     let strip: WaitingStripValue
     let rows: [WaitingRowValue]
     let onOpen: (String) -> Void
-    let onAllow: (String) -> Void
-    let onDeny: (String) -> Void
+    /// Allow and Deny: the row's id and the digest of the request as the row drew it (the answer is for exactly that).
+    let onAllow: (String, String?) -> Void
+    let onDeny: (String, String?) -> Void
     let onAsk: (String) -> Void
     let onToggle: (String) -> Void
     let onShowAll: () -> Void
@@ -33,7 +34,7 @@ public struct WaitingSectionView: View {
 
     /// `state` is the list's starting state (closed, nothing chosen); a picture starts from any.
     public init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
-                onOpen: @escaping (String) -> Void, onAllow: @escaping (String) -> Void, onDeny: @escaping (String) -> Void,
+                onOpen: @escaping (String) -> Void, onAllow: @escaping (String, String?) -> Void, onDeny: @escaping (String, String?) -> Void,
                 onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
                 onClose: @escaping () -> Void = {}, notice: String? = nil, listHeight: CGFloat? = nil,
                 onExpandedChange: @escaping (Bool) -> Void = { _ in },
@@ -45,31 +46,19 @@ public struct WaitingSectionView: View {
     }
 
     /// The open list fills the room it is given (the chat's whole answers' zone) unless the host fixed its height.
-    private var fills: Bool { state.open && listHeight == nil && !rendering }
+    private var fills: Bool { state.open && !rows.isEmpty && listHeight == nil && !rendering }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let text = waitingStripText(strip) {
                 VStack(spacing: 0) {
                     stripButton(text)
-                        .overlay(alignment: .trailing) {
-                            // open: "Clear all", left of the chevron
-                            if state.open, let onClearAll {
-                                Button(action: onClearAll) { Text("Clear all").padding(.horizontal, 8) }
-                                    .buttonStyle(WaitingKeyStyle(role: .text))
-                                    .help("Hide everything listed. Permission asks stay open in Terminal.")
-                                    .accessibilityLabel("Clear all")
-                                    .accessibilityHint("Hides everything listed. Permission asks stay open in Terminal.")
-                                    .padding(.trailing, 32)
-                            }
-                        }
                     if state.open { list }
                 }
                 .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .background(Group { if !rendering { WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle) } })
-                .onChange(of: rows) { _ in state.reconcile(rows) }
                 .accessibilityElement(children: .contain)
             }
             if let notice, !notice.isEmpty {
@@ -79,32 +68,59 @@ public struct WaitingSectionView: View {
             }
         }
         .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
+        // (here, not on the strip: with nothing left the strip is gone, and the list must still close)
+        .onChange(of: rows) { _ in
+            let was = state.open
+            state.reconcile(rows)
+            if was && !state.open { onClose() }
+        }
         .onChange(of: state.open) { onExpandedChange($0) }
         .onAppear { onExpandedChange(state.open) }
         .onDisappear { onExpandedChange(false) }
     }
 
     private func stripButton(_ text: (lead: String, rest: String)) -> some View {
-        Button {
+        func toggle() {
             state.open.toggle()
             if state.open { focusTick += 1 } else { state.expanded = nil; state.fullShown = []; onClose() }
-        } label: {
-            HStack(spacing: 7) {
-                Circle().fill(strip.needYou > 0 ? WaitingStyle.attention : QCColor.muted).frame(width: 7, height: 7)
-                (Text(text.lead).fontWeight(.semibold).foregroundColor(QCColor.soft) + Text(text.rest).foregroundColor(QCColor.muted))
-                    .font(.system(size: 12.5)).lineLimit(1)
-                Spacer(minLength: 0)
+        }
+        // the label and the chevron toggle the list; "Clear all" (open only) stands between them, in the line, so it never covers the label
+        return HStack(spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: 7) {
+                    // amber when something needs the person (an OK or a question), grey when sessions only wait
+                    Circle().fill(strip.needYou > 0 ? WaitingStyle.attention : QCColor.muted).frame(width: 7, height: 7)
+                    (Text(text.lead).fontWeight(.semibold).foregroundColor(QCColor.soft) + Text(text.rest).foregroundColor(QCColor.muted))
+                        .font(.system(size: 12.5)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 10).frame(height: 30).frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .qcControl()
+            .accessibilityLabel(text.lead + text.rest)
+            .accessibilityValue(state.open ? "List shown" : "List hidden")
+            .accessibilityHint(state.open ? "Hides the list" : "Shows the sessions that wait for you")
+            if state.open, let onClearAll {
+                Button(action: onClearAll) { Text("Clear all").padding(.horizontal, 8) }
+                    .buttonStyle(WaitingKeyStyle(role: .text))
+                    .fixedSize()
+                    .help("Hide everything listed. Permission asks stay open in Terminal.")
+                    .accessibilityLabel("Clear all")
+                    .accessibilityHint("Hides everything listed. Permission asks stay open in Terminal.")
+            }
+            Button(action: toggle) {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(QCColor.muted)
                     .rotationEffect(.degrees(state.open ? 180 : 0)).frame(width: 14, height: 14)
+                    .padding(.horizontal, 10).frame(height: 30)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10).frame(height: 30).frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .qcControl()
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .qcControl()
-        .accessibilityLabel(text.lead + text.rest)
-        .accessibilityValue(state.open ? "List shown" : "List hidden")
-        .accessibilityHint(state.open ? "Hides the list" : "Shows the sessions that wait for you")
+        .frame(maxWidth: .infinity)
     }
 
     private var list: some View {
@@ -134,8 +150,8 @@ public struct WaitingSectionView: View {
                     row: row, expanded: state.expanded == row.id, selected: state.selected == row.id,
                     actions: state.effectiveActions(row), allowEnabled: state.allowEnabled(row), fullShown: state.fullShown.contains(row.id),
                     onOpen: onOpen,
-                    onAllow: { id in state.clicked.insert(id); onAllow(id) },
-                    onDeny: { id in state.clicked.insert(id); onDeny(id) },
+                    onAllow: { id, digest in state.clicked.insert(id); onAllow(id, digest) },
+                    onDeny: { id, digest in state.clicked.insert(id); onDeny(id, digest) },
                     onAsk: onAsk,
                     onToggle: { id in state.toggleExpanded(id); focusTick += 1; onToggle(id) },
                     onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } },

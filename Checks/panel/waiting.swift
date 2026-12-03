@@ -89,6 +89,14 @@ import quick_ui
     var gone = WaitingListState(open: true, selected: "a1", expanded: "a1", fullShown: ["a1"], clicked: ["a1"])
     gone.reconcile([npm])
     check("waiting list: a row that leaves takes its choice, its opened detail and its click mark with it", gone.selected == nil && gone.expanded == nil && gone.fullShown.isEmpty && gone.clicked.isEmpty)
+    // rows that arrive or leave: the opened row stays on the page on screen; nothing left closes the list
+    var pg = WaitingListState(open: true, expanded: "p4")
+    let withNew = [perm("n0", "new", "ls", "now")] + seven       // a new ask sorts first and pushes p4 from index 4 to 5
+    pg.reconcile(withNew)
+    check("waiting list: a new row sorting first moves the page to the one that holds the opened row", pg.page == 1 && pg.visible(withNew).contains { $0.id == "p4" }, "\(pg.page)")
+    var emptied = WaitingListState(open: true, selected: "p1", expanded: "p1", fullShown: ["p1"], page: 1, showAll: true)
+    emptied.reconcile([])
+    check("waiting list: with no row left the list closes and lets go of everything (a later row finds it closed)", !emptied.open && emptied.expanded == nil && emptied.selected == nil && emptied.page == 0 && !emptied.showAll)
     var guardSt = WaitingListState(open: true, clicked: ["w1"])
     check("waiting click: after Allow or Deny the row says Sending… at once; another row is not touched", guardSt.effectiveActions(npm) == .sending && guardSt.effectiveActions(edit) == .ready)
     guardSt.reconcile([Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", actions: .sent)])
@@ -108,7 +116,7 @@ import quick_ui
     let width: CGFloat = 520, scale: CGFloat = 2
     func section(_ rows: [Row], _ state: WaitingListState, stripValue: WaitingStripValue? = nil, clear: Bool = false) -> some View {
         WaitingSectionView(strip: stripValue ?? strip(rows), rows: rows, state: state,
-                           onOpen: { _ in }, onAllow: { _ in }, onDeny: { _ in }, onAsk: { _ in }, onToggle: { _ in }, onShowAll: {},
+                           onOpen: { _ in }, onAllow: { _, _ in }, onDeny: { _, _ in }, onAsk: { _ in }, onToggle: { _ in }, onShowAll: {},
                            onClear: clear ? { _ in } : nil, onClearAll: clear ? {} : nil)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(width: width).fixedSize(horizontal: false, vertical: true)
