@@ -11,6 +11,7 @@
 // the ask folder (owner only) while it waits and removes it when it ends; the transcript is read for Claude's last words from
 // its tail, in memory, capped, and never kept.
 
+import AppKit
 import ClaudeAuth
 import Combine
 import Foundation
@@ -60,6 +61,9 @@ final class WaitingModel: ObservableObject {
         var app: String? = Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.bundlePath : nil
         var now: () -> Date = Date.init
         var alive: (Int32) -> Bool = Waiting.isAlive
+        /// When a process started, and when a folder's status file says it did: a number given to a later process never keeps a row alive.
+        var startedAt: (Int32) -> Date? = { WaitingLive.startOf(pid: $0) }
+        var recordedStart: (_ folder: String, _ pid: Int32) -> Date? = { WaitingLive.procStart(folder: $0, pid: $1) }
         var system: WaitingOpen.System = .real
         /// The queue the listeners renew their heartbeat on (the main queue in the app).
         var beatQueue: DispatchQueue = .main
@@ -70,6 +74,8 @@ final class WaitingModel: ObservableObject {
         var version: ((String) -> String?)? = nil
         /// Where an administrator's settings may be (the checks give an empty place).
         var managed: Waiting.Managed = .mac
+        /// Looks again when the Mac wakes (the app; the checks don't listen).
+        var watchesWake = true
         /// How long a notice stays.
         var noticeSeconds: TimeInterval = 6
     }
@@ -91,7 +97,10 @@ final class WaitingModel: ObservableObject {
     private var bindings: [String: WaitingBinding] = [:]
     private var merged = WaitingMerged(rows: [], bindings: [:])
     /// "<profile>|<session>" → when its request ended: the board's permission row of the same wait is not shown after it.
-    private var endedAt: [String: Date] = [:]
+    private var endedAt: [String: WaitingEnd] = [:]
+    /// "<profile>|<session>" → the time up to which its rows were cleared: a row whose event is later (something new in the session) shows.
+    private var cleared: [String: Date] = [:]
+    private var wakeWatch: NSObjectProtocol?
     private var transcripts: [String: (stamp: String, look: WaitingTranscript.Look)] = [:]
     private var timer: DispatchSourceTimer?
     private var lastSettingsLook: Date = .distantPast
@@ -114,6 +123,12 @@ final class WaitingModel: ObservableObject {
             self.stopped = false
             self.profiles = list
             self.reloadSettingsLocked()
+            // the Mac woke from sleep: processes ended meanwhile, and the timer's looks were missed
+            if self.wakeWatch == nil, self.config.watchesWake {
+                self.wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
+                    self?.recheck()
+                }
+            }
             guard self.timer == nil else { return }
             let t = DispatchSource.makeTimerSource(queue: self.q)
             t.schedule(deadline: .now() + self.config.every, repeating: self.config.every)
@@ -135,6 +150,7 @@ final class WaitingModel: ObservableObject {
     func stop() {
         q.sync {
             stopped = true
+            if let w = wakeWatch { NSWorkspace.shared.notificationCenter.removeObserver(w); wakeWatch = nil }
             timer?.cancel(); timer = nil
             for (_, s) in slots { s.listener.stop() }
             slots = [:]
@@ -164,6 +180,7 @@ final class WaitingModel: ObservableObject {
         for p in profiles where folderState[p.key] == nil {
             folderState[p.key] = WaitingSetup.state(folder: p.auth, paths: config.paths, profile: p.key, app: config.app)
         }
+        upgradeCapsLocked(folderState)
         // entries on a folder that no profile of it asked for (the record lost): the folder's first profile keeps them
         var changed = false
         for (key, st) in folderState where st == .on {
@@ -186,6 +203,34 @@ final class WaitingModel: ObservableObject {
         syncSlotsLocked()
         publishSetup()
         refreshLocked()
+    }
+
+    /// The folders whose Ask entry is being rewritten to the new cap, and the ones that couldn't be (not tried again until the next launch).
+    private var capUpgrading: Set<String> = []
+    private var capFailed: Set<String> = []
+
+    /// A folder that has it on with the older cap (the entry as cl_quick wrote it before the cap was raised) gets the entry rewritten:
+    /// the one Ask entry replaced, a backup first. Off this queue (Claude Code's version is asked). Only for a profile that asked for
+    /// it; a running session keeps the hook it started with until it is restarted.
+    private func upgradeCapsLocked(_ looked: [String: WaitingSetup.State]) {
+        for (key, st) in looked where st == .on && !capUpgrading.contains(key) && !capFailed.contains(key) {
+            guard let p = profiles.first(where: { $0.key == key && onSet.contains($0.id) }) else { continue }
+            if profiles.contains(where: { $0.key == key && (setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff) }) { continue }
+            guard WaitingSetup.legacyCap(folder: p.auth, paths: config.paths, profile: key) else { continue }
+            capUpgrading.insert(key)
+            let cfg = config
+            DispatchQueue.global(qos: .utility).async {
+                let r = WaitingSetup.upgradeCap(folder: p.auth, paths: cfg.paths, profile: key, claude: cfg.claude(), now: cfg.now(), version: cfg.version)
+                self.q.async {
+                    self.capUpgrading.remove(key)
+                    switch r {
+                    case .success(let did): if did { cfg.system.log("ask entry rewritten to cap \(WaitingSetup.askCap) s") }
+                    case .failure(let f): self.capFailed.insert(key); cfg.system.log("ask entry not rewritten to cap \(WaitingSetup.askCap) s: \(f.words)")
+                    }
+                    self.reloadSettingsLocked()
+                }
+            }
+        }
     }
 
     /// The profiles that have it on, read once.
@@ -244,7 +289,7 @@ final class WaitingModel: ObservableObject {
     private func apply(_ update: Waiting.Ask.Update, to profile: String) {
         guard var s = slots[profile] else { return }
         let before = Dictionary(uniqueKeysWithValues: s.requests.map { ($0.id, $0) })
-        for e in update.ended { if let r = before[e.id] { endedAt[profile + "|" + r.session] = config.now() } }
+        for e in update.ended { if let r = before[e.id] { endedAt[profile + "|" + r.session] = WaitingEnd(at: config.now(), word: e.end) } }
         s.requests = update.requests
         slots[profile] = s
         recomputeLocked()
@@ -252,17 +297,41 @@ final class WaitingModel: ObservableObject {
 
     private func recomputeLocked() {
         let t = config.now()
-        endedAt = endedAt.filter { t.timeIntervalSince($0.value) < 600 }
+        endedAt = endedAt.filter { t.timeIntervalSince($0.value.at) < $0.value.memory }
         // one input per folder's slot (its id is the folder's key), named by the first profile on it that has it on
+        // every row's process looked at again each time (no process run): a session that ended, or whose number a later process has,
+        // is no row; a request whose helper is gone can no longer be answered, so its session's row stays, Open only
+        let check = WaitingLive(alive: config.alive, startedAt: config.startedAt, recordedStart: config.recordedStart)
         let inputs = slots.keys.sorted().compactMap { key -> WaitingProfileInput? in
             guard let s = slots[key] else { return nil }
-            return WaitingProfileInput(id: key, name: s.profile.name, folder: s.profile.folder, board: s.boardRows, requests: s.requests)
+            let folder = s.profile.auth.path
+            var requests: [Waiting.Ask.Request] = []
+            for r in s.requests {
+                switch check.request(r) {
+                case .ok: requests.append(r)
+                case .sessionGone: continue
+                case .helperGone:
+                    let k = key + "|" + r.session
+                    if (endedAt[k]?.at ?? .distantPast) < r.time { endedAt[k] = WaitingEnd(at: t, word: .gone) }
+                }
+            }
+            return WaitingProfileInput(id: key, name: s.profile.name, folder: s.profile.folder,
+                                       board: s.boardRows.filter { check.sessionOK($0, folder: folder) }, requests: requests)
         }
-        let m = WaitingMerge.merge(inputs, now: t, states: states, look: { [unowned self] in self.transcriptLocked($0) },
+        var m = WaitingMerge.merge(inputs, now: t, states: states, look: { [unowned self] in self.transcriptLocked($0) },
                                    ended: endedAt)
+        // rows the person cleared stay hidden until something new happens in their session
+        cleared = cleared.filter { t.timeIntervalSince($0.value) < 86_400 }
+        if !cleared.isEmpty {
+            let hidden = Set(m.bindings.filter { id, b in cleared[b.profile + "|" + b.session].map { b.since <= $0 } ?? false }.keys)
+            if !hidden.isEmpty {
+                m.rows.removeAll { hidden.contains($0.id) }
+                for id in hidden { m.bindings[id] = nil }
+            }
+        }
         // a row's keys state is only kept while the row is
-        let live = Set(m.rows.map(\.id))
-        states = states.filter { live.contains($0.key) }
+        let shown = Set(m.rows.map(\.id))
+        states = states.filter { shown.contains($0.key) }
         bindings = m.bindings
         guard m != merged else { return }
         merged = m
@@ -316,7 +385,12 @@ final class WaitingModel: ObservableObject {
     }
 
     func decideLocked(_ id: String, _ d: Waiting.Ask.Decision, drawn: String?) {
-        guard let b = bindings[id], let rid = b.request, let shown = b.digest, var s = slots[b.profile] else { return }
+        guard let b = bindings[id], let rid = b.request, let shown = b.digest, var s = slots[b.profile] else {
+            // the row is gone (its request closed between the click and now): said, never a silent nothing
+            states[id] = nil
+            say(waitingNotSent)
+            return
+        }
         // what was drawn must be what the model holds for the row, and nothing is answered for a row nothing was drawn for
         guard let drawn, drawn == shown else {
             states[id] = WaitingRowValue.ActionState.none
@@ -331,7 +405,12 @@ final class WaitingModel: ObservableObject {
         apply(s.listener.poll(), to: b.profile)
         guard let now = slots[b.profile] else { return }
         s = now
-        guard let r = s.requests.first(where: { $0.id == rid }) else { return }          // ended meanwhile: its row has gone
+        guard let r = s.requests.first(where: { $0.id == rid }) else {          // ended meanwhile: its row has gone, or turned into its Open-only twin
+            states[id] = nil
+            recomputeLocked()
+            say(waitingNotSent)
+            return
+        }
         guard r.digest == shown else {
             states[id] = WaitingRowValue.ActionState.none
             recomputeLocked()
@@ -345,7 +424,7 @@ final class WaitingModel: ObservableObject {
         } else {
             // not written: the request ended, was answered, or the helper has gone. Its end comes with the next look.
             states[id] = WaitingRowValue.ActionState.none
-            say("It couldn't be sent: the request may already have ended, or been answered in the session.")
+            say(waitingNotSent)
         }
         recomputeLocked()
     }
@@ -362,6 +441,36 @@ final class WaitingModel: ObservableObject {
             }
         }
     }
+
+    /// Clear on a row: it is hidden until something new happens in its session (a later event: another ask, a finished turn, a new wait).
+    /// It only hides: an ask is never answered or denied by it, and the dialog in the terminal stays as it is.
+    func clear(_ id: String) {
+        q.async {
+            guard let b = self.bindings[id] else { return }
+            self.hideLocked(b)
+            self.recomputeLocked()
+        }
+    }
+
+    /// Clear on every row shown now.
+    func clearAll() {
+        q.async {
+            for b in self.bindings.values { self.hideLocked(b) }
+            self.recomputeLocked()
+        }
+    }
+
+    private func hideLocked(_ b: WaitingBinding) {
+        let k = b.profile + "|" + b.session
+        cleared[k] = max(cleared[k] ?? .distantPast, max(config.now(), b.since))
+    }
+
+    /// The two as closures for a view's host (a view takes values and closures, never the model).
+    var clearRow: (String) -> Void { { [weak self] id in self?.clear(id) } }
+    var clearAllRows: () -> Void { { [weak self] in self?.clearAll() } }
+
+    /// Every row's process looked at again now, without waiting for the next tick: the panel opened, the Mac woke. Not waited for.
+    func recheck() { q.async { self.refreshLocked() } }
 
     /// The row as the views last drew it (main thread).
     func row(_ id: String) -> WaitingRowValue? { rows.first { $0.id == id } }

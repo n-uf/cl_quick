@@ -33,7 +33,34 @@ struct WaitingBinding: Equatable {
     /// Claude's process, and the terminal it is on (`ttys003`) when the request said it.
     var pid: Int32?
     var tty: String?
+    /// When the event behind the row happened (the request's time, or the board row's): Clear hides the row until a later one.
+    var since: Date = .distantPast
 }
+
+/// How a session's Ask request ended, and when (the helper's word, read once by the kit's listener).
+struct WaitingEnd: Equatable {
+    var at: Date
+    var word: Waiting.Ask.End
+
+    /// cl_quick stopped being able to answer while the session may still wait in the terminal (the helper's deadline, the helper gone,
+    /// an answer it didn't take): the board's row stays, Open only, with `note`. `answered` and `elsewhere` end the wait: the row goes.
+    var keepsRow: Bool { word == .timedOut || word == .gone || word == .ignored }
+
+    /// The row's one line for those ends.
+    var note: String {
+        switch word {
+        case .timedOut: return "cl_quick's time to answer ran out, answer in Terminal"
+        case .gone: return "cl_quick lost track of this request, answer in Terminal"
+        default: return "cl_quick couldn't send an answer, answer in Terminal"
+        }
+    }
+
+    /// How long the end is remembered: the ones that keep a row as long as that row can stand, the others a few minutes.
+    var memory: TimeInterval { keepsRow ? 86_400 : 600 }
+}
+
+/// What a click on Allow or Deny says when the request had already closed.
+let waitingNotSent = "Not sent: the request had already closed, answer in Terminal"
 
 struct WaitingMerged: Equatable {
     var rows: [WaitingRowValue]
@@ -52,7 +79,7 @@ enum WaitingMerge {
     /// `ended`: "<profile>|<session>" → when that session's request ended; the board's permission row of the same wait (it began
     /// before the end) is not shown after it, so a row doesn't turn into an Open-only twin of itself as it goes.
     static func merge(_ inputs: [WaitingProfileInput], now: Date, states: [String: WaitingRowValue.ActionState] = [:],
-                      look: (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: Date] = [:]) -> WaitingMerged {
+                      look: (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: WaitingEnd] = [:]) -> WaitingMerged {
         let showProfile = inputs.count > 1
         var entries: [(since: Date, row: WaitingRowValue, binding: WaitingBinding)] = []
         for p in inputs {
@@ -81,13 +108,18 @@ enum WaitingMerge {
                                           warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)), digest: r.digest,
                                           title: said?.title)
                 entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: row.place, request: r.id,
-                                                            digest: r.digest, pid: r.claudePid, tty: r.tty)))
+                                                            digest: r.digest, pid: r.claudePid, tty: r.tty, since: r.time)))
             }
             for b in p.board {
                 guard !covered.contains(b.session + "|" + (b.pid.map(String.init) ?? "")) else { continue }
                 // a permission whose request is shown under another process of the same session (a request for it exists)
                 if b.reason == .needsPermission, p.requests.contains(where: { $0.session == b.session }) { continue }
-                if b.reason == .needsPermission, let e = ended[p.id + "|" + b.session], b.since <= e.addingTimeInterval(1) { continue }
+                // the wait the request stood for ended: gone with it, unless cl_quick merely lost the way to answer it (then it stays, Open only)
+                var note: String?
+                if b.reason == .needsPermission, let e = ended[p.id + "|" + b.session], b.since <= e.at.addingTimeInterval(1) {
+                    guard e.keepsRow else { continue }
+                    note = e.note
+                }
                 let kind = WaitingWords.kind(b.reason)
                 let path = WaitingTranscript.derivedPath(folder: p.folder, cwd: b.cwd, session: b.session)
                 let seen = path.flatMap(look)
@@ -96,9 +128,9 @@ enum WaitingMerge {
                 let row = WaitingRowValue(id: id, folder: b.folder, profile: showProfile ? p.name : nil,
                                           place: WaitingWords.place(entrypoint: b.entrypoint), kind: kind,
                                           waitingFor: WaitingWords.since(b.since, now: now), summary: summary, detail: detail,
-                                          actions: .none, needsFullView: false, warning: nil, title: seen?.title)
+                                          actions: .none, needsFullView: false, warning: nil, title: seen?.title, note: note)
                 entries.append((b.since, row, WaitingBinding(profile: p.id, session: b.session, place: row.place, request: nil,
-                                                             digest: nil, pid: b.pid, tty: nil)))
+                                                             digest: nil, pid: b.pid, tty: nil, since: b.since)))
             }
         }
         // what needs the person's OK or answer first, the newest first (it is the one just asked); then the sessions that ended
