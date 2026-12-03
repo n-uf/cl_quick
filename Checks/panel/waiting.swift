@@ -41,6 +41,60 @@ import quick_ui
                           questions: rows.filter { $0.kind == .question }.count, failed: rows.filter { $0.kind == .failed }.count)
     }
 
+    let everyKind = WaitingGroup.every
+
+    // ── the strip's chips and the list's filter ──────────────────────────────────────────────────────────────────────
+    func chips(_ n: Int, _ w: Int, q: Int = 0, f: Int = 0) -> [String] { waitingChips(WaitingStripValue(needYou: n, waiting: w, questions: q, failed: f)).map { "\($0.group.label) \($0.count)" } }
+    check("waiting chips: one per kind that is there, what needs the person first, with its count",
+          chips(3, 7, q: 1, f: 1) == ["Needs your OK 2", "Question 1", "Finished 3", "Failed 1"] && chips(1, 5) == ["Needs your OK 1", "Finished 4"] && chips(0, 4, f: 1) == ["Finished 3", "Failed 1"]
+          && chips(0, 0).isEmpty && chips(2, 2, q: 2) == ["Question 2"], "\(chips(3, 7, q: 1, f: 1)) \(chips(1, 5)) \(chips(0, 4, f: 1))")
+    let fin2 = [Row(id: "f1", folder: "docs", place: .terminal, kind: .finished, waitingFor: "5 min", summary: "Done.", actions: .none),
+                Row(id: "f2", folder: "api", place: .terminal, kind: .paused, waitingFor: "6 min", summary: "Paused.", actions: .none)]
+    let failedRow = Row(id: "x9", folder: "mobile", place: .terminal, kind: .failed, waitingFor: "7 min", summary: "Stopped.", actions: .none)
+    let defaultView = WaitingListState(open: true)
+    check("waiting filter: by default only what needs the person shows (asks and questions), whatever else waits",
+          defaultView.filtered(mixed).map(\.id) == ["w1", "a1", "d1"] && defaultView.isDefaultFilter,
+          "\(defaultView.filtered(mixed).map(\.id))")
+    check("waiting filter: nothing needs the person: the open list is empty and says \"Nothing needs you\"; the strip still has its chips",
+          defaultView.visible(fin2).isEmpty && defaultView.emptyLine == "Nothing needs you" && chips(0, 2) == ["Finished 2"])
+    var chip = WaitingListState()
+    chip.toggleChip(.finished, fin2)
+    check("waiting filter: a chip on a closed list opens it on that kind alone (a paused turn is a finished one)", chip.open && chip.effective == [.finished] && chip.visible(fin2).count == 2 && !chip.isDefaultFilter)
+    var more = WaitingListState(open: true)
+    more.toggleChip(.finished, mixed)
+    check("waiting filter: on the open list a chip adds its kind to what shows", more.effective == [.ok, .question, .finished] && more.visible(mixed).count == 4)
+    more.toggleChip(.ok, mixed); more.toggleChip(.question, mixed)
+    check("waiting filter: and turns it off again", more.effective == [.finished] && more.visible(mixed).map(\.id) == ["m1"])
+    more.toggleChip(.finished, mixed)
+    check("waiting filter: the last kind turned off puts the default back (never a dead end)", more.chosen == nil && more.isDefaultFilter)
+    var back = WaitingListState(open: true)
+    back.toggleChip(.finished, mixed); back.toggleChip(.finished, mixed)
+    check("waiting filter: the default set chosen by hand is the default (nothing remembered)", back.chosen == nil)
+    var reset = WaitingListState(open: true, selected: "m1", chosen: [.finished])
+    reset.open = false
+    check("waiting filter: closing the list puts the filter back to the default (every opening starts on what needs you)", reset.chosen == nil)
+    var esc = WaitingListState(open: true, chosen: everyKind)
+    _ = esc.handle(.escape, mixed)
+    check("waiting filter: Esc, which closes the list, does the same", !esc.open && esc.chosen == nil)
+    let tenRows = seven + fin2 + [failedRow]
+    check("waiting filter: the paging counts the filtered rows (seven asks: \"1–5 of 7\"; with every kind: \"1–5 of 10\")",
+          defaultView.range(tenRows) == "1–5 of 7" && WaitingListState(open: true, chosen: everyKind).range(tenRows) == "1–5 of 10", "\(defaultView.range(tenRows)) \(WaitingListState(open: true, chosen: everyKind).range(tenRows))")
+    var pageTwo = WaitingListState(open: true)
+    pageTwo.showPage(5, tenRows)
+    check("waiting filter: the last page is the filtered rows' last (page 2 of 2, two asks)", pageTwo.page == 1 && pageTwo.visible(tenRows).map(\.id) == ["p5", "p6"], "\(pageTwo.page) \(pageTwo.visible(tenRows).map(\.id))")
+    var paged = WaitingListState(open: true, page: 1)
+    paged.toggleChip(.finished, tenRows)
+    check("waiting filter: a chip click starts again on the first page, with the opened row let go of", paged.page == 0 && paged.expanded == nil)
+    var keys = WaitingListState(open: true)
+    _ = keys.handle(.up, tenRows)
+    check("waiting filter: the keys move through what shows (↑ with nothing chosen: the last ask on the page, never a finished row)", keys.selected == "p4", "\(String(describing: keys.selected))")
+    var held = WaitingListState(open: true, chosen: [.failed, .finished])
+    held.reconcile(fin2)
+    check("waiting filter: a chosen kind that no row has any more is let go of (its chip is gone)", held.chosen == [.finished])
+    var none = WaitingListState(open: true, chosen: [.failed])
+    none.reconcile(fin2)
+    check("waiting filter: …all of them gone: the default; rows the filter hides don't close the list (only an empty one does)", none.chosen == nil && none.open && { var c = WaitingListState(open: true); c.reconcile([]); return !c.open }())
+
     // ── the strip's words, the path, the key codes ───────────────────────────────────────────────────────────────────
     func words(_ n: Int, _ w: Int, q: Int = 0, f: Int = 0) -> String { waitingStripText(WaitingStripValue(needYou: n, waiting: w, questions: q, failed: f)).map { $0.lead + $0.rest } ?? "nothing" }
     check("waiting strip: names what waits: permission asks \"need your OK\", ended turns \"finished\"",
@@ -71,16 +125,16 @@ import quick_ui
     check("waiting list: Show all shows every row (\"All 7\"), Show fewer goes back to the first page", st.visible(seven).count == 7 && st.range(seven) == "All 7")
     st.toggleShowAll()
     check("waiting list: …back to five rows", st.visible(seven).count == 5 && !st.showAll)
-    check("waiting list: four rows need no footer: one page, every row, \"All 4\"", WaitingListState(open: true).visible(mixed).count == 4 && WaitingListState().range(mixed) == "All 4")
+    check("waiting list: four rows need no footer: one page, every row, \"All 4\"", WaitingListState(open: true, chosen: everyKind).visible(mixed).count == 4 && WaitingListState(chosen: everyKind).range(mixed) == "All 4")
 
-    var kb = WaitingListState(open: true)
+    var kb = WaitingListState(open: true, chosen: everyKind)
     check("waiting keyboard: a closed list takes no key", { var c = WaitingListState(); return c.handle(.down, mixed) == nil && c.selected == nil && c.handle(.open, mixed) == nil }())
     check("waiting keyboard: ↓ chooses the first row, ↓ the next, ↑ back", { _ = kb.handle(.down, mixed); let a = kb.selected; _ = kb.handle(.down, mixed); let b = kb.selected; _ = kb.handle(.up, mixed); return a == "w1" && b == "a1" && kb.selected == "w1" }(), "\(String(describing: kb.selected))")
-    check("waiting keyboard: ↑ with nothing chosen chooses the last row", { var c = WaitingListState(open: true); _ = c.handle(.up, mixed); return c.selected == "m1" }())
+    check("waiting keyboard: ↑ with nothing chosen chooses the last row", { var c = WaitingListState(open: true, chosen: everyKind); _ = c.handle(.up, mixed); return c.selected == "m1" }())
     check("waiting keyboard: Return is Open, for the chosen row (never Allow, never anything else)", kb.handle(.open, mixed) == .open("w1"))
     check("waiting keyboard: Return with nothing chosen does nothing", { var c = WaitingListState(open: true); return c.handle(.open, mixed) == nil }())
     check("waiting keyboard: Space opens the chosen row's detail and again closes it", { let a = kb.handle(.toggle, mixed); let e1 = kb.expanded; _ = kb.handle(.toggle, mixed); return a == .toggled("w1") && e1 == "w1" && kb.expanded == nil }())
-    check("waiting keyboard: Space on a row that can't be opened (no detail) does nothing", { var c = WaitingListState(open: true, selected: "m1"); return c.handle(.toggle, mixed) == nil && c.expanded == nil }())
+    check("waiting keyboard: Space on a row that can't be opened (no detail) does nothing", { var c = WaitingListState(open: true, selected: "m1", chosen: everyKind); return c.handle(.toggle, mixed) == nil && c.expanded == nil }())
     check("waiting keyboard: ↓ at the end of a page goes on to the next page, ↑ at its start back", {
         var c = WaitingListState(open: true, selected: "p4"); _ = c.handle(.down, seven); let a = (c.page, c.selected)
         _ = c.handle(.up, seven); return a == (1, "p5") && c.page == 0 && c.selected == "p4"
@@ -227,16 +281,22 @@ import quick_ui
     // one permission
     look("1-one-permission", [npm], WaitingListState(open: true), openRows: 1, reviewRows: 1)
     // the strip closed: nothing but the strip
-    if let closed = draw(mixed, WaitingListState()), let open = draw(mixed, WaitingListState(open: true)) {
+    if let closed = draw(mixed, WaitingListState()), let open = draw(mixed, WaitingListState(open: true, chosen: everyKind)) {
         png(closed, "0-strip-closed")
         check("waiting strip: closed, it is one 30 pt row (and the 8 pt above and below)", abs(CGFloat(closed.pixelsHigh) / scale - 46) <= 1, "\(closed.pixelsHigh)")
         check("waiting strip: opened, the list sits right under it", open.pixelsHigh > closed.pixelsHigh * 4, "\(open.pixelsHigh)")
     }
+    // nothing needs the person, ended turns wait: the strip's chips, and the open list says so in one line until a chip is chosen
+    if let empty = draw(fin2, WaitingListState(open: true)), let full = draw(fin2, WaitingListState(open: true, chosen: [.finished])), let closedStrip = draw(fin2, WaitingListState()) {
+        png(empty, "0b-nothing-needs-you")
+        check("waiting filter: with nothing needing the person the open list is one quiet line (shorter than the rows), under the strip",
+              empty.pixelsHigh > closedStrip.pixelsHigh && empty.pixelsHigh < full.pixelsHigh, "\(closedStrip.pixelsHigh) \(empty.pixelsHigh) \(full.pixelsHigh)")
+    } else { check("waiting filter: the empty list draws offscreen", false) }
     if let none = draw([], WaitingListState(open: true), stripValue: WaitingStripValue(needYou: 0, waiting: 0)) {
         check("waiting strip: nothing waiting draws nothing (no strip, no room)", none.pixelsHigh <= Int(2 * 8 * scale) + 1, "\(none.pixelsHigh)")
     } else { check("waiting strip: nothing waiting draws nothing (no strip, no room)", true) }
     // the mixed list: two permissions, a question, a finished one
-    if let m = look("2-mixed", mixed, WaitingListState(open: true), openRows: 4, reviewRows: 2), m.reviews.count == 2 {
+    if let m = look("2-mixed", mixed, WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 2), m.reviews.count == 2 {
         check("waiting mixed: a closed permission row has one quiet key, Review (under Open's own lift), and no Deny or a dead Allow", m.reviews[0].lift < m.openLift && m.reviews[1].lift < m.openLift, "\(m.reviews) open \(m.openLift)")
         check("waiting mixed: closed rows have one height whatever they carry (name, facts, preview: 80 pt apart)",
               zip(m.opens, m.opens.dropFirst()).allSatisfy { abs(($1.0 - $0.0) - 80) <= 1 }, "\(m.opens)")
@@ -261,8 +321,8 @@ import quick_ui
     // sending, then sent: the keys are replaced, Open stays where it was
     let sending = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sending)
     let sent = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sent)
-    look("5a-sending", [sending, edit, question, finished], WaitingListState(open: true), openRows: 4, reviewRows: 1)
-    look("5b-sent", [sent, edit, question, finished], WaitingListState(open: true), openRows: 4, reviewRows: 1, stripValue: WaitingStripValue(needYou: 3, waiting: 4))
+    look("5a-sending", [sending, edit, question, finished], WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 1)
+    look("5b-sent", [sent, edit, question, finished], WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 1, stripValue: WaitingStripValue(needYou: 3, waiting: 4))
     look("5c-click-guard", [npm, edit], WaitingListState(open: true, clicked: ["w1"]), openRows: 2, reviewRows: 1)
     // the same, opened: the text stands where the keys were, the row keeps its height
     if let a = look("5d-ready-open", [npm], WaitingListState(open: true, expanded: "w1"), openRows: 1, reviewRows: 0, answerRows: 1),
@@ -287,12 +347,12 @@ import quick_ui
     var titled = finished; titled.title = "pdf1 design from scratch"; titled.folder = "claude"
     var twin = finished; twin.id = "m2"; twin.folder = "claude"; twin.hint = "9 min"
     var twin1 = finished; twin1.id = "m3"; twin1.folder = "claude"; twin1.hint = "2 min"
-    look("8d-titled", [titled, twin, twin1], WaitingListState(open: true), openRows: 3, reviewRows: 0)
+    look("8d-titled", [titled, twin, twin1], WaitingListState(open: true, chosen: everyKind), openRows: 3, reviewRows: 0)
     // Clear (a ×) and Clear all (in the open strip's header): Open stays at one x on every row
-    look("8e-clear", [noted, edit, finished], WaitingListState(open: true, expanded: "w1"), openRows: 3, reviewRows: 1, clear: true)
+    look("8e-clear", [noted, edit, finished], WaitingListState(open: true, expanded: "w1", chosen: everyKind), openRows: 3, reviewRows: 1, clear: true)
     // a question and a finished row opened
     let qopen = Row(id: "d1", folder: "dashboard", profile: "Work", place: .claudeApp, kind: .question, waitingFor: "3 min", summary: "Which database should the API use?",
                     detail: WaitingDetailValue(claudeSaid: "I need one choice before I wire the data layer.", fullText: "Which database should the API use?\nPostgres, SQLite or MySQL", lineCount: 2, folderPath: "/Users/sample/work/dashboard", mode: "asks before changes"), actions: .none)
-    look("9-question-open", [qopen, finished], WaitingListState(open: true, selected: "d1", expanded: "d1"), openRows: 2, reviewRows: 0)
+    look("9-question-open", [qopen, finished], WaitingListState(open: true, selected: "d1", expanded: "d1", chosen: everyKind), openRows: 2, reviewRows: 0)
     print("waiting checks: pictures \(dir ?? "(QC_WAITING_PNG_DIR not set)")")
 }

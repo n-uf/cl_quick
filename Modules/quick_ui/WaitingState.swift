@@ -29,8 +29,47 @@ public enum WaitingMetrics {
     public static let line3: CGFloat = 18
 }
 
+/// What a filter chip stands for: the kinds of wait, grouped as the strip names them. A paused turn counts as finished.
+public enum WaitingGroup: CaseIterable, Hashable {
+    case ok, question, finished, failed
+
+    public static func of(_ k: WaitingRowValue.Kind) -> WaitingGroup {
+        switch k { case .permission: return .ok; case .question: return .question; case .finished, .paused: return .finished; case .failed: return .failed }
+    }
+    /// What needs the person: the list shows only these until a chip is chosen.
+    public static let needYou: Set<WaitingGroup> = [.ok, .question]
+    public static let every = Set(WaitingGroup.allCases)
+
+    /// The chip's words (the short ones are for a strip too narrow for them).
+    public var label: String {
+        switch self { case .ok: return "Needs your OK"; case .question: return "Question"; case .finished: return "Finished"; case .failed: return "Failed" }
+    }
+    public var shortLabel: String {
+        switch self { case .ok: return "OK"; case .question: return "Ask"; case .finished: return "Done"; case .failed: return "Failed" }
+    }
+}
+
+/// One filter chip: a kind of wait that is there, and how many.
+public struct WaitingChip: Equatable, Identifiable {
+    public var group: WaitingGroup
+    public var count: Int
+    public var id: WaitingGroup { group }
+}
+
+/// The chips the strip shows, one per kind present, what needs the person first (the counts are the logic's: the strip value).
+public func waitingChips(_ v: WaitingStripValue) -> [WaitingChip] {
+    let all = max(v.waiting, v.needYou)
+    let questions = min(max(v.questions, 0), v.needYou), asks = v.needYou - questions
+    let failed = min(max(v.failed, 0), max(0, all - v.needYou)), ended = max(0, all - v.needYou - failed)
+    return [WaitingChip(group: .ok, count: asks), WaitingChip(group: .question, count: questions),
+            WaitingChip(group: .finished, count: ended), WaitingChip(group: .failed, count: failed)].filter { $0.count > 0 }
+}
+
 public struct WaitingListState: Equatable {
-    public var open: Bool
+    /// Closing the list puts the filter back to the default (what needs the person), so every opening starts there.
+    public var open: Bool { didSet { if oldValue && !open { chosen = nil } } }
+    /// The kinds the person chose with the chips; nil: the default, `WaitingGroup.needYou`.
+    public var chosen: Set<WaitingGroup>?
     public var selected: String?
     public var expanded: String?
     /// Opened rows whose request box shows every line (not only `WaitingMetrics.boxLines`).
@@ -42,22 +81,55 @@ public struct WaitingListState: Equatable {
     public var clicked: Set<String>
 
     public init(open: Bool = false, selected: String? = nil, expanded: String? = nil, fullShown: Set<String> = [], page: Int = 0,
-                showAll: Bool = false, clicked: Set<String> = []) {
+                showAll: Bool = false, clicked: Set<String> = [], chosen: Set<WaitingGroup>? = nil) {
         self.open = open; self.selected = selected; self.expanded = expanded; self.fullShown = fullShown; self.page = page
-        self.showAll = showAll; self.clicked = clicked
+        self.showAll = showAll; self.clicked = clicked; self.chosen = chosen
     }
 
     public static func pageCount(_ rows: Int) -> Int { max(1, (rows + WaitingMetrics.pageSize - 1) / WaitingMetrics.pageSize) }
 
-    /// The rows on screen: the current page, or all of them.
-    public func visible(_ rows: [WaitingRowValue]) -> [WaitingRowValue] {
+    // MARK: the filter
+
+    /// The kinds the list shows now.
+    public var effective: Set<WaitingGroup> { chosen ?? WaitingGroup.needYou }
+    public var isDefaultFilter: Bool { effective == WaitingGroup.needYou }
+
+    /// The rows the filter lets through. Paging, the range and the keys all work on these.
+    public func filtered(_ rows: [WaitingRowValue]) -> [WaitingRowValue] {
+        rows.filter { effective.contains(WaitingGroup.of($0.kind)) }
+    }
+
+    /// Whether a chip is on.
+    public func isOn(_ g: WaitingGroup) -> Bool { effective.contains(g) }
+
+    /// A click on a chip. On the open list it turns that kind on or off (the last one off puts the default back); on a closed list it
+    /// opens the list showing that kind alone. The page and the opened row start again: they were on rows that may not show now.
+    public mutating func toggleChip(_ g: WaitingGroup, _ rows: [WaitingRowValue]) {
+        if !open { chosen = [g]; open = true }
+        else {
+            var s = effective
+            if s.contains(g) { s.remove(g) } else { s.insert(g) }
+            chosen = s.isEmpty || s == WaitingGroup.needYou ? nil : s
+        }
+        page = 0; expanded = nil; fullShown = []; showAll = false
+        let ids = Set(filtered(rows).map(\.id))
+        if let s = selected, !ids.contains(s) { selected = nil }
+    }
+
+    /// The words of an open list with nothing in it under the filter.
+    public var emptyLine: String { isDefaultFilter ? "Nothing needs you" : "Nothing in this view" }
+
+    /// The rows on screen: the current page, or all of them (of the filtered rows).
+    public func visible(_ all: [WaitingRowValue]) -> [WaitingRowValue] {
+        let rows = filtered(all)
         if showAll || rows.count <= WaitingMetrics.pageSize { return rows }
         let p = min(max(page, 0), Self.pageCount(rows.count) - 1)
         return Array(rows[(p * WaitingMetrics.pageSize)..<min(rows.count, (p + 1) * WaitingMetrics.pageSize)])
     }
 
-    /// "1–5 of 7".
-    public func range(_ rows: [WaitingRowValue]) -> String {
+    /// "1–5 of 7" (of the filtered rows).
+    public func range(_ all: [WaitingRowValue]) -> String {
+        let rows = filtered(all)
         if showAll || rows.count <= WaitingMetrics.pageSize { return "All \(rows.count)" }
         let p = min(max(page, 0), Self.pageCount(rows.count) - 1)
         return "\(p * WaitingMetrics.pageSize + 1)–\(min(rows.count, (p + 1) * WaitingMetrics.pageSize)) of \(rows.count)"
@@ -66,15 +138,19 @@ public struct WaitingListState: Equatable {
     /// Rows that left or changed: a chosen or opened row that is gone is let go of; the page stays on the list, and on the page that holds
     /// the opened row (a new ask sorting first moves it down, and the row being read must not be pushed off the screen). Nothing left
     /// to list: the list closes (a row that comes later finds it closed, not open over the conversation).
-    public mutating func reconcile(_ rows: [WaitingRowValue]) {
+    public mutating func reconcile(_ all: [WaitingRowValue]) {
+        // a chosen kind that no row has any more has no chip: it is let go of (nothing chosen: the default)
+        if let c = chosen { let kept = c.filter { g in all.contains { WaitingGroup.of($0.kind) == g } }; chosen = kept.isEmpty ? nil : kept }
+        let rows = filtered(all)
         let ids = Set(rows.map(\.id))
         if let s = selected, !ids.contains(s) { selected = nil }
         if let e = expanded, !ids.contains(e) { expanded = nil }
         fullShown = fullShown.filter(ids.contains)
-        clicked = clicked.filter { id in rows.first { $0.id == id }?.actions == .ready }
+        clicked = clicked.filter { id in all.first { $0.id == id }?.actions == .ready }
         page = min(max(page, 0), Self.pageCount(rows.count) - 1)
         if let e = expanded, let at = rows.firstIndex(where: { $0.id == e }) { page = at / WaitingMetrics.pageSize }
-        if rows.isEmpty { open = false; expanded = nil; selected = nil; fullShown = []; page = 0; showAll = false }
+        // (nothing waits at all closes the list; rows that the filter hides don't: the list says "Nothing needs you")
+        if all.isEmpty { open = false; expanded = nil; selected = nil; fullShown = []; page = 0; showAll = false }
     }
 
     public mutating func toggleExpanded(_ id: String) {
@@ -83,8 +159,8 @@ public struct WaitingListState: Equatable {
         selected = id
     }
 
-    public mutating func showPage(_ delta: Int, _ rows: [WaitingRowValue]) {
-        page = min(max(page + delta, 0), Self.pageCount(rows.count) - 1)
+    public mutating func showPage(_ delta: Int, _ all: [WaitingRowValue]) {
+        page = min(max(page + delta, 0), Self.pageCount(filtered(all).count) - 1)
         expanded = nil; fullShown = []
     }
 
@@ -110,9 +186,10 @@ public struct WaitingListState: Equatable {
 
     /// A key while the list is open. ↑ ↓ move the choice through the rows on screen, to the next page at its end; Return opens the
     /// chosen row's session; Space opens or closes its detail; Esc closes the list.
-    public mutating func handle(_ key: WaitingKey, _ rows: [WaitingRowValue]) -> WaitingEffect? {
+    public mutating func handle(_ key: WaitingKey, _ all: [WaitingRowValue]) -> WaitingEffect? {
         guard open else { return nil }
-        let shown = visible(rows)
+        let rows = filtered(all)          // the keys move through what the filter shows
+        let shown = visible(all)
         switch key {
         case .escape:
             open = false; expanded = nil; fullShown = []; return .closed
@@ -128,7 +205,7 @@ public struct WaitingListState: Equatable {
                 let p = min(max(page, 0), Self.pageCount(rows.count) - 1) + step
                 if p >= 0 && p < Self.pageCount(rows.count) {
                     page = p; expanded = nil; fullShown = []
-                    let now = visible(rows); selected = (step > 0 ? now.first : now.last)?.id
+                    let now = visible(all); selected = (step > 0 ? now.first : now.last)?.id
                 }
             }
             return nil

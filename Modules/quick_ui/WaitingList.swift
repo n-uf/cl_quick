@@ -90,11 +90,9 @@ public struct WaitingSectionView: View {
                 HStack(spacing: 7) {
                     // amber when something needs the person (an OK or a question), grey when sessions only wait
                     Circle().fill(strip.needYou > 0 ? WaitingStyle.attention : QCColor.muted).frame(width: 7, height: 7)
-                    (Text(text.lead).fontWeight(.semibold).foregroundColor(QCColor.soft) + Text(text.rest).foregroundColor(QCColor.muted))
-                        .font(.system(size: 12.5)).lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 10).frame(height: 30).frame(maxWidth: .infinity)
+                .padding(.leading, 10).frame(height: 30).frame(width: 25)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -102,6 +100,17 @@ public struct WaitingSectionView: View {
             .accessibilityLabel(text.lead + text.rest)
             .accessibilityValue(state.open ? "List shown" : "List hidden")
             .accessibilityHint(state.open ? "Hides the list" : "Shows the sessions that wait for you")
+            // the words of the strip are chips: each turns one kind of wait on or off in the list (a closed list opens on that kind)
+            WaitingChipsView(chips: waitingChips(strip), isOn: { state.isOn($0) && state.open }, onTap: { g in
+                let was = state.open
+                state.toggleChip(g, rows)
+                if !was { focusTick += 1 }
+            })
+            // the rest of the line toggles the list, as the label did
+            Button(action: toggle) { Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .qcControl()
+                .accessibilityHidden(true)
             if state.open, let onClearAll {
                 Button(action: onClearAll) { Text("Clear all").padding(.horizontal, 8) }
                     .buttonStyle(WaitingKeyStyle(role: .text))
@@ -126,7 +135,12 @@ public struct WaitingSectionView: View {
     private var list: some View {
         let shown = state.visible(rows)
         return VStack(spacing: 0) {
-            if rendering {
+            if shown.isEmpty {
+                // rows wait, but none under the filter (by default: nothing needs the person); a chip brings the others
+                Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+                Text(state.emptyLine).font(.system(size: 12)).foregroundColor(QCColor.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, WaitingMetrics.rowInset).frame(height: 34)
+            } else if rendering {
                 rowStack(shown)           // a picture can't draw a scroll view
             } else {
                 // one scroll for the whole zone: the rows and an opened row's whole text
@@ -136,7 +150,7 @@ public struct WaitingSectionView: View {
                         .onChange(of: state.expanded) { id in if let id { proxy.scrollTo(id, anchor: .top) } }
                 }
             }
-            if rows.count > WaitingMetrics.pageSize { footer }
+            if state.filtered(rows).count > WaitingMetrics.pageSize { footer }
         }
         .frame(height: rendering ? nil : listHeight, alignment: .top)
         .frame(maxHeight: rendering || listHeight != nil ? nil : .infinity, alignment: .top)
@@ -162,7 +176,7 @@ public struct WaitingSectionView: View {
     }
 
     private var footer: some View {
-        let pages = WaitingListState.pageCount(rows.count)
+        let pages = WaitingListState.pageCount(state.filtered(rows).count)
         let page = min(max(state.page, 0), pages - 1)
         return VStack(spacing: 0) {
             Rectangle().fill(WaitingStyle.rule).frame(height: 1)
@@ -177,7 +191,7 @@ public struct WaitingSectionView: View {
                     Text(state.showAll ? "Show fewer" : "Show all").padding(.horizontal, 6)
                 }
                 .buttonStyle(WaitingKeyStyle(role: .text))
-                .accessibilityLabel(state.showAll ? "Show fewer sessions" : "Show all \(rows.count) sessions")
+                .accessibilityLabel(state.showAll ? "Show fewer sessions" : "Show all \(state.filtered(rows).count) sessions")
             }
             .padding(.horizontal, WaitingMetrics.rowInset).frame(height: 28)
         }
