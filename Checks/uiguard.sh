@@ -239,6 +239,23 @@ let colours = NSColorPanel.shared
 EOF
 if "$lint" "$work/mod" > /dev/null 2>&1; then pass "the import lint accepts the allowed imports (cl_ui among them), words in comments and strings, and NSFontManager/NSColorPanel .shared"; else fail "the import lint refused allowed code: $("$lint" "$work/mod" 2>&1)"; fi
 
+# 9. no type of ours takes a cl_ui name (CLAUDE.md): a type of the app's own with a cl_ui public type's name would shadow the
+# import without a word. The names are the top-level public types of the vendored copy; Sources/ and Modules/ (any nesting)
+# declare none of them. A planted `struct LED` is found.
+shadow() {   # shadow DIR...: prints "file:line: declaration" for each declaration of a cl_ui public type's name under DIR...
+  local names n
+  names="$(grep -hoE '^public[[:space:]]+(final[[:space:]]+)?(struct|enum|class|protocol|typealias)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' "$repo"/Vendor/cl_ui-*/Sources/*.swift | awk '{print $NF}' | sort -u)"
+  [ -n "$names" ] || { echo "no public type names found in Vendor/cl_ui-*/Sources"; return 0; }
+  for n in $names; do
+    grep -rnE "^[[:space:]]*((public|internal|private|fileprivate|final)[[:space:]]+)*(struct|enum|class|protocol|typealias)[[:space:]]+$n([^A-Za-z0-9_]|$)" --include='*.swift' "$@" 2>/dev/null
+  done
+}
+hits="$(shadow "$repo/Sources" "$repo/Modules")"
+if [ -z "$hits" ]; then pass "no type in Sources/ or Modules/ takes a cl_ui public type's name"; else fail "a type takes a cl_ui name (it would shadow the import): $hits"; fi
+rm -rf "$work/shadow"; mkdir -p "$work/shadow"
+printf 'import SwiftUI\nstruct LED: View { var body: some View { EmptyView() } }\n' > "$work/shadow/Planted.swift"
+if [ -n "$(shadow "$work/shadow")" ]; then pass "a planted struct LED is seen as a cl_ui name"; else fail "a planted struct named like a cl_ui type was not seen"; fi
+
 rm -rf "$work" "$work.standin.txt" "$repo/build/checks/uiguard-stamp"
 [ "$fails" = 0 ] && echo "uiguard: all passed" || echo "uiguard: $fails FAILED"
 exit "$fails"
