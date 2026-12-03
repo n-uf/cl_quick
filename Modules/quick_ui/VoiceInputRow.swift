@@ -3,10 +3,12 @@
 // (its colours and the two shapes it draws its track and its raised key with), what to do on a pick and what to do on the
 // "Open … Settings" link. Nothing here reads a setting, a language, the microphone or a system preference.
 //
-// The row is the three choices, a choice that can't work shown dimmed and not selectable (its reason in a tooltip too), and
-// under them one quiet note (at most two short lines, the page is held to a height): what the chosen one does and when to
-// choose it or, when a choice can't work here, why and what is used instead, with a small link to the setting that fixes it.
-// Each choice's tooltip repeats its own note (or its reason).
+// The row is the three choices, a choice that can't work for a lasting reason shown dimmed and not selectable (a language that
+// isn't supported only shows its reason: the choice stays pickable), and under them one quiet note (at most two short lines,
+// the page is held to a height): the chosen choice's own words, what it does and when to choose it. Only these replace them:
+// Automatic when it uses the other one because of a reason (the reason and what it uses), a chosen choice that can't work (why,
+// and what is used instead), and both out (nothing works), each with a small link to the setting that fixes it. Every
+// segment's tooltip is its own words, or its reason.
 
 import SwiftUI
 
@@ -149,6 +151,13 @@ public enum QCVoiceInputWords {
         }
     }
 
+    /// A reason said in a line that doesn't name the choice first (Automatic's "… Using macOS Dictation."): the short "Not
+    /// supported on this Mac." would read as being about the Mac, so On this Mac is named. The short sentence stays for the
+    /// tooltip and for On this Mac's own line.
+    static func named(_ choice: QCVoiceInputChoice, _ a: QCVoiceInputAvailability) -> String? {
+        choice == .onThisMac && a.onThisMac == .thisMac ? "On this Mac isn't supported here." : reason(choice, a)
+    }
+
     /// Whether a choice can't be picked: it can't work for a lasting reason (an older macOS, a Mac that doesn't support it, a
     /// refused microphone; Dictation turned off or forbidden). A language that isn't supported is no such reason: the
     /// keyboard may change before the next press, which looks at the language again, so On this Mac stays pickable then.
@@ -174,14 +183,14 @@ public enum QCVoiceInputWords {
         if let mac, let dictation {
             // the reason that the link fixes, so the line names what the link opens (the microphone, or Dictation)
             let micLink = fix(.dictation, a) == nil && fix(.onThisMac, a) != nil
-            return QCVoiceInputLine(text: "Nothing works right now. \(micLink ? mac : dictation)", fix: fix(.dictation, a) ?? fix(.onThisMac, a))
+            return QCVoiceInputLine(text: "Nothing works right now. \(micLink ? (named(.onThisMac, a) ?? mac) : dictation)", fix: fix(.dictation, a) ?? fix(.onThisMac, a))
         }
         if let why = reason(choice, a) {
             let instead = used(choice, a).map { " Using \($0.title) instead." } ?? ""
             return QCVoiceInputLine(text: why + instead, fix: fix(choice, a))
         }
         if choice == .automatic {
-            if let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { reason($0, a) != nil }), let why = reason(other, a) {
+            if let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { reason($0, a) != nil }), let why = named(other, a) {
                 return QCVoiceInputLine(text: why + (used(choice, a).map { " Using \($0.title)." } ?? ""), fix: fix(other, a))
             }
             if a.needsDownload {
@@ -218,7 +227,8 @@ public struct QCVoiceInputLook {
 }
 
 /// The three choices as the page's segmented control draws them (same size, track and raised key), but a choice that can't
-/// work is dimmed and takes no press. The track and the key are shapes the app passes in.
+/// work for a lasting reason (QCVoiceInputWords.blocked) is dimmed and takes no press. The track and the key are shapes the
+/// app passes in.
 struct QCVoiceInputPicker<Track: View, Key: View>: View {
     let choice: QCVoiceInputChoice
     let availability: QCVoiceInputAvailability
@@ -248,6 +258,9 @@ struct QCVoiceInputPicker<Track: View, Key: View>: View {
                 .help(QCVoiceInputWords.help(c, availability))
                 .accessibilityHint(QCVoiceInputWords.help(c, availability))
                 .accessibilityAddTraits(on ? .isSelected : [])
+                // (a choice that can't be picked is not a button for VoiceOver, and says so)
+                .accessibilityRemoveTraits(off ? .isButton : [])
+                .accessibilityValue(off ? "unavailable" : "")
             }
         }
         .padding(3)

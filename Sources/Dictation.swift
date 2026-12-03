@@ -111,9 +111,9 @@ enum QCDictation {
     }
 
     /// Whether Dictation is turned off in macOS, and by whom: read-only, from the system's own preferences, nothing started
-    /// and no permission asked. System Settings ▸ Keyboard ▸ Dictation writes `AppleDictationAutoEnable` (HIToolbox) and
-    /// `Dictation Enabled` (assistant.support), the switch itself, is trusted when it is there; `AppleDictationAutoEnable`
-    /// (HIToolbox, set when the enable question was answered) is read only when it is missing. An administrator's profile can
+    /// and no permission asked. System Settings ▸ Keyboard ▸ Dictation writes two preferences: `Dictation Enabled`
+    /// (assistant.support), the switch itself, is trusted when it is there; `AppleDictationAutoEnable` (HIToolbox, set when
+    /// the enable question was answered) is read only when it is missing. An administrator's profile can
     /// forbid it (`allowDictation` false in com.apple.applicationaccess, a managed preference). A setting not found counts as
     /// on, and starting it then simply does nothing.
     static func systemState() -> QCDictationUnavailable? {
