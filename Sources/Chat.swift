@@ -394,6 +394,10 @@ final class QuickChatModel: ObservableObject {
     @Published var voiceEngine: QCVoiceEngine?
     /// One line over the field when the mic button finds Dictation off in macOS (once a run); goes with the next send.
     @Published var dictationNote: String?
+    /// That line has been said for the Dictation that is off (once a run); it is said again once the note has gone with a send.
+    var dictationOffSaid = false
+    /// A send takes the line over the field away (and with it, that the Dictation-off line was said).
+    func clearDictationNote() { dictationNote = nil; dictationOffSaid = false }
     /// The images attached to the message being written (cards over the field), up to QCImages.maxCount, in memory only. A
     /// picture that leaves the field (sent, queued, removed) lets go of its card picture (QCImage.card); the small thumbnail stays.
     @Published var images: [QCImage] = [] {
@@ -751,7 +755,7 @@ final class QuickChatModel: ObservableObject {
             return
         }
         guard target != nil else { barProblem = .noProfile; return }
-        dictationNote = nil
+        clearDictationNote()
         QCImageViewer.shared.detach(ids: images.map(\.id))          // what is open on a picture that leaves the field (sent or queued) is a view only
         // the message keeps its chips as the indices of its own pictures, and gives their characters back to the pool: sent
         // messages hold none of the 32
@@ -778,7 +782,7 @@ final class QuickChatModel: ObservableObject {
         guard target != nil else { barProblem = .noProfile; return false }
         // as send() does: Dictation stops first, so the field holds its last words
         if dictation != .off { dictate(false) }
-        dictationNote = nil
+        clearDictationNote()
         barProblem = nil; screenAccessNote = false
         queued.append(QCQueuedMessage(question: q))
         scrollTick += 1; followTick += 1
@@ -2112,8 +2116,12 @@ final class QuickChat {
         }
     }
 
-    /// Whether the mic button has told this run that Dictation is off (it says so once).
-    var dictationOffSaid = false
+    /// Whether the mic button has told this run that Dictation is off (it says so once, until a send clears the note): the
+    /// model keeps it, next to the note.
+    var dictationOffSaid: Bool {
+        get { model.dictationOffSaid }
+        set { model.dictationOffSaid = newValue }
+    }
 
     /// The mic button. On: the engine is chosen (Voice.swift: SpeechTranscriber when this Mac, the language and the assets
     /// allow it, else Dictation), and the voice starts for the field. Off: it stops, whichever engine runs; a SpeechTranscriber
