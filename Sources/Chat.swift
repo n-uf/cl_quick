@@ -14,6 +14,7 @@ import Combine
 import ProfileCore
 import Runs
 import SwiftUI
+import quick_ui
 
 // MARK: - Settings
 
@@ -379,7 +380,11 @@ final class QuickChatModel: ObservableObject {
     /// What the mic button shows of macOS's Dictation: `off`; `starting` (the button or ⌘D sent `startDictation:`, macOS
     /// hasn't said yet that Dictation entered: a still icon, "Starting Dictation…"); `on` (macOS said so while the panel is
     /// key, whoever started it: the button, macOS's shortcut, the Dictation key). QCDictation, QuickChat.dictationEntered.
-    enum DictationState { case off, starting, on }
+    enum DictationState {
+        case off, starting, on
+        /// What the mic button (quick_ui) is told.
+        var micState: QCMicState { self == .on ? .on : self == .starting ? .starting : .off }
+    }
     @Published var dictation: DictationState = .off
     /// One line over the field when the mic button finds Dictation off in macOS (once a run); goes with the next send.
     @Published var dictationNote: String?
