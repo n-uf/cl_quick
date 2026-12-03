@@ -1,0 +1,195 @@
+# The UI guard's baseline (scripts/ui-guard.sh): every view type in Sources/*.swift, and every file that imports SwiftUI,
+# as of 2026-12-02, when new UI began going to the UI module (Modules/ui/, see CLAUDE.md). It only ever shrinks: a type that
+# leaves Sources/ is dropped with `scripts/ui-guard.sh --update-baseline`, which never adds a line. Do not add to it by hand.
+#   type <file> <TypeName>      a SwiftUI View, ViewModifier, ButtonStyle, Shape or NSViewRepresentable, or an AppKit view/panel/window
+#   file <file>                 a file that imports SwiftUI
+file Sources/AddressKeyLabel.swift
+file Sources/AddressViews.swift
+file Sources/Anchors.swift
+file Sources/Chat.swift
+file Sources/ChatFind.swift
+file Sources/ChatQueue.swift
+file Sources/ChatQuick.swift
+file Sources/ChatScroll.swift
+file Sources/ChatViews.swift
+file Sources/DragSurface.swift
+file Sources/Faces.swift
+file Sources/FileViews.swift
+file Sources/HTMLPreview.swift
+file Sources/ImageOverlay.swift
+file Sources/ImageViewer.swift
+file Sources/ImageViews.swift
+file Sources/InlinePage.swift
+file Sources/InstructionsBox.swift
+file Sources/Level.swift
+file Sources/Parts.swift
+file Sources/SettingsWindow.swift
+file Sources/Style.swift
+file Sources/TableView.swift
+file Sources/main.swift
+type Sources/AddressKeyLabel.swift AddressKeyLabel
+type Sources/AddressViews.swift QCSentence
+type Sources/Anchors.swift QCChipCell
+type Sources/Chat.swift QuickChatHostingView
+type Sources/Chat.swift QuickChatPanel
+type Sources/ChatFind.swift Marker
+type Sources/ChatFind.swift QCFindAnchor
+type Sources/ChatFind.swift QCFindBar
+type Sources/ChatFind.swift QCFindField
+type Sources/ChatQueue.swift QCQueuedView
+type Sources/ChatQuick.swift QCQuickBar
+type Sources/ChatQuick.swift QCQuickPart
+type Sources/ChatScroll.swift Anchor
+type Sources/ChatScroll.swift Probe
+type Sources/ChatScroll.swift QCAnchor
+type Sources/ChatScroll.swift QCEdgeHandle
+type Sources/ChatScroll.swift QCEdgeHandles
+type Sources/ChatScroll.swift QCScrollProbe
+type Sources/ChatViews.swift Flipped
+type Sources/ChatViews.swift QCAnswer
+type Sources/ChatViews.swift QCBar
+type Sources/ChatViews.swift QCBusyBackdrop
+type Sources/ChatViews.swift QCButton
+type Sources/ChatViews.swift QCChip
+type Sources/ChatViews.swift QCCodeBlock
+type Sources/ChatViews.swift QCControls
+type Sources/ChatViews.swift QCCopyIcon
+type Sources/ChatViews.swift QCEndNote
+type Sources/ChatViews.swift QCField
+type Sources/ChatViews.swift QCFieldArea
+type Sources/ChatViews.swift QCFieldAreaView
+type Sources/ChatViews.swift QCFieldScroll
+type Sources/ChatViews.swift QCFlippedClip
+type Sources/ChatViews.swift QCFloatHost
+type Sources/ChatViews.swift QCHandIf
+type Sources/ChatViews.swift QCHeader
+type Sources/ChatViews.swift QCHeaderCard
+type Sources/ChatViews.swift QCHeaderInfo
+type Sources/ChatViews.swift QCHeaderLine
+type Sources/ChatViews.swift QCIconButton
+type Sources/ChatViews.swift QCKeysButton
+type Sources/ChatViews.swift QCKeysView
+type Sources/ChatViews.swift QCLevelGroup
+type Sources/ChatViews.swift QCMark
+type Sources/ChatViews.swift QCMicButton
+type Sources/ChatViews.swift QCNote
+type Sources/ChatViews.swift QCNoteClose
+type Sources/ChatViews.swift QCProblemView
+type Sources/ChatViews.swift QCPulse
+type Sources/ChatViews.swift QCStepControl
+type Sources/ChatViews.swift QCSwitchView
+type Sources/ChatViews.swift QCTextField
+type Sources/ChatViews.swift QCTextView
+type Sources/ChatViews.swift QCThought
+type Sources/ChatViews.swift QCTurnView
+type Sources/ChatViews.swift QCWindow
+type Sources/ChatViews.swift QuickChatRoot
+type Sources/DragSurface.swift QCCursorArea
+type Sources/DragSurface.swift QCCursorView
+type Sources/DragSurface.swift QCDragSurface
+type Sources/DragSurface.swift QCDragView
+type Sources/DragSurface.swift QCDraggable
+type Sources/DragSurface.swift QCPointingHand
+type Sources/Faces.swift ChassisBackground
+type Sources/Faces.swift DisplayGlass
+type Sources/Faces.swift DisplayWindow
+type Sources/Faces.swift EngravedRule
+type Sources/Faces.swift FacePicker
+type Sources/Faces.swift FacePicture
+type Sources/Faces.swift FailingLED
+type Sources/Faces.swift GrainView
+type Sources/Faces.swift KeyLook
+type Sources/Faces.swift KeyPicker
+type Sources/Faces.swift LED
+type Sources/Faces.swift LEDRadio
+type Sources/Faces.swift LEDSwitchKey
+type Sources/Faces.swift LEDSwitchStyle
+type Sources/Faces.swift LampStrip
+type Sources/Faces.swift LitDisplay
+type Sources/Faces.swift MenuWell
+type Sources/Faces.swift MintRow
+type Sources/Faces.swift ModuleBackground
+type Sources/Faces.swift PageKeys
+type Sources/Faces.swift PressableKey
+type Sources/Faces.swift Printed
+type Sources/Faces.swift PulsingLED
+type Sources/Faces.swift PulsingSymbol
+type Sources/Faces.swift RaisedShape
+type Sources/Faces.swift StripDivider
+type Sources/Faces.swift SurfaceShape
+type Sources/Faces.swift WellField
+type Sources/Faces.swift WellShape
+type Sources/Faces.swift WindowBackground
+type Sources/FileViews.swift QCFileChip
+type Sources/HTMLPreview.swift QCPreviewButton
+type Sources/ImageOverlay.swift QCCanvasView
+type Sources/ImageOverlay.swift QCLightboxSlot
+type Sources/ImageOverlay.swift QCLightboxSlotView
+type Sources/ImageOverlay.swift QCPenCard
+type Sources/ImageOverlay.swift QCPenDot
+type Sources/ImageOverlay.swift QCViewerApply
+type Sources/ImageOverlay.swift QCViewerCancel
+type Sources/ImageOverlay.swift QCViewerCapsule
+type Sources/ImageOverlay.swift QCViewerClose
+type Sources/ImageOverlay.swift QCViewerHost
+type Sources/ImageOverlay.swift QCViewerKey
+type Sources/ImageOverlay.swift QCViewerOverlay
+type Sources/ImageViews.swift Probe
+type Sources/ImageViews.swift QCAttachCard
+type Sources/ImageViews.swift QCAttachRow
+type Sources/ImageViews.swift QCCardHover
+type Sources/ImageViews.swift QCImageTile
+type Sources/ImageViews.swift QCRemoveImageButton
+type Sources/ImageViews.swift QCSentAttachments
+type Sources/ImageViews.swift QCWindowProbe
+type Sources/InlinePage.swift QCBottomRounded
+type Sources/InlinePage.swift QCCodePageSwitch
+type Sources/InlinePage.swift QCInlinePage
+type Sources/InlinePage.swift QCInlinePageBlock
+type Sources/InlinePage.swift QCInlinePageView
+type Sources/InlinePage.swift QCSwitchSide
+type Sources/InstructionsBox.swift SInstructionsBox
+type Sources/InstructionsBox.swift SInstructionsTextView
+type Sources/InstructionsBox.swift SJumpLink
+type Sources/InstructionsBox.swift SJumpLinks
+type Sources/InstructionsBox.swift SProtectedTextView
+type Sources/InstructionsBox.swift SScrollView
+type Sources/Level.swift QCUsageCard
+type Sources/Level.swift QCUsageView
+type Sources/MenuRow.swift QCProfileMenuRow
+type Sources/MenuUsage.swift QCMenuUsageBlock
+type Sources/Parts.swift InfoDot
+type Sources/Parts.swift SCard
+type Sources/Parts.swift SRow
+type Sources/Parts.swift SRowLine
+type Sources/Parts.swift SSegments
+type Sources/Parts.swift SSwitch
+type Sources/Parts.swift TileKey
+type Sources/Parts.swift TileText
+type Sources/SettingsWindow.swift AddAccountForm
+type Sources/SettingsWindow.swift AddContent
+type Sources/SettingsWindow.swift AddPage
+type Sources/SettingsWindow.swift ChatCard
+type Sources/SettingsWindow.swift FlowTiles
+type Sources/SettingsWindow.swift GeneralPage
+type Sources/SettingsWindow.swift GridLine
+type Sources/SettingsWindow.swift InUseBox
+type Sources/SettingsWindow.swift LimitBars
+type Sources/SettingsWindow.swift LineRow
+type Sources/SettingsWindow.swift NoticeBox
+type Sources/SettingsWindow.swift ProfileContent
+type Sources/SettingsWindow.swift ProfilePage
+type Sources/SettingsWindow.swift SettingsNSWindow
+type Sources/SettingsWindow.swift SettingsRoot
+type Sources/SettingsWindow.swift SettingsTiles
+type Sources/SettingsWindow.swift SignedOutBox
+type Sources/SettingsWindow.swift StandbyRow
+type Sources/SettingsWindow.swift SwitchNotice
+type Sources/Style.swift KeyBody
+type Sources/Style.swift KeySegments
+type Sources/Style.swift PillButtonStyle
+type Sources/Style.swift PillPicker
+type Sources/Style.swift SField
+type Sources/Style.swift SegPlate
+type Sources/Style.swift SegTabs
+type Sources/TableView.swift QCTableView

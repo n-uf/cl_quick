@@ -27,6 +27,8 @@ if [ "${1:-}" = "--check-signing" ]; then . "$here/scripts/signing.sh"; check_si
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 
+# New UI goes in Modules/ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
+"$here/scripts/ui-guard.sh"
 # build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
 [ "$modules_clean" = 1 ] && rm -rf "$out"
 mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app"
