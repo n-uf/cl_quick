@@ -1,0 +1,122 @@
+// Waiting on you, the merge: the kit's shared Waiting board (what each profile's Claude Code sessions wait for: a permission, a
+// question, a finished turn) and the Ask listener's pending requests (what a permission asks, whole), as the rows the strip and
+// the list draw. Pure: the clock, the transcripts and the keys' states come in as parameters, so Checks/panel/waiting.swift
+// checks every case without a session.
+//
+// One row per request, and one per session that has none: a permission with an Ask request is one row with Allow and Deny
+// (its board row, which Claude Code tells the hooks about some 6 s after the ask, is the same wait and is not a second row);
+// a permission the Ask channel doesn't carry (a session that isn't a terminal one, the helper not asked) is a board row with
+// Open only; a question, a finished turn, a paused one and a failed one are board rows. The longest waiting comes first.
+
+import ClaudeAuth
+import Foundation
+
+/// One profile that has Waiting on, as the merge reads it.
+struct WaitingProfileInput {
+    var id: String
+    var name: String
+    /// The profile's Claude Code folder.
+    var folder: String
+    var board: [Waiting.Row]
+    var requests: [Waiting.Ask.Request]
+}
+
+/// What a row's keys need and the value doesn't carry.
+struct WaitingBinding: Equatable {
+    var profile: String
+    var session: String
+    var place: WaitingRowValue.Place
+    /// The Ask request behind Allow and Deny, and the digest of the request as the row showed it.
+    var request: String?
+    var digest: String?
+    /// Claude's process, and the terminal it is on (`ttys003`) when the request said it.
+    var pid: Int32?
+    var tty: String?
+}
+
+struct WaitingMerged: Equatable {
+    var rows: [WaitingRowValue]
+    var bindings: [String: WaitingBinding]
+    var strip: WaitingStripValue {
+        WaitingStripValue(needYou: rows.filter { $0.kind == .permission || $0.kind == .question }.count, waiting: rows.count)
+    }
+}
+
+enum WaitingMerge {
+    /// The request ended before its board row said anything else: how much later (seconds) a board row of another reason must
+    /// be than the request for the request to be old news (the session went on without it).
+    static let staleAfter: TimeInterval = 5
+
+    /// `ended`: "<profile>|<session>" → when that session's request ended; the board's permission row of the same wait (it began
+    /// before the end) is not shown after it, so a row doesn't turn into an Open-only twin of itself as it goes.
+    static func merge(_ inputs: [WaitingProfileInput], now: Date, states: [String: WaitingRowValue.ActionState] = [:],
+                      look: (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: Date] = [:]) -> WaitingMerged {
+        let showProfile = inputs.count > 1
+        var entries: [(since: Date, row: WaitingRowValue, binding: WaitingBinding)] = []
+        for p in inputs {
+            func board(_ session: String, pid: Int32?) -> Waiting.Row? {
+                p.board.first { $0.session == session && (pid == nil || $0.pid == nil || $0.pid == pid) }
+            }
+            var covered = Set<String>()          // the board rows a request stands for
+            for r in p.requests.sorted(by: { ($0.time, $0.id) < ($1.time, $1.id) }) {
+                let b = board(r.session, pid: r.claudePid)
+                // the session went on past the ask (a finished turn, a question, a failure told after it): old news
+                if let b, b.reason != .needsPermission, b.since.timeIntervalSince(r.time) > staleAfter { continue }
+                if let b { covered.insert(b.session + "|" + (b.pid.map(String.init) ?? "")) }
+                let id = "\(p.id)|\(r.session)|\(r.id)"
+                let said = WaitingTranscript.path(named: r.transcript, folder: p.folder).flatMap(look)
+                let full = WaitingRequestText.full(r)
+                let detail = WaitingDetailValue(claudeSaid: said?.said, fullText: full, claudeSaysItDoes: WaitingRequestText.description(r),
+                                                lineCount: WaitingRequestText.lineCount(full), folderPath: r.cwd.isEmpty ? nil : tilde(r.cwd),
+                                                mode: WaitingWords.mode(r.permissionMode))
+                let row = WaitingRowValue(id: id, folder: r.folder, profile: showProfile ? p.name : nil,
+                                          place: WaitingWords.place(entrypoint: b?.entrypoint ?? "cli"), kind: .permission,
+                                          waitingFor: WaitingWords.since(r.time, now: now), summary: WaitingRequestText.summary(r),
+                                          detail: detail, actions: states[id] ?? .ready, needsFullView: r.needsFullView,
+                                          warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)))
+                entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: row.place, request: r.id,
+                                                            digest: r.digest, pid: r.claudePid, tty: r.tty)))
+            }
+            for b in p.board {
+                guard !covered.contains(b.session + "|" + (b.pid.map(String.init) ?? "")) else { continue }
+                // a permission whose request is shown under another process of the same session (a request for it exists)
+                if b.reason == .needsPermission, p.requests.contains(where: { $0.session == b.session }) { continue }
+                if b.reason == .needsPermission, let e = ended[p.id + "|" + b.session], b.since <= e.addingTimeInterval(1) { continue }
+                let kind = WaitingWords.kind(b.reason)
+                let path = WaitingTranscript.derivedPath(folder: p.folder, cwd: b.cwd, session: b.session)
+                let seen = path.flatMap(look)
+                let id = "\(p.id)|\(b.session)|\(b.reason.rawValue)"
+                let (summary, detail) = text(for: kind, seen, folder: b.cwd)
+                let row = WaitingRowValue(id: id, folder: b.folder, profile: showProfile ? p.name : nil,
+                                          place: WaitingWords.place(entrypoint: b.entrypoint), kind: kind,
+                                          waitingFor: WaitingWords.since(b.since, now: now), summary: summary, detail: detail,
+                                          actions: .none, needsFullView: false, warning: nil)
+                entries.append((b.since, row, WaitingBinding(profile: p.id, session: b.session, place: row.place, request: nil,
+                                                             digest: nil, pid: b.pid, tty: nil)))
+            }
+        }
+        entries.sort { ($0.since, $0.row.id) < ($1.since, $1.row.id) }
+        return WaitingMerged(rows: entries.map(\.row), bindings: Dictionary(entries.map { ($0.row.id, $0.binding) }, uniquingKeysWith: { a, _ in a }))
+    }
+
+    /// The line and the detail of a board row from what the transcript says at its end.
+    static func text(for kind: WaitingRowValue.Kind, _ seen: WaitingTranscript.Look?, folder cwd: String) -> (String, WaitingDetailValue?) {
+        func first(_ s: String) -> String {
+            let line = String(s.prefix { $0 != "\n" })
+            return line.count > 160 ? String(line.prefix(160)) + "…" : line
+        }
+        let path = cwd.isEmpty || cwd.hasPrefix("…") ? nil : tilde(cwd)
+        switch kind {
+        case .permission:
+            return (WaitingWords.plain(kind), nil)
+        case .question:
+            guard let q = seen?.question else { return (WaitingWords.plain(kind), nil) }
+            return (first(q), WaitingDetailValue(claudeSaid: seen?.said, fullText: q, claudeSaysItDoes: nil,
+                                                 lineCount: WaitingRequestText.lineCount(q), folderPath: path, mode: nil))
+        case .finished, .paused, .failed:
+            guard let said = seen?.said else { return (WaitingWords.plain(kind), nil) }
+            return (first(said), WaitingDetailValue(claudeSaid: nil, fullText: said, claudeSaysItDoes: nil,
+                                                    lineCount: WaitingRequestText.lineCount(said), folderPath: path, mode: nil))
+        }
+    }
+}

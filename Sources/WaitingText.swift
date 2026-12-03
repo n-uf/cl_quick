@@ -1,0 +1,352 @@
+// Waiting on you, the words and the text: what a row says and what a request shows. Pure functions (no state, no views), so
+// Checks/panel/waiting.swift checks them.
+//
+//   WaitingMask   secrets in a shown text become ••••••, as best effort (tokens, keys, password=…); the text is never the whole
+//                 truth about what runs, the digest (the kit's) is
+//   WaitingWarn   a few plain words for a command that does something that is hard to take back
+//   WaitingWords  how long a row has waited ("now", "2 min", "1 h"), and the fixed words of a row
+//   WaitingTranscript  Claude's last words before the tool call, read from the session's transcript: the tail of the file,
+//                 in memory only, capped, never kept or written anywhere
+//   WaitingAskText  the context of a row as a quoted block, masked, with the ready question for "Ask Claude"
+
+import ClaudeAuth
+import Foundation
+
+// MARK: - secrets
+
+enum WaitingMask {
+    static let bullets = "••••••"
+
+    /// A key (a word with one of these in it) followed by = or : and a value: the value goes, the key and its glue stay.
+    /// `"api_key": "abc"`, `TOKEN=abc`, `--password abc`, `password: abc`, `Authorization: Bearer abc`.
+    private static let keyWord = #"(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|authorization|auth[_-]?(?:token|key))"#
+    private static let patterns: [(NSRegularExpression, String)] = {
+        func re(_ p: String, _ o: NSRegularExpression.Options = [.caseInsensitive]) -> NSRegularExpression {
+            // (a pattern that can't compile is a bug of this file: the checks run every one)
+            try! NSRegularExpression(pattern: p, options: o)
+        }
+        return [
+            // a private key block, whole
+            (re(#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"#, []), bullets),
+            // a password inside a URL: scheme://user:password@host
+            (re(#"(\b[a-z][a-z0-9+.-]*://[^\s/:@"']+:)[^\s/@"']+(@)"#), "$1\(bullets)$2"),
+            // Authorization: Bearer abc / Basic abc
+            (re(#"(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}"#), "$1\(bullets)"),
+            // name = value, name: value, "name": "value", --name value (the name may carry other letters: GITHUB_TOKEN)
+            (re(#"((?:[\w.-]*"# + keyWord + #"[\w.-]*)["']?\s*[=:]\s*)("[^"]*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s"',;&|)}\]]+)"#), "$1\(bullets)"),
+            (re(#"(--[\w-]*"# + keyWord + #"[\w-]*[ =])("[^"]*"|'[^']*'|[^\s"',;&|)}\]]+)"#), "$1\(bullets)"),
+            // well-known shapes, wherever they stand
+            (re(#"\bsk-[A-Za-z0-9_-]{16,}"#, []), bullets),
+            (re(#"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"#, []), bullets),
+            (re(#"\bgithub_pat_[A-Za-z0-9_]{20,}"#, []), bullets),
+            (re(#"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, []), bullets),
+            (re(#"\bAKIA[0-9A-Z]{16}\b"#, []), bullets),
+            (re(#"\bAIza[0-9A-Za-z_-]{30,}"#, []), bullets),
+            (re(#"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"#, []), bullets),
+        ]
+    }()
+
+    /// The text with its obvious secrets hidden, and whether anything was.
+    static func mask(_ s: String) -> (text: String, masked: Bool) {
+        var out = s
+        var any = false
+        for (re, template) in patterns {
+            let range = NSRange(out.startIndex..., in: out)
+            guard re.firstMatch(in: out, options: [], range: range) != nil else { continue }
+            let replaced = re.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: template)
+            if replaced != out { any = true; out = replaced }
+        }
+        return (out, any)
+    }
+
+    static func text(_ s: String) -> String { mask(s).text }
+}
+
+// MARK: - dangerous commands
+
+enum WaitingWarn {
+    /// Plain words for what a shell command does that is hard to take back; nil for none. Several are joined with " · ".
+    /// Looks only at the command's own text (best effort: a shell can spell anything).
+    static func words(tool: String, command: String?) -> String? {
+        guard tool == "Bash", let c = command, !c.isEmpty else { return nil }
+        let found = rules.filter { $0.regex.firstMatch(in: c, options: [], range: NSRange(c.startIndex..., in: c)) != nil }.map(\.words)
+        return found.isEmpty ? nil : found.joined(separator: " · ")
+    }
+
+    /// Where a command can start: the text's start, or after ; & | a line break, ( or a backtick (and `$(`).
+    private static let start = #"(?:^|[;&|\n(`])\s*"#
+    private static let rules: [(words: String, regex: NSRegularExpression)] = {
+        func re(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p, options: []) }
+        // sudo, env and other wrappers in front of a command
+        let wrap = #"(?:(?:sudo|env|command|nohup|time|xargs|exec)\s+(?:-[A-Za-z-]+\s+)*)*"#
+        return [
+            ("Deletes files", re(start + wrap + #"rm\s+(?:[^;&|\n]*\s)?(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)(?:\s|$)"#)),
+            ("Force push", re(start + wrap + #"git\s+(?:[^;&|\n]*\s)?push\b[^;&|\n]*\s(?:--force(?![-\w])|-[A-Za-z]*f[A-Za-z]*(?:\s|$))"#)),
+            ("Runs as administrator", re(start + #"sudo\b"#)),
+            ("Runs a downloaded script", re(#"\b(?:curl|wget)\b[^\n;&]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)\b"#)),
+            ("Changes permissions of many files", re(start + wrap + #"chmod\s+(?:[^;&|\n]*\s)?(?:-[A-Za-z]*R[A-Za-z]*|--recursive)(?:\s|$)"#)),
+            ("Writes raw data to a disk or file", re(start + wrap + #"dd\s+(?:[^;&|\n]*\s)?(?:of)=\S"#)),
+        ]
+    }()
+}
+
+// MARK: - words
+
+enum WaitingWords {
+    /// How long a row has waited: "now" under a minute, "2 min", "1 h", "2 d".
+    static func since(_ d: Date, now: Date) -> String {
+        let s = max(0, now.timeIntervalSince(d))
+        if s < 60 { return "now" }
+        let m = Int(s / 60)
+        if m < 60 { return "\(m) min" }
+        let h = m / 60
+        return h < 24 ? "\(h) h" : "\(h / 24) d"
+    }
+
+    /// What a row says when nothing more is known of it (the kit's rows carry no text).
+    static func plain(_ k: WaitingRowValue.Kind) -> String {
+        switch k {
+        case .permission: return "Asks for your permission"
+        case .question: return "Asks you a question"
+        case .finished: return "Finished its turn"
+        case .paused: return "Finished its turn, background tasks still running"
+        case .failed: return "Stopped on an error"
+        }
+    }
+
+    static func kind(_ r: Waiting.Reason) -> WaitingRowValue.Kind {
+        switch r {
+        case .needsPermission: return .permission
+        case .question: return .question
+        case .finished: return .finished
+        case .paused: return .paused
+        case .failed: return .failed
+        }
+    }
+
+    /// Where a session runs, by Claude Code's own word for its entry point.
+    static func place(entrypoint: String?) -> WaitingRowValue.Place {
+        switch entrypoint {
+        case "cli": return .terminal
+        case "claude-desktop": return .claudeApp
+        default: return .elsewhere
+        }
+    }
+
+    /// The mode in words ("acceptEdits" → "Accept edits"), nil for none.
+    static func mode(_ m: String?) -> String? {
+        guard let m, !m.isEmpty else { return nil }
+        switch m {
+        case "default": return "Ask before changes"
+        case "acceptEdits": return "Accept edits"
+        case "plan": return "Plan"
+        case "bypassPermissions": return "Skip permission prompts"
+        case "dontAsk": return "Don't ask"
+        default:
+            // a camelCase word split into lower-case words, the first capitalised
+            var out = ""
+            for ch in m { if ch.isUppercase, !out.isEmpty { out += " " + ch.lowercased() } else { out.append(ch) } }
+            return out.prefix(1).uppercased() + out.dropFirst()
+        }
+    }
+}
+
+// MARK: - the request, as a row shows it
+
+enum WaitingRequestText {
+    /// The one line a permission row shows: the command as it is, else the tool and what it works on ("Edit /a/b.swift").
+    static func summary(_ r: Waiting.Ask.Request) -> String {
+        let shown = r.displayText
+        if r.toolInputObject?["command"] is String { return WaitingMask.text(shown.summary) }
+        let s = shown.summary.isEmpty ? "" : " " + shown.summary
+        return WaitingMask.text(r.tool + s)
+    }
+
+    /// The whole request, as one text to read: what is shown first, whole, and when the input has more fields than that, all
+    /// of them after it.
+    static func full(_ r: Waiting.Ask.Request) -> String {
+        let shown = r.displayText.full
+        let all = r.inputText.full
+        let more = r.toolInputObject?.keys.contains { !["command", "file_path", "url", "path", "pattern", "description", "timeout"].contains($0) } == true
+        let text = r.shownKeyIsNone ? all : more ? shown + "\n\n" + all : shown
+        return WaitingMask.text(text)
+    }
+
+    /// The command's own text for the danger words.
+    static func command(_ r: Waiting.Ask.Request) -> String? { r.toolInputObject?["command"] as? String }
+
+    static func description(_ r: Waiting.Ask.Request) -> String? {
+        (r.toolInputObject?["description"] as? String).map { WaitingMask.text(Waiting.Ask.Display.escape($0).text) }
+    }
+
+    static func lineCount(_ s: String) -> Int { s.isEmpty ? 0 : s.components(separatedBy: "\n").count }
+}
+
+extension Waiting.Ask.Request {
+    /// None of the fields displayText looks for: it shows the whole input.
+    var shownKeyIsNone: Bool {
+        let o = toolInputObject
+        return !["command", "file_path", "url", "path", "pattern"].contains { o?[$0] is String }
+    }
+}
+
+// MARK: - the transcript
+
+enum WaitingTranscript {
+    /// What the session's transcript says at its end, this turn only.
+    struct Look: Equatable {
+        /// Claude's last text before the tool call (or at the turn's end), masked and capped.
+        var said: String?
+        /// A question Claude put to the person (AskUserQuestion), as text, masked and capped.
+        var question: String?
+    }
+
+    static let tailBytes = 256 << 10
+    static let maxLine = 1 << 20
+    static let saidChars = 800
+    static let questionChars = 1200
+
+    /// The transcript path a request names, if it is a plain `.jsonl` file under `<folder>/projects/` (the Claude Code folder
+    /// the profile uses); nil otherwise (nothing is read through a link or from anywhere else).
+    static func path(named p: String?, folder: String) -> String? {
+        guard let p, p.hasPrefix("/"), p.hasSuffix(".jsonl"), !p.contains("\0") else { return nil }
+        let base = (folder as NSString).standardizingPath + "/projects/"
+        let std = (p as NSString).standardizingPath
+        return std.hasPrefix(base) ? std : nil
+    }
+
+    /// Where Claude Code keeps a session's transcript: `<folder>/projects/<the session's folder, non-alphanumerics as "-">/<id>.jsonl`.
+    static func derivedPath(folder: String, cwd: String, session: String) -> String? {
+        guard !cwd.isEmpty, !cwd.hasPrefix("…"), !session.isEmpty else { return nil }
+        return path(named: (folder as NSString).standardizingPath + "/projects/" + QuickChatCommand.projectKey(cwd) + "/" + session + ".jsonl", folder: folder)
+    }
+
+    /// The last `tailBytes` of a plain file of this user's (no link), from a line's start; nil when it can't be read.
+    static func tail(_ path: String, bytes: Int = tailBytes) -> [UInt8]? {
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return nil }
+        let size = Int(st.st_size)
+        let from = max(0, size - bytes)
+        guard (try? h.seek(toOffset: UInt64(from))) != nil, let data = try? h.read(upToCount: bytes) else { return nil }
+        var b = Array(data)
+        if from > 0 {          // a line cut at the front is dropped
+            guard let nl = b.firstIndex(of: 0x0A) else { return [] }
+            b = Array(b[(nl + 1)...])
+        }
+        return b
+    }
+
+    /// The look at a transcript's tail (the lines, oldest first). Reads backwards to the turn's start: a user line that is
+    /// a person's own words (not a tool's result). Subagents' lines (`isSidechain`) are skipped.
+    static func look(lines bytes: [UInt8]) -> Look {
+        var lines: [ArraySlice<UInt8>] = []
+        var start = 0
+        for (i, c) in bytes.enumerated() where c == 0x0A { lines.append(bytes[start..<i]); start = i + 1 }
+        if start < bytes.count { lines.append(bytes[start...]) }
+        var out = Look()
+        for line in lines.reversed() {
+            guard !line.isEmpty, line.count <= maxLine,
+                  let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { continue }
+            if o["isSidechain"] as? Bool == true { continue }
+            let msg = o["message"] as? [String: Any]
+            let content = msg?["content"]
+            switch o["type"] as? String {
+            case "user":
+                // a person's words end the turn; a tool's result belongs to it
+                if let s = content as? String, !s.isEmpty { return out }
+                if let blocks = content as? [[String: Any]], blocks.contains(where: { $0["type"] as? String != "tool_result" }) { return out }
+            case "assistant":
+                guard let blocks = content as? [[String: Any]] else { continue }
+                for b in blocks.reversed() {
+                    switch b["type"] as? String {
+                    case "text":
+                        if out.said == nil, let t = (b["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+                            out.said = cap(t, saidChars)
+                        }
+                    case "tool_use":
+                        if out.question == nil, b["name"] as? String == "AskUserQuestion", let q = question(b["input"] as? [String: Any]) {
+                            out.question = cap(q, questionChars)
+                        }
+                    default: break
+                    }
+                }
+                if out.said != nil, out.question != nil { return out }
+            default: break
+            }
+        }
+        return out
+    }
+
+    /// The questions of an AskUserQuestion input, each with its choices.
+    static func question(_ input: [String: Any]?) -> String? {
+        guard let qs = input?["questions"] as? [[String: Any]], !qs.isEmpty else { return nil }
+        var parts: [String] = []
+        for q in qs {
+            guard let t = q["question"] as? String, !t.isEmpty else { continue }
+            var s = t
+            if let opts = q["options"] as? [[String: Any]] {
+                for o in opts { if let l = o["label"] as? String { s += "\n- " + l } }
+            }
+            parts.append(s)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    /// Cut at `n` characters with "…", made safe to draw (controls, bidi and invisibles as their codes) and masked.
+    static func cap(_ s: String, _ n: Int) -> String {
+        let safe = Waiting.Ask.Display.make(s).full
+        let cut = safe.count > n ? String(safe.prefix(n)) + "…" : safe
+        return WaitingMask.text(cut)
+    }
+
+    /// The look at a transcript file (its tail), or nothing.
+    static func look(path: String) -> Look? { tail(path).map { look(lines: $0) } }
+}
+
+// MARK: - Ask Claude
+
+enum WaitingAskText {
+    static let permissionQuestion = "What does this do? Is it safe?"
+    static let questionQuestion = "Help me answer"
+    static let maxContext = 4000
+
+    /// The row as one block of plain text for the chat's quote: where it is and what it asks, masked and cut. nil for a row
+    /// with nothing to quote.
+    static func context(_ row: WaitingRowValue) -> String? {
+        var lines: [String] = []
+        switch row.kind {
+        case .permission: lines.append("Claude Code asks permission, in the folder “\(row.folder)”:")
+        case .question: lines.append("Claude Code asks a question, in the folder “\(row.folder)”:")
+        case .finished, .paused, .failed: lines.append("Claude Code finished a turn, in the folder “\(row.folder)”:")
+        }
+        lines.append("")
+        if let d = row.detail {
+            if let said = d.claudeSaid, row.kind == .permission { lines.append("Claude said before: " + said); lines.append("") }
+            lines.append(d.fullText.isEmpty ? row.summary : d.fullText)
+            if let does = d.claudeSaysItDoes { lines.append(""); lines.append("Claude's description: " + does) }
+        } else {
+            lines.append(row.summary)
+        }
+        let text = WaitingMask.text(lines.joined(separator: "\n"))
+        guard !text.isEmpty else { return nil }
+        return text.count > maxContext ? String(text.prefix(maxContext)) + "…" : text
+    }
+
+    /// The ready question for a kind of row.
+    static func question(for k: WaitingRowValue.Kind) -> String {
+        switch k {
+        case .permission: return permissionQuestion
+        case .question: return questionQuestion
+        case .finished, .paused, .failed: return "Summarise what happened."
+        }
+    }
+
+    /// The message the chat sends: the quoted block, a blank line, the question.
+    static func message(_ row: WaitingRowValue) -> String? {
+        guard let c = context(row) else { return nil }
+        return QCQuickText.quote(c) + "\n\n" + question(for: row.kind)
+    }
+}
