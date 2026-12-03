@@ -109,10 +109,19 @@ enum WaitingSetup {
         return Waiting.Ask.isInstalled(folder: folder) || shared ? .partial : .off
     }
 
-    /// The caps cl_quick's Ask entry has had or may have (the kit's default 120, the first long one 540, the helper's most 900): an entry
-    /// exactly as cl_quick writes it but with one of these, and not `askCap`, is out of date. A later move (to 0, no deadline) adds
-    /// nothing here: whatever `askCap` is, every other one is older.
-    static let earlierCaps: [Int] = [Waiting.Ask.defaultCap, 540, 600, 900]
+    /// The caps cl_quick's Ask entry has had (the kit's default 120, the first long one 540; the kit clamps what it writes to 540, so no
+    /// other number was ever written): an entry exactly as cl_quick writes it but with one of these, and not `askCap`, is out of date. When
+    /// the kit's range is raised (900) or a no-deadline cap arrives (0), whatever `askCap` was before it goes in here.
+    static let earlierCaps: [Int] = [Waiting.Ask.defaultCap, 540]
+
+    /// The ask helper script as the kit writes it, put there only when it differs (or isn't owner-only and runnable): a helper that is
+    /// already the current one is left alone, so a running helper's file isn't replaced for nothing.
+    static func ensureAskHelper(_ path: String) -> Bool {
+        var st = stat()
+        if let have = FileManager.default.contents(atPath: path), have == Data(Waiting.Ask.helperScript.utf8),
+           lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, (st.st_mode & 0o777) == 0o700 { return true }
+        return Waiting.Ask.writeHelper(to: URL(fileURLWithPath: path))
+    }
 
     /// The Ask entry is there exactly as cl_quick writes it, but with a cap other than `askCap`: it is out of date and gets rewritten.
     static func legacyCap(folder: AuthFolder, paths: WaitingPaths, profile id: String) -> Bool {
@@ -135,9 +144,11 @@ enum WaitingSetup {
         guard Waiting.versionOK(v) else { return .failure(.claudeTooOld(Waiting.Refusal.claudeTooOld(found: v, minimum: Waiting.minimumClaude).reason)) }
         // the version question takes a while: the person may have turned it off meanwhile, and Off must stay off
         guard legacyCap(folder: folder, paths: paths, profile: id) else { return .success(false) }
+        // …and so may the policy (the same refusal, nothing written)
+        if let off = Waiting.hooksOff(folder: folder, managed: managed) { return .failure(.hooksOff(words(off))) }
         try? FileManager.default.createDirectory(at: paths.backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { paths.pruneBackups(id) }
-        guard Waiting.Ask.writeHelper(to: URL(fileURLWithPath: paths.askHelper)) else { return .failure(.files) }
+        guard ensureAskHelper(paths.askHelper) else { return .failure(.files) }
         do {
             try Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask(id), cap: askCap, folder: folder,
                                     backup: paths.backup(id, "cap-ask", at: now), claudeVersion: v)
