@@ -14,6 +14,7 @@ import ProfileCore
 import Runs
 import ServiceManagement
 import SwiftUI
+import quick_ui
 
 enum SettingsPage: Hashable {
     case general, profile(String), add
@@ -621,6 +622,8 @@ struct ProfileModel {
     var signedAgain: String? = nil
     var isDefault = false
     var inPicker = true
+    /// "Waiting on you" for this profile (WaitingModel); nil: the page has no such row (pictures, the checks' sample pages).
+    var waitOnYou: WaitingProfileRow? = nil
     /// A sign-in is being waited for: switching and adding wait.
     var busy: Bool { waiting != nil || folderSigning }
 }
@@ -637,6 +640,10 @@ struct ProfileActions {
     var retry: (SwitchGoal) -> Void = { _ in }
     var makeDefault: () -> Void = {}
     var setInPicker: (Bool) -> Void = { _ in }
+    /// The "Waiting on you" switch: on opens the one-time Allow (nothing is added yet), off removes it; Cancel and Allow answer the box.
+    var setWaiting: (Bool) -> Void = { _ in }
+    var cancelWaiting: () -> Void = {}
+    var allowWaiting: () -> Void = {}
     var remove: () -> Void = {}
 }
 
@@ -690,6 +697,19 @@ struct ProfileContent<Name: View, Add: View>: View {
                 }
                 LineRow(title: "Offered in the chat's picker", sub: "And suggested when another profile's week is full.") {
                     SSwitch(isOn: Binding(get: { model.inPicker }, set: actions.setInPicker), on: "", off: "")
+                }
+                if let w = model.waitOnYou {
+                    LineRow(title: w.title, sub: w.sub) {
+                        SSwitch(isOn: Binding(get: { w.lit }, set: actions.setWaiting), on: "", off: "").disabled(w.busy)
+                    }
+                    if w.asking {
+                        WaitingAllowDialog(value: w.dialog, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: Color.white.opacity(0.08), caution: face.caution)) {
+                            Button("Cancel", action: actions.cancelWaiting).buttonStyle(.sentenceKey())
+                            Button("Allow", action: actions.allowWaiting).buttonStyle(.sentenceKey(next: true))
+                        }
+                        .padding(.bottom, 8)
+                    }
+                    if let p = w.problem { WaitingSettingsNote(text: p, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: face.muted, caution: face.caution)) }
                 }
             }
             HStack(spacing: 12) {
@@ -792,6 +812,7 @@ struct AddAccountForm: View {
 struct ProfilePage: View {
     @ObservedObject var state: SettingsState
     @ObservedObject var store: ProfileStore
+    @ObservedObject private var waitingModel = WaitingModel.shared
     let profile: Profile
     @State private var name = ""
     @State private var address = ""
@@ -811,10 +832,11 @@ struct ProfilePage: View {
             name: profile.name, path: profile.path, entries: entries(waiting),
             folderSignedOut: store.inUse(profile) == nil, folderSigning: state.signingIn.contains(profile.path),
             waiting: waiting, ended: switcher.ended[profile.id], signedAgain: switcher.signedAgain[profile.id],
-            isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker)
+            isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
+            waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()))
         ProfileContent(model: model, actions: actions) {
             SField(placeholder: "Name", text: $name, width: 240, size: 16, weight: .semibold, onCommit: rename)
-                .onAppear { name = profile.name; store.noteAccount(of: profile.id) }
+                .onAppear { name = profile.name; store.noteAccount(of: profile.id); WaitingModel.shared.reload() }
                 .onChange(of: profile.id) { _ in name = profile.name; problem = nil; address = "" }
         } addAccount: {
             AddAccountForm(open: adding, address: $address, problem: problem, inUse: store.inUse(profile)?.email,
@@ -835,6 +857,9 @@ struct ProfilePage: View {
             retry: { _ in switcher.tryAgain(profile, origin: .settings) },
             makeDefault: { state.settings.defaultProfile = profile.id; state.save() },
             setInPicker: { on in var p = profile; p.inPicker = on; store.update(p) },
+            setWaiting: { on in if on { WaitingModel.shared.askToTurnOn(profile.id) } else { WaitingModel.shared.turnOff(profile.id) } },
+            cancelWaiting: { WaitingModel.shared.cancelTurnOn(profile.id) },
+            allowWaiting: { WaitingModel.shared.allowTurnOn(profile.id) },
             remove: { confirmRemove() })
     }
 
