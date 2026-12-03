@@ -394,11 +394,12 @@ func waitingLogicChecks() {
 
         // the decision, with a stand-in for the system
         final class Sys {
-            var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:]
+            var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:], logs: [String] = [], refuseActivate = false
             var system: WaitingOpen.System {
                 WaitingOpen.System(isRunning: { self.running.contains($0) }, permission: { self.permAsked.append($0); return self.perm[$0] ?? .allowed },
                                    run: { s in self.scripts.append(s); if s.contains("repeat with w in windows") { return self.lists[s.contains("iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"] }; return "" },
-                                   activate: { self.activated.append($0); return self.running.contains($0) }, ttyOfProcess: { self.ttys[$0] })
+                                   activate: { self.activated.append($0); return self.running.contains($0) && !self.refuseActivate }, ttyOfProcess: { self.ttys[$0] },
+                                   log: { self.logs.append($0) })
             }
         }
         func bind(_ place: WaitingRowValue.Place, tty: String? = "ttys007", pid: Int32? = 500) -> WaitingBinding {
@@ -432,7 +433,21 @@ func waitingLogicChecks() {
         check("open: the Claude app is brought forward, with no question to macOS and no script", o == .shown && s.activated == ["com.anthropic.claudefordesktop"] && s.permAsked.isEmpty && s.scripts.isEmpty)
         s = Sys()
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: the Claude app not running: a note, it is not started", { if case .note = o { return true }; return false }())
+        check("open: the Claude app not running: a note, it is not started", { if case .note = o { return s.activated.isEmpty }; return false }())
+        s = Sys(); s.running = ["com.anthropic.claudefordesktop"]; s.refuseActivate = true
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: LaunchServices refusing the Claude app is said (never a silent nothing) and logged", { if case .note(let w) = o { return !w.isEmpty && s.logs.contains { $0.contains("claudeApp") && $0.contains("refused") } }; return false }(), "\(o) \(s.logs)")
+        s = Sys(); s.running = ["com.anthropic.claudefordesktop"]
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: the Claude app coming forward is logged without any row text", o == .shown && s.logs == ["open place=claudeApp result=activated"], "\(s.logs)")
+        let openLogFile = tmp.appendingPathComponent("open-log/open.log")
+        OpenLog.write("one\ntwo", to: openLogFile, at: Date(timeIntervalSince1970: 0))
+        OpenLog.write("three", to: openLogFile, at: Date(timeIntervalSince1970: 1))
+        let logged = text(openLogFile.path).split(separator: "\n").map(String.init)
+        check("open: the log keeps one line per entry, timed", logged.count == 2 && logged[0].hasPrefix("1970-01-01T00:00:00Z one two") && logged[1].hasSuffix("three"), "\(logged)")
+        write(openLogFile.path, String(repeating: "x", count: OpenLog.limit + 1))
+        OpenLog.write("after", to: openLogFile)
+        check("open: past its limit the log is rotated to .1 and a new one begun", exists(openLogFile.path + ".1") && text(openLogFile.path).hasSuffix("after\n") && text(openLogFile.path).count < 200)
         s = Sys(); s.running = ["com.apple.Terminal"]
         o = WaitingOpen.open(bind(.elsewhere), system: s.system)
         check("open: elsewhere does nothing but say so (no question to macOS, no script)", { if case .note = o { return s.permAsked.isEmpty && s.scripts.isEmpty && s.activated.isEmpty }; return false }())

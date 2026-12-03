@@ -147,20 +147,20 @@ enum WaitingOpen {
         var permission: (String) -> Permission
         /// Runs an AppleScript; nil when it failed.
         var run: (String) -> String?
-        /// Brings an app forward as an app; false when it isn't running.
+        /// Brings an app forward as an app; false when it isn't running or LaunchServices refused.
         var activate: (String) -> Bool
         /// The terminal a process is on (`ttys003`), when the request didn't say.
         var ttyOfProcess: (Int32) -> String?
+        /// One line for the Open log (what was tried and what came of it; never a row's text). The checks collect them.
+        var log: (String) -> Void = { _ in }
 
         static let real = System(
             isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty },
             permission: realPermission,
             run: realRun,
-            activate: { id in
-                guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return false }
-                return app.activate(options: [.activateAllWindows])
-            },
-            ttyOfProcess: { WaitingOpen.ttyOf(pid: $0) })
+            activate: realActivate,
+            ttyOfProcess: { WaitingOpen.ttyOf(pid: $0) },
+            log: { OpenLog.write($0) })
     }
 
     /// The Claude app's bundle id.
@@ -171,8 +171,17 @@ enum WaitingOpen {
     static func open(_ b: WaitingBinding, system s: System = .real) -> Outcome {
         switch b.place {
         case .claudeApp:
-            return s.activate(claudeApp) ? .shown : .note("The Claude app isn't open.")
+            // The session itself can't be named: the app's deep link takes its own `local_` id, which only its private store
+            // maps from Claude Code's session id. So the app comes forward, on whatever it showed.
+            guard s.isRunning(claudeApp) else {
+                s.log("open place=claudeApp result=not-running")
+                return .note("The Claude app isn't open.")
+            }
+            let ok = s.activate(claudeApp)
+            s.log("open place=claudeApp result=\(ok ? "activated" : "refused")")
+            return ok ? .shown : .note("The Claude app didn't come forward. Open it from the Dock.")
         case .elsewhere:
+            s.log("open place=elsewhere result=unsupported")
             return .note("This one can't be brought forward from here.")
         case .terminal:
             guard let tty = normalize(b.tty) ?? b.pid.flatMap({ s.ttyOfProcess($0) }) else {
@@ -202,6 +211,25 @@ enum WaitingOpen {
     }
 
     // MARK: the real system
+
+    /// Brings a running app forward through LaunchServices (what `open -a` does), not `NSRunningApplication.activate`: the quick
+    /// chat is a non-activating panel of an accessory app, so cl_quick is never the active app when Open is pressed, and since
+    /// macOS 14 an app that isn't active can't take the front for another (activate answers true and nothing moves). Reopening
+    /// through NSWorkspace also unhides the app and shows its window when it has none open. Blocks for the answer (call it off
+    /// the main thread); false when the app isn't running or LaunchServices said no.
+    private static func realActivate(_ bundleID: String) -> Bool {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, let url = app.bundleURL else { return false }
+        if app.isHidden { _ = app.unhide() }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        config.addsToRecentItems = false
+        final class Box { var error: Error? }
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in box.error = error; done.signal() }
+        guard done.wait(timeout: .now() + 5) == .success else { OpenLog.write("activate \(bundleID) timeout"); return false }
+        if let e = box.error { OpenLog.write("activate \(bundleID) error=\((e as NSError).domain)/\((e as NSError).code)"); return false }
+        return true
+    }
 
     private static func realPermission(_ bundleID: String) -> Permission {
         let id = Array(bundleID.utf8)
@@ -237,5 +265,39 @@ enum WaitingOpen {
         guard n == Int32(MemoryLayout<proc_bsdinfo>.size), info.e_tdev != 0, info.e_tdev != UInt32.max else { return nil }
         guard let name = devname(dev_t(info.e_tdev), S_IFCHR) else { return nil }
         return normalize(String(cString: name))
+    }
+}
+
+/// What Open tried and what came of it, one line each, in `<cl_quick folder>/waiting/open.log` (the per-profile waiting.log is the
+/// hooks' own and is read by the board, so it isn't written here). Times, places, outcomes and error codes only: no row text, no
+/// command. Kept small: past `limit` bytes the file is renamed to `open.log.1`.
+enum OpenLog {
+    static let limit = 64 * 1024
+    private static let lock = NSLock()
+
+    static var url: URL { Files.folder.appendingPathComponent("waiting").appendingPathComponent("open.log") }
+
+    static func line(_ text: String, at date: Date = Date()) -> String {
+        let f = ISO8601DateFormatter()
+        return f.string(from: date) + " " + text.replacingOccurrences(of: "\n", with: " ") + "\n"
+    }
+
+    static func write(_ text: String, to file: URL = OpenLog.url, at date: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let size = (try? fm.attributesOfItem(atPath: file.path))?[.size] as? Int, size > limit {
+            let old = file.appendingPathExtension("1")
+            try? fm.removeItem(at: old)
+            try? fm.moveItem(at: file, to: old)
+        }
+        guard let data = line(text, at: date).data(using: .utf8) else { return }
+        if let h = try? FileHandle(forWritingTo: file) {
+            defer { try? h.close() }
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: data)
+        } else {
+            try? data.write(to: file)
+        }
     }
 }
