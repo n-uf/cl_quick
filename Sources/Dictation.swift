@@ -112,24 +112,33 @@ enum QCDictation {
 
     /// Whether Dictation is turned off in macOS, and by whom: read-only, from the system's own preferences, nothing started
     /// and no permission asked. System Settings ▸ Keyboard ▸ Dictation writes `AppleDictationAutoEnable` (HIToolbox) and
-    /// `Dictation Enabled` (assistant.support); either one saying 0 is off. An administrator's profile can forbid it
-    /// (`allowDictation` false in com.apple.applicationaccess, a managed preference). A setting not found counts as on, and
-    /// starting it then simply does nothing.
+    /// `Dictation Enabled` (assistant.support), the switch itself, is trusted when it is there; `AppleDictationAutoEnable`
+    /// (HIToolbox, set when the enable question was answered) is read only when it is missing. An administrator's profile can
+    /// forbid it (`allowDictation` false in com.apple.applicationaccess, a managed preference). A setting not found counts as
+    /// on, and starting it then simply does nothing.
     static func systemState() -> QCDictationUnavailable? {
         func flag(_ domain: String, _ key: String) -> Bool? {
             (UserDefaults(suiteName: domain)?.object(forKey: key) as? NSNumber)?.boolValue
         }
         if CFPreferencesCopyAppValue("allowDictation" as CFString, "com.apple.applicationaccess" as CFString) as? Bool == false { return .blocked }
-        if flag("com.apple.HIToolbox", "AppleDictationAutoEnable") == false { return .off }
-        if flag("com.apple.assistant.support", "Dictation Enabled") == false { return .off }
-        return nil
+        return state(enabled: flag("com.apple.assistant.support", "Dictation Enabled"), autoEnable: flag("com.apple.HIToolbox", "AppleDictationAutoEnable"))
+    }
+
+    /// The two preferences as the switch reads them: `Dictation Enabled` when present, else `AppleDictationAutoEnable`.
+    static func state(enabled: Bool?, autoEnable: Bool?) -> QCDictationUnavailable? {
+        (enabled ?? autoEnable) == false ? .off : nil
     }
 
     /// Whether Dictation can't run (off in macOS or not allowed); a check replaces it.
     static var isOff: () -> Bool = { systemState() != nil }
+    /// Whether it is an administrator that forbids it (the quiet line then says so); a check replaces it (and never reads this
+    /// Mac's own preferences: QCQuiet).
+    static var isBlocked: () -> Bool = { !QCQuiet.on && systemState() == .blocked }
 
-    /// The one line said when it is off (once a run), and when it didn't start.
+    /// The one line said when it is off (once a run), and when it didn't start; the one when the administrator forbids it.
     static let offWords = "Dictation is off: System Settings ▸ Keyboard ▸ Dictation."
+    static let blockedWords = "Dictation is turned off by your administrator."
+    static var offNote: String { isBlocked() ? blockedWords : offWords }
     static let failedWords = "Dictation didn't start. Try again, or press the Dictation key."
     /// The quiet line when macOS's enter notice didn't come within `QuickChat.startTimeout` of a start.
     static let timeoutWords = "Dictation didn't start."

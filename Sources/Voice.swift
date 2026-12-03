@@ -89,6 +89,12 @@ extension QuickChat {
         if let own = Self.voiceMode { return own() }
         return QCQuiet.on ? .dictation : Self.voiceInputMode(for: settings)
     }
+    /// Whether macOS Dictation can run, so that choosing it is Dictation as ever with nothing asked of the Mac's languages. A
+    /// check that sets no voice mode of its own (the chat is then Dictation under QCQuiet) never reads this Mac's preferences.
+    var dictationRuns: Bool { (QCQuiet.on && Self.voiceMode == nil) || Self.voiceSystem.dictation() == nil }
+    /// A start that waits for On this Mac's language to be set up (the run installs it first, no start timeout): the setting
+    /// says On this Mac, or macOS Dictation can't run, so On this Mac is all there is.
+    var voicePatient: Bool { voiceModeNow == .transcriber || !dictationRuns }
     /// What the engine choice asks the Mac (a check replaces it).
     static var voiceSystem = QCVoiceSystem.live
     /// A SpeechTranscriber run for a locale (`installFirst`: the setting is On this Mac); nil where there is none. A check
@@ -178,13 +184,18 @@ enum QCVoice {
     /// next start would use asks for nothing).
     @MainActor
     static func choose(_ system: QCVoiceSystem, mode: QCVoiceMode, install: Bool = true) async -> QCVoiceEngine {
+        // macOS Dictation can't run on this Mac (off, or not allowed): the Settings row says On this Mac is used instead, so
+        // Automatic and Dictation are On this Mac, which doesn't give up on missing assets (the run installs them first):
+        // falling back to Dictation, which is off, would leave the person with nothing
+        let dictationOut = system.dictation() != nil
+        var mode = mode
         if mode == .dictation {
-            if system.dictation() == nil { return .dictation(.chosen) }
-            // macOS Dictation is off (or not allowed) on this Mac: the Settings row says what is used instead, which is what
-            // Automatic would pick; Dictation it is anyway when nothing else can run
-            let other = await choose(system, mode: .auto, install: install)
+            if !dictationOut { return .dictation(.chosen) }
+            // Dictation it is anyway when nothing else can run
+            let other = await choose(system, mode: .transcriber, install: install)
             return other.isTranscriber ? other : .dictation(.chosen)
         }
+        if mode == .auto && dictationOut { mode = .transcriber }
         guard system.osSupported() else { return .dictation(.oldMacOS) }
         guard system.available() else { return .dictation(.unavailable) }
         guard let wanted = wanted(keyboard: system.keyboardLanguage(), preferred: system.preferred()) else {
@@ -207,7 +218,10 @@ enum QCVoice {
     @MainActor
     static func availability(_ system: QCVoiceSystem) async -> QCVoiceInputAvailability {
         var out = QCVoiceInputAvailability(dictation: system.dictation())
-        switch await choose(system, mode: .auto, install: false) {
+        // what On this Mac itself would do: asked as if Dictation could run, so a missing language shows as to download
+        var probe = system
+        probe.dictation = { nil }
+        switch await choose(probe, mode: .auto, install: false) {
         case .transcriber: break
         case .dictation(.assetsMissing): out.needsDownload = true
         case .dictation(let reason):

@@ -2134,7 +2134,8 @@ final class QuickChat {
         voicePreview += 1          // a look still under way (from an earlier stop) is about an older state: it must not overwrite this start's engine
         let mode = voiceModeNow
         // Dictation as ever, with nothing asked of SpeechTranscriber: the switch says so, or macOS is older than 26
-        if mode == .dictation || !Self.voiceSystem.osSupported() {
+        // (macOS Dictation chosen but off on this Mac is not as ever: it goes through the choice, which uses On this Mac)
+        if (mode == .dictation && dictationRuns) || !Self.voiceSystem.osSupported() {
             model.voiceEngine = .dictation(mode == .dictation ? .chosen : .oldMacOS)
             startDictation(p)
             return
@@ -2148,14 +2149,15 @@ final class QuickChat {
         model.dictation = .starting
         // the whole start (the choice, the microphone question, the engine) is timed from here; the setting On this Mac
         // may be installing a language, which is as long as it takes
-        if mode != .transcriber { armVoiceWatchdog(generation) }
+        let patient = voicePatient
+        if !patient { armVoiceWatchdog(generation) }
         Task { @MainActor [weak self, weak p] in
             let engine = await QCVoice.choose(Self.voiceSystem, mode: mode)
             guard let self, let p, generation == self.voiceGeneration, self.voiceChoosing, p.isVisible else { return }
             self.voiceChoosing = false
             self.model.voiceEngine = engine
             switch engine {
-            case .transcriber(let locale): self.beginVoice(locale, installFirst: mode == .transcriber, panel: p)
+            case .transcriber(let locale): self.beginVoice(locale, installFirst: patient, panel: p)
             case .dictation:
                 self.voiceTimer?.cancel(); self.voiceTimer = nil
                 self.setDictation(.off)
@@ -2195,7 +2197,7 @@ final class QuickChat {
     /// (QCDictation).
     private func startDictation(_ p: QuickChatPanel) {
         if QCDictation.isOff() {
-            if !dictationOffSaid { model.dictationNote = QCDictation.offWords; dictationOffSaid = true }
+            if !dictationOffSaid { model.dictationNote = QCDictation.offNote; dictationOffSaid = true }
             return
         }
         if !p.isKeyWindow { p.makeKey() }
@@ -2375,7 +2377,7 @@ final class QuickChat {
     func refreshVoiceEngine() {
         guard !voiceBusy, model.dictation == .off else { return }
         let mode = voiceModeNow
-        if mode == .dictation { setEngine(.dictation(.chosen)); return }
+        if mode == .dictation && dictationRuns { setEngine(.dictation(.chosen)); return }
         if !Self.voiceSystem.osSupported() { setEngine(.dictation(.oldMacOS)); return }
         voicePreview += 1
         let look = voicePreview
