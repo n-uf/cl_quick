@@ -1,7 +1,8 @@
-// The UI module (Modules/quick_ui): "Waiting on you" in the chat. The strip ("● 3 need you · 4 waiting" and a chevron) sits under the
-// header; a click on it shows the list right under it: the rows, longest wait first as the logic hands them over, five to a page with a
-// footer ("1–5 of 7", ▲ ▼, Show all). Nothing waits: nothing is drawn. Values and closures only; the list remembers its own open state,
-// its page and the opened row (WaitingListState).
+// The UI module (Modules/quick_ui): "Waiting on you", in the chat and on the bar. The strip ("● 1 needs your OK · 4 finished" and a
+// chevron) sits under the header (on the bar, above the field); a click on it shows the list right under it: the rows as the logic
+// hands them over, five to a page with a footer ("1–5 of 7", ▲ ▼, Show all). Open, the list takes the whole answers' zone (the host
+// hides the conversation meanwhile; on the bar it is `listHeight` tall) and scrolls as one. Nothing waits: nothing is drawn. Values
+// and closures only; the list remembers its own open state, its page and the opened row (WaitingListState).
 
 import AppKit
 import SwiftUI
@@ -18,6 +19,14 @@ public struct WaitingSectionView: View {
     let onClose: () -> Void
     /// One quiet line under the strip, in plain words, for what a key couldn't do ("It couldn't be sent…"); the logic clears it.
     let notice: String?
+    /// How tall the open list is: nil, it takes all the room it is given (the chat: the host gives it the whole answers' zone); a number,
+    /// that height (the bar: the panel grows to it).
+    let listHeight: CGFloat?
+    /// The list opened or closed: the chat hides the conversation while it is open.
+    let onExpandedChange: (Bool) -> Void
+    /// Hide one row, or every row listed, until its session does something new (never answers an ask); nil: no such key.
+    let onClear: ((String) -> Void)?
+    let onClearAll: (() -> Void)?
     @State private var state: WaitingListState
     @State private var focusTick = 0
     @Environment(\.qcRendering) private var rendering
@@ -26,19 +35,37 @@ public struct WaitingSectionView: View {
     public init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
                 onOpen: @escaping (String) -> Void, onAllow: @escaping (String) -> Void, onDeny: @escaping (String) -> Void,
                 onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
-                onClose: @escaping () -> Void = {}, notice: String? = nil) {
+                onClose: @escaping () -> Void = {}, notice: String? = nil, listHeight: CGFloat? = nil,
+                onExpandedChange: @escaping (Bool) -> Void = { _ in },
+                onClear: ((String) -> Void)? = nil, onClearAll: (() -> Void)? = nil) {
         self.strip = strip; self.rows = rows; self.onOpen = onOpen; self.onAllow = onAllow; self.onDeny = onDeny; self.onAsk = onAsk
         self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose; self.notice = notice
+        self.listHeight = listHeight; self.onExpandedChange = onExpandedChange; self.onClear = onClear; self.onClearAll = onClearAll
         _state = State(initialValue: state)
     }
+
+    /// The open list fills the room it is given (the chat's whole answers' zone) unless the host fixed its height.
+    private var fills: Bool { state.open && listHeight == nil && !rendering }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let text = waitingStripText(strip) {
                 VStack(spacing: 0) {
                     stripButton(text)
+                        .overlay(alignment: .trailing) {
+                            // open: "Clear all", left of the chevron
+                            if state.open, let onClearAll {
+                                Button(action: onClearAll) { Text("Clear all").padding(.horizontal, 8) }
+                                    .buttonStyle(WaitingKeyStyle(role: .text))
+                                    .help("Hide everything listed. Permission asks stay open in Terminal.")
+                                    .accessibilityLabel("Clear all")
+                                    .accessibilityHint("Hides everything listed. Permission asks stay open in Terminal.")
+                                    .padding(.trailing, 32)
+                            }
+                        }
                     if state.open { list }
                 }
+                .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .background(Group { if !rendering { WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle) } })
@@ -51,6 +78,10 @@ public struct WaitingSectionView: View {
                     .accessibilityLabel(notice)
             }
         }
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
+        .onChange(of: state.open) { onExpandedChange($0) }
+        .onAppear { onExpandedChange(state.open) }
+        .onDisappear { onExpandedChange(false) }
     }
 
     private func stripButton(_ text: (lead: String, rest: String)) -> some View {
@@ -78,19 +109,21 @@ public struct WaitingSectionView: View {
 
     private var list: some View {
         let shown = state.visible(rows)
-        let scrolls = (state.showAll || state.expanded != nil) && !rendering
         return VStack(spacing: 0) {
-            if scrolls {
+            if rendering {
+                rowStack(shown)           // a picture can't draw a scroll view
+            } else {
+                // one scroll for the whole zone: the rows and an opened row's whole text
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) { rowStack(shown) }
-                        .frame(maxHeight: 400)
+                        .frame(maxHeight: .infinity)
                         .onChange(of: state.expanded) { id in if let id { proxy.scrollTo(id, anchor: .top) } }
                 }
-            } else {
-                rowStack(shown)
             }
             if rows.count > WaitingMetrics.pageSize { footer }
         }
+        .frame(height: rendering ? nil : listHeight, alignment: .top)
+        .frame(maxHeight: rendering || listHeight != nil ? nil : .infinity, alignment: .top)
     }
 
     private func rowStack(_ shown: [WaitingRowValue]) -> some View {
@@ -105,7 +138,8 @@ public struct WaitingSectionView: View {
                     onDeny: { id in state.clicked.insert(id); onDeny(id) },
                     onAsk: onAsk,
                     onToggle: { id in state.toggleExpanded(id); focusTick += 1; onToggle(id) },
-                    onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } })
+                    onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } },
+                    onClear: onClear)
                 .id(row.id)
             }
         }

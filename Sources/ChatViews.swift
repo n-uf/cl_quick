@@ -51,8 +51,26 @@ struct QuickChatRoot: View {
 
 // MARK: - The bar
 
+/// "Waiting on you" for the chat and the bar: what the module's section shows and does, wired to the waiting model (the one place
+/// that does, so the two hosts say the same). `listHeight`: nil, the list takes all the room it is given (the chat); else its height.
+func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CGFloat?, onExpandedChange: @escaping (Bool) -> Void,
+                    onClear: ((String) -> Void)? = nil, onClearAll: (() -> Void)? = nil) -> WaitingSectionView {
+    WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
+                       onOpen: { waiting.open($0) },
+                       onAllow: { id in waiting.allow(id, digest: waiting.row(id)?.digest) },
+                       onDeny: { id in waiting.deny(id, digest: waiting.row(id)?.digest) },
+                       onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
+                       onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice,
+                       listHeight: listHeight, onExpandedChange: onExpandedChange, onClear: onClear, onClearAll: onClearAll)
+}
+
 struct QCBar: View {
     @ObservedObject var model: QuickChatModel
+    /// "Waiting on you" above the field, closed until opened: the strip, and the list under it as tall as the chat's answers' zone.
+    @ObservedObject private var waiting = WaitingModel.shared
+
+    /// The open list's height on the bar: the chat's first height less its header, the strip and the field box.
+    static let waitingListHeight: CGFloat = QuickChatRoot.windowHeight - QCSpace.header - 190
 
     var body: some View {
         // the field box on its own: the same text size and rows as in the window, with the window's corners
@@ -67,6 +85,10 @@ struct QCBar: View {
             if let note = model.accountNote { QCNote(words: note) }
             if let note = model.dictationNote { QCNote(text: note) }
             if let note = model.imageNote { QCNote(text: note) }
+            // what waits for the person: nothing waits, nothing is drawn
+            if !waiting.rows.isEmpty || waiting.notice != nil {
+                waitingSection(model: model, waiting: waiting, listHeight: Self.waitingListHeight) { _ in }
+            }
             QCAttachRow(model: model)
             QCField(model: model, placeholder: "Ask anything", size: 15, grows: true)
             QCControls(model: model, inBar: true)
@@ -93,6 +115,8 @@ struct QCWindow: View {
     @ObservedObject private var find: QCFindState
     /// "Waiting on you": the strip under the header and its list (Sources/WaitingModel.swift); nothing waits, nothing is drawn.
     @ObservedObject private var waiting = WaitingModel.shared
+    /// The waiting list is open (it takes the answers' zone).
+    @State private var waitingOpen = false
     @Environment(\.qcRendering) private var rendering
 
     init(model: QuickChatModel) {
@@ -101,18 +125,17 @@ struct QCWindow: View {
         find = model.find
     }
 
+    private var waitingListUp: Bool { waitingOpen && !waiting.rows.isEmpty }
+
     var body: some View {
         VStack(spacing: 0) {
             QCHeader(model: model).zIndex(1)         // its hover card hangs over the chat
             if !waiting.rows.isEmpty || waiting.notice != nil {
-                WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
-                                   onOpen: { waiting.open($0) },
-                                   onAllow: { id in waiting.allow(id, digest: waiting.row(id)?.digest) },
-                                   onDeny: { id in waiting.deny(id, digest: waiting.row(id)?.digest) },
-                                   onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
-                                   onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice)
+                // open, the list takes the whole answers' zone (the conversation is hidden meanwhile, below)
+                waitingSection(model: model, waiting: waiting, listHeight: nil) { waitingOpen = $0 }
                     .padding(.horizontal, QCSpace.gap).padding(.bottom, 4)
             }
+            Group {
             if rendering {
                 // a picture can't draw a scroll view: the chat's end, clipped to the window, as if scrolled down
                 Color.clear
@@ -146,6 +169,10 @@ struct QCWindow: View {
                 .onChange(of: find.isOpen) { _ in scroll.refresh() }          // the bar covers the top: Copy's message in view changes
                 .frame(minHeight: 44)        // a line of chat stays, whatever the window
             }
+            }
+            // the waiting list open: the conversation is out of sight and out of reach (it keeps its place and comes back as it was)
+            .frame(height: waitingListUp ? 0 : nil).opacity(waitingListUp ? 0 : 1).clipped()
+            .allowsHitTesting(!waitingListUp).accessibilityHidden(waitingListUp)
             // Dictation off in macOS: its one line, over the field box
             if let note = model.dictationNote { QCNote(text: note).padding(.horizontal, QCSpace.gap).padding(.bottom, 6) }
             if let note = model.imageNote { QCNote(text: note).padding(.horizontal, QCSpace.gap).padding(.bottom, 6) }
