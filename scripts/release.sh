@@ -66,8 +66,9 @@ package() {
   # stays behind. $stage is global so the trap can still see it.
   trap 'hdiutil detach -quiet -force "$stage/mnt" 2>/dev/null || true; rm -rf "$stage"' EXIT
   # One release build at a time on this Mac: the lock is held from the build until the app is copied out of build/, so the
-  # zip and the disk image always hold the app this build made (never another release's).
-  /usr/bin/lockf -k /private/tmp/cl_quick-build.lock bash -c './build.sh --no-install >/dev/null && ditto "build/$2.app" "$1/$2.app"' _ "$stage" "$name"
+  # zip and the disk image always hold the app this build made (never another release's). --clean: a shipped binary never
+  # depends on module stamps (scripts/modules.sh), every module is compiled from its source.
+  /usr/bin/lockf -k /private/tmp/cl_quick-build.lock bash -c './build.sh --no-install --clean >/dev/null && ditto "build/$2.app" "$1/$2.app"' _ "$stage" "$name"
   app="$stage/$name.app"
   mkdir -p dist && rm -f "dist/$name.zip" "dist/$name.dmg"
   if [ -n "$sign_id" ]; then

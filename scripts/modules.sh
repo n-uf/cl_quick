@@ -49,13 +49,18 @@ build_address_privacy() { kit_build_privacy "$@"; }
 #   ui_link OUT                                          prints the flags that link the UI module (with its frameworks)
 . "$repo/scripts/ui-module.sh"
 
-# _module_hash NAME OUT "DEPS" [flags...] < source paths, one per line
+# _module_hash NAME OUT "DEPS" BUILD_FUNCTION [flags...] < source paths, one per line. The recipe is part of it: the build
+# function's own text, the target, and this file and the vendored kit's (the kit's functions come from there).
 _module_hash() {
-  local name="$1" out="$2" deps="$3" f d; shift 3
+  local name="$1" out="$2" deps="$3" fn="$4" f d; shift 4
   {
     echo "$name"
     LC_ALL=C sort | while IFS= read -r f; do [ -n "$f" ] || continue; echo "${f#"$repo"/}"; shasum -a 256 < "$f"; done
     printf 'flag %s\n' "$@"
+    declare -f "$fn"
+    echo "target $kit_target"
+    shasum -a 256 < "$repo/scripts/modules.sh"
+    shasum -a 256 < "$modules_kit/scripts/modules.sh"
     swiftc --version 2>&1
     xcrun --sdk macosx --show-sdk-version 2>&1
     for d in $deps; do echo "dep $d $(cat "$out/$d.stamp" 2>/dev/null || echo none)"; done
@@ -67,7 +72,7 @@ _module_hash() {
 _stamped() {
   local name="$1" out="$2" deps="$3" arts="$4" srcs="$5" fn="$6" a ok=1 want have; shift 6
   mkdir -p "$out"
-  want="$(printf '%s\n' "$srcs" | _module_hash "$name" "$out" "$deps" "$@")"
+  want="$(printf '%s\n' "$srcs" | _module_hash "$name" "$out" "$deps" "$fn" "$@")"
   have="$(cat "$out/$name.stamp" 2>/dev/null || true)"
   for a in $arts; do [ -e "$out/$a" ] || ok=0; done
   if [ "${modules_clean:-0}" != 1 ] && [ "$ok" = 1 ] && [ "$want" = "$have" ]; then echo "  $name: unchanged"; return 0; fi
@@ -82,7 +87,7 @@ _bm_swiftc() {
   local srcs=() f
   for f in "$repo/$_bm_dir"/*.swift; do [ -e "$f" ] && srcs+=("$f"); done
   rm -f "$out/lib$_bm_name.a"
-  swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos13.0 "$@" -module-name "$_bm_name" -I "$out" \
+  swiftc -swift-version 5 -parse-as-library -target "$kit_target" "$@" -module-name "$_bm_name" -I "$out" \
     -emit-module -emit-module-path "$out/$_bm_name.swiftmodule" -emit-library -static -o "$out/lib$_bm_name.a" "${srcs[@]}"
 }
 
@@ -106,6 +111,7 @@ build_modules() {
 
 ui_link() { printf '%s\n' -I "$1" -L "$1" "-l$ui_module_name" -framework AppKit -framework SwiftUI; }
 
-# MenuRows' flags come BEFORE ProfileCore's and AddressPrivacy's (a static library comes before the ones it needs); MenuRows
-# needs AddressPrivacy only; the UI module may import any of them, and nothing imports it but the app
-modules_link() { kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; ui_link "$1"; }
+# The UI module's flags come first (a static library comes before the ones it needs: it may import any of the kit's, and
+# nothing imports it but the app), then MenuRows', which come BEFORE ProfileCore's and AddressPrivacy's (MenuRows needs
+# AddressPrivacy only)
+modules_link() { ui_link "$1"; kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; }

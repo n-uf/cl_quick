@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # The UI guard: new UI goes in the UI module (Modules/quick_ui/), not in Sources/. Run by build.sh before it compiles, and by
 # Checks/panel.sh; Checks/uiguard.sh proves it. It lists every view type in Sources/*.swift (a SwiftUI View, ViewModifier,
-# ButtonStyle, Shape or NSViewRepresentable; an AppKit NSView, NSPanel, NSWindow, NSButton, NSTextView ... subclass,
-# declared or in an extension) and every file that imports SwiftUI, and compares them with the committed baseline,
-# scripts/ui-legacy.txt, which holds today's. Anything not in the baseline fails the build. A type moved out of Sources/
-# simply drops off, and the baseline only ever shrinks.
-#   scripts/ui-guard.sh                    check the tree; exit 1 on a view type or SwiftUI file not in the baseline
+# ButtonStyle (any *Style), Layout, Shape or NSViewRepresentable; an AppKit NSView, NSPanel, NSWindow, NSButton, NSTextView,
+# NSSlider ... subclass, a CALayer; a subclass of any of those that is itself in the baseline or found here, a local
+# `protocol P: View` and its conformers; declared or in an extension; scripts/swift-scan.awk does the reading) and every file
+# that imports SwiftUI, and compares them with the committed baseline, scripts/ui-legacy.txt, which holds today's. Anything
+# not in the baseline fails the build, and so does a baseline entry that is no longer in Sources/ (a stale entry is a free
+# slot: the same name added again would pass). A type moved out of Sources/ is dropped with --update-baseline; the baseline
+# only ever shrinks, and Checks/uiguard.sh fails when it has a line the main branch's copy has not.
+#   scripts/ui-guard.sh                    check the tree; exit 1 on a view type or SwiftUI file not in the baseline, or a
+#                                          baseline entry no longer in Sources/
 #   scripts/ui-guard.sh --update-baseline  drop baseline entries that are gone from Sources/; never adds one (a new view
 #                                          type still fails, so the baseline cannot be a way in)
 #   scripts/ui-guard.sh --root DIR         a tree other than this repo (the check's planted copy)
@@ -30,38 +34,9 @@ export LC_ALL=C
 
 # every view type and SwiftUI-importing file of Sources/*.swift, as baseline lines, sorted
 found() {
-  local f rel
-  for f in "$root"/Sources/*.swift; do
-    [ -e "$f" ] || continue
-    rel="Sources/$(basename "$f")"
-    sed -e 's://.*$::' "$f" | awk -v rel="$rel" '
-      /^[[:space:]]*(@[A-Za-z]+(\([^)]*\))?[[:space:]]+)*import[[:space:]]+SwiftUI([[:space:]]|$)/ { print "file " rel }
-      {
-        line = $0
-        # leading attributes and modifiers
-        while (match(line, /^[[:space:]]*@[A-Za-z]+(\([^)]*\))?[[:space:]]+/)) line = substr(line, RLENGTH + 1)
-        sub(/^[[:space:]]+/, "", line)
-        while (match(line, /^(public|private|fileprivate|internal|open|final|indirect)[[:space:]]+/)) line = substr(line, RLENGTH + 1)
-        if (!match(line, /^(struct|class|enum|extension|actor)[[:space:]]+/)) next
-        kind = substr(line, 1, RLENGTH); sub(/[[:space:]]+$/, "", kind)
-        line = substr(line, RLENGTH + 1)
-        if (!match(line, /^[A-Za-z_][A-Za-z0-9_.]*/)) next
-        name = substr(line, 1, RLENGTH); line = substr(line, RLENGTH + 1)
-        while (sub(/<[^<>]*>/, "", line)) {}            # generic parameters: Foo<Content: View>
-        sub(/[[:space:]]+where[[:space:]].*$/, "", line); sub(/\{.*$/, "", line)
-        if (line !~ /^[[:space:]]*:/) next
-        sub(/^[[:space:]]*:/, "", line)
-        n = split(line, parts, ",")
-        for (i = 1; i <= n; i++) {
-          p = parts[i]; gsub(/[[:space:]]/, "", p); sub(/^SwiftUI\./, "", p); sub(/^AppKit\./, "", p)
-          sub(/<.*$/, "", p)
-          if (p ~ /^(View|ViewModifier|ButtonStyle|ToggleStyle|Shape|NSViewRepresentable|NSViewControllerRepresentable|NSHostingView|NSHostingController)$/ ||
-              p ~ /^NS[A-Za-z]*(View|Panel|Window|Button|Control|TextField|Cell|ViewController|WindowController)$/) {
-            print "type " rel " " name; break
-          }
-        }
-      }'
-  done | sort -u
+  local files=("$root"/Sources/*.swift)
+  [ -e "${files[0]}" ] || return 0
+  awk -v mode=scan -v baseline="$baseline" -f "$here/swift-scan.awk" "${files[@]}" | sort -u
 }
 
 current="$(found)"
@@ -92,6 +67,12 @@ if [ -n "$new" ]; then
     esac
   done <<< "$new"
   echo "  (the baseline only shrinks: do not add to it; put the view in $ui_module_dir/ and take it in with import $ui_module_name)" >&2
+  exit 1
+fi
+if [ -n "$gone" ] && [ "$update" = 0 ]; then
+  # a stale entry is a free slot: the same name added again would pass, so the baseline always equals the tree
+  echo "ui-guard: scripts/ui-legacy.txt lists $(printf '%s\n' "$gone" | wc -l | tr -d ' ') entries that are no longer in Sources/: run scripts/ui-guard.sh --update-baseline (it only removes)." >&2
+  printf '%s\n' "$gone" | sed 's/^/  /' >&2
   exit 1
 fi
 [ "$update" = 1 ] || echo "ui-guard: ok ($(printf '%s\n' "$current" | grep -c '^type ') legacy view types, $(printf '%s\n' "$current" | grep -c '^file ') SwiftUI files, none new)"

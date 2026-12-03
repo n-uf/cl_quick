@@ -13,13 +13,16 @@ All UI is built "the UI library way": first as an internal module inside this re
 - A view in the module takes values and closures, never a `.shared` singleton and never `QuickChatModel` whole: the app
   passes in what it shows and what to do. The module may import SwiftUI, AppKit, Foundation and the kit's ProfileCore,
   AddressPrivacy and MenuRows only; no Runs, ClaudeAuth, UserDefaults, FileManager, Process, NSWorkspace, open/save panels,
-  `DispatchQueue.global` (`scripts/module-lint.sh` refuses them before the module compiles).
+  `DispatchQueue.global`, `NSApp`, `@SceneStorage`, `.shared` (only `NSFontManager.shared` and `NSColorPanel.shared` are
+  allowed); `scripts/module-lint.sh` refuses them before the module compiles.
 - To add a type: put it in `Modules/quick_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
   static members), put `import quick_ui` in each Sources/ or Checks/ file that uses it. Keep its names and pixels: moving is not
   redesigning. A type already in `Sources/` that you touch for UI reasons moves in first, in its own commit.
 - The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh` and `Checks/panel.sh`) fails the build for a view type or a
-  SwiftUI-importing file in `Sources/` that is not in `scripts/ui-legacy.txt`. That baseline only shrinks: never add a line;
-  when a type leaves `Sources/`, `scripts/ui-guard.sh --update-baseline` drops it. `Checks/uiguard.sh` proves the guard.
+  SwiftUI-importing file in `Sources/` that is not in `scripts/ui-legacy.txt` (a subclass of a view type, a `*Style`, a
+  `Layout`, a CALayer count too). That baseline only shrinks: never add a line (`Checks/uiguard.sh` fails when it has a line
+  main's copy lacks). It always equals the tree: when a type leaves `Sources/`, the guard fails on the stale entry until
+  `scripts/ui-guard.sh --update-baseline` drops it. `Checks/uiguard.sh` proves the guard.
 - The shared pieces (`Faces.swift`, `Parts.swift`, the shared types in `Style.swift`) are frozen for the shared library's
   migration: do not edit them.
 - The `--render-*` hooks in `main.swift` and their harnesses stay in the release binary (the site's render script uses them).

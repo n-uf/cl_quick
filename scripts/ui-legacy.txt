@@ -1,7 +1,10 @@
 # The UI guard's baseline (scripts/ui-guard.sh): every view type in Sources/*.swift, and every file that imports SwiftUI,
 # as of 2026-12-02, when new UI began going to the UI module (Modules/quick_ui/, see CLAUDE.md). It only ever shrinks: a type that
-# leaves Sources/ is dropped with `scripts/ui-guard.sh --update-baseline`, which never adds a line. Do not add to it by hand.
-#   type <file> <TypeName>      a SwiftUI View, ViewModifier, ButtonStyle, Shape or NSViewRepresentable, or an AppKit view/panel/window
+# leaves Sources/ is dropped with `scripts/ui-guard.sh --update-baseline`, which never adds a line. Do not add to it by hand:
+# Checks/uiguard.sh fails when this file has a line the main branch's copy has not, and the guard fails on a line that is
+# no longer in Sources/ (run --update-baseline).
+#   type <file> <TypeName>      a SwiftUI View, ViewModifier, *Style, Layout, Shape or NSViewRepresentable, an AppKit view/panel/window
+#                               or a CALayer, or a subclass of one of the types listed here (the same name twice in a file: Name#2)
 #   file <file>                 a file that imports SwiftUI
 file Sources/AddressKeyLabel.swift
 file Sources/AddressViews.swift
@@ -28,6 +31,7 @@ file Sources/Style.swift
 file Sources/TableView.swift
 file Sources/main.swift
 type Sources/AddressKeyLabel.swift AddressKeyLabel
+type Sources/AddressViews.swift QCFlow
 type Sources/AddressViews.swift QCSentence
 type Sources/Anchors.swift QCChipCell
 type Sources/Chat.swift QuickChatHostingView
@@ -185,6 +189,7 @@ type Sources/SettingsWindow.swift SettingsTiles
 type Sources/SettingsWindow.swift SignedOutBox
 type Sources/SettingsWindow.swift StandbyRow
 type Sources/SettingsWindow.swift SwitchNotice
+type Sources/SettingsWindow.swift WrapLayout
 type Sources/Style.swift KeyBody
 type Sources/Style.swift KeySegments
 type Sources/Style.swift PillButtonStyle
@@ -192,4 +197,5 @@ type Sources/Style.swift PillPicker
 type Sources/Style.swift SField
 type Sources/Style.swift SegPlate
 type Sources/Style.swift SegTabs
+type Sources/TableView.swift QCTableLayout
 type Sources/TableView.swift QCTableView
