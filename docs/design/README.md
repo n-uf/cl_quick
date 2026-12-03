@@ -8,13 +8,19 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 ## Current
 
 - [waiting-on-you-actions-sketch.html](waiting-on-you-actions-sketch.html): "Waiting on you", placement B (the slim
-  strip in the chat) with the list opening right in the chat and keys on the rows: Deny and Allow on a Needs
-  permission row (with the request in one short line: a command, a file or the tool's name), Open on Question and
-  Finished rows. Real-size 520 pt states: the strip closed (one, several), the list open, Allow sent / Allowed / gone,
-  answered in the session or timed out, seven rows (1–3 of 7, Show all), nothing waiting and the first-run offer.
-  Also: buttons always visible (recommended) or on hover, a question answered from the list (possible, documented,
-  not the main design), what Open can bring forward, a cloud or SSH row without keys, Deny without a reason in the
-  first version, and the keyboard. Proposed 2026-12-02, not approved yet.
+  strip in the chat) with the list opening right in the chat and keys on the rows. Round 2: Open is on every row, and
+  Deny and Allow are extra keys on a permission row only (order Open · Deny · Allow, recommended); a click on a row
+  opens it in place with the context the helper really gets (the whole command, edit, new file, address or tool, Claude's
+  own description, why it asks from the transcript, the folder and mode; a question's options; a finished turn's last
+  answer), in boxes capped at six lines with Show all; an Ask Claude key puts the request into the chat as a quoted
+  block with a ready question and shows the answer. Twelve realistic cases collapsed and opened (a 34-line script, a
+  long one-liner with a masked token, force push and rm -rf with a warning tag, a 40-line edit, a new file, a long
+  address, a connected service's tool, a plan, 3 questions of 4 options, a long free-text question, a long last answer,
+  several requests from one session), where each part comes from, and the privacy decision with a recommendation.
+  Still there: the strip closed, Allow sent / Allowed / gone, answered in the session or timed out, many rows, nothing
+  waiting and the first-run offer, a question answered from the list (possible, documented, not the main design), what
+  Open can bring forward, cloud and SSH rows, Deny without a reason, and the keyboard. Proposed 2026-12-02, revised
+  2026-12-02, not approved yet.
 - [inline-picture-anchors-sketch.html](inline-picture-anchors-sketch.html): a pasted or dropped picture gets an inline
   chip in the typing field's text at the caret, as in T3 Code (a tiny rounded thumbnail, the name and the size in muted
   text, in a pill with a hairline border); removing the picture removes its chip. A (recommended): the thumbnail row
