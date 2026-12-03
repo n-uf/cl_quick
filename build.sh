@@ -62,6 +62,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>cl_quick listens only while the mic button is on, to turn your words into text on this Mac.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
