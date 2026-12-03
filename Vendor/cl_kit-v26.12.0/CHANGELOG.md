@@ -3,6 +3,150 @@
 All notable changes to cl_kit are listed here, newest first. Calendar versions, `YY.M.R`, tagged `vYY.M.R` (see README ▸
 Versions and release).
 
+## 26.12.0
+
+Answering a permission prompt from an app's buttons (cl_quick's "Waiting on you" list: Allow and Deny on a permission
+row), the kit's part: one PermissionRequest hook entry, its helper, and the app's side of the channel. Additions only;
+`Waiting.Row`, `Waiting.Reason`, the `Board` and the shared hook entries are unchanged, and cl_audit's list stays view
+only: it never installs, removes or reads any of this.
+
+- **`Waiting.Ask` (Auth/WaitingAsk.swift): the entry and its helper.** A piece of its own, beside the shared Waiting
+  entries and not part of them.
+  - One PermissionRequest entry per Claude Code folder, however many apps or profiles point at it. It is known by its
+    start (`Ask.mark`, `: cl_kit_ask;`), not by the helper's path, so `install` takes out every marked entry (an older
+    copy, another app's, one in a group the person edited) and adds exactly one; two entries that both answer would
+    leave open which one wins (undocumented), so the kit never makes two. `isInstalled(folder:)` is true only for exactly
+    one entry that can answer: a command, not async, a whole-second timeout.
+  - `install(helper:ask:cap:folder:backup:claudeVersion:)`, `remove(folder:backup:)`, `isInstalled(folder:)`,
+    `installed(helper:ask:cap:folder:)` (strict), `planInstall`, `planRemove`, `details`, `command`, `writeHelper`.
+    Only cl_quick calls install and remove. The shared hooks never name PermissionRequest and their removal takes only
+    entries naming their own helper, so cl_audit's install and turn-off neither add nor remove this entry (checked).
+    Install is refused below Claude Code 2.1.326 like the shared entries (`Waiting.Refusal.claudeTooOld`). Edited
+    through `ClaudeSettings`: a backup, copyfile before the sync, never through a link, the person's bytes kept, adding
+    then removing gives the file back byte for byte.
+  - The `timeout` is always set: the helper's wait plus 15 s (default cap 120, so 135; the cap is clamped to 5...540 at
+    install), never Claude Code's 600 s default. `onFailure` stays unset.
+  - The helper (zsh, `helperScript`): with nobody listening it prints nothing at once (a heartbeat file in the app's ask
+    folder, fresh within 10 s and naming a live pid; the ask folder, `req/`, `ans/`, `end/` and the heartbeat each a real
+    owner-only folder or file of this user, never a link); otherwise it writes the request whole (`req/<id>`: a header
+    line, then the hook's JSON as it came) and waits for `ans/<id>`: `allow <digest>` prints the allow decision, `deny
+    <digest>` prints a denial with the fixed words "Denied from cl_quick", anything else prints nothing. The digest is
+    the SHA-256 (hex) of the request file the helper published, so an answer is for what the app showed (a request
+    rewritten after publishing gets no decision). Only terminal CLI sessions are asked: the entrypoint (`cli`, from
+    `CLAUDE_CODE_ENTRYPOINT`, else the session's status file) and a tty are required; the desktop app's Code tab,
+    `claude -p` and SDK runs were never tried live and are deliberately out. It stops and prints nothing when claude is
+    gone, the app stops beating, the session's status file says busy or idle since a moment after the request (the
+    person answered in the terminal: the main signal, looked at every 0.3 s without a fork), a `tool_result` line or,
+    once the status isn't waiting, a user line was written to the transcript (a hint: only new complete lines are
+    read), or its cap runs out (120 s unless the install says otherwise). Before a decision is printed it looks once
+    more. It removes its request and answer on every end, SIGTERM, HUP and INT included (signals are ignored from the
+    moment an answer is read), leaving a one-word mark in `end/` first. It prints only the decision, drops stderr, logs
+    nothing; the tool's input is in the request file (0600) until the helper ends. Input over 256 KB, another event,
+    AskUserQuestion and ExitPlanMode (a question and a plan, not tried live), and a tool name with a control character
+    are never asked.
+  - Not known without a live session: whether a hook's answer after the session moved on is ignored by Claude Code (the
+    helper never sends one it knows is stale). Tried live (Claude Code 2.1.335): `CLAUDE_PID` is set, the status file
+    goes waiting then busy or idle, no user line is written to the transcript during a dialog, a terminal answer shows in
+    the status file after about 1.5 s and in the transcript after 4 to 6 s.
+- **`Waiting.Ask.Listener` and its value types (Auth/WaitingAskChannel.swift): the app's side, Foundation only.**
+  - `Request` (id, session, cwd, tool, the tool's whole input as compact JSON text, permission mode, transcript, claude's
+    pid and tty, the helper's pid, time, cap, `expires`; `parse`), `Decision` (`allow`, `deny`), `End` (`answered`,
+    `elsewhere`, `gone`, `timedOut`, `ignored`), `Ended`, `Update` (the requests waiting, the oldest first, and the ones
+    that ended since the last look).
+  - `Listener(folder:)`: `start(every:queue:beatQueue:onChange:)` makes the folder owner only, begins the heartbeat (its
+    pid, 0600, renewed every 3 s on the main queue, so a hung app goes stale) and feeds `onChange` when the requests
+    change or one ended; `stop()` takes the heartbeat away (a stopped flag under the lock: a renewal already queued does
+    nothing after it); `poll()` is the cheap pull; `answer(id:_:)` writes `allow <digest>` or `deny <digest>`, the first
+    one only, for a request still waiting and whose file still hashes to `Request.digest`. A request whose file
+    vanished without a word, whose helper died, or that has run 30 s past its cap ends as `gone`.
+- **`Waiting.Ask.Display` (Auth/WaitingAskDisplay.swift): what a person is shown before Allow.** `Request.displayText`
+  (the command, else the file, url, path or pattern, else the input) and `Request.inputText` (every field) as `Display`:
+  a summary line, further lines counted ("⏎ 3 more lines"), every control, bidi, invisible or format character and odd
+  space shown as `⟦U+XXXX⟧`, a cut flagged; `needsFullView` says the summary alone isn't enough. `Request.needsFullView`
+  is the one property for the app's rule: true when either text needs its full view or the input has fields beyond the
+  shown one and `description` / `timeout` (a Write's content, an Edit's new_string, a Bash's dangerouslyDisableSandbox);
+  Allow is never offered on a view that isn't the whole text while it is true.
+- **Review round 2 (the helper).** Once `waiting` has been seen, any change from it to busy or idle ends the request,
+  whatever `statusUpdatedAt` says (the 1.5 s margin only while waiting was never seen); the request's digest is of the bytes
+  the helper wrote, hashed from memory; `claude -p` / `--print` (claude's own arguments) is not asked; a `tool_result`
+  line is gated like a user line (it ends the request only once the status isn't waiting, or when there is no status
+  file); the transcript read passes over a 4 MB chunk with no line end and skips to the next one, and reads nothing while
+  its size hasn't changed.
+- **Checks.** A new suite, `ask` (410 checks), in `Checks/run.sh` and CI: the entry (once, replaced never doubled, its
+  timeout, byte for byte back), the shared entries beside it in both orders, nobody listening (timed, a dozen ways), allow,
+  deny, garbage answers, every early exit, SIGTERM, claude's pid, `Request.parse` and the listener. Silent and headless.
+  Internal: `Waiting.removals(matching:events:in:)`, the removal walk the shared entries already used, for any entries a
+  predicate names.
+
+## 26.11.12
+
+Waiting on you, in the kit for both apps (the operator, 2026-11-30: "Yes, build it"; the spec is cl_audit's
+docs/design/waiting-on-you-sketch.html): a profile's Claude Code sessions that wait for the person, and the settings
+writer that adds the hooks behind them. Additions only; no source breaks.
+
+- **ClaudeSettings (Auth/Settings.swift).** A profile's `<folder>/settings.json`, edited with care and reusable (a
+  permissions editor appends to and removes from `permissions.allow` the same way).
+  - Read with every check: never through a link or a hard-linked file (a rename would split it), a plain file this
+    user owns, writable (the file, its folder, no lock flag), at most 1 MB, strict JSON with an object on top; the Claude
+    Code folder is never made. Each refusal has a short plain `reason` naming no app.
+  - `plan([Edit])` makes a `Change` in memory (`before`, `after`, the exact text `added` and `removed`) and writes
+    nothing; `apply(_:backup:)` writes it only if the file is still `before`, after an owner-only backup of it, through a
+    temp file and an atomic rename: its mode, extended attributes and access list kept (owner-only when new), on disk
+    (F_FULLFSYNC, the folder too), its own temp files left by a run that ended half-way swept.
+  - Format-preserving: the user's bytes are kept and ours spliced in their own layout (indentation, CRLF, one line), so
+    adding then removing gives the file back byte-identical, except an empty list or object the person had on a pruned
+    path, which goes with ours. Every plan is checked strictly (a boolean is never a number) against the same edit on the
+    parsed file, or refused (`unsafeEdit`).
+- **Waiting (Auth/Waiting.swift, Auth/WaitingHooks.swift).**
+  - The hooks: Notification for its five ask kinds (its matcher; permission_prompt, worker_permission_prompt →
+    needsPermission; elicitation_dialog, elicitation_url_dialog, agent_needs_input → question), Stop (finished, or paused
+    while background tasks or session crons run), StopFailure (failed), and UserPromptSubmit, PostToolBatch and
+    SessionEnd (clear). The asks and clears run async; Stop, StopFailure and SessionEnd with a 1 s timeout.
+  - The helper (`helperScript`, `writeHelper`): zsh, its own time taken first, one line under 512 bytes appended with
+    one write, nothing printed, exit 0 always; the command runs it only while it is there and passes the app's bundle
+    (`[ -x … ] && … '<app>'; exit 0`), the helper doing nothing once the bundle is gone or the log is past `logCap`
+    (4 MB). A clear is written only for a session marked pending (`<log>.pending/<session>`, made by its wait before its
+    line and its time refreshed by each wait; install makes the folder, `preparePending` repairs it), so most tool
+    batches stop at a file test, and never for a subagent's batch (an `agent_id` among the fields before
+    `hook_event_name`; a batch whose name isn't in its first 4 KB clears nothing), so a subagent can't clear the
+    session's ask. A Stop's input is read up to 1 MB, plutil run only for the keys it names. Kept: the event, the
+    reason, the session, the pid, attended, the folder, the time; never a message, prompt, tool input, answer or
+    transcript path.
+  - Install and remove (`planInstall`, `planRemove`, `install`, `remove`, `installed`, `details`): the app's own groups
+    appended after the user's, known by the helper's path; removal takes out exactly those (or our entries alone from a
+    group someone edited) and the lists they leave empty. Install is refused (`Waiting.Refusal.claudeTooOld`) below
+    Claude Code 2.1.326 (`minimumClaude`) or with no version known; `claudeVersion(claude:folder:base:)` reads it. That
+    is the app's own `claude`: a session started from another install (an older one on PATH, an IDE's) isn't checked.
+    `installed` compares strictly. Two apps on one profile each keep their own entries, helper and log; give install and
+    remove backups of their own. `hooksOff` reads `disableAllHooks` and `allowManagedHooksOnly` (an administrator's
+    file, its `managed-settings.d/*.json`, a device manager's `com.anthropic.claudecode` profiles, the remote and the
+    profile's settings; those keys only).
+  - The rows: `Board(log:folder:now:alive:)`'s `refresh()` gives the rows (folder name, reason, since, attended, and
+    `entrypoint`, where the session runs as its status file says, e.g. `claude-desktop`; the longest waiting first) and the ones `arrived` (an id at a time not told before, so a re-ask between refreshes is
+    told; at launch only those under 2 min old), and sweeps pending marks of sessions gone an hour. Underneath: `Log`
+    (from an offset, partial lines held, rotated at 512 KB to `<log>.1`), the pure reducer `State` (one row per session,
+    an event older than the last clear ignored), `SessionFile` (sessions/<pid>.json read tolerantly, `statusUpdatedAt`
+    its time) and `Sessions` (the pid, then the status file). A row goes on a clear, its process or status file gone, a
+    status set since the row began (by `statusUpdatedAt`, else the file's time) saying another session, busy, or idle
+    while it asked, or after an hour.
+  - Not seen: an ask answered in under about 6 s; cloud, SSH and --bare sessions; a profile with hooks switched off.
+    `since` is when Claude Code told the hooks (about 6 s after an ask). A subagent's own ask is cleared by the session's
+    batch or its status, not its own batch; a background subagent's ask can't be told apart from the session's. A Stop
+    over 1 MB whose background tasks come after that point logs as finished. To confirm live: whether a paused session
+    reports busy, and whether a desktop-hosted session's status file names the same session id as
+    CLAUDE_CODE_SESSION_ID.
+  - Since the draft API the apps were sent (2026-11-30): `SessionFile.procStart` is gone (`updatedAt` and
+    `entrypoint` are new); `planInstall` and `install` need `claudeVersion:`; `command`, `details`, `installed`,
+    `planInstall` and `install` take `app:`; `hooksOff(folder:managed:)` takes a `Waiting.Managed`, not a path;
+    `ClaudeSettings.Refusal` has `unsafeEdit`, `hardLink` and `notOwned`; `Row.entrypoint` and `preparePending` are new.
+- **Checks.** A new suite, `waiting` (364 checks), in `Checks/run.sh` and CI: the writer in eight layouts and every
+  refusal (a hard link, the safety net, duplicate keys), stale temps, extended attributes, the version floor,
+  permissions.allow, hooks switched off (drop-ins, device profiles), the pending folder made and repaired, the helper
+  run with zsh (a subagent's batch, an agent_id inside a tool's input, no event name in the first 4 KB, the mark before
+  the line and refreshed, crons, a 400 KB Stop, the app gone, the cap, forty at once: forty whole lines), every event
+  sequence, the status files and `statusUpdatedAt`, the log's rotation and the board (a re-ask between refreshes, the
+  marks swept).
+
 ## 26.11.11
 
 The week reset, in the kit for both apps (the operator, 2026-11-29: one rule, the threshold at 95%), and the token

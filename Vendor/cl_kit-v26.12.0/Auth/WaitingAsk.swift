@@ -1,0 +1,354 @@
+// ClaudeAuth · Waiting on you, "ask": answering a Claude Code permission prompt from an app's buttons. A piece of its own,
+// next to the shared Waiting entries and not part of them: one PermissionRequest hook entry and the helper it runs. Only an
+// app that shows the buttons (cl_quick) installs or removes it; an app that only lists what waits (cl_audit) never does,
+// and installing or removing the shared entries (WaitingHooks.swift) never adds or takes out this one.
+//
+// What Claude Code does, as tried live (2.1.326 to 2.1.335): a PermissionRequest hook gets the request as JSON on its
+// input while the session draws its own dialog at once, so a hook that waits blocks nothing. No output (exit 0) changes
+// nothing: the normal dialog stays. After a wait, `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":
+// {"behavior":"allow"}}}` stands in for the dialog and the tool runs; `"deny"` with a `message` denies it. A person who
+// answers in the terminal first isn't followed by the hook: it goes on until its timeout or until claude exits.
+//
+// So the helper answers only when somebody is there to ask, and leaves the moment its answer would be useless:
+//   - nobody listening (no fresh heartbeat of a live app in the app's ask folder): no output, at once;
+//   - otherwise it writes the request into the ask folder and waits for an answer file with its id: `allow` and `deny`
+//     are the two decisions, anything else (or a malformed answer) prints nothing;
+//   - it stops and prints nothing when the app stops beating, claude exits, the person answered elsewhere (the transcript
+//     grew a user line past the request, or the session's own status file says busy or idle since), or its cap runs out;
+//   - it always removes its request and answer, SIGTERM included, and leaves a one-word mark (`answered`, `elsewhere`,
+//     `gone`, `timeout`, `ignored`) in `end/` for the app, which reads it once.
+// The channel's app side is in WaitingAskChannel.swift. There is exactly one entry per Claude Code folder, whichever app
+// wrote it: it is known by `Ask.mark`, not by the helper's path, so an older or foreign copy is replaced, never joined by
+// a second. Two entries that both answer would leave open which one wins; this never makes two.
+
+import Foundation
+import Runs
+
+extension Waiting {
+    public enum Ask {
+        /// The start of the entry's command: how a copy of it is known again, whoever wrote it and wherever its helper is.
+        public static let mark = ": cl_kit_ask;"
+
+        /// The hook event the entry is under.
+        public static let event = "PermissionRequest"
+
+        /// How long the helper waits for an answer, in seconds, unless the install says otherwise.
+        public static let defaultCap = 120
+        /// What an install may ask for (anything else is brought into it).
+        public static let capRange = 5...540
+        /// What Claude Code's `timeout` for the entry adds to the cap, in seconds: the helper ends first, by itself.
+        public static let margin = 15
+
+        /// The words of a denial, which Claude shows the model: fixed, plain, JSON-safe.
+        public static let denyMessage = "Denied from cl_quick"
+
+        /// The most input the helper takes (more, and it prints nothing: the normal dialog stays; a request is shown whole
+        /// or not at all).
+        public static let maxInput = 256 << 10
+
+        /// A heartbeat younger than this (seconds) counts as an app listening; `Listener` beats every `Listener.beat`.
+        public static let fresh = 10
+
+        /// Claude Code's `timeout` for an entry with this cap: always set, never the 600 s default.
+        public static func timeout(cap: Int) -> Int { clamp(cap) + margin }
+
+        public static func clamp(_ cap: Int) -> Int { Swift.min(Swift.max(cap, capRange.lowerBound), capRange.upperBound) }
+
+        // MARK: the helper
+
+        /// `helper <ask folder> <claude folder> <cap>`, the hook's JSON on its input. The ask folder is the app's, owner only,
+        /// with `req/`, `ans/` and `end/` in it and a `heartbeat` file (its pid, touched every few seconds); the helper
+        /// checks each is a real owner-only folder or file of this user (never a link, never another user's) before it
+        /// trusts it. The request file `req/<id>` is one header line (`a1`, id, time in ms, the helper's pid, claude's pid,
+        /// its tty, the cap, tab-separated) and then the hook's JSON as it came; claude's pid is CLAUDE_PID, else the first
+        /// ancestor that isn't a shell. Asked only for a session of the terminal CLI: its entrypoint (CLAUDE_CODE_ENTRYPOINT,
+        /// else `entrypoint` in `<claude folder>/sessions/<pid>.json`) must be `cli` and claude must have a tty; the
+        /// desktop app's Code tab, `claude -p` (told by claude's own arguments: `-p` or `--print` as a separate word) and
+        /// SDK runs were never tried live and are deliberately out. A tool called
+        /// AskUserQuestion or ExitPlanMode (a question, a plan: not plain permissions, not tried live), a tool name with a
+        /// control character or over 200 bytes, and input over 256 KB are never asked.
+        /// The answer is `ans/<id>`: `allow <digest>` or `deny <digest>`, the digest the SHA-256 (hex) of the request file
+        /// the helper published; anything else (no digest, another one, any other word) prints nothing. Prints a decision
+        /// or nothing; exits 0 always; kept nowhere: not logged, the tool's input only in the request file until the
+        /// helper ends.
+        public static let helperScript = #"""
+            #!/bin/zsh -f
+            # Ask: answers one Claude Code permission request from an app's buttons, or leaves it to the normal dialog. It
+            # prints a decision only when the person chose one in the app; every other end prints nothing and exits 0.
+            # The request (with the tool's input) lives in the app's ask folder until this ends; nothing is logged.
+            exec 2>/dev/null
+            umask 077
+            export LC_ALL=C
+            bail() { cat >/dev/null; exit 0 }
+            zmodload zsh/datetime zsh/zselect 2>/dev/null
+            zmodload -F zsh/stat b:zstat 2>/dev/null
+            zmodload -F zsh/files b:zf_rm b:zf_mv 2>/dev/null || { zf_rm() { /bin/rm "$@" }; zf_mv() { /bin/mv "$@" } }
+            (( $+builtins[zstat] && $+builtins[zselect] && $+EPOCHREALTIME )) || bail
+            trap '' PIPE
+            typeset -i ms published=0
+            typeset -A s
+            ask=${1-} folder=${2-} cap=${3-}
+            [[ $ask == /* ]] || bail
+            [[ $cap == <1-900> ]] || cap=120
+            dir_ok() { local -A d; zstat -L -H d -- $1 && (( (d[mode] & 8#170000) == 8#040000 && d[uid] == EUID && (d[mode] & 8#077) == 0 )) }
+            file_ok() { zstat -L -H s -- $1 && (( (s[mode] & 8#170000) == 8#100000 && s[uid] == EUID && s[size] <= $2 )) }
+            # somebody listening: a heartbeat of this user's, fresh, naming a live process
+            beating() {
+              local pid
+              file_ok $ask/heartbeat 16 || return 1
+              (( EPOCHSECONDS - s[mtime] <= \#(fresh) && s[mtime] - EPOCHSECONDS <= \#(fresh) )) || return 1
+              pid=$(<$ask/heartbeat); [[ $pid == <1-> ]] && kill -0 $pid
+            }
+            dir_ok $ask && dir_ok $ask/req && dir_ok $ask/ans && dir_ok $ask/end && beating || bail
+            # the terminal CLI only (the entrypoint Claude Code names; another one named: nothing, at once)
+            ep=${CLAUDE_CODE_ENTRYPOINT-}
+            [[ -z $ep || $ep == cli ]] || bail
+            payload=$(head -c \#(maxInput + 1)); cat >/dev/null
+            (( ${#payload} <= \#(maxInput) )) || exit 0
+            field() { print -rn -- $payload | /usr/bin/plutil -extract $1 raw -o - - }
+            [[ $(field hook_event_name) == PermissionRequest ]] || exit 0
+            tool=$(field tool_name)
+            [[ -n $tool && ${#tool} -le 200 && $tool != *[[:cntrl:]]* && $tool != (AskUserQuestion|ExitPlanMode) ]] || exit 0
+            # the transcript's size now: what is written past it is the session going on
+            tp=$(field transcript_path); tsize=0
+            if [[ $tp == /* && $tp != *$'\n'* ]] && file_ok $tp 1099511627776; then tsize=$s[size]; else tp=; fi
+            tscan=$tsize
+            # claude: CLAUDE_PID, else the first ancestor that isn't a shell; its tty is the session's terminal
+            claude=${CLAUDE_PID-}; claude=${claude//[^0-9]/}; claude=${claude[1,10]}
+            if [[ -z $claude ]] || ! kill -0 $claude; then
+              claude=; p=$PPID; n=0
+              while (( n++ < 6 && p > 1 )); do
+                c=$(/bin/ps -o comm= -p $p); c=${${c:t}#-}
+                case $c in sh|bash|zsh|dash|ksh|env|'') ;; *) claude=$p; break ;; esac
+                p=$(/bin/ps -o ppid= -p $p); p=${p//[^0-9]/}
+              done
+            fi
+            [[ $claude == <1-> ]] || exit 0
+            tty=$(/bin/ps -o tty= -p $claude); tty=${tty//[^A-Za-z0-9\/]/}
+            # a session of the terminal CLI, on a terminal: the entrypoint from the environment, else the session's own
+            # status file; anything else (the desktop app, -p, the SDK) is out until tried live
+            [[ -z $ep && -n $folder ]] && file_ok $folder/sessions/$claude.json 65536 &&
+              ep=$(print -rn -- $(<$folder/sessions/$claude.json) | /usr/bin/plutil -extract entrypoint raw -o - -)
+            [[ $ep == cli && -n $tty ]] || exit 0
+            # not `claude -p` / `--print` (a one-shot run from a terminal: never tried live), by claude's own arguments
+            args=" $(/bin/ps -o args= -p $claude) "
+            [[ $args == *' -p '* || $args == *' --print '* ]] && exit 0
+            (( ms = EPOCHREALTIME * 1000 ))
+            self=$$ id=$ms-$self-$RANDOM
+            req=$ask/req/$id ans=$ask/ans/$id mark=$ask/end/$id end=gone out=
+            typeset -i cleaned=0
+            cleanup() {
+              (( cleaned++ )) && return
+              trap '' TERM HUP INT
+              trap - EXIT
+              zf_rm -f -- $ask/req/.t$id
+              if (( published )); then
+                print -r -- $end >| $ask/end/.t$id && zf_mv -f $ask/end/.t$id $mark
+                zf_rm -f -- $req $ans $ask/end/.t$id
+              fi
+            }
+            trap cleanup EXIT
+            trap 'exit 0' TERM HUP INT
+            # the request appears whole or not at all, and the helper keeps the digest of exactly the bytes it wrote: hashed
+            # from memory, never from the file read back, so a file rewritten after it was written (before the hash or
+            # after the rename) can't be one an answer matches
+            hdr=a1$'\t'$id$'\t'$ms$'\t'$self$'\t'$claude$'\t'$tty$'\t'$cap
+            body() { print -r -- $hdr; print -rn -- $payload }
+            body >| $ask/req/.t$id || exit 0
+            digest=$(body | /usr/bin/shasum -a 256); digest=${digest%% *}
+            [[ $digest =~ '^[0-9a-f]{64}$' ]] || exit 0
+            zf_mv -f $ask/req/.t$id $req || exit 0
+            published=1
+            # the session went on without this request: 0 when it did. The session's status file is the signal (every
+            # pass, no fork unless its text changed to busy or idle). Once `waiting` has been seen, any change from it to
+            # busy or idle ends the request, whatever statusUpdatedAt says (a terminal answer within 1.5 s of the dialog
+            # included); while it has not been seen, busy or idle counts only when set more than 1.5 s after the request.
+            # The transcript is a hint: a tool_result line or a user line, either only once the status isn't waiting (a
+            # tool_result with no status file at all counts; parallel tools and subagents write both while the dialog is
+            # open). Only new complete lines are read, from where the last read ended (a partly written line is read again,
+            # whole; a chunk of 4 MB with no line end is scanned and skipped to the next one); a pass where the size hasn't
+            # changed since the last read reads nothing. Claude Code gives the hook no tool_use_id, so nothing here can be
+            # matched to this request's own tool.
+            jprev= sthint= up=
+            typeset -i seen=0 tlast=0 tskip=0
+            hinted() {
+              if [[ $1 =~ '"type": ?"tool_result"' ]]; then [[ $sthint != waiting ]] && return 0; fi
+              [[ $1 =~ '"type": ?"user"' && -n $sthint && $sthint != waiting ]] && return 0
+              return 1
+            }
+            moved() {
+              local j st chunk partial complete lead n
+              if [[ -n $folder ]] && file_ok $folder/sessions/$claude.json 65536; then
+                j=$(<$folder/sessions/$claude.json)
+                if [[ $j != $jprev ]]; then
+                  jprev=$j sthint=
+                  [[ $j =~ '"status": ?"([a-z]+)"' ]] && sthint=$match[1]
+                  [[ $sthint == waiting ]] && seen=1
+                  if [[ $sthint == (busy|idle) ]]; then
+                    (( seen )) && return 0
+                    st=$(print -rn -- $j | /usr/bin/plutil -extract status raw -o - -)
+                    up=$(print -rn -- $j | /usr/bin/plutil -extract statusUpdatedAt raw -o - -)
+                    [[ $st == (busy|idle) && $up == <-> ]] && (( up > ms + 1500 )) && return 0
+                  fi
+                fi
+              fi
+              if [[ -n $tp ]] && zstat -L -H s -- $tp && (( s[size] > tscan && s[size] != tlast )); then
+                tlast=$s[size]
+                chunk=$(/usr/bin/tail -c +$(( tscan + 1 )) -- $tp | head -c 4194304; print -n x); chunk=${chunk%x}
+                n=${#chunk}
+                if (( tskip )); then
+                  # inside a line that was too long to hold: on to the one after its end
+                  if [[ $chunk == *$'\n'* ]]; then
+                    lead=${chunk%%$'\n'*}; (( tscan += ${#lead} + 1 )); chunk=${chunk[$(( ${#lead} + 2 )),-1]}; n=${#chunk}; tskip=0
+                  else
+                    (( tscan += n )); return 1
+                  fi
+                fi
+                partial=${chunk##*$'\n'}
+                complete=${chunk%"$partial"}
+                if [[ $chunk != *$'\n'* && $n -ge 4194304 ]]; then
+                  # a full chunk with no line end: scanned as it is, passed over, and the rest of that line skipped
+                  hinted $chunk && return 0
+                  (( tscan += n )); tskip=1; return 1
+                fi
+                (( tscan += ${#chunk} - ${#partial} ))
+                hinted $complete && return 0
+              fi
+              return 1
+            }
+            deadline=$(( ms + cap * 1000 ))
+            while :; do
+              # the session is gone, or the app: nothing to answer
+              kill -0 $claude || { end=gone; break }
+              beating || { end=gone; break }
+              moved && { end=elsewhere; break }
+              if [[ -e $ans || -L $ans ]]; then
+                # from here the end and the output agree: no signal changes one without the other
+                trap '' TERM HUP INT
+                a=; file_ok $ans 80 && a=$(<$ans)
+                case $a in
+                  "allow $digest") end=answered; out='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ;;
+                  "deny $digest") end=answered; out='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"\#(denyMessage)"}}}' ;;
+                  *) end=ignored ;;
+                esac
+                # a decision goes to a session still waiting: once more before it is printed, the session and the app
+                if [[ -n $out ]]; then
+                  if ! kill -0 $claude; then end=gone out=
+                  elif ! beating; then end=gone out=
+                  elif moved; then end=elsewhere out=
+                  fi
+                fi
+                break
+              fi
+              (( EPOCHREALTIME * 1000 >= deadline )) && { end=timeout; break }
+              zselect -t 30
+            done
+            trap '' TERM HUP INT
+            cleanup
+            [[ -n $out ]] && print -rn -- $out
+            exit 0
+
+            """#
+
+        /// Writes the helper: made new, owner only, runnable, never through a link. False when it couldn't be.
+        public static func writeHelper(to url: URL) -> Bool {
+            SignInScript.write(Data(helperScript.utf8), to: url, mode: 0o700)
+        }
+
+        // MARK: the entry
+
+        /// The command of the entry: marked, the helper only while it is there to run, and a success always.
+        public static func command(helper: String, ask: String, folder: String, cap: Int = defaultCap) -> String {
+            "\(mark) [ -x \(SignInScript.q(helper)) ] && \(SignInScript.q(helper)) \(SignInScript.q(ask)) \(SignInScript.q(folder)) \(clamp(cap)); exit 0"
+        }
+
+        /// The matcher group added: one command entry, no matcher (every tool), not async (an answer must be waited for),
+        /// `timeout` always given, no `onFailure`.
+        static func group(helper: String, ask: String, folder: String, cap: Int) -> ClaudeSettings.Value {
+            .object([.init("hooks", .array([.object([
+                .init("type", .string("command")),
+                .init("command", .string(command(helper: helper, ask: ask, folder: folder, cap: cap))),
+                .init("timeout", .int(timeout(cap: cap))),
+            ])]))])
+        }
+
+        /// Exactly what is added to settings.json, as JSON (for an approval's Details, read only).
+        public static func details(helper: String, ask: String, folder: AuthFolder, cap: Int = defaultCap) -> String {
+            let v = ClaudeSettings.Value.object([.init("hooks", .object([
+                .init(event, .array([group(helper: helper, ask: ask, folder: folder.path, cap: cap)]))]))])
+            return String(decoding: JSONText.render(v, indent: [], unit: Array("  ".utf8), nl: [0x0A]), as: UTF8.self)
+        }
+
+        /// One entry of this piece, whoever wrote it and wherever its helper is.
+        static func isOurs(_ entry: Any) -> Bool {
+            ((entry as? [String: Any])?["command"] as? String)?.hasPrefix(mark) ?? false
+        }
+
+        /// The marked entries now in the file, in every group of the event.
+        static func entries(_ o: [String: Any]?) -> [[String: Any]] {
+            let groups = ((o?["hooks"] as? [String: Any])?[event] as? [Any]) ?? []
+            return groups.flatMap { (($0 as? [String: Any])?["hooks"] as? [Any]) ?? [] }.filter(isOurs).compactMap { $0 as? [String: Any] }
+        }
+
+        /// Exactly one entry is there, and it can answer: a command, not async, with a timeout in whole seconds, as a
+        /// copy of it by any app or version. False when there are none or two.
+        public static func isInstalled(folder: AuthFolder) -> Bool {
+            guard let o = try? ClaudeSettings(folder: folder).value() else { return false }
+            let all = entries(o)
+            guard all.count == 1, let e = all.first, e["type"] as? String == "command" else { return false }
+            if let a = e["async"] as? NSNumber, CFGetTypeID(a) == CFBooleanGetTypeID(), a.boolValue { return false }
+            guard let t = e["timeout"] as? NSNumber, CFGetTypeID(t) != CFBooleanGetTypeID(), t.intValue >= 1,
+                  t.doubleValue == Double(t.intValue) else { return false }
+            return true
+        }
+
+        /// Exactly the one entry, as it would be added now (compared strictly: true isn't 1).
+        public static func installed(helper: String, ask: String, cap: Int = defaultCap, folder: AuthFolder) -> Bool {
+            guard let o = try? ClaudeSettings(folder: folder).value(), entries(o).count == 1 else { return false }
+            let want = group(helper: helper, ask: ask, folder: folder.path, cap: cap).foundation
+            return (((o["hooks"] as? [String: Any])?[event]) as? [Any])?.contains { ClaudeSettings.same(want, $0) } ?? false
+        }
+
+        /// The edits that take out every marked entry, in this event only (in groups with someone else's first, their group
+        /// kept; then groups of the entry alone; the list and the hooks object pruned when left empty).
+        static func removals(_ o: [String: Any]?) -> [ClaudeSettings.Edit] {
+            Waiting.removals(matching: isOurs, events: [event], in: o)
+        }
+
+        /// The change that makes the one entry (a copy of it by any app, any older one, taken out first), planned, nothing
+        /// written. Empty when it is there as it would be added. Refused (`Waiting.Refusal.claudeTooOld`) below
+        /// `Waiting.minimumClaude` or with no version known.
+        public static func planInstall(helper: String, ask: String, cap: Int = defaultCap, folder: AuthFolder,
+                                       claudeVersion: String?) throws -> ClaudeSettings.Change {
+            guard Waiting.versionOK(claudeVersion) else { throw Waiting.Refusal.claudeTooOld(found: claudeVersion, minimum: Waiting.minimumClaude) }
+            let s = ClaudeSettings(folder: folder)
+            if installed(helper: helper, ask: ask, cap: cap, folder: folder) { return try s.plan([]) }
+            let add = ClaudeSettings.Edit.append(["hooks", .key(event)], group(helper: helper, ask: ask, folder: folder.path, cap: cap))
+            return try s.plan(removals(try s.value()) + [add])
+        }
+
+        /// The change that takes out every marked entry, planned, nothing written.
+        public static func planRemove(folder: AuthFolder) throws -> ClaudeSettings.Change {
+            let s = ClaudeSettings(folder: folder)
+            return try s.plan(removals(try s.value()))
+        }
+
+        /// Plans and writes the entry (after a backup of the file as it was, when there was one): the change written. Give
+        /// install and remove backups of their own. Only an app that shows the buttons calls this.
+        @discardableResult
+        public static func install(helper: String, ask: String, cap: Int = defaultCap, folder: AuthFolder, backup: URL?,
+                                   claudeVersion: String?) throws -> ClaudeSettings.Change {
+            let c = try planInstall(helper: helper, ask: ask, cap: cap, folder: folder, claudeVersion: claudeVersion)
+            try ClaudeSettings(folder: folder).apply(c, backup: backup)
+            return c
+        }
+
+        /// Plans and writes the removal of every marked entry: the change written.
+        @discardableResult
+        public static func remove(folder: AuthFolder, backup: URL?) throws -> ClaudeSettings.Change {
+            let c = try planRemove(folder: folder)
+            try ClaudeSettings(folder: folder).apply(c, backup: backup)
+            return c
+        }
+    }
+}
