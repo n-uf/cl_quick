@@ -687,6 +687,20 @@ func waitingLogicChecks() {
             check("cap: with add-ons switched off in the settings the rewrite is refused in plain words and writes nothing",
                   { if case .failure(.hooksOff(let w)) = refused { return w.contains("no add-ons") && text(capDir + "/settings.json") == policyText }; return false }(), "\(refused)")
             write(capDir + "/settings.json", legacyText)
+            // the policy switched on while the version was asked: refused too, nothing more written
+            let policyMeanwhile = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude",
+                                                          version: { _ in write(capDir + "/settings.json", policyText); return "2.1.335" }, managed: emptyManaged)
+            check("cap: add-ons switched off while the version was asked: the rewrite is refused and writes nothing",
+                  { if case .failure(.hooksOff) = policyMeanwhile { return text(capDir + "/settings.json") == policyText }; return false }(), "\(policyMeanwhile)")
+            write(capDir + "/settings.json", legacyText)
+            // a helper that is already the current one is left alone (no write, its time doesn't move)
+            _ = Waiting.Ask.writeHelper(to: URL(fileURLWithPath: paths.askHelper))
+            let oldTime = Date(timeIntervalSince1970: 1_000_000_000)
+            try? fm.setAttributes([.modificationDate: oldTime], ofItemAtPath: paths.askHelper)
+            let sameHelper = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: version, managed: emptyManaged)
+            let helperTime = (try? fm.attributesOfItem(atPath: paths.askHelper))?[.modificationDate] as? Date
+            check("cap: the rewrite leaves an identical helper alone", sameHelper == .success(true) && helperTime == oldTime, "\(sameHelper) \(String(describing: helperTime))")
+            write(capDir + "/settings.json", legacyText)
             // Off pressed while the version question is being asked: the rewrite that follows must not put the entry back
             let offMeanwhile = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude",
                                                        version: { _ in _ = try? Waiting.Ask.remove(folder: capFolder, backup: nil); return "2.1.335" }, managed: emptyManaged)
@@ -858,9 +872,28 @@ func waitingLogicChecks() {
         check("clear: something new in the session (another ask) shows it again", rowsOf("cl1").count == 1 && rowsOf("cl1")[0].actions == .ready, "\(model.snapshot.rows.map(\.id))")
         let before = model.snapshot.rows.count
         spin(0.1)
-        model.clearAll(); _ = model.sync { 0 }
-        check("clear: Clear all hides every row, still answering nothing", before > 0 && model.snapshot.rows.isEmpty && model.snapshot.strip == WaitingStripValue(needYou: 0, waiting: 0) && !exists(ask + "/ans/cl1b"), "\(model.snapshot.rows.map(\.id))")
+        model.clearAll(model.snapshot.rows.map(\.id)); _ = model.sync { 0 }
+        check("clear: Clear all hides every row listed, still answering nothing", before > 0 && model.snapshot.rows.isEmpty && model.snapshot.strip == WaitingStripValue(needYou: 0, waiting: 0) && !exists(ask + "/ans/cl1b"), "\(model.snapshot.rows.map(\.id))")
         helperEnds("cl1b", "elsewhere"); model.lookNow()
+
+        // Clear all hides only the ids the list showed (what its filter hides stays)
+        _ = put("ca1", session: "ca1", claude: 4501, helper: 4502); _ = put("ca2", session: "ca2", claude: 4511, helper: 4512)
+        model.lookNow(); spin(0.1)
+        let ca1ID = rowFor("ca1")?.id ?? ""
+        model.clearAll([ca1ID]); _ = model.sync { 0 }
+        check("clear: Clear all with the ids the list showed leaves the other rows alone", rowFor("ca1") == nil && rowFor("ca2")?.actions == .ready && !exists(ask + "/ans/ca1") && !exists(ask + "/ans/ca2"), "\(model.snapshot.rows.map(\.id))")
+        helperEnds("ca1", "elsewhere"); helperEnds("ca2", "elsewhere"); model.lookNow()
+
+        // a second needs-permission event within 30 s of a cleared ask is a new wait: it shows when the ask ends (the old 30 s lookup hid it)
+        write(paths.log(k1), text(paths.log(k1)) + waitLine("sg", .needsPermission, pid: 4401, ago: 24) + "\n")
+        _ = put("sg1", session: "sg", claude: 4401, helper: 4402)
+        model.lookNow(); spin(0.1)
+        let sg1 = rowFor("sg1")
+        model.clear(sg1?.id ?? ""); _ = model.sync { 0 }
+        check("clear: the ask and the board row it covers are hidden together", sg1?.actions == .ready && rowsOf("sg").isEmpty, "\(model.snapshot.rows.map(\.id))")
+        write(paths.log(k1), text(paths.log(k1)) + waitLine("sg", .needsPermission, pid: 4401, ago: 10) + "\n")
+        helperEnds("sg1", "timeout"); model.lookNow()
+        check("clear: a second needs-permission event 14 s after the first (inside the old 30 s window) shows", rowsOf("sg").count == 1 && rowsOf("sg")[0].kind == .permission, "\(model.snapshot.rows.map(\.id))")
 
         // Clear hides only what the view drew: an ask that arrives between the draw and the click is new and shows
         _ = put("fc1", session: "fc", claude: 4201, helper: 4202)

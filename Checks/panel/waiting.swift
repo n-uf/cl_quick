@@ -95,6 +95,24 @@ import quick_ui
     none.reconcile(fin2)
     check("waiting filter: …all of them gone: the default; rows the filter hides don't close the list (only an empty one does)", none.chosen == nil && none.open && { var c = WaitingListState(open: true); c.reconcile([]); return !c.open }())
 
+    // a new ask must not arrive hidden: with the filter on other kinds it is added to them
+    var arrive = WaitingListState(open: true)
+    arrive.toggleChip(.finished, fin2)
+    arrive.reconcile(fin2 + [failedRow])
+    check("waiting filter: a chip click drops the default's kinds that no row has (no asks here), and other rows arriving change nothing", arrive.chosen == [.finished], "\(String(describing: arrive.chosen))")
+    var onlyDone = WaitingListState()
+    onlyDone.toggleChip(.finished, fin2)                           // finished alone
+    onlyDone.reconcile(fin2)
+    check("waiting filter: with the filter on finished alone, nothing changes while no ask arrives", onlyDone.chosen == [.finished])
+    onlyDone.reconcile(fin2 + [npm])
+    check("waiting filter: a new ask appearing adds the OK kind to what shows (it never arrives hidden)", onlyDone.chosen == [.finished, .ok] && onlyDone.visible(fin2 + [npm]).contains { $0.id == "w1" }, "\(String(describing: onlyDone.chosen))")
+    onlyDone.reconcile(fin2 + [npm, edit])
+    check("waiting filter: …and the choice stays what it is for the next ones", onlyDone.chosen == [.finished, .ok])
+    var swept = WaitingListState(open: true)
+    swept.toggleChip(.failed, [failedRow, npm])
+    swept.reconcile([failedRow, npm]); swept.toggleChip(.finished, [failedRow, npm])
+    check("waiting filter: a chip click drops chosen kinds that no row has (no question, no finished row here)", swept.chosen == [.ok, .failed], "\(String(describing: swept.chosen))")
+
     // ── the strip's words, the path, the key codes ───────────────────────────────────────────────────────────────────
     func words(_ n: Int, _ w: Int, q: Int = 0, f: Int = 0) -> String { waitingStripText(WaitingStripValue(needYou: n, waiting: w, questions: q, failed: f)).map { $0.lead + $0.rest } ?? "nothing" }
     check("waiting strip: names what waits: permission asks \"need your OK\", ended turns \"finished\"",
@@ -171,7 +189,7 @@ import quick_ui
     func section(_ rows: [Row], _ state: WaitingListState, stripValue: WaitingStripValue? = nil, clear: Bool = false) -> some View {
         WaitingSectionView(strip: stripValue ?? strip(rows), rows: rows, state: state,
                            onOpen: { _ in }, onAllow: { _, _ in }, onDeny: { _, _ in }, onAsk: { _ in }, onToggle: { _ in }, onShowAll: {},
-                           onClear: clear ? { _ in } : nil, onClearAll: clear ? {} : nil)
+                           onClear: clear ? { _ in } : nil, onClearAll: clear ? { _ in } : nil)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(width: width).fixedSize(horizontal: false, vertical: true)
             .background(QCColor.window)
