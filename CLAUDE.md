@@ -1,5 +1,6 @@
 cl_quick: a macOS menu bar app with a floating quick chat. Swift, AppKit and SwiftUI, built with plain `swiftc`
-(`build.sh`); no Xcode project, no SwiftPM. The shared kit is vendored in `Vendor/cl_kit-<tag>/` and never edited.
+(`build.sh`); no Xcode project, no SwiftPM. The shared kit and the shared look are vendored in `Vendor/cl_kit-<tag>/` and
+`Vendor/cl_ui-<tag>/` and never edited.
 
 ## UI: the UI library way (operator's standing rule, 2026-12-02)
 
@@ -23,8 +24,15 @@ All UI is built "the UI library way": first as an internal module inside this re
   `Layout`, a CALayer count too). That baseline only shrinks: never add a line (`Checks/uiguard.sh` fails when it has a line
   main's copy lacks). It always equals the tree: when a type leaves `Sources/`, the guard fails on the stale entry until
   `scripts/ui-guard.sh --update-baseline` drops it. `Checks/uiguard.sh` proves the guard.
-- The shared pieces (`Faces.swift`, `Parts.swift`, the shared types in `Style.swift`) are frozen for the shared library's
-  migration: do not edit them.
+- The shared look is [cl_ui](https://github.com/n-uf/cl_ui), vendored by tag like cl_kit (`scripts/vendor.sh ui <tag>`;
+  `Vendor/CL_UI` is its pin) and built as its own module, `import cl_ui`: the faces and tokens, shapes, lights, keys, wells,
+  displays, `PillPicker`, `KeySegments`, `SegTabs`, `SCard`, `SRow`, `SSwitch` and the other settings parts, and the level colours
+  (`LevelInk`, `LevelTone`). cl_quick no longer has copies (`Faces.swift`, `Parts.swift` and `Style.swift` are gone): a change to
+  the look is a pull request to cl_ui and a new tag, then `vendor.sh ui <tag>` here. To try one first, build against a cl_ui
+  worktree: `CL_UI_LOCAL=<worktree> ~/.claude/bin/heavy.sh -- ./build.sh --no-install` (it says so loudly; install and release
+  refuse while it is set). A type of cl_quick's own never takes a cl_ui name (it would shadow the import without a word): the
+  settings window's text field in a well is `SWellField`, cl_ui's `SField` is another field. What cl_ui doesn't have stays in
+  `Modules/quick_ui/` (`SWellField`).
 - The `--render-*` hooks in `main.swift` and their harnesses stay in the release binary (the site's render script uses them).
 
 ## Building and checking

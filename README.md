@@ -555,8 +555,10 @@ all: what doesn't fit is cut, with a quiet line. Without `text` it is `chat`. Pe
 cl_quick runs with or without [cl_audit](https://github.com/n-uf/cl_audit) and shares nothing with it while running
 but a folder's sign-in lock (`~/Library/Caches/n-uf/signin-*.lock`), so the two never sign one folder in at once. Both
 compile the same shared modules from source: a tagged release of [cl_kit](https://github.com/n-uf/cl_kit), copied into
-`Vendor/cl_kit-<tag>/` by `scripts/vendor.sh <tag>` and never edited here (a change is a pull request to cl_kit and a new
-tag). Since cl_kit 26.11.10 the kit holds only what both apps need: it has no Keychain reader (that is cl_audit's), and what only
+`Vendor/cl_kit-<tag>/` by `scripts/vendor.sh kit <tag>` and never edited here (a change is a pull request to cl_kit and a new
+tag). The look of the settings window and of the chat's parts (the faces, keys, wells, switches and the rest) comes the same
+way from [cl_ui](https://github.com/n-uf/cl_ui): copied into `Vendor/cl_ui-<tag>/` by `scripts/vendor.sh ui <tag>` and built
+as its own module. Since cl_kit 26.11.10 the kit holds only what both apps need: it has no Keychain reader (that is cl_audit's), and what only
 cl_quick uses (the claude finder, the account key and a process's trail, get_usage's reading, the key label) is cl_quick's own
 source. The menu bar menu's standby rows are cl_kit's `MenuRows` (`MenuAccountRowView`).
 On its first run it copies cl_audit's old quick chat settings (the shortcut, model and thinking), if there are any.
@@ -586,7 +588,8 @@ background refresh of old numbers against the stand-in `claude`: one at a time, 
 `claude auth login`: each outcome, a wrong account by id and by address and organisation, Stop and a new sign-in ending
 the login, the lock and the process guard, a folder that isn't ready; first its lint that nothing cl_quick compiles can
 read the Keychain. `Checks/vendor.sh` runs cl_kit's own checks of the shared modules on the vendored copy cl_quick
-compiles, and `scripts/vendor.sh --check` confirms that copy is exactly its tag.
+compiles. `scripts/vendor.sh --check` (every build runs it: a hash compare, no network) confirms each vendored copy, cl_kit and
+cl_ui, is exactly what its pin recorded, and `--check-remote` (CI and the release) that each is exactly its tag.
 `Checks/real.sh` asks one real question on a throwaway, signed-out folder; with `QC_CONFIG=<folder>` it uses that
 folder's account (a little of its usage) and checks the incognito chat end to end: a multi-turn conversation in one
 `claude` still remembers, Stop keeps the conversation, the model changes in the running chat, and no transcript

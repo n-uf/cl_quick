@@ -1,7 +1,12 @@
-# Vendored: cl_kit, the modules shared with cl_audit
+# Vendored: cl_kit and cl_ui, shared with cl_audit
 
-`cl_kit-<tag>/` is a tagged release of [n-uf/cl_kit](https://github.com/n-uf/cl_kit), exactly as the tag has it (without
-cl_kit's own `.github/`). `CL_KIT` names the tag and its commit; `scripts/modules.sh` builds from the folder it names.
+Two libraries are copied in, each as a tag exactly as the library has it (without its own `.github/`), and each named by a one-line
+pin file: `<tag> <commit> <hash>` (the hash is of every file in the copy, which `scripts/vendor.sh --check` compares).
+`scripts/modules.sh` builds from the folders the pins name.
+
+## cl_kit, the modules (logic)
+
+`cl_kit-<tag>/` is a tagged release of [n-uf/cl_kit](https://github.com/n-uf/cl_kit). `CL_KIT` is its pin.
 
 | Folder | Module | Layer |
 | --- | --- | --- |
@@ -11,27 +16,48 @@ cl_kit's own `.github/`). `CL_KIT` names the tag and its commit; `scripts/module
 | `Privacy/` | AddressPrivacy | apart from the layers (Apple's UI frameworks, nothing of ours): an address hidden on screen |
 | `MenuRows/` | MenuRows | on top of AddressPrivacy (Foundation, AppKit): one account row of a menu; cl_quick's standby rows |
 
+## cl_ui, the look
+
+`cl_ui-<tag>/` is a tagged release of [n-uf/cl_ui](https://github.com/n-uf/cl_ui). `CL_UI` is its pin.
+
+| Folder | Module | What it holds |
+| --- | --- | --- |
+| `Sources/` | cl_ui | the look: the faces as tokens, the shapes, lights, keys, wells and displays, the pickers and the settings parts, the level colours. SwiftUI, AppKit and Foundation only; imports nothing of ours; names no app |
+| `Gallery/` | | a program that draws every main control in every face (cl_ui's own `scripts/gallery.sh`) |
+
+The app builds it with cl_ui's own recipe (`scripts/modules.sh` in the copy: `ui_build`, `ui_link`), linted first, as the module `cl_ui`
+(`import cl_ui`), below `quick_ui`, which imports it. Until stage L5 of the shared UI design cl_quick had its own copies of it
+(`Faces.swift`, `Parts.swift`, the shared types of `Style.swift`); they are gone.
+
 ## The rule
 
-**Never edit these files here.** A change is a pull request to cl_kit, then a new tag there, then here:
+**Never edit these files here.** A change is a pull request to cl_kit or cl_ui, then a new tag there, then here:
 
 ```bash
-scripts/vendor.sh v26.11.4   # copies the tag, removes the old folder, rewrites CL_KIT; then commit Vendor/
+scripts/vendor.sh kit v26.12.0   # copies the tag, removes the old folder, rewrites CL_KIT; then commit Vendor/ (`vendor.sh v26.12.0` is the same)
+scripts/vendor.sh ui v26.12.0    # the same for cl_ui and CL_UI
+scripts/vendor.sh --check        # each copy is exactly what its pin recorded (a hash; offline, under a second); every build runs it
+scripts/vendor.sh --check-remote # and each tag still names the recorded commit and is exactly the copy (network; CI and the release run it)
 ```
 
-`scripts/vendor.sh --check` (run in CI) confirms the copy is exactly its tag and the tag still names the recorded commit.
+To try a cl_ui change before it has a tag, point the build at a cl_ui worktree instead of the copy:
+`CL_UI_LOCAL=<worktree> ~/.claude/bin/heavy.sh -- ./build.sh --no-install` (or the checks). It prints `cl_ui: LOCAL <path> <describe>`;
+`./build.sh` won't install and `scripts/release.sh` won't release while it is set, and `--check` leaves the copy out meanwhile.
+Nothing that gets committed changes, so a path can't be committed by accident.
 
 ## What cl_quick builds
 
-`scripts/modules.sh` sources the copy's own `scripts/modules.sh` (cl_kit's build recipe: static libraries in their layers,
-ProfileCore, then Runs, then ClaudeAuth). There is no build mode to pick: since cl_kit 26.11.10 the kit has no
+`scripts/modules.sh` sources the kit copy's own `scripts/modules.sh` (cl_kit's build recipe: static libraries in their layers,
+ProfileCore, then Runs, then ClaudeAuth) and cl_ui's (`ui_build`, `ui_link`, `ui_sources`). There is no build mode to pick: since
+cl_kit 26.11.10 the kit has no
 `Auth/Keychain.swift` and no `Auth/DiscoveryApp.swift` (they went to cl_audit), and ClaudeAuth reaches a stored sign-in
 only through `StoredSignInReader`, which cl_quick never passes (cl_quick never reads the Keychain: a standing rule).
 `Checks/signin.sh` holds it: its lint reads every file of the vendored modules and cl_quick's own sources. What only
 cl_quick uses is cl_quick's own source, not the kit's: `ClaudeFinder`, `AccountKey`, `ProcessTrail`, get_usage's `Limits`
 and `AddressKeyLabel` (`Sources/`, each with a header naming where it came from). AddressPrivacy (`Privacy/`) is built beside
 them by the copy's `kit_build_privacy`, under cl_quick's old name `build_address_privacy`, then MenuRows (`MenuRows/`) by
-`kit_build_menurows` into the same folder; its link flags come before the others'.
+`kit_build_menurows` into the same folder; its link flags come before the others'. cl_ui is built after them and before
+`quick_ui`, each module under its own content stamp.
 
 `Checks/vendor.sh` runs cl_kit's own suites on the copy (`cl_kit-<tag>/Checks/run.sh`): core, runs, auth,
 claudesignin, nokeychain, addressprivacy and menurows. The checks of what moved here from the kit are cl_quick's own
