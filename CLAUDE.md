@@ -4,17 +4,18 @@ cl_quick: a macOS menu bar app with a floating quick chat. Swift, AppKit and Swi
 ## UI: the UI library way (operator's standing rule, 2026-12-02)
 
 All UI is built "the UI library way": first as an internal module inside this repo, later extracted to a shared library
-(cl_quick and cl_audit). The shared library comes from the design council's design; `Modules/ui/` is where it starts.
+(cl_quick and cl_audit). The shared library comes from the design council's design; `Modules/quick_ui/` is where it starts.
 
-- New UI goes in `Modules/ui/`, a Swift module (today `cl_quick_ui`; its name is the one variable `ui_module_name` in
-  `scripts/ui-module.sh`, and a rename is that line plus the `import` lines). Never a new view, panel, window, button style or
-  AppKit view in `Sources/`, and no new file there that imports SwiftUI.
+- New UI goes in `Modules/quick_ui/`, a Swift module named `quick_ui` (internal modules take plain names, a later chat
+  module would be `quick_chat`; only a proto-library is `cl_*`, as `cl_ui`). The name is the one variable `ui_module_name` in
+  `scripts/ui-module.sh`, and a rename is that line, the folder's `git mv` and the `import` lines. Never a new view, panel,
+  window, button style or AppKit view in `Sources/`, and no new file there that imports SwiftUI.
 - A view in the module takes values and closures, never a `.shared` singleton and never `QuickChatModel` whole: the app
   passes in what it shows and what to do. The module may import SwiftUI, AppKit, Foundation and the kit's ProfileCore,
   AddressPrivacy and MenuRows only; no Runs, ClaudeAuth, UserDefaults, FileManager, Process, NSWorkspace, open/save panels,
   `DispatchQueue.global` (`scripts/module-lint.sh` refuses them before the module compiles).
-- To add a type: put it in `Modules/ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`, static
-  members), put `import cl_quick_ui` in each Sources/ or Checks/ file that uses it. Keep its names and pixels: moving is not
+- To add a type: put it in `Modules/quick_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
+  static members), put `import quick_ui` in each Sources/ or Checks/ file that uses it. Keep its names and pixels: moving is not
   redesigning. A type already in `Sources/` that you touch for UI reasons moves in first, in its own commit.
 - The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh` and `Checks/panel.sh`) fails the build for a view type or a
   SwiftUI-importing file in `Sources/` that is not in `scripts/ui-legacy.txt`. That baseline only shrinks: never add a line;

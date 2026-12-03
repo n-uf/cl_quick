@@ -1,5 +1,5 @@
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 // A message sent while an answer runs (or a limit holds the account, or its pictures are still being read): it is in the
 // chat at once as the user's bubble, tagged "Queued", with a ✕ to take it back out. The model asks it in its turn

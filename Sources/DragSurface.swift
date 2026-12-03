@@ -7,7 +7,7 @@
 import AddressPrivacy
 import AppKit
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 struct QCDragSurface: NSViewRepresentable {
     /// Set: the pointer being over this area is told to it (a tracking area, so SwiftUI's hit-testing, which would

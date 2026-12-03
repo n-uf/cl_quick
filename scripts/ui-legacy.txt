@@ -1,5 +1,5 @@
 # The UI guard's baseline (scripts/ui-guard.sh): every view type in Sources/*.swift, and every file that imports SwiftUI,
-# as of 2026-12-02, when new UI began going to the UI module (Modules/ui/, see CLAUDE.md). It only ever shrinks: a type that
+# as of 2026-12-02, when new UI began going to the UI module (Modules/quick_ui/, see CLAUDE.md). It only ever shrinks: a type that
 # leaves Sources/ is dropped with `scripts/ui-guard.sh --update-baseline`, which never adds a line. Do not add to it by hand.
 #   type <file> <TypeName>      a SwiftUI View, ViewModifier, ButtonStyle, Shape or NSViewRepresentable, or an AppKit view/panel/window
 #   file <file>                 a file that imports SwiftUI

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The UI guard: new UI goes in the UI module (Modules/ui/), not in Sources/. Run by build.sh before it compiles, and by
+# The UI guard: new UI goes in the UI module (Modules/quick_ui/), not in Sources/. Run by build.sh before it compiles, and by
 # Checks/panel.sh; Checks/uiguard.sh proves it. It lists every view type in Sources/*.swift (a SwiftUI View, ViewModifier,
 # ButtonStyle, Shape or NSViewRepresentable; an AppKit NSView, NSPanel, NSWindow, NSButton, NSTextView ... subclass,
 # declared or in an extension) and every file that imports SwiftUI, and compares them with the committed baseline,

@@ -11,7 +11,7 @@
 # and MenuRows, a fifth, on top of AddressPrivacy (cl_kit's MenuRows/, vendored): the menu bar menu's account
 # rows. Built by the copy's own kit_build_menurows, after the two it imports, into the same OUT.
 #
-#   build_modules OUT [swiftc flags...]               builds the five, then the UI module (Modules/ui/), into OUT, each only
+#   build_modules OUT [swiftc flags...]               builds the five, then the UI module (Modules/quick_ui/), into OUT, each only
 #                                                     when its content stamp changed (below)
 #   build_address_privacy OUT [swiftc flags...]       builds AddressPrivacy alone into OUT (its own suite)
 #   modules_link OUT                                  prints the flags that link them
@@ -31,7 +31,7 @@ module_sources() { kit_sources "$@"; }
 # ours), from the vendored copy's Privacy/
 build_address_privacy() { kit_build_privacy "$@"; }
 
-# and the app's UI module, a sixth, cl_quick's own (Modules/ui/, not vendored; its name is one variable, scripts/ui-module.sh):
+# and the app's UI module, a sixth, cl_quick's own (Modules/quick_ui/, not vendored; its name is one variable, scripts/ui-module.sh):
 # the app's UI as a module of this repo, the start of the shared library. build_module is the generic recipe for a module
 # of ours, in the shape of the kit's own. The UI module is built last, after the kit's modules it may import, and linked
 # with them, so every script that builds the modules (build.sh and each Checks/*.sh that compiles Sources/) builds and links
@@ -86,7 +86,7 @@ _bm_swiftc() {
     -emit-module -emit-module-path "$out/$_bm_name.swiftmodule" -emit-library -static -o "$out/lib$_bm_name.a" "${srcs[@]}"
 }
 
-# SOURCE_DIR is relative to the repo (Modules/ui)
+# SOURCE_DIR is relative to the repo (Modules/quick_ui)
 build_module() {
   local name="$1" dir="$2" out="$3"; shift 3
   "$repo/scripts/module-lint.sh" "$repo/$dir" || { echo "the $name module breaks its import rules (scripts/module-lint.sh): fix the lines above" >&2; return 1; }

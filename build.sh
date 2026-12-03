@@ -27,14 +27,14 @@ if [ "${1:-}" = "--check-signing" ]; then . "$here/scripts/signing.sh"; check_si
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 
-# New UI goes in Modules/ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
+# New UI goes in Modules/quick_ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
 "$here/scripts/ui-guard.sh"
 # build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
 [ "$modules_clean" = 1 ] && rm -rf "$out"
 mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app"
 # The shared modules (ProfileCore, Runs, ClaudeAuth with ClaudeSignIn, and AddressPrivacy) from the vendored cl_kit tag
 # (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh); never the Keychain read. Then cl_quick's own UI
-# module, cl_quick_ui (UI/, scripts/ui.sh), the same way, before Sources/ and linked with it.
+# module, quick_ui (Modules/quick_ui/, scripts/modules.sh), the same way, before Sources/ and linked with it.
 repo="$here"
 . "$here/scripts/modules.sh"
 echo "compiling the shared modules and the UI module…"

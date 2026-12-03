@@ -13,7 +13,7 @@ import MenuRows
 import PDFKit
 import ProfileCore
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 /// The panel is as wide as the user made it (the bar and the chat share the width). Both modes fill the panel: the chat's
 /// answers scroll inside it, the bar's field takes any height above its own (the bar's least height is its content's, which

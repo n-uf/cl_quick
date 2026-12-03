@@ -18,7 +18,7 @@
 import AppKit
 import ProfileCore
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 Files.readOnly = true
 let app = NSApplication.shared

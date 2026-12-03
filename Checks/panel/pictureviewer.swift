@@ -10,7 +10,7 @@
 import AppKit
 import ImageIO
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 func imageViewerChecks() {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!

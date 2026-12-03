@@ -16,7 +16,7 @@ import PDFKit
 import ProfileCore
 import Runs
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 import Network
 import WebKit
 

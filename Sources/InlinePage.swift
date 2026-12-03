@@ -26,7 +26,7 @@
 
 import AppKit
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 import WebKit
 
 enum QCInlinePageLayout {

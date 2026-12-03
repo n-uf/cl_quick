@@ -1,4 +1,4 @@
-// The UI module (Modules/ui): the capsule key. The header's New chat and Hide, and the picture viewer's keys, share one look: a glyph, soft
+// The UI module (Modules/quick_ui): the capsule key. The header's New chat and Hide, and the picture viewer's keys, share one look: a glyph, soft
 // at rest, a lighter fill under the pointer, a darker one pressed. Values and closures only; nothing of the app.
 
 import SwiftUI

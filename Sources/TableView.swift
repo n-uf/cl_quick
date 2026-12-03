@@ -5,7 +5,7 @@
 // can't make it fit scrolls sideways inside its own frame, as a code block's long lines do.
 
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 /// The columns' widths for a table. `floor` is the narrowest a column is wrapped to (its longest word, and no less than
 /// `QCTableLayout.comfort` unless its whole text is shorter); `ideal` is its text on one line.

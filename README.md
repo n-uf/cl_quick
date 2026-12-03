@@ -29,7 +29,7 @@ Security and click **Open Anyway** (once). The release scripts can sign with a D
 the download once a certificate and a notary profile exist: see [docs/signing.md](docs/signing.md).
 
 To build it yourself: `./build.sh` (Xcode's command-line tools; it installs into /Applications and opens it), or
-`./build.sh --no-install`. New UI goes in the `Modules/ui/` module, not `Sources/`; `scripts/ui-guard.sh` fails the build
+`./build.sh --no-install`. New UI goes in the `Modules/quick_ui/` module, not `Sources/`; `scripts/ui-guard.sh` fails the build
 otherwise (see [CLAUDE.md](CLAUDE.md)).
 
 ## Profiles

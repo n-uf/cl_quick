@@ -8,7 +8,7 @@ import AppKit
 import ProfileCore
 import Runs
 import SwiftUI
-import cl_quick_ui
+import quick_ui
 
 /// The level colours under cl_audit's names, which Faces.swift uses as it is. Which one a share takes is ProfileCore's
 /// one level rule (Level.of).

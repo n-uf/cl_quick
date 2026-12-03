@@ -9,6 +9,8 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 work="$repo/build/checks/uiguard-work"
+. "$repo/scripts/ui-module.sh"        # ui_module_name, ui_module_dir: the message names them
+mkdir -p "$repo/build/checks"
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -31,7 +33,7 @@ import SwiftUI
 struct PlantedBadge: View { var body: some View { Text("x") } }
 EOF
 out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "New UI goes in Modules/ui/ (module cl_quick_ui), not Sources/. See CLAUDE.md." <<< "$out" && grep -q PlantedBadge <<< "$out"; then
+if [ "$rc" != 0 ] && grep -q "New UI goes in $ui_module_dir/ (module $ui_module_name), not Sources/. See CLAUDE.md." <<< "$out" && grep -q PlantedBadge <<< "$out"; then
   pass "a planted SwiftUI view in a new file fails with the message"; else fail "planted SwiftUI view: rc=$rc out=$out"; fi
 
 # 3. a planted SwiftUI view in a legacy file, and a planted AppKit view and panel
@@ -83,7 +85,7 @@ if guard > /dev/null 2>&1; then pass "the shrunk baseline passes"; else fail "th
 
 # 8. the import lint (scripts/module-lint.sh): the real module passes; each planted rule fails
 lint="$repo/scripts/module-lint.sh"
-if "$lint" "$repo/Modules/ui" > /dev/null 2>&1; then pass "the UI module passes its import lint"; else fail "the real UI module fails its import lint"; fi
+if "$lint" "$repo/$ui_module_dir" > /dev/null 2>&1; then pass "the UI module passes its import lint"; else fail "the real UI module fails its import lint"; fi
 for rule in 'import Runs' 'import ClaudeAuth' 'import Combine' 'let d = UserDefaults.standard' '@AppStorage("k") var k = 1' 'let m = FileManager.default' 'let p = Process()' \
             'let w = NSWorkspace.shared' 'let n = DistributedNotificationCenter.default()' 'let o = NSOpenPanel()' 'let s = NSSavePanel()' \
             'let q = DispatchQueue.global()' 'let m = QuickChatModel.shared'; do
