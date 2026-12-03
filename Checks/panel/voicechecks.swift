@@ -215,6 +215,11 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
             && QCVoiceInputWords.line(.dictation, russian) == QCVoiceInputLine(text: QCVoiceInputWords.description(.dictation), fix: nil)
             && QCVoiceInputWords.help(.dictation, dictationOff) == "macOS Dictation is turned off."
             && QCVoiceInputWords.help(.onThisMac, russian) == "On this Mac isn't available for Russian.")
+    check("setting: under Automatic a Mac that doesn't support On this Mac says so with its name (the short sentence stays for the tooltip and On this Mac's own line)",
+          QCVoiceInputWords.line(.automatic, QCVoiceInputAvailability(onThisMac: .thisMac)).text == "On this Mac isn't supported here. Using macOS Dictation."
+            && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .thisMac)).text == "Not supported on this Mac. Using macOS Dictation instead."
+            && QCVoiceInputWords.help(.onThisMac, QCVoiceInputAvailability(onThisMac: .thisMac)) == "Not supported on this Mac."
+            && QCVoiceInputWords.line(.automatic, QCVoiceInputAvailability(onThisMac: .thisMac, dictation: .off)).text.hasPrefix("Nothing works right now."))
     check("setting: only a lasting reason makes a choice unpickable (older macOS, not supported, microphone refused; Dictation off or forbidden); a language that isn't supported leaves On this Mac pickable",
           QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .oldMacOS)) && QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .thisMac))
             && QCVoiceInputWords.blocked(.onThisMac, QCVoiceInputAvailability(onThisMac: .microphone))
@@ -857,13 +862,27 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
             if !installed { mac.installedIDs = [] }
             if russian { mac.keyboard = "ru"; mac.preferred = ["ru-RU"] }
             let n = runs.count
+            // Dictation really is off on this stand-in Mac: what the button finds out when it tries it is the one line, nothing sent
+            QCDictation.isOff = { mac.dictation != nil }
+            defer { QCDictation.isOff = { false } }
+            chat.dictationOffSaid = false; m.dictationNote = nil
             m.dictate(true)
-            if expectRun { spinUntil(5) { runs.count == n + 1 } } else { waitDictationSent() }
+            if expectRun { spinUntil(5) { runs.count == n + 1 } } else { spin(0.3) }
             let r = runs.count == n + 1 ? runs[n] : nil
             check("engine (the button): \(why)",
-                  expectRun ? (r != nil && sent.isEmpty && r?.installFirst == true && mac.installs.isEmpty && voiceWords(m.voiceEngine) == "transcriber(en-US)")
-                            : (sent.count == 1 && sent[0].0 == QCDictation.start && runs.count == n && voiceWords(m.voiceEngine) == "dictation(chosen)"),
-                  "\(runs.count - n) \(sent.count) \(voiceWords(m.voiceEngine)) \(String(describing: r?.installFirst))")
+                  expectRun ? (r != nil && sent.isEmpty && r?.installFirst == true && mac.installs.isEmpty && voiceWords(m.voiceEngine) == "transcriber(en-US)" && m.dictationNote == nil)
+                            : (sent.isEmpty && runs.count == n && voiceWords(m.voiceEngine) == "dictation(chosen)" && m.dictationNote == QCDictation.offWords && chat.dictationOffSaid),
+                  "\(runs.count - n) \(sent.count) \(voiceWords(m.voiceEngine)) \(String(describing: r?.installFirst)) \(String(describing: m.dictationNote))")
+            if !expectRun {
+                // the line is said once; a send takes it away and the next press says it again (it stayed silent before)
+                m.dictationNote = nil
+                m.dictate(true); spin(0.2)
+                let silent = m.dictationNote == nil
+                m.clearDictationNote()
+                m.dictate(true); spin(0.2)
+                check("engine (the button): nothing works and the line was taken away by a send: the next press says it again (once per note)",
+                      silent && m.dictationNote == QCDictation.offWords && chat.dictationOffSaid && sent.isEmpty, "\(silent) \(String(describing: m.dictationNote)) \(sent.count)")
+            }
             r?.running()
             m.dictate(false)
             spin(0.05)
