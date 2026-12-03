@@ -23,7 +23,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   and compare: **Automatic** (the default: on this Mac when it can, else macOS Dictation), **On this Mac** (installs the
   language first when it is missing, and waits for it) and **macOS Dictation** (as before). With "On this Mac" chosen and no
   way to run it (macOS before 26, a language it doesn't support such as Russian, the microphone not allowed) the row says so
-  in one quiet line, for example "Not available for Russian on this Mac. Using macOS Dictation.", and macOS Dictation is
+  in one quiet line under the choices (shown only then, so the Chat page keeps its height; each choice's tooltip says what it
+  does), for example "Not available for Russian on this Mac. Using macOS Dictation.", and macOS Dictation is
   used. The choice is saved with the other settings; no command or hidden switch is involved. Developer ID builds carry the
   audio-input entitlement (`Signing/cl_quick.entitlements`).
 - **A picture has its chip in the text.** A picture pasted, dropped or taken with the camera key still joins the cards over

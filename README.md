@@ -457,8 +457,9 @@ tile): **APP** (first; the last one shown is remembered) and **CHAT**, then, und
   (macOS 26 or later, a language it supports, its language set up), otherwise macOS Dictation does it. **On this Mac**:
   always on this Mac, setting the language up first when it isn't yet (the button waits for it). **macOS Dictation**:
   as before. Where "On this Mac" can't run (macOS before 26, a language it doesn't support, the microphone not allowed) the
-  row still offers it and says in one quiet line, for example "Not available for Russian on this Mac. Using macOS
-  Dictation.", and Dictation is used. A change applies to the next press of the mic. The choice is kept with the other
+  row still offers it and, only then, says in one quiet line under the choices, for example "Not available for Russian on
+  this Mac. Using macOS Dictation.", and Dictation is used (with nothing to say the row is just the choices, so the page keeps
+  its height; each choice's tooltip says what it does). A change applies to the next press of the mic. The choice is kept with the other
   settings, and nothing is recorded or kept of what you say.
 - **Instructions**: a few lines of your own ("Answer in Ukrainian unless I write in another language."), at most
   1,000 characters (typing and pasting stop there; a counter under the box, "n / 1,000", turns amber from 900 and red at
