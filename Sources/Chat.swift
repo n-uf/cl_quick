@@ -2040,6 +2040,7 @@ final class QuickChat {
         if !placed || !isOnScreen(p) { place(p); placed = true }
         clampToScreen(p)
         p.orderFrontRegardless()
+        WaitingModel.shared.recheck()          // Waiting on you: every row's process looked at again as the panel opens
         QCInlinePages.shared.scheduleUpdate()          // the page in view goes live again (InlinePage.swift)
         // the first keystroke after the shortcut goes into the field, with another app active too (the panel is
         // non-activating: it becomes key without bringing cl_quick forward). Now, and once more after SwiftUI's layout

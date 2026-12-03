@@ -111,6 +111,32 @@ func waitingLogicChecks() {
         return "a1\t\(id)\t\(Int64(time.timeIntervalSince1970 * 1000))\t\(helper)\t\(claude)\t\(tty)\t\(cap)\n" + payload(o)
     }
     func parsed(_ s: String) -> Waiting.Ask.Request { Waiting.Ask.Request.parse(Data(s.utf8))! }
+    // the helper's own bytes and digest: its `body` function and its `shasum` line, run by zsh as the helper runs them, against what the
+    // app reads, hashes and answers (an answer is `allow <digest>` and the helper prints a decision only when that digest is its own)
+    do {
+        let dir = tmp.appendingPathComponent("helperbytes")
+        mkdir(dir.path); mkdir(dir.path + "/req"); mkdir(dir.path + "/ans"); mkdir(dir.path + "/end")
+        let json = payload(["hook_event_name": "PermissionRequest", "session_id": "sd", "tool_name": "Bash", "cwd": "/work/é",
+                            "tool_input": ["command": "echo \"a\tb\"\nprintf 'é ✓'  ", "description": "two\nlines  "]])
+        let hdr = "a1\tdig1\t\(Int64(Date().timeIntervalSince1970 * 1000))\t11\t22\tttys001\t540"          // (now: an old request is past its cap, and ended)
+        let out = dir.path + "/req/dig1"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        // (the payload goes in by a file, as the hook's input comes in by a pipe: Foundation spells a non-ASCII environment value its own way)
+        write(dir.path + "/payload", json)
+        p.arguments = ["-f", "-c", "umask 077; payload=$(<$PF); body() { print -r -- $HDR; print -rn -- $payload }; body >| $OUT; d=$(body | /usr/bin/shasum -a 256); print -rn -- ${d%% *} >| $OUT.digest"]
+        p.environment = ["HDR": hdr, "PF": dir.path + "/payload", "OUT": out, "PATH": "/usr/bin:/bin"]
+        try? p.run(); p.waitUntilExit()
+        let helperDigest = text(out + ".digest")
+        let bytes = fm.contents(atPath: out) ?? Data()
+        try? fm.removeItem(atPath: out + ".digest")
+        check("digest: the bytes of a request as the helper writes them are the header line, a newline and the payload with no newline after it", bytes == Data((hdr + "\n" + json).utf8) && helperDigest.count == 64, "\(bytes.count) vs \((hdr + "\n" + json).utf8.count), digest \(helperDigest.count), zsh status \(p.terminationStatus)")
+        let req = Waiting.Ask.Request.parse(bytes)
+        check("digest: the app's digest of the request file is the helper's `shasum` of its body", req?.digest == helperDigest && req?.cap == 540, "\(String(describing: req?.digest)) \(helperDigest)")
+        let listener = Waiting.Ask.Listener(folder: dir.path, alive: { _ in true })
+        _ = listener.poll()
+        check("digest: the answer string is `allow <helper's digest>` and nothing else", listener.answer(id: "dig1", .allow) && text(dir.path + "/ans/dig1") == "allow \(helperDigest)\n", text(dir.path + "/ans/dig1"))
+    }
     do {
         let ls = parsed(requestFile(id: "r1", session: "s1", input: ["command": "npm test", "description": "Run the tests"]))
         check("request text: a command is its own summary, its description is Claude's claim, nothing more to see",
@@ -222,7 +248,7 @@ func waitingLogicChecks() {
         func row(_ session: String, _ r: Waiting.Reason, ago: TimeInterval, pid: Int32? = 500, entry: String? = "cli", cwd: String = "/work/website") -> Waiting.Row {
             Waiting.Row(session: session, reason: r, since: now.addingTimeInterval(-ago), cwd: cwd, pid: pid, attended: true, entrypoint: entry)
         }
-        func merged(_ ps: [WaitingProfileInput], states: [String: WaitingRowValue.ActionState] = [:], look: @escaping (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: Date] = [:]) -> WaitingMerged {
+        func merged(_ ps: [WaitingProfileInput], states: [String: WaitingRowValue.ActionState] = [:], look: @escaping (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: WaitingEnd] = [:]) -> WaitingMerged {
             WaitingMerge.merge(ps, now: now, states: states, look: look, ended: ended)
         }
         func p(_ id: String = "main", _ name: String = "Main", board: [Waiting.Row] = [], requests: [Waiting.Ask.Request] = []) -> WaitingProfileInput {
@@ -296,10 +322,25 @@ func waitingLogicChecks() {
         check("merge: a board row told within moments of the request is the same session still asking: the request shows", close.rows.map(\.kind) == [.permission])
 
         // an answered request's twin
-        let twin = merged([p(board: [row("s1", .needsPermission, ago: 100)])], ended: ["main|s1": now.addingTimeInterval(-5)])
-        check("merge: after a request ended, the board's permission row of that wait is not shown as an Open-only twin", twin.rows.isEmpty)
-        let again = merged([p(board: [row("s1", .needsPermission, ago: 2)])], ended: ["main|s1": now.addingTimeInterval(-5)])
-        check("merge: a permission that began after the end is a new wait and shows", again.rows.count == 1)
+        func end(_ w: Waiting.Ask.End, ago: TimeInterval = 5) -> [String: WaitingEnd] { ["main|s1": WaitingEnd(at: now.addingTimeInterval(-ago), word: w)] }
+        for w in [Waiting.Ask.End.answered, .elsewhere] {
+            let twin = merged([p(board: [row("s1", .needsPermission, ago: 100)])], ended: end(w))
+            check("merge: after a request ended \"\(w.rawValue)\", the board's permission row of that wait is not shown as an Open-only twin", twin.rows.isEmpty)
+        }
+        let again = merged([p(board: [row("s1", .needsPermission, ago: 2)])], ended: end(.answered))
+        check("merge: a permission that began after the end is a new wait and shows", again.rows.count == 1 && again.rows[0].note == nil)
+        // the helper stopped waiting but the session still waits in the terminal: the row stays, Open only, with a note
+        for w in [Waiting.Ask.End.timedOut, .gone, .ignored] {
+            let kept = merged([p(board: [row("s1", .needsPermission, ago: 100)])], ended: end(w))
+            let r = kept.rows.first
+            check("merge: a request that ends \"\(w.rawValue)\" while the session still waits keeps a needs-permission row with Open only and a note", kept.rows.count == 1 && r?.kind == .permission && r?.actions == WaitingRowValue.ActionState.none && r?.digest == nil
+                  && r?.place == .terminal && (r?.note ?? "").hasSuffix("answer in Terminal") && kept.strip.needYou == 1 && kept.bindings[r?.id ?? ""]?.request == nil, "\(String(describing: r))")
+        }
+        let timed = merged([p(board: [row("s1", .needsPermission, ago: 100)])], ended: end(.timedOut))
+        check("merge: the deadline's note is the words asked for", timed.rows.first?.note == "cl_quick's time to answer ran out, answer in Terminal")
+        let later = merged([p(board: [row("s1", .needsPermission, ago: 2)])], ended: end(.timedOut))
+        check("merge: a permission asked after a timed-out one is a new wait, no note", later.rows.count == 1 && later.rows[0].note == nil)
+        check("merge: ends that keep a row are remembered long, the others briefly", WaitingEnd(at: now, word: .timedOut).memory > 3600 && WaitingEnd(at: now, word: .elsewhere).memory <= 600)
 
         // the keys' states, the full view, the warning
         let id = a.rows[0].id
@@ -473,6 +514,51 @@ func waitingLogicChecks() {
         check("open: a process's terminal can be asked for any pid without a crash", WaitingOpen.ttyOf(pid: 1) == nil || WaitingOpen.ttyOf(pid: 1)?.hasPrefix("tty") == true)
     }
 
+    // ── is a row's process still the one that made it ────────────────────────────────────────────────────────────────────
+    do {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var alive: Set<Int32> = [100, 200], started: [Int32: Date] = [100: t0.addingTimeInterval(-3600), 200: t0.addingTimeInterval(-3600)], recorded: [Int32: Date] = [:]
+        let live = WaitingLive(alive: { alive.contains($0) }, startedAt: { started[$0] }, recordedStart: { _, p in recorded[p] })
+        check("live: a process that is there and started before the event is the one", live.same(100, since: t0))
+        check("live: a process that isn't there is not", !live.same(300, since: t0))
+        started[100] = t0.addingTimeInterval(60)
+        check("live: a process that started a minute after the event is a later one using the number", !live.same(100, since: t0))
+        started[100] = t0.addingTimeInterval(3)
+        check("live: seconds of slack (the helper stamps a moment after it starts)", live.same(100, since: t0))
+        started[100] = nil
+        check("live: a start that can't be told doesn't kill a row", live.same(100, since: t0))
+        started[100] = t0.addingTimeInterval(-3600)
+        let row = Waiting.Row(session: "s", reason: .finished, since: t0, cwd: "/w", pid: 100, attended: true, entrypoint: "cli")
+        check("live: a board row's session is ok while its process is the one", live.sessionOK(row, folder: "/f") && live.sessionOK(Waiting.Row(session: "s", reason: .finished, since: t0), folder: "/f"))
+        recorded[100] = t0.addingTimeInterval(-3600 + 2)
+        check("live: …with the status file's start within a moment of the process's", live.sessionOK(row, folder: "/f"))
+        recorded[100] = t0.addingTimeInterval(-86_400)
+        check("live: a status file naming a start a day away from the process's: another process", !live.sessionOK(row, folder: "/f"))
+        alive.remove(100)
+        check("live: a row whose process ended is not ok", !live.sessionOK(row, folder: "/f"))
+        alive.insert(100); started[100] = t0.addingTimeInterval(-3600); recorded[100] = nil
+        let rq = Waiting.Ask.Request.parse(Data(requestFile(id: "lv", session: "s", input: ["command": "ls"], claude: 100, helper: 200, time: t0).utf8))!
+        check("live: a request with its Claude and its helper is ok", live.request(rq) == .ok)
+        alive.remove(200)
+        check("live: its helper gone: cl_quick can't answer, the session may wait on", live.request(rq) == .helperGone)
+        alive.insert(200); started[200] = t0.addingTimeInterval(120)
+        check("live: its helper's number given to a later process: the same", live.request(rq) == .helperGone)
+        started[200] = t0.addingTimeInterval(-3600); alive.remove(100)
+        check("live: its Claude gone: nothing to answer or to open", live.request(rq) == .sessionGone)
+        check("live: a process's own start is told for this process, from the system's record", { if let s = WaitingLive.startOf(pid: getpid()) { return s < Date().addingTimeInterval(1) && s > Date().addingTimeInterval(-86_400 * 30) }; return false }())
+        check("live: …and nil for a pid that isn't there", WaitingLive.startOf(pid: 2_000_000_000) == nil)
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let want = utc.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 5, minute: 26, second: 32))
+        check("live: the status file's procStart (a UTC ps text, two spaces before a one-digit day) is read as UTC", WaitingLive.parseProcStart("Thu Dec  3 05:26:32 2026") == want && WaitingLive.parseProcStart("Thu Dec 13 05:26:32 2026") != nil && WaitingLive.parseProcStart("garbage") == nil)
+        let sd = tmp.appendingPathComponent("liveproc")
+        mkdir(sd.path + "/sessions")
+        write(sd.path + "/sessions/77.json", payload(["pid": 77, "procStart": "Thu Dec  3 05:26:32 2026", "sessionId": "x"]))
+        try? fm.createSymbolicLink(atPath: sd.path + "/sessions/78.json", withDestinationPath: sd.path + "/sessions/77.json")
+        write(sd.path + "/sessions/79.json", payload(["pid": 79]))
+        check("live: the status file's procStart is read from the folder (a small regular file); a link, a missing file or no procStart say nothing",
+              WaitingLive.procStart(folder: sd.path, pid: 77) == want && WaitingLive.procStart(folder: sd.path, pid: 78) == nil && WaitingLive.procStart(folder: sd.path, pid: 80) == nil && WaitingLive.procStart(folder: sd.path, pid: 79) == nil)
+    }
+
     // ── the words of the switch ──────────────────────────────────────────────────────────────────────────────────────────
     do {
         let off = WaitingSettingsWords.row(profile: "Main", setup: WaitingSetupValue())
@@ -529,7 +615,9 @@ func waitingLogicChecks() {
         write(f2 + "/settings.json", "{}\n", mode: 0o644)
         let emptyManaged = Waiting.Managed(file: tmp.path + "/none/managed.json", dropIns: tmp.path + "/none/d", plists: [])
         var cfg = WaitingModel.Config()
-        cfg.paths = paths; cfg.app = nil; cfg.alive = { _ in true }; cfg.system = sys.system; cfg.beatQueue = beat
+        var deadPids = Set<Int32>(), startedMap: [Int32: Date] = [:]          // the processes the liveness checks below make end, or give to a later one
+        cfg.paths = paths; cfg.app = nil; cfg.alive = { !deadPids.contains($0) }; cfg.system = sys.system; cfg.beatQueue = beat
+        cfg.startedAt = { startedMap[$0] }; cfg.recordedStart = { _, _ in nil }; cfg.watchesWake = false          // the fabricated times of these requests are no process's
         cfg.every = 3600; cfg.settingsEvery = 3600; cfg.claude = { "/fake/claude" }; cfg.version = { _ in "2.1.340 (Claude Code)" }
         cfg.managed = emptyManaged; cfg.noticeSeconds = 0.3
         let model = WaitingModel(config: cfg)
@@ -563,10 +651,44 @@ func waitingLogicChecks() {
         model.lookNow()
         check("model: the switch is on, the listener beats in the ask folder (owner only)", model.setupSnapshot["main"]?.phase == .on && exists(paths.ask(k1) + "/heartbeat") && mode(paths.ask(k1)) == 0o700)
 
+        // the Ask entry's cap: new entries get the long one; an older entry (the kit's 120 s) still counts as on and is rewritten, with a backup
+        do {
+            let capDir = tmp.appendingPathComponent("capfolder").path
+            mkdir(capDir); write(capDir + "/settings.json", "{}\n")
+            let capFolder = AuthFolder(path: WaitingTranscript.resolved(capDir), isDefault: false)
+            let version: (String) -> String? = { _ in "2.1.335" }
+            let on = WaitingSetup.turnOn(folder: capFolder, paths: paths, profile: "capk", app: nil, claude: "/bin/claude", version: version)
+            let fresh = text(capDir + "/settings.json")
+            var onOK = false; if case .success = on { onOK = true }
+            // the Ask entry's hook timeout, as the settings file holds it
+            func askTimeout() -> Int? {
+                guard let d = fm.contents(atPath: capDir + "/settings.json"), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                      let groups = (o["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]] else { return nil }
+                return groups.flatMap { ($0["hooks"] as? [[String: Any]]) ?? [] }.first { (($0["command"] as? String) ?? "").contains(Waiting.Ask.mark) }?["timeout"] as? Int
+            }
+            check("cap: a new entry is written with the long cap and its hook timeout 15 s more", onOK && WaitingSetup.askCap >= 540 && fresh.contains(" \(WaitingSetup.askCap); exit 0") && askTimeout() == WaitingSetup.askCap + 15
+                  && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: WaitingSetup.askCap, folder: capFolder), fresh)
+            check("cap: nothing to rewrite on an entry that already has it", WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: version) == .success(false))
+            _ = try? Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask("capk"), cap: Waiting.Ask.defaultCap, folder: capFolder, backup: nil, claudeVersion: "2.1.335")
+            check("cap: an entry with the older cap (120 s) still counts as on, so the app never turns off by itself",
+                  WaitingSetup.legacyCap(folder: capFolder, paths: paths, profile: "capk") && WaitingSetup.state(folder: capFolder, paths: paths, profile: "capk", app: nil) == .on && text(capDir + "/settings.json").contains(" 120; exit 0"))
+            let up = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", now: Date(timeIntervalSince1970: 1_800_000_000), version: version)
+            let after = text(capDir + "/settings.json")
+            let capBackups = names(paths.backups.path).filter { $0.contains("capk-cap-ask-") }
+            check("cap: the older entry is rewritten (one entry, the new cap and timeout), a backup of the file as it was is kept",
+                  up == .success(true) && !WaitingSetup.legacyCap(folder: capFolder, paths: paths, profile: "capk") && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: WaitingSetup.askCap, folder: capFolder)
+                  && askTimeout() == WaitingSetup.askCap + 15 && !after.contains(" 120; exit 0") && capBackups.count == 1 && text(paths.backups.path + "/" + (capBackups.first ?? "")).contains(" 120; exit 0"), "\(up) \(capBackups) \(after)")
+            check("cap: a claude too old or not found rewrites nothing and says why",
+                  { _ = try? Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask("capk"), cap: Waiting.Ask.defaultCap, folder: capFolder, backup: nil, claudeVersion: "2.1.335")
+                    if case .failure = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: nil, version: version), case .failure = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: { _ in "1.0.0" }) { return text(capDir + "/settings.json").contains(" 120; exit 0") }
+                    return false }())
+            _ = try? Waiting.Ask.remove(folder: capFolder, backup: nil); _ = try? Waiting.remove(helper: paths.helper, folder: capFolder, backup: nil)
+        }
+
         // a request: the helper writes it, the row appears with Allow and Deny
         let ask = paths.ask(k1)
-        func put(_ id: String, session: String = "s1", input: [String: Any] = ["command": "npm test", "description": "Run the tests"], ago: TimeInterval = 30, claude: Int32 = getpid()) -> String {
-            let body = requestFile(id: id, session: session, input: input, cwd: "/work/website", claude: claude, time: Date().addingTimeInterval(-ago))
+        func put(_ id: String, session: String = "s1", input: [String: Any] = ["command": "npm test", "description": "Run the tests"], ago: TimeInterval = 30, claude: Int32 = getpid(), helper: Int32 = getpid()) -> String {
+            let body = requestFile(id: id, session: session, input: input, cwd: "/work/website", claude: claude, helper: helper, time: Date().addingTimeInterval(-ago))
             write(ask + "/req/" + id, body)
             return body
         }
@@ -629,10 +751,77 @@ func waitingLogicChecks() {
         write(ask + "/req/swap", text(ask + "/req/swap") + " ")
         model.allow(swapID, digest: swapDigest); _ = model.sync { 0 }; spin(0.2)
         check("model: a request rewritten after it was shown is never answered; its keys go, a note says so",
-              !exists(ask + "/ans/swap") && rowFor("swap")?.actions == WaitingRowValue.ActionState.none && (model.notice ?? "").contains("couldn't be sent"), "\(String(describing: model.notice))")
+              !exists(ask + "/ans/swap") && rowFor("swap")?.actions == WaitingRowValue.ActionState.none && (model.notice ?? "").hasPrefix("Not sent"), "\(String(describing: model.notice))")
         spinUntil(3) { model.notice == nil }
         check("model: the note clears by itself", model.notice == nil)
         helperEnds("swap", "gone"); model.lookNow()
+        let keptGone = model.snapshot.rows.first { $0.id.hasSuffix("|s1|needsPermission") }
+        check("model: a request that ends gone while the session still waits leaves an Open-only needs-permission row with a note",
+              keptGone?.actions == WaitingRowValue.ActionState.none && keptGone?.kind == .permission && keptGone?.digest == nil && (keptGone?.note ?? "").hasSuffix("answer in Terminal"), "\(model.snapshot.rows)")
+        model.allow(swapID, digest: swapDigest); _ = model.sync { 0 }; spin(0.2)
+        check("model: Allow on a row whose request had closed says it wasn't sent and writes nothing", (model.notice ?? "") == "Not sent: the request had already closed, answer in Terminal" && !exists(ask + "/ans/swap"), "\(String(describing: model.notice))")
+        // the deadline, and an answer given in the terminal, each on a session whose board row says it waits
+        let waitLines = ["t1", "t2"].map { Waiting.Event(time: Date().addingTimeInterval(-24), hook: "Notification", kind: .wait(.needsPermission), session: $0, pid: getpid(), attended: true, cwd: "/work/website").line }
+        write(paths.log(k1), text(paths.log(k1)) + waitLines.joined(separator: "\n") + "\n")
+        _ = put("tmo", session: "t1"); _ = put("els", session: "t2")
+        model.lookNow()
+        let tmoRow = rowFor("tmo"), elsRow = rowFor("els")
+        check("model: both requests show with Allow and Deny", tmoRow?.actions == .ready && elsRow?.actions == .ready)
+        helperEnds("tmo", "timeout"); helperEnds("els", "elsewhere"); model.lookNow()
+        let keptTmo = model.snapshot.rows.first { $0.id.hasSuffix("|t1|needsPermission") }
+        check("model: a request that hit the helper's deadline keeps its row: Open only, \"time to answer ran out\"", keptTmo?.note == "cl_quick's time to answer ran out, answer in Terminal" && keptTmo?.actions == WaitingRowValue.ActionState.none, "\(model.snapshot.rows)")
+        check("model: a request answered in the terminal (elsewhere) is gone, its row with it", !model.snapshot.rows.contains { $0.id.contains("|t2|") })
+        model.allow(tmoRow?.id ?? "", digest: tmoRow?.digest); _ = model.sync { 0 }; spin(0.2)
+        check("model: Allow clicked just after the deadline says it wasn't sent", (model.notice ?? "").hasPrefix("Not sent") && !exists(ask + "/ans/tmo"), "\(String(describing: model.notice))")
+
+        // every row's process is looked at again: a session that ended, a helper that ended, a pid given to a later process
+        func waitLine(_ session: String, _ r: Waiting.Reason, pid: Int32, ago: TimeInterval = 24) -> String {
+            Waiting.Event(time: Date().addingTimeInterval(-ago), hook: "Notification", kind: .wait(r), session: session, pid: pid, attended: true, cwd: "/work/website").line
+        }
+        func rowsOf(_ session: String) -> [WaitingRowValue] { model.snapshot.rows.filter { $0.id.contains("|\(session)|") } }
+        write(paths.log(k1), text(paths.log(k1)) + [waitLine("lv1", .needsPermission, pid: 4001), waitLine("lv2", .needsPermission, pid: 4011), waitLine("lv3", .needsPermission, pid: 4021),
+                                                    waitLine("lv4", .needsPermission, pid: 4031), waitLine("lv5", .finished, pid: 4041, ago: 60)].joined(separator: "\n") + "\n")
+        _ = put("lv1", session: "lv1", claude: 4001, helper: 4002); _ = put("lv2", session: "lv2", claude: 4011, helper: 4012)
+        _ = put("lv3", session: "lv3", claude: 4021, helper: 4022); _ = put("lv4", session: "lv4", claude: 4031, helper: 4032)
+        model.lookNow()
+        check("liveness: the requests and the finished turn show, each as its own row", [rowsOf("lv1"), rowsOf("lv2"), rowsOf("lv3"), rowsOf("lv4")].allSatisfy { $0.count == 1 && $0[0].actions == .ready } && rowsOf("lv5").count == 1 && rowsOf("lv5")[0].kind == .finished,
+              "\(model.snapshot.rows.map(\.id))")
+        deadPids = [4001, 4041]                       // lv1's Claude and lv5's Claude ended
+        model.lookNow()
+        check("liveness: a request whose Claude process ended is no row, and a finished turn's whose process ended is gone with it", rowsOf("lv1").isEmpty && rowsOf("lv5").isEmpty, "\(model.snapshot.rows.map(\.id))")
+        deadPids.insert(4012)                         // lv2's helper ended, its Claude still waits
+        model.lookNow()
+        let lv2 = rowsOf("lv2")
+        check("liveness: a request whose helper ended while the session still waits becomes the Open-only row, \"answer in Terminal\"", lv2.count == 1 && lv2[0].actions == WaitingRowValue.ActionState.none && lv2[0].digest == nil && (lv2[0].note ?? "").hasSuffix("answer in Terminal") && lv2[0].kind == .permission, "\(lv2)")
+        startedMap[4022] = Date(); startedMap[4031] = Date()          // another process has lv3's helper's number, and lv4's Claude's
+        model.lookNow()
+        let lv3 = rowsOf("lv3")
+        check("liveness: a pid reused by a later process never keeps a row: a helper's number is an Open-only row, a Claude's is no row", lv3.count == 1 && lv3[0].actions == WaitingRowValue.ActionState.none && (lv3[0].note ?? "").hasSuffix("answer in Terminal") && rowsOf("lv4").isEmpty, "\(model.snapshot.rows.map(\.id))")
+        model.allow(lv3[0].id, digest: nil); _ = model.sync { 0 }
+        check("liveness: no answer is written for a request whose helper's number is another process's", !exists(ask + "/ans/lv3"))
+        helperEnds("lv1", "gone"); helperEnds("lv2", "gone"); helperEnds("lv3", "gone"); helperEnds("lv4", "gone"); model.lookNow()
+
+        // Clear: hides the row until something new happens in its session; never answers or denies
+        write(paths.log(k1), text(paths.log(k1)) + waitLine("cl1", .needsPermission, pid: 4051) + "\n" + waitLine("cl2", .question, pid: 4061, ago: 40) + "\n")
+        _ = put("cl1", session: "cl1", claude: 4051, helper: 4052)
+        model.lookNow()
+        let cl1 = rowsOf("cl1").first
+        check("clear: the ask shows with Allow and Deny ready", cl1?.actions == .ready && rowsOf("cl2").count == 1, "\(model.snapshot.rows.map(\.id))")
+        model.clear(cl1?.id ?? ""); _ = model.sync { 0 }
+        check("clear: the row is hidden and the strip's count follows, nothing was answered or denied, the request is still waiting for the terminal",
+              rowsOf("cl1").isEmpty && rowsOf("cl2").count == 1 && !exists(ask + "/ans/cl1") && exists(ask + "/req/cl1") && !exists(ask + "/end/cl1"), "\(model.snapshot.rows.map(\.id))")
+        model.lookNow()
+        check("clear: a cleared row stays hidden through the next looks", rowsOf("cl1").isEmpty)
+        helperEnds("cl1", "timeout"); model.lookNow()
+        check("clear: …and when its request ends by the deadline, its Open-only twin doesn't bring it back", rowsOf("cl1").isEmpty, "\(model.snapshot.rows.map(\.id))")
+        spin(0.1)
+        _ = put("cl1b", session: "cl1", ago: 0, claude: 4051, helper: 4052)
+        model.lookNow()
+        check("clear: something new in the session (another ask) shows it again", rowsOf("cl1").count == 1 && rowsOf("cl1")[0].actions == .ready, "\(model.snapshot.rows.map(\.id))")
+        let before = model.snapshot.rows.count
+        model.clearAll(); _ = model.sync { 0 }
+        check("clear: Clear all hides every row, still answering nothing", before > 0 && model.snapshot.rows.isEmpty && model.snapshot.strip == WaitingStripValue(needYou: 0, waiting: 0) && !exists(ask + "/ans/cl1b"), "\(model.snapshot.rows.map(\.id))")
+        helperEnds("cl1b", "elsewhere"); model.lookNow()
 
         // a board row of a question, with Claude Code's own status file naming the Claude app, and the transcript's question
         mkdir(f1 + "/sessions")
@@ -821,7 +1010,7 @@ func waitingLogicChecks() {
         let gate = DispatchSemaphore(value: 0)          // the version question (inside a turn-on) waits here: a turn-on that is slow
         var blocking = true
         var cfg = WaitingModel.Config()
-        cfg.paths = paths; cfg.app = nil; cfg.alive = { _ in true }; cfg.beatQueue = DispatchQueue(label: "waiting-busy-beat")
+        cfg.paths = paths; cfg.app = nil; cfg.alive = { _ in true }; cfg.beatQueue = DispatchQueue(label: "waiting-busy-beat"); cfg.watchesWake = false
         cfg.every = 3600; cfg.settingsEvery = 3600; cfg.claude = { "/fake/claude" }
         cfg.version = { _ in if blocking { gate.wait() }; return "2.1.340 (Claude Code)" }
         cfg.managed = Waiting.Managed(file: tmp.path + "/none/m.json", dropIns: tmp.path + "/none/d", plists: []); cfg.noticeSeconds = 0.3
@@ -894,7 +1083,8 @@ final class ModelSys {
             permission: { [self] in lock.lock(); permAsked.append($0); lock.unlock(); return .allowed },
             run: { [self] s in
                 lock.lock(); scripts.append(s); let l = lists[s.contains("iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"]; lock.unlock()
-                return s.contains("repeat with w in windows") ? l : ""
+                if s.contains("repeat with w in windows") { return l.map { .ok($0) } ?? .failed(code: -1, message: "no list") }
+                return .ok("")
             },
             activate: { [self] in lock.lock(); activated.append($0); defer { lock.unlock() }; return running.contains($0) },
             ttyOfProcess: { _ in nil })
