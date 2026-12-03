@@ -90,8 +90,8 @@ _module_hash() {
     echo "target $kit_target"
     shasum -a 256 < "$repo/scripts/modules.sh"
     shasum -a 256 < "$modules_kit/scripts/modules.sh"
-    echo "ui $ui_ident"
-    shasum -a 256 < "$ui_root/scripts/modules.sh"
+    # cl_ui's own recipe and where it comes from count for cl_ui and for the module that imports it, not for the kit's
+    case "$name" in cl_ui|"$ui_module_name") echo "ui $ui_ident"; shasum -a 256 < "$ui_root/scripts/modules.sh" ;; esac
     swiftc --version 2>&1
     xcrun --sdk macosx --show-sdk-version 2>&1
     for d in $deps; do echo "dep $d $(cat "$out/$d.stamp" 2>/dev/null || echo none)"; done
