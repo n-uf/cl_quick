@@ -51,13 +51,14 @@ fetch() {
 
 # tree_hash DIR: one hash of every file under DIR (its path, its content and its mode; a link by what it points at). Left out:
 # the folders a run makes at the copy's top (./build, ./.work, ./Checks/.work: only there, so a folder of the library's own
-# with such a name counts) and .DS_Store anywhere. shasum and stat take the files in a few batches, so this is the fast way
-# to compare a copy with its tag.
+# with such a name counts) and .DS_Store anywhere. shasum takes the files in a few batches, so this is the fast way to compare
+# a copy with its tag. Of a file's mode only "executable or not" counts. --check and --check-remote both compare by it.
 tree_hash() {
   local skip=( \( -path ./build -o -path ./.work -o -path ./Checks/.work -o -name .DS_Store \) -prune -o )
   ( cd "$1" && {
       find . "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
-      find . "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 stat -f 'M %Lp %N'
+      # (only whether a file is executable counts, not its other permission bits: a umask of 002 must not look like drift)
+      find . "${skip[@]}" -type f -perm -u+x -print0 | LC_ALL=C sort -z | xargs -0 printf 'X %s\n'
       find . "${skip[@]}" -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' l; do printf 'L %s %s\n' "$(readlink "$l")" "$l"; done
     } | shasum -a 256 | cut -d' ' -f1 )
 }
@@ -96,10 +97,12 @@ case "$mode" in
       read -r tag want _ < "$pin"
       fetch "$tag"
       [ "$commit" = "$want" ] || { echo "FAIL: $tag is $commit in $src, ${pin#"$repo"/} says $want" >&2; bad=1; continue; }
-      if diff -r -q -x .work -x build -x .DS_Store "$tmp/tree" "$repo/Vendor/$lib-$tag"; then
-        echo "vendor: Vendor/$lib-$tag is exactly $tag ($commit)"
+      [ -z "${CL_UI_REPO:-}${CL_KIT_REPO:-}" ] || echo "vendor: note: a source other than GitHub is named in the environment (CL_KIT_REPO / CL_UI_REPO): $lib comes from $src" >&2
+      [ -d "$repo/Vendor/$lib-$tag" ] || { echo "FAIL: no Vendor/$lib-$tag (the tag was fetched from $src)" >&2; bad=1; continue; }
+      if [ "$(tree_hash "$tmp/tree")" = "$(tree_hash "$repo/Vendor/$lib-$tag")" ]; then
+        echo "vendor: Vendor/$lib-$tag is exactly $tag ($commit), fetched from $src"
       else
-        echo "FAIL: Vendor/$lib-$tag differs from $tag (it is never edited here)" >&2; bad=1
+        echo "FAIL: Vendor/$lib-$tag differs from $tag as fetched from $src (it is never edited here)" >&2; bad=1
       fi
     done
     exit $bad ;;
