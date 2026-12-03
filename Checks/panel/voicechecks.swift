@@ -174,22 +174,25 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     check("setting: the checks never read this Mac's own settings (QCQuiet makes the default engine Dictation, read from the chat's own settings)", keep.mode == nil && defaultMode == .dictation)
     // (no defaults key named voiceEngine remains: Checks/panel.sh greps the sources for it, and for UserDefaults in Voice.swift)
 
-    // the row's quiet line: what each choice says, and for On this Mac what it says when it can't run here
-    check("setting: the line under the row for each choice, in plain words",
-          QCVoiceInputWords.note(.automatic, unavailable: nil) == "Turns your words into text on this Mac when it can; otherwise macOS Dictation does it."
-            && QCVoiceInputWords.note(.dictation, unavailable: nil) == "macOS Dictation types your words, as before."
-            && QCVoiceInputWords.note(.onThisMac, unavailable: nil) == "Turns your words into text on this Mac. A language that isn't ready yet is set up first.")
+    // the row: what each choice says in its tooltip, and the one quiet line under it only when On this Mac can't run here (no
+    // line otherwise: the page is held to a height, so the row is as tall as the choice rows above it)
+    check("setting: the tooltip of each choice, in plain words",
+          QCVoiceInputWords.help(.automatic) == "Turns your words into text on this Mac when it can; otherwise macOS Dictation does it."
+            && QCVoiceInputWords.help(.dictation) == "macOS Dictation types your words, as before."
+            && QCVoiceInputWords.help(.onThisMac) == "Turns your words into text on this Mac. A language that isn't ready yet is set up first.")
+    check("setting: no line under the row when nothing needs saying (any choice, nothing unavailable)",
+          QCVoiceInputChoice.allCases.allSatisfy { QCVoiceInputWords.note($0, unavailable: nil) == nil })
     check("setting: On this Mac that can't run says so in one line, and that macOS Dictation is used (Russian, an older macOS, no microphone)",
           QCVoiceInputWords.note(.onThisMac, unavailable: .language("Russian")) == "Not available for Russian on this Mac. Using macOS Dictation."
             && QCVoiceInputWords.note(.onThisMac, unavailable: .language(nil)) == "Not available for this language on this Mac. Using macOS Dictation."
             && QCVoiceInputWords.note(.onThisMac, unavailable: .oldMacOS) == "Needs macOS 26 or later. Using macOS Dictation."
             && QCVoiceInputWords.note(.onThisMac, unavailable: .thisMac) == "Not available on this Mac. Using macOS Dictation."
             && QCVoiceInputWords.note(.onThisMac, unavailable: .microphone) == "cl_quick isn't allowed to use the microphone. Using macOS Dictation.")
-    check("setting: the unavailable note only shows when On this Mac is the choice (the other two say their own line)",
-          QCVoiceInputWords.note(.automatic, unavailable: .oldMacOS) == QCVoiceInputWords.note(.automatic, unavailable: nil)
-            && QCVoiceInputWords.note(.dictation, unavailable: .language("Russian")) == QCVoiceInputWords.note(.dictation, unavailable: nil))
-    check("setting: the lines name no plumbing (no framework, API or file words)",
-          QCVoiceInputChoice.allCases.flatMap { c in [nil, .oldMacOS, .language("Russian"), .thisMac, .microphone].map { QCVoiceInputWords.note(c, unavailable: $0) } }
+    check("setting: the unavailable note only shows when On this Mac is the choice (the other two show none)",
+          QCVoiceInputWords.note(.automatic, unavailable: .oldMacOS) == nil && QCVoiceInputWords.note(.dictation, unavailable: .language("Russian")) == nil)
+    check("setting: the lines and tooltips name no plumbing (no framework, API or file words)",
+          (QCVoiceInputChoice.allCases.flatMap { c in [nil, .oldMacOS, .language("Russian"), .thisMac, .microphone].compactMap { QCVoiceInputWords.note(c, unavailable: $0) } }
+            + QCVoiceInputChoice.allCases.map { QCVoiceInputWords.help($0) })
             .allSatisfy { line in !["Speech", "Transcriber", "Analyzer", "AssetInventory", "defaults", "plist", "JSON", "API"].contains { line.contains($0) } })
     // what the row finds out about this Mac (the stand-in Mac answers; nothing real is asked)
     func unavailable() -> QCVoiceInputUnavailable? {
@@ -216,7 +219,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     reset()
     // the row drawn headless (no window): the note is under the choices, and the choices are the page's own control
     do {
-        let plain = QCVoiceInputRow(note: "", noteColor: .white) { Color.clear.frame(width: 200, height: 22) }
+        let plain = QCVoiceInputRow(note: nil, noteColor: .white) { Color.clear.frame(width: 200, height: 22) }
         let noted = QCVoiceInputRow(note: QCVoiceInputWords.note(.onThisMac, unavailable: .language("Russian")), noteColor: .white) { Color.clear.frame(width: 200, height: 22) }
         func lit(_ v: some View) -> Int {
             let r = ImageRenderer(content: v.frame(width: 420, alignment: .leading).background(Color.black).environment(\.colorScheme, .dark))
