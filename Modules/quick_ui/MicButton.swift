@@ -36,8 +36,8 @@ public struct QCMicButton: View {
     public static func words(state: QCMicState, engine: QCMicEngine) -> (help: String, label: String) {
         switch state {
         case .on: return ("Stop dictation (⌘D)", "Stop dictation")
-        case .starting: return ("Starting Dictation…", "Starting dictation")
-        case .off: return engine == .dictation ? ("Dictation (macOS)", "Dictation (macOS)") : ("Dictate (⌘D)", "Dictate")
+        case .starting: return engine == .dictation ? ("Starting Dictation…", "Starting dictation") : ("Starting…", "Starting")
+        case .off: return engine == .dictation ? ("Dictation (macOS) · ⌘D", "Dictation (macOS)") : ("Dictate (⌘D)", "Dictate")
         }
     }
 
