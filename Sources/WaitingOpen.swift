@@ -69,18 +69,23 @@ enum WaitingOpen {
         }
     }
 
+    /// The separator, set before any `tell`: inside a terminal's own `tell`, a bare `tab` is the terminal's class "tab", not the
+    /// character, so the character is made by its code, outside.
+    static let separator = "set sep to (character id 9)"
+
     /// The script that lists a terminal's tabs: `window id, tab number, tty`, one per line.
     static func listScript(_ t: Terminal) -> String {
         switch t {
         case .terminal:
             return """
+            \(separator)
             tell application id "com.apple.Terminal"
               set out to ""
               repeat with w in windows
                 set wid to id of w
                 set n to count of tabs of w
                 repeat with i from 1 to n
-                  set out to out & wid & tab & i & tab & (tty of tab i of w) & linefeed
+                  set out to out & wid & sep & i & sep & (tty of tab i of w) & linefeed
                 end repeat
               end repeat
               return out
@@ -88,6 +93,7 @@ enum WaitingOpen {
             """
         case .iterm:
             return """
+            \(separator)
             tell application id "com.googlecode.iterm2"
               set out to ""
               repeat with w in windows
@@ -96,7 +102,7 @@ enum WaitingOpen {
                 repeat with t in tabs of w
                   set i to i + 1
                   repeat with s in sessions of t
-                    set out to out & wid & tab & i & tab & (tty of s) & linefeed
+                    set out to out & wid & sep & i & sep & (tty of s) & linefeed
                   end repeat
                 end repeat
               end repeat
