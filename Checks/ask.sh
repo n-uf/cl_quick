@@ -12,7 +12,7 @@ repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
 . "$repo/scripts/modules.sh"
-build_modules "$out/modules-ask" -Onone
+build_modules "$out/modules-ask" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-ask")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"

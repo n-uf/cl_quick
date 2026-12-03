@@ -114,7 +114,7 @@ else
 fi
 
 # ── the suite ──
-build_modules "$out/modules-signin" -Onone
+build_modules "$out/modules-signin" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-signin")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"

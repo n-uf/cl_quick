@@ -27,7 +27,7 @@ want LSUIElement true
 echo "service plist checks: passed"
 
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
-build_modules "$out/modules-service" -Onone
+build_modules "$out/modules-service" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-service")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"

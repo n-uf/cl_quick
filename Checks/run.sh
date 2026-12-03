@@ -10,7 +10,7 @@ repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
 . "$repo/scripts/modules.sh"          # Accounts.swift imports ClaudeAuth and ProfileCore: the shared modules, built first
-build_modules "$out/modules-run" -Onone
+build_modules "$out/modules-run" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-run")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"

@@ -19,7 +19,7 @@ work="$out/real-work"
 config="${QC_CONFIG:-$out/throwaway-config}"
 mkdir -p "$config" "$work"
 . "$repo/scripts/modules.sh"          # Engine.swift imports Runs (the environment allow-list, get_usage's reading)
-build_modules "$out/modules-real" -Onone
+build_modules "$out/modules-real" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-real")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"

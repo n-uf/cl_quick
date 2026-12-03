@@ -11,7 +11,7 @@ repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
-build_modules "$out/modules-menu" -Onone
+build_modules "$out/modules-menu" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-menu")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"
