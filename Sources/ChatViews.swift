@@ -13,6 +13,7 @@ import MenuRows
 import PDFKit
 import ProfileCore
 import SwiftUI
+import cl_ui
 import quick_ui
 
 /// The panel is as wide as the user made it (the bar and the chat share the width). Both modes fill the panel: the chat's
@@ -1665,7 +1666,7 @@ struct QCKeysView: View {
     var body: some View {
         let pages = Self.pages(opener: opener)
         VStack(alignment: .leading, spacing: 8) {
-            SegTabs(options: QCKeysPage.allCases, selection: $keys.page, title: \.title)
+            SegTabs(options: QCKeysPage.allCases, selection: $keys.page, title: \.title, decorate: { AnyView($0.qcPointingHand()) })
             ZStack(alignment: .topLeading) {
                 ForEach(Array(pages.enumerated()), id: \.offset) { _, p in
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {

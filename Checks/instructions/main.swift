@@ -11,6 +11,7 @@
 import AppKit
 import ClaudeAuth
 import SwiftUI
+import cl_ui
 
 Files.readOnly = true
 let app = NSApplication.shared

@@ -16,6 +16,7 @@
 
 import AppKit
 import SwiftUI
+import cl_ui
 import quick_ui
 
 /// One piece of text in a turn: the message (block -1) or the sub-th text of an answer's block.

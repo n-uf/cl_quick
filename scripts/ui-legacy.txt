@@ -16,7 +16,6 @@ file Sources/ChatQuick.swift
 file Sources/ChatScroll.swift
 file Sources/ChatViews.swift
 file Sources/DragSurface.swift
-file Sources/Faces.swift
 file Sources/FileViews.swift
 file Sources/HTMLPreview.swift
 file Sources/ImageOverlay.swift
@@ -25,9 +24,7 @@ file Sources/ImageViews.swift
 file Sources/InlinePage.swift
 file Sources/InstructionsBox.swift
 file Sources/Level.swift
-file Sources/Parts.swift
 file Sources/SettingsWindow.swift
-file Sources/Style.swift
 file Sources/TableView.swift
 file Sources/main.swift
 type Sources/AddressKeyLabel.swift AddressKeyLabel
@@ -93,36 +90,6 @@ type Sources/DragSurface.swift QCDragSurface
 type Sources/DragSurface.swift QCDragView
 type Sources/DragSurface.swift QCDraggable
 type Sources/DragSurface.swift QCPointingHand
-type Sources/Faces.swift ChassisBackground
-type Sources/Faces.swift DisplayGlass
-type Sources/Faces.swift DisplayWindow
-type Sources/Faces.swift EngravedRule
-type Sources/Faces.swift FacePicker
-type Sources/Faces.swift FacePicture
-type Sources/Faces.swift FailingLED
-type Sources/Faces.swift GrainView
-type Sources/Faces.swift KeyLook
-type Sources/Faces.swift KeyPicker
-type Sources/Faces.swift LED
-type Sources/Faces.swift LEDRadio
-type Sources/Faces.swift LEDSwitchKey
-type Sources/Faces.swift LEDSwitchStyle
-type Sources/Faces.swift LampStrip
-type Sources/Faces.swift LitDisplay
-type Sources/Faces.swift MenuWell
-type Sources/Faces.swift MintRow
-type Sources/Faces.swift ModuleBackground
-type Sources/Faces.swift PageKeys
-type Sources/Faces.swift PressableKey
-type Sources/Faces.swift Printed
-type Sources/Faces.swift PulsingLED
-type Sources/Faces.swift PulsingSymbol
-type Sources/Faces.swift RaisedShape
-type Sources/Faces.swift StripDivider
-type Sources/Faces.swift SurfaceShape
-type Sources/Faces.swift WellField
-type Sources/Faces.swift WellShape
-type Sources/Faces.swift WindowBackground
 type Sources/FileViews.swift QCFileChip
 type Sources/HTMLPreview.swift QCPreviewButton
 type Sources/ImageOverlay.swift QCCanvasView
@@ -161,14 +128,6 @@ type Sources/Level.swift QCUsageCard
 type Sources/Level.swift QCUsageView
 type Sources/MenuRow.swift QCProfileMenuRow
 type Sources/MenuUsage.swift QCMenuUsageBlock
-type Sources/Parts.swift InfoDot
-type Sources/Parts.swift SCard
-type Sources/Parts.swift SRow
-type Sources/Parts.swift SRowLine
-type Sources/Parts.swift SSegments
-type Sources/Parts.swift SSwitch
-type Sources/Parts.swift TileKey
-type Sources/Parts.swift TileText
 type Sources/SettingsWindow.swift AddAccountForm
 type Sources/SettingsWindow.swift AddContent
 type Sources/SettingsWindow.swift AddPage
@@ -189,12 +148,5 @@ type Sources/SettingsWindow.swift SignedOutBox
 type Sources/SettingsWindow.swift StandbyRow
 type Sources/SettingsWindow.swift SwitchNotice
 type Sources/SettingsWindow.swift WrapLayout
-type Sources/Style.swift KeyBody
-type Sources/Style.swift KeySegments
-type Sources/Style.swift PillButtonStyle
-type Sources/Style.swift PillPicker
-type Sources/Style.swift SField
-type Sources/Style.swift SegPlate
-type Sources/Style.swift SegTabs
 type Sources/TableView.swift QCTableLayout
 type Sources/TableView.swift QCTableView

@@ -14,6 +14,7 @@ import ProfileCore
 import Runs
 import ServiceManagement
 import SwiftUI
+import cl_ui
 import quick_ui
 
 enum SettingsPage: Hashable {
@@ -791,7 +792,7 @@ struct AddAccountForm: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text("Address of the account to add").font(.system(size: 12)).foregroundStyle(face.soft)
                 HStack(spacing: 8) {
-                    SField(placeholder: "name@domain", text: $address, width: 240,
+                    SWellField(placeholder: "name@domain", text: $address, width: 240,
                            onCommit: { if !busy && ProfilePage.looksLikeAddress(address) { signIn() } })
                     Button("Sign in…", action: signIn).buttonStyle(.sentenceKey(next: true))
                         .disabled(!ProfilePage.looksLikeAddress(address) || busy)
@@ -835,7 +836,7 @@ struct ProfilePage: View {
             isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
             waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()))
         ProfileContent(model: model, actions: actions) {
-            SField(placeholder: "Name", text: $name, width: 240, size: 16, weight: .semibold, onCommit: rename)
+            SWellField(placeholder: "Name", text: $name, width: 240, size: 16, weight: .semibold, onCommit: rename)
                 .onAppear { name = profile.name; store.noteAccount(of: profile.id); WaitingModel.shared.reload() }
                 .onChange(of: profile.id) { _ in name = profile.name; problem = nil; address = "" }
         } addAccount: {
@@ -1050,7 +1051,7 @@ struct AddPage: View {
         AddContent(found: found, problem: problem, newFolder: AddPage.folder(for: newName),
                    canSignIn: !newName.trimmingCharacters(in: .whitespaces).isEmpty,
                    add: { add($0) }, signInFound: signInFound, choose: choose, signInNew: signIn, dismiss: { problem = nil }) {
-            SField(placeholder: "Name, e.g. Personal", text: $newName, width: 150, onCommit: { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { signIn() } })
+            SWellField(placeholder: "Name, e.g. Personal", text: $newName, width: 150, onCommit: { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { signIn() } })
         }
     }
 
@@ -1471,7 +1472,7 @@ enum SettingsRender {
         let narrow = page.hasSuffix("-narrow")
         let page = narrow ? String(page.dropLast("-narrow".count)) : page
         let st = SettingsState()
-        SField.drawing = true
+        SWellField.drawing = true
         let view: AnyView
         let now = Date()
         var lvl = QuickChatLevel(); lvl.week = 62; lvl.weekResets = now.addingTimeInterval(3 * 86400); lvl.at = now
@@ -1574,7 +1575,7 @@ enum SettingsRender {
             view = AnyView(AddContent(found: page == "first" ? [FoundFolder(path: "~/.claude", email: "alex@example.com", plan: "Max")] + found.dropLast() : found,
                                       problem: page == "add-refused" ? AddPage.refusedWords(folder: "~/Projects/.claude-x", email: "sam@work.example", profile: "Work") : nil,
                                       newFolder: AddPage.folder(for: "Personal"), canSignIn: true) {
-                SField(placeholder: "Name, e.g. Personal", text: .constant("Personal"), width: 150)
+                SWellField(placeholder: "Name, e.g. Personal", text: .constant("Personal"), width: 150)
             })
         default:
             // General with sample settings: ⌃⇧Space with nothing to say, ⌘Space clashing with macOS's Spotlight (general-clash),

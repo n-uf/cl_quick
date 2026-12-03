@@ -14,6 +14,8 @@
 
 import AppKit
 import SwiftUI
+import cl_ui
+import quick_ui
 
 /// A request from a link to scroll the box to a part; a new `id` is a new request (the same link twice scrolls twice).
 struct SJump: Equatable {
@@ -64,7 +66,7 @@ struct SJumpLinks: View {
     }
 }
 
-/// The box in its well, like SField's: the user's part in `text`, the built-in part from `builtIn`.
+/// The box in its well, like SWellField's: the user's part in `text`, the built-in part from `builtIn`.
 struct SInstructionsBox: View {
     let placeholder: String
     @Binding var text: String
@@ -82,7 +84,7 @@ struct SInstructionsBox: View {
 
     var body: some View {
         Group {
-            if SField.drawing { drawn }
+            if SWellField.drawing { drawn }
             else {
                 SInstructionsTextView(text: $text, active: $active, jump: jump, builtIn: builtIn, placeholder: placeholder, limit: limit,
                                       label: label, ink: NSColor(face.text), dim: NSColor(face.muted))
