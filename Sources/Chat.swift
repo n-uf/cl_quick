@@ -14,6 +14,7 @@ import Combine
 import ProfileCore
 import Runs
 import SwiftUI
+import quick_ui
 
 // MARK: - Settings
 
@@ -54,6 +55,8 @@ struct QuickChatSettings: Codable, Equatable {
     var thinking: QuickChatThinking = .off
     /// Return during Dictation: shows the transcript first by default (a key missing from the file is the default).
     var dictationReturn: QuickChatDictationReturn = .showFirst
+    /// Voice input (Settings ▸ Chat): Automatic by default (a key missing from the file, or one that isn't a choice, is the default).
+    var voiceInput: QCVoiceInputChoice = .automatic
     /// cl_audit's quick chat settings were looked at once, on the first run.
     var importedFromAudit = false
     /// About once a day, ask GitHub whether a newer release exists (Updates.swift); a key missing from the file is on.
@@ -78,6 +81,7 @@ struct QuickChatSettings: Codable, Equatable {
         model = (try? c.decodeIfPresent(QuickChatModelChoice.self, forKey: .model)) ?? .haiku
         thinking = (try? c.decodeIfPresent(QuickChatThinking.self, forKey: .thinking)) ?? .off
         dictationReturn = (try? c.decodeIfPresent(QuickChatDictationReturn.self, forKey: .dictationReturn)) ?? .showFirst
+        voiceInput = (try? c.decodeIfPresent(QCVoiceInputChoice.self, forKey: .voiceInput)) ?? .automatic
         importedFromAudit = (try? c.decodeIfPresent(Bool.self, forKey: .importedFromAudit)) ?? false
         checkForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)) ?? true
         webLinks = (try? c.decodeIfPresent(Bool.self, forKey: .webLinks)) ?? true
@@ -379,8 +383,15 @@ final class QuickChatModel: ObservableObject {
     /// What the mic button shows of macOS's Dictation: `off`; `starting` (the button or ⌘D sent `startDictation:`, macOS
     /// hasn't said yet that Dictation entered: a still icon, "Starting Dictation…"); `on` (macOS said so while the panel is
     /// key, whoever started it: the button, macOS's shortcut, the Dictation key). QCDictation, QuickChat.dictationEntered.
-    enum DictationState { case off, starting, on }
+    enum DictationState {
+        case off, starting, on
+        /// What the mic button (quick_ui) is told.
+        var micState: QCMicState { self == .on ? .on : self == .starting ? .starting : .off }
+    }
     @Published var dictation: DictationState = .off
+    /// The voice engine the next mic start would use (idle), or the one running or starting (Voice.swift): the mic button
+    /// shows it (a mark for Dictation). nil until the first look (panel open).
+    @Published var voiceEngine: QCVoiceEngine?
     /// One line over the field when the mic button finds Dictation off in macOS (once a run); goes with the next send.
     @Published var dictationNote: String?
     /// The images attached to the message being written (cards over the field), up to QCImages.maxCount, in memory only. A
@@ -552,6 +563,11 @@ final class QuickChatModel: ObservableObject {
     var escape: () -> Void = {}
     /// The mic button: Dictation into the field on (true) or off.
     var dictate: (Bool) -> Void = { _ in }
+    /// The same, off and at once: no waiting for SpeechTranscriber's last words (a new chat; set by QuickChat).
+    var dictateNow: () -> Void = {}
+    /// The engine the mic button shows: the one known; while none is, SpeechTranscriber on macOS 26 and later (no mark, so
+    /// nothing flashes in when the look arrives), Dictation before it (the only engine there).
+    var micEngine: QCMicEngine { voiceEngine?.micEngine ?? (QuickChat.voiceSystem.osSupported() ? .transcriber : .dictation) }
     var openSettings: (String?) -> Void = { _ in }
     /// Add an account… in the profile menu: Settings on that profile with its Add an account… form open.
     var openAddAccount: (String) -> Void = { _ in }
@@ -1149,7 +1165,7 @@ final class QuickChatModel: ObservableObject {
         recall = nil
         followTick += 1
         returnHeld = false
-        if dictation != .off { dictate(false) }
+        if dictation != .off { dictateNow() }          // a new chat stops voice input at once (no waiting for last words)
         // (what was still being read is dropped when it lands, and no longer counts: a read that never lands can't hold
         // Send off, and the late ones can't push the count below zero)
         // (the queued messages are what was typed too: another profile keeps them, a new chat throws them away, with
@@ -1825,6 +1841,7 @@ final class QuickChat {
         model.quick.model = model
         model.escape = { [weak self] in self?.escape() }
         model.dictate = { [weak self] on in self?.dictate(on) }
+        model.dictateNow = { [weak self] in self?.dictate(false, graceful: false) }
         dictationWatch.onExit = { [weak self] in self?.dictationExited() }
         dictationWatch.onEnter = { [weak self] in self?.dictationEntered() }
         model.inputSourceIsDictation = { [weak self] in QCDictation.inputSourceIsDictation(self?.panel?.firstResponder) }
@@ -1914,8 +1931,10 @@ final class QuickChat {
     func settingsChanged(_ s: QuickChatSettings) {
         var rest = s; rest.instructions = settings.instructions
         let onlyInstructions = s.instructions != settings.instructions && rest == settings
+        let voiceChanged = s.voiceInput != settings.voiceInput
         settings = s
         s.save()
+        if voiceChanged { refreshVoiceEngine() }          // the mic shows what its next start would use
         model.webSettingChanged(s.webLinks)
         model.instructionsSettingChanged(s.instructions)
         if onlyInstructions { return }
@@ -2036,6 +2055,7 @@ final class QuickChat {
         store.reload(pick.map { [$0.id] })      // the account may have changed since: read off the main thread, drawn again
         if claudePath == nil { resolveClaude { _ in } }   // look early, off the main thread
         model.warm()            // its `claude` starts now (or is asked again): the account's limits come before any message
+        refreshVoiceEngine()    // the mic shows which engine its next start would use
     }
 
     /// The Services entry "Ask cl_quick" (Service.swift): opens the bar, or the chat as it is, with the selected text in
@@ -2063,7 +2083,7 @@ final class QuickChat {
         shotHid = false         // hidden by hand during a screenshot: it stays hidden
         model.find.close()                      // the find bar and its text go with the panel (memory only)
         model.quick.hideBar()
-        if model.dictation != .off { dictate(false) }     // Dictation doesn't go on into a hidden field
+        if model.dictation != .off { dictate(false, graceful: false) }     // Dictation doesn't go on into a hidden field
         panel?.orderOut(nil)
         QCInlinePages.shared.update()           // no page is in view now: the live one is photographed and let go
     }
@@ -2075,7 +2095,7 @@ final class QuickChat {
         guard let p = panel else { return }
         if !show {
             shotHid = p.isVisible
-            if model.dictation != .off { dictate(false) }       // Dictation doesn't go on into a hidden field
+            if model.dictation != .off { dictate(false, graceful: false) }       // Dictation doesn't go on into a hidden field
             if shotHid { p.orderOut(nil) }
             return
         }
@@ -2094,24 +2114,85 @@ final class QuickChat {
     /// Whether the mic button has told this run that Dictation is off (it says so once).
     var dictationOffSaid = false
 
-    /// The mic button. On: the panel takes the keyboard (key, without activating cl_quick), the field becomes its first
-    /// responder, and macOS's Dictation starts for it; Dictation turned off in macOS says where to turn it on, once.
-    /// Off: Dictation stops. A start shows `starting` until macOS's enter notice says Dictation listens (`dictationEntered`),
-    /// and goes back to off with a quiet line when it doesn't within `startTimeout` (QCDictation).
-    func dictate(_ on: Bool) {
+    /// The mic button. On: the engine is chosen (Voice.swift: SpeechTranscriber when this Mac, the language and the assets
+    /// allow it, else Dictation), and the voice starts for the field. Off: it stops, whichever engine runs; a SpeechTranscriber
+    /// run keeps its words (the provisional ones are committed).
+    /// `graceful`: a stop of the user's (the button, ⌘D, Return, Send) lets SpeechTranscriber deliver its last words first
+    /// (up to `voiceFlush` seconds); hiding the panel and a new chat pass false and stop at once.
+    func dictate(_ on: Bool, graceful: Bool = true) {
         guard on else {
-            // also when the button shows off: Dictation started with macOS's own shortcut ends the same way (known by its
-            // enter notice or its input source; marked text alone may be an input method's composition, left alone). A
-            // start still waiting for its notice is cancelled the same way.
-            if let p = panel, model.dictation != .off || model.isDictationActive {
-                QCDictation.end(for: p.firstResponder) { p.makeFirstResponder(nil); p.focusField() }
-                dictationStopped = Date()           // an enter notice just after is the stopped Dictation's, not a new one
-            }
-            setDictation(.off)
+            if endVoice(graceful: graceful) { setDictation(.off); refreshVoiceEngine(); return }
+            dictateOff()
+            refreshVoiceEngine()
             return
         }
         model.returnHeld = false
         guard let p = panel, p.isVisible else { return }
+        endVoice()
+        voiceAsked = false
+        voicePreview += 1          // a look still under way (from an earlier stop) is about an older state: it must not overwrite this start's engine
+        let mode = voiceModeNow
+        // Dictation as ever, with nothing asked of SpeechTranscriber: the switch says so, or macOS is older than 26
+        if mode == .dictation || !Self.voiceSystem.osSupported() {
+            model.voiceEngine = .dictation(mode == .dictation ? .chosen : .oldMacOS)
+            startDictation(p)
+            return
+        }
+        // the choice reads what the Mac says (supported locales, installed assets): a moment, the button shows `starting`
+        voiceAsked = Self.voiceSystem.mic() == .undetermined          // macOS's microphone question is coming with this press
+        voiceChoosing = true
+        let generation = voiceGeneration
+        if !p.isKeyWindow { p.makeKey() }
+        p.focusField()
+        model.dictation = .starting
+        // the whole start (the choice, the microphone question, the engine) is timed from here; the setting On this Mac
+        // may be installing a language, which is as long as it takes
+        if mode != .transcriber { armVoiceWatchdog(generation) }
+        Task { @MainActor [weak self, weak p] in
+            let engine = await QCVoice.choose(Self.voiceSystem, mode: mode)
+            guard let self, let p, generation == self.voiceGeneration, self.voiceChoosing, p.isVisible else { return }
+            self.voiceChoosing = false
+            self.model.voiceEngine = engine
+            switch engine {
+            case .transcriber(let locale): self.beginVoice(locale, installFirst: mode == .transcriber, panel: p)
+            case .dictation:
+                self.voiceTimer?.cancel(); self.voiceTimer = nil
+                self.setDictation(.off)
+                self.startDictation(p)
+            }
+        }
+    }
+
+    /// SpeechTranscriber that isn't listening `voiceStartTimeout` after the press gives way to Dictation. While macOS's
+    /// microphone question is up (permission not decided) the time is the user's, and the watch waits another round.
+    private func armVoiceWatchdog(_ generation: Int) {
+        voiceTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, generation == self.voiceGeneration, self.voiceBusy, self.model.dictation == .starting else { return }
+            if Self.voiceSystem.mic() == .undetermined { self.armVoiceWatchdog(generation); return }
+            self.voiceFailed(.other("didn't start in time"))
+        }
+        voiceTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.voiceStartTimeout, execute: work)
+    }
+
+    /// Dictation off (macOS's own, as ever). Also when the button shows off: Dictation started with macOS's own shortcut ends
+    /// the same way (known by its enter notice or its input source; marked text alone may be an input method's composition,
+    /// left alone). A start still waiting for its notice is cancelled the same way.
+    private func dictateOff() {
+        if let p = panel, model.dictation != .off || model.isDictationActive {
+            QCDictation.end(for: p.firstResponder) { p.makeFirstResponder(nil); p.focusField() }
+            dictationStopped = Date()           // an enter notice just after is the stopped Dictation's, not a new one
+        }
+        setDictation(.off)
+    }
+
+    /// macOS's Dictation into the field (the mic button's way before SpeechTranscriber, and the fallback). The panel takes the
+    /// keyboard (key, without activating cl_quick), the field becomes its first responder, and macOS's Dictation starts for it;
+    /// Dictation turned off in macOS says where to turn it on, once. A start shows `starting` until macOS's enter notice says
+    /// Dictation listens (`dictationEntered`), and goes back to off with a quiet line when it doesn't within `startTimeout`
+    /// (QCDictation).
+    private func startDictation(_ p: QuickChatPanel) {
         if QCDictation.isOff() {
             if !dictationOffSaid { model.dictationNote = QCDictation.offWords; dictationOffSaid = true }
             return
@@ -2164,7 +2245,146 @@ final class QuickChat {
     }
 
     /// The panel gave up the keyboard (another app, a click elsewhere): Dictation, which follows the keyboard, has ended.
-    func keyLost() { setDictation(.off); model.quick.hideBar() }
+    /// A SpeechTranscriber run doesn't follow the keyboard, but it doesn't go on listening to another app's window either: once
+    /// it listens, the panel losing the keyboard ends it (its words stay). A start still under way is left to finish: macOS's
+    /// microphone question takes the keyboard for a moment.
+    func keyLost() {
+        if voiceBusy {
+            if model.dictation == .on { endVoice(); setDictation(.off); refreshVoiceEngine() }
+            model.quick.hideBar()
+            return
+        }
+        setDictation(.off); model.quick.hideBar()
+    }
+
+    // MARK: SpeechTranscriber (Voice.swift)
+
+    /// The run listening (or starting), and the field its words go to. Main thread; each start bumps `voiceGeneration`, so a
+    /// late callback of an earlier run is never taken for this one's.
+    var voiceRun: QCVoiceRecognizing?
+    private weak var voiceField: QCTextView?
+    private var voiceGeneration = 0
+    private var voiceChoosing = false
+    private var voiceTimer: DispatchWorkItem?
+    private var voicePreview = 0
+    /// A run, or a start choosing its engine.
+    var voiceBusy: Bool { voiceRun != nil || voiceChoosing }
+    /// SpeechTranscriber that doesn't listen within this many seconds (not for the setting On this Mac, which may be
+    /// installing assets first) gives way to Dictation.
+    static var voiceStartTimeout: TimeInterval = 10
+    /// How long a user's stop waits for SpeechTranscriber's last results (Return and Send keep the last words).
+    static var voiceFlush: TimeInterval = 0.5
+    /// True while a stop waits for those: callbacks still come, and nothing else ends the run meanwhile.
+    private var voiceFlushing = false
+    /// This start is the first press of all: the microphone permission was undecided at it, so macOS asks, and the question
+    /// takes the keyboard. Used by the start's ready and fallback steps; cleared when either has used it.
+    private var voiceAsked = false
+
+    /// Starts listening for the field with SpeechTranscriber; the button turns on when it does.
+    private func beginVoice(_ locale: Locale, installFirst: Bool, panel p: QuickChatPanel) {
+        p.focusField()
+        guard let field = p.firstResponder as? QCTextView, let run = Self.voiceMake(locale, installFirst) else {
+            voiceFailed(.other("no field or no SpeechTranscriber"))
+            return
+        }
+        // an input method's composition in the field is committed first, so the words don't land inside it
+        if field.hasMarkedText() { field.unmarkText() }
+        let generation = voiceGeneration          // this start's (dictate(true) took it; the watchdog holds it too)
+        voiceField = field
+        voiceRun = run
+        model.dictation = .starting
+        run.onRunning = { [weak self] in
+            guard let self, generation == self.voiceGeneration else { return }
+            self.voiceTimer?.cancel(); self.voiceTimer = nil
+            // the microphone question (or anything else) may have taken the keyboard while it started: no listening to
+            // another window
+            // — unless this was the very first press, which macOS answered with its microphone question: the person just
+            // pressed the button and answered it, so the panel takes the keyboard back and listens
+            let asked = self.voiceAsked
+            self.voiceAsked = false
+            guard let p = self.panel, p.isKeyWindow || asked else {
+                self.endVoice()
+                self.setDictation(.off)
+                self.refreshVoiceEngine()
+                return
+            }
+            if !p.isKeyWindow { p.makeKey(); p.focusField() }
+            self.model.dictation = .on
+        }
+        run.onVolatile = { [weak self] text in
+            guard let self, generation == self.voiceGeneration, let f = self.voiceField else { return }
+            QCVoiceInsert.volatile(text, in: f)
+        }
+        run.onFinal = { [weak self] text in
+            guard let self, generation == self.voiceGeneration, let f = self.voiceField else { return }
+            QCVoiceInsert.commit(text, in: f)
+        }
+        run.onFail = { [weak self] failure in
+            guard let self, generation == self.voiceGeneration, !self.voiceFlushing else { return }
+            self.voiceFailed(failure)
+        }
+        run.start()
+    }
+
+    /// Ends voice input: a start still choosing is cancelled, a run stopped with its provisional words committed (nothing is
+    /// left marked in the field). `graceful` (a user's stop of a run that listens): the run delivers its last results first
+    /// (up to `voiceFlush` s), so Return and Send keep the last words. Whether there was one.
+    @discardableResult
+    func endVoice(graceful: Bool = false) -> Bool {
+        if voiceFlushing {
+            // a stop at once (a new chat, hiding) while a user's stop waits for the last words: from here nothing the run
+            // delivers may reach the field, which is the new chat's
+            if !graceful { voiceGeneration += 1; voiceField = nil }
+            return true
+        }
+        voiceTimer?.cancel(); voiceTimer = nil
+        let choosing = voiceChoosing
+        voiceChoosing = false
+        guard let run = voiceRun else { voiceGeneration += 1; return choosing }
+        if graceful, model.dictation == .on {
+            voiceFlushing = true
+            run.stopGracefully(within: Self.voiceFlush)
+            voiceFlushing = false
+        }
+        voiceGeneration += 1
+        voiceRun = nil
+        run.stop()
+        if let f = voiceField { QCVoiceInsert.finish(in: f) }
+        voiceField = nil
+        return true
+    }
+
+    /// SpeechTranscriber failed (microphone refused, no audio, an error, too slow): the words so far stay, and Dictation
+    /// starts as it would have. Its own quiet lines say if it doesn't start either.
+    private func voiceFailed(_ failure: QCVoiceFailure) {
+        endVoice()
+        setDictation(.off)
+        model.voiceEngine = .dictation(failure == .microphoneDenied ? .microphoneDenied : .failed(failure.words))
+        // Dictation follows the keyboard: it starts only if the panel still has it (the microphone question may have taken it),
+        // except after the first press, whose question the person just answered
+        let asked = voiceAsked
+        voiceAsked = false
+        guard let p = panel, p.isVisible, p.isKeyWindow || asked else { return }
+        model.returnHeld = false
+        startDictation(p)
+    }
+
+    /// Looks what the next start would use, so the button can show it before the press (a supported language with no assets
+    /// asks for nothing here). Not while a run or a start is under way: those say what they use.
+    func refreshVoiceEngine() {
+        guard !voiceBusy, model.dictation == .off else { return }
+        let mode = voiceModeNow
+        if mode == .dictation { setEngine(.dictation(.chosen)); return }
+        if !Self.voiceSystem.osSupported() { setEngine(.dictation(.oldMacOS)); return }
+        voicePreview += 1
+        let look = voicePreview
+        Task { @MainActor [weak self] in
+            let engine = await QCVoice.choose(Self.voiceSystem, mode: mode, install: false)
+            guard let self, look == self.voicePreview, !self.voiceBusy, self.model.dictation == .off else { return }
+            self.setEngine(engine)
+        }
+    }
+    private func setEngine(_ e: QCVoiceEngine) { if model.voiceEngine != e { model.voiceEngine = e } }
 
     /// Dictation entered Dictation mode (the button, macOS's shortcut, the Dictation key): the button is on, also when it
     /// showed off or starting (a late notice after the timeout included, which takes its quiet line away). Counted only
@@ -2172,6 +2392,7 @@ final class QuickChat {
     /// Not in the first moments after our own stop (`dictate(false)`), when the notice can be the stopped Dictation's late
     /// one; a timeout sends no stop, so a late enter after it still counts.
     func dictationEntered() {
+        guard !voiceBusy else { return }          // (a notice of macOS's Dictation says nothing of a SpeechTranscriber run)
         guard panel?.isKeyWindow == true, Date().timeIntervalSince(dictationStopped) >= Self.exitGrace else { return }
         if model.dictationNote == QCDictation.timeoutWords { model.dictationNote = nil }
         setDictation(.on)
@@ -2187,6 +2408,7 @@ final class QuickChat {
     /// `starting` and `on` end with an exit: a stale "Dictation runs" would turn an input method's Return into a stop.
     /// The grace only holds while `starting`; once `on`, the enter notice has come and any exit is this Dictation's.
     func dictationExited() {
+        guard !voiceBusy else { return }
         guard model.dictation == .on
                 || (model.dictation == .starting && Date().timeIntervalSince(dictationStarted) >= Self.exitGrace) else { return }
         setDictation(.off)
@@ -2194,6 +2416,7 @@ final class QuickChat {
     /// Esc: the keys list closes if it is open; else the find bar (and its highlights), else the selection's quick actions; else
     /// the panel hides.
     func escape() {
+        if voiceBusy { dictate(false); return }          // the first Esc ends SpeechTranscriber (its words stay), the next one is Esc as ever
         if QCKeys.shared.shown { QCKeys.shared.close() } else if !closeTopLayer() { hide() }
     }
 

@@ -75,7 +75,6 @@ type Sources/ChatViews.swift QCKeysButton
 type Sources/ChatViews.swift QCKeysView
 type Sources/ChatViews.swift QCLevelGroup
 type Sources/ChatViews.swift QCMark
-type Sources/ChatViews.swift QCMicButton
 type Sources/ChatViews.swift QCNote
 type Sources/ChatViews.swift QCNoteClose
 type Sources/ChatViews.swift QCProblemView

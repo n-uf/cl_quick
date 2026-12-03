@@ -15,9 +15,6 @@ notary_profile="${CL_NOTARY_PROFILE:-}"
 # sign PATH [codesign options...]: ad hoc without CL_SIGN_ID, the very command build.sh always ran (its errors hidden, as
 # before); with it, the Developer ID, the hardened runtime and a secure timestamp, errors shown. Never --deep: build.sh
 # signs inside out, each nested piece before the bundle that seals it (today there is only the app: see sign_plan).
-# Under the hardened runtime cl_quick needs one entitlement, Apple Events (Open on a Waiting on you row brings a Terminal or
-# iTerm window forward): Signing/cl_quick.entitlements, passed under a Developer ID only (docs/signing.md ▸ Entitlements).
-sign_entitlements="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Signing/cl_quick.entitlements"
 sign() {
   local path="$1"; shift
   if [ -z "$sign_id" ]; then
@@ -26,11 +23,14 @@ sign() {
     codesign --force --sign "$sign_id" --options runtime --timestamp "$@" "$path"
   fi
 }
-# sign_app PATH: the app itself: sign() with the entitlements under a Developer ID (ad hoc has no hardened runtime and takes none).
-# Only the app entry of sign_plan gets them; a nested piece added later is signed with plain sign().
+
+# sign_app APP: the app's entry in sign_plan. Under the hardened runtime cl_quick needs two entitlements (Signing/cl_quick.entitlements;
+# docs/signing.md ▸ Entitlements): audio input, for voice input (SpeechTranscriber listens to the microphone), and Apple Events,
+# for Open on a Waiting on you row (it brings a Terminal or iTerm window forward).
+# Only the app gets it, and only under a Developer ID: an ad hoc build has no hardened runtime, so no entitlement to give.
+signing_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 sign_app() {
-  local path="$1"; shift
-  if [ -z "$sign_id" ]; then sign "$path" "$@"; else sign "$path" --entitlements "$sign_entitlements" "$@"; fi
+  if [ -z "$sign_id" ]; then sign "$1"; else sign "$1" --entitlements "$signing_root/Signing/cl_quick.entitlements"; fi
 }
 
 # What gets signed, in order (inside out), relative to build/: what --check-signing lists. build.sh follows this order.
@@ -38,7 +38,7 @@ sign_app() {
 # linked into it), so the app is the one thing to sign. A nested piece added later goes into this list and into build.sh,
 # before the app.
 sign_plan=(
-  "cl_quick.app|the app (local.n-uf.cl-quick), one entitlement: Apple Events (Signing/cl_quick.entitlements)"
+  "cl_quick.app|the app (local.n-uf.cl-quick), with the audio-input and Apple Events entitlements (Developer ID only)"
 )
 
 # The identity's line in this Mac's Keychain, or nothing (no secret read: find-identity lists names and hashes only).

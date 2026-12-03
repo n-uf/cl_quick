@@ -300,6 +300,12 @@ too, and reads nothing of its own.
   profile, its week under the name, and its account in use's address, blurred until the pointer is on it, with a copy
   button beside it (the copy shows "Copied" for a moment); below, **Settings for <profile>…** and **Add a profile…**.
   The address is nowhere else in the chat.
+- Voice input (trial): on macOS 26 and later the mic button first tries Apple's on-device speech-to-text (SpeechTranscriber) for
+  the language of your keyboard, with its words shown at the caret as you speak; where that isn't possible (an older macOS, a
+  language it doesn't support, its language assets not installed yet, no microphone permission) it uses macOS Dictation as
+  below, and the mic then carries a tiny muted dot. Nothing is recorded or kept. Settings ▸ General ▸ Chat ▸ **Voice input**
+  chooses: **Automatic** (the default), **On this Mac** (sets the language up first if it isn't yet) or **macOS Dictation**;
+  where "On this Mac" can't run (macOS before 26, a language it doesn't support) the row says so and macOS Dictation is used.
 - The mic button left of Send starts macOS Dictation into the field (cl_quick stays in the background: the panel takes
   the keyboard as it does for the shortcut, so Dictation types into the field, not the app behind); ⌘D does the same
   as a click, on and off (also for a Dictation macOS's own shortcut started); a click again,
@@ -451,6 +457,13 @@ tile): **APP** (first; the last one shown is remembered) and **CHAT**, then, und
   nearest. Before any list is known: the four aliases, and Low to High. The setting keeps the family, not a version.
 - **Links and search**: on by default. "Claude can open links and search the web. Pages count toward your usage." Off:
   Claude runs with no tools, as it did before, and a link in a message is only text. A change applies from the next message, in a new chat.
+- **Voice input**: what the mic button uses. **Automatic** (the default): your words become text on this Mac when it can
+  (macOS 26 or later, a language it supports, its language set up), otherwise macOS Dictation does it. **On this Mac**:
+  always on this Mac, setting the language up first when it isn't yet (the button waits for it). **macOS Dictation**:
+  as before. Where "On this Mac" can't run (macOS before 26, a language it doesn't support, the microphone not allowed) the
+  row still offers it and says in one quiet line, for example "Not available for Russian on this Mac. Using macOS
+  Dictation.", and Dictation is used. A change applies to the next press of the mic. The choice is kept with the other
+  settings, and nothing is recorded or kept of what you say.
 - **Instructions**: a few lines of your own ("Answer in Ukrainian unless I write in another language."), at most
   1,000 characters (typing and pasting stop there; a counter under the box, "n / 1,000", turns amber from 900 and red at
   the limit). The box is one text view of about seven lines that scrolls inside itself: the window never changes height

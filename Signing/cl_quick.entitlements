@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- voice input: SpeechTranscriber listens to the microphone -->
+  <key>com.apple.security.device.audio-input</key><true/>
   <!-- Open on a "Waiting on you" row asks the Terminal or iTerm for its tabs' ttys and selects one (Sources/WaitingOpen.swift) -->
   <key>com.apple.security.automation.apple-events</key><true/>
 </dict>

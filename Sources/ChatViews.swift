@@ -1073,7 +1073,8 @@ struct QCControls: View {
             }
             QCIconButton(symbol: "camera", help: "Screenshot", enabled: model.canShoot) { model.takeScreenshot() }
                 .qcPointingHand()
-            QCMicButton(model: model)
+            QCMicButton(state: model.dictation.micState, engine: model.micEngine) { model.dictate(model.dictation == .off) }
+                .qcMark("mic")
             // images or files alone are a message; so are ones still being read (they go with it)
             let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty
                 && model.preparing == 0
@@ -2029,33 +2030,6 @@ struct QCIconButton: View {
         .onDisappear { if focused { onFocus?(false) } }        // a button that goes with focus on it takes the focus with it
         .accessibilityLabel(Text(label ?? help))
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// The mic button just left of Send, Send's size: macOS Dictation into the field (QuickChat.dictate). At rest a soft
-/// `mic`; after a click, until macOS says Dictation has started, a still `mic` in a paler clay on a paler warm fill
-/// ("Starting Dictation…": a click cancels); once macOS says it listens (whoever started it) a `mic.fill` in Claude's clay
-/// on a warm fill, "Stop dictation". A control: a press never moves the window.
-struct QCMicButton: View {
-    @ObservedObject var model: QuickChatModel
-    @State private var hover = false
-
-    var body: some View {
-        let state = model.dictation
-        let on = state == .on, starting = state == .starting
-        Button { model.dictate(state == .off) } label: {
-            Image(systemName: on ? "mic.fill" : "mic").font(.system(size: 13, weight: .medium))
-                .frame(width: QCSpace.row, height: QCSpace.row)
-                .foregroundColor(on ? QCColor.accent : starting ? QCColor.accent.opacity(0.55) : hover ? QCColor.text : QCColor.muted)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(on ? QCColor.accent.opacity(0.18) : starting ? QCColor.accent.opacity(0.08) : hover ? QCColor.hover : .clear))
-                .qcControl()
-        }
-        .buttonStyle(.plain)
-        .help(on ? "Stop dictation (⌘D)" : starting ? "Starting Dictation…" : "Dictate (⌘D)")
-        .onHover { hover = $0 }
-        .qcMark("mic")
-        .accessibilityLabel(on ? "Stop dictation" : starting ? "Starting dictation" : "Dictate")
     }
 }
 

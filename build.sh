@@ -63,6 +63,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>cl_quick brings the Terminal or iTerm window of a Claude Code session forward when you press Open on a session that waits for you.</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>cl_quick listens only while the mic button is on, to turn your words into text on this Mac.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

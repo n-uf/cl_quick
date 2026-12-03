@@ -2,7 +2,7 @@
 # The UI guard: new UI goes in the UI module (Modules/quick_ui/), not in Sources/. Run by build.sh before it compiles, and by
 # Checks/panel.sh; Checks/uiguard.sh proves it. It lists every view type in Sources/*.swift (a SwiftUI View, ViewModifier,
 # ButtonStyle (any *Style), Layout, Shape or NSViewRepresentable; an AppKit NSView, NSPanel, NSWindow, NSButton, NSTextView,
-# NSSlider ... subclass, a CALayer; a subclass of any of those that is itself in the baseline or found here, a local
+# NSSlider ... subclass, a CALayer; a subclass of any of those that is itself a view type found here and visible to it, a local
 # `protocol P: View` and its conformers; declared or in an extension; scripts/swift-scan.awk does the reading) and every file
 # that imports SwiftUI, and compares them with the committed baseline, scripts/ui-legacy.txt, which holds today's. Anything
 # not in the baseline fails the build, and so does a baseline entry that is no longer in Sources/ (a stale entry is a free
@@ -36,7 +36,7 @@ export LC_ALL=C
 found() {
   local files=("$root"/Sources/*.swift)
   [ -e "${files[0]}" ] || return 0
-  awk -v mode=scan -v baseline="$baseline" -f "$here/swift-scan.awk" "${files[@]}" | sort -u
+  awk -v mode=scan -f "$here/swift-scan.awk" "${files[@]}" | sort -u
 }
 
 current="$(found)"
