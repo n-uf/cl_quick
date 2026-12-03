@@ -53,7 +53,7 @@ struct WaitingPaths: Equatable {
     func pruneBackups(_ id: String) {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: backups.path)) ?? []
-        for what in ["on-shared", "on-ask", "off-ask", "off-shared", "undo"] {
+        for what in ["on-shared", "on-ask", "off-ask", "off-shared", "undo", "cap-ask"] {
             let prefix = "\(Self.safe(id))-\(what)-"
             let mine = names.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }.sorted()
             for old in mine.dropLast(Self.keepBackups) { try? fm.removeItem(at: backups.appendingPathComponent(old)) }
@@ -64,6 +64,12 @@ struct WaitingPaths: Equatable {
 enum WaitingSetup {
     /// Turning it off also takes out cl_quick's own shared entries (the brief: only the Ask entry; the kit's rule would allow both).
     static let removesSharedOnOff = false
+
+    /// How long the helper waits for an answer, in seconds. The row should live as long as Claude Code's own dialog, so the deadline
+    /// is only a safety net and as long as it can be: the helper takes up to 900 s, but the kit's API clamps to
+    /// `Waiting.Ask.capRange` (540 s today; its `timeout(cap:)` adds the 15 s margin), so this is 540 until the kit's range is raised
+    /// (then it follows, up to 900). The kit's default (`Waiting.Ask.defaultCap`, 120 s) is what older entries hold.
+    static let askCap = Waiting.Ask.clamp(900)
 
     enum State: Equatable {
         case off
@@ -94,9 +100,35 @@ enum WaitingSetup {
     /// What the folder's settings hold now: both parts as cl_quick would add them, or the Ask entry only, or neither.
     static func state(folder: AuthFolder, paths: WaitingPaths, profile id: String, app: String?) -> State {
         let shared = Waiting.installed(helper: paths.helper, log: paths.log(id), app: app, folder: folder)
-        let ask = Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask(id), folder: folder)
+        // an entry with the older cap still counts as on (the app rewrites it to the new cap, `upgradeCap`); never off for that
+        let ask = Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask(id), cap: askCap, folder: folder) || legacyCap(folder: folder, paths: paths, profile: id)
         if shared && ask { return .on }
         return Waiting.Ask.isInstalled(folder: folder) || shared ? .partial : .off
+    }
+
+    /// The Ask entry is there exactly as cl_quick wrote it before the cap was raised (the kit's default cap).
+    static func legacyCap(folder: AuthFolder, paths: WaitingPaths, profile id: String) -> Bool {
+        askCap != Waiting.Ask.defaultCap
+            && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask(id), cap: Waiting.Ask.defaultCap, folder: folder)
+    }
+
+    /// An entry with the older cap is rewritten with the new one: the one Ask entry replaced (a backup of the settings first, in
+    /// cl_quick's folder). Only when it is there with the older cap, so nothing else is ever touched. Blocking (Claude Code's
+    /// version is asked): off the main thread. A running session keeps the hook it started with until it is restarted.
+    static func upgradeCap(folder: AuthFolder, paths: WaitingPaths, profile id: String, claude: String?,
+                           base: [String: String] = ProcessInfo.processInfo.environment, now: Date = Date(),
+                           version: ((String) -> String?)? = nil) -> Result<Bool, Failure> {
+        guard legacyCap(folder: folder, paths: paths, profile: id) else { return .success(false) }
+        guard let claude else { return .failure(.claudeNotFound) }
+        let v = version?(claude) ?? Waiting.claudeVersion(claude: claude, folder: folder, base: base)
+        guard Waiting.versionOK(v) else { return .failure(.claudeTooOld(Waiting.Refusal.claudeTooOld(found: v, minimum: Waiting.minimumClaude).reason)) }
+        try? FileManager.default.createDirectory(at: paths.backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { paths.pruneBackups(id) }
+        do {
+            try Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask(id), cap: askCap, folder: folder,
+                                    backup: paths.backup(id, "cap-ask", at: now), claudeVersion: v)
+        } catch { return .failure(.settings(settingsWords(error))) }
+        return .success(true)
     }
 
     // MARK: on
@@ -128,7 +160,7 @@ enum WaitingSetup {
                                 backup: paths.backup(id, "on-shared", at: now), claudeVersion: v)
         } catch { return .failure(.settings(settingsWords(error))) }
         do {
-            try Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask(id), folder: folder,
+            try Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask(id), cap: askCap, folder: folder,
                                     backup: paths.backup(id, "on-ask", at: now), claudeVersion: v)
         } catch {
             // never half on: what this call added is taken out again, but never entries that were there before it, or that another
