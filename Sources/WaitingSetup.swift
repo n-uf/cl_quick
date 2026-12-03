@@ -69,8 +69,9 @@ enum WaitingSetup {
     /// is only a safety net and as long as it can be: the helper takes up to 900 s, but the kit's API clamps to
     /// `Waiting.Ask.capRange` (540 s today; its `timeout(cap:)` adds the 15 s margin), so this is 540 until the kit's range is raised
     /// (then it follows, up to 900). The kit's default (`Waiting.Ask.defaultCap`, 120 s) is what older entries hold.
-    // TODO(cl_kit): the kit will take `cap 0` = no deadline (the helper ends only on the real signals; hook timeout 3600). When that kit
-    // tag is vendored, switch this to 0 so a row lives exactly as long as Claude Code's own dialog, and drop the legacy-cap rewrite's 120.
+    // TODO(cl_kit): cl_kit v26.12.1 takes `cap 0` = no deadline (the helper ends only on the real signals; hook timeout 3600). When that
+    // tag is vendored this becomes `Waiting.Ask.noDeadline`, so a row lives exactly as long as Claude Code's own dialog; entries with any
+    // other cap, and the helper, are then rewritten by `upgradeCap` (`earlierCaps` already covers every cap this has had).
     static let askCap = Waiting.Ask.clamp(900)
 
     enum State: Equatable {
@@ -108,14 +109,20 @@ enum WaitingSetup {
         return Waiting.Ask.isInstalled(folder: folder) || shared ? .partial : .off
     }
 
-    /// The Ask entry is there exactly as cl_quick wrote it before the cap was raised (the kit's default cap).
+    /// The caps cl_quick's Ask entry has had or may have (the kit's default 120, the first long one 540, the helper's most 900): an entry
+    /// exactly as cl_quick writes it but with one of these, and not `askCap`, is out of date. A later move (to 0, no deadline) adds
+    /// nothing here: whatever `askCap` is, every other one is older.
+    static let earlierCaps: [Int] = [Waiting.Ask.defaultCap, 540, 600, 900]
+
+    /// The Ask entry is there exactly as cl_quick writes it, but with a cap other than `askCap`: it is out of date and gets rewritten.
     static func legacyCap(folder: AuthFolder, paths: WaitingPaths, profile id: String) -> Bool {
-        askCap != Waiting.Ask.defaultCap
-            && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask(id), cap: Waiting.Ask.defaultCap, folder: folder)
+        guard !Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask(id), cap: askCap, folder: folder) else { return false }
+        return earlierCaps.contains { $0 != askCap && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask(id), cap: $0, folder: folder) }
     }
 
-    /// An entry with the older cap is rewritten with the new one: the one Ask entry replaced (a backup of the settings first, in
-    /// cl_quick's folder). Only when it is there with the older cap, so nothing else is ever touched. Blocking (Claude Code's
+    /// An entry with an older cap is rewritten with the current one: the helper script first (the kit's own `writeHelper`, so a helper
+    /// that knows the new cap is what runs), then the one Ask entry replaced (a backup of the settings first, in cl_quick's folder). Only
+    /// when it is there with an older cap, so nothing else is ever touched. Blocking (Claude Code's
     /// version is asked): off the main thread. A running session keeps the hook it started with until it is restarted.
     static func upgradeCap(folder: AuthFolder, paths: WaitingPaths, profile id: String, claude: String?,
                            base: [String: String] = ProcessInfo.processInfo.environment, now: Date = Date(),
@@ -130,6 +137,7 @@ enum WaitingSetup {
         guard legacyCap(folder: folder, paths: paths, profile: id) else { return .success(false) }
         try? FileManager.default.createDirectory(at: paths.backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { paths.pruneBackups(id) }
+        guard Waiting.Ask.writeHelper(to: URL(fileURLWithPath: paths.askHelper)) else { return .failure(.files) }
         do {
             try Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask(id), cap: askCap, folder: folder,
                                     backup: paths.backup(id, "cap-ask", at: now), claudeVersion: v)

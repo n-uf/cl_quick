@@ -661,7 +661,12 @@ func waitingLogicChecks() {
             _ = try? Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask("capk"), cap: Waiting.Ask.defaultCap, folder: capFolder, backup: nil, claudeVersion: "2.1.335")
             check("cap: an entry with the older cap (120 s) still counts as on, so the app never turns off by itself",
                   WaitingSetup.legacyCap(folder: capFolder, paths: paths, profile: "capk") && WaitingSetup.state(folder: capFolder, paths: paths, profile: "capk", app: nil) == .on && text(capDir + "/settings.json").contains(" 120; exit 0"))
+            // the helper script on disk is an old one: the rewrite puts the kit's current one back, before the entry
+            let currentHelper = tmp.appendingPathComponent("current-ask-helper").path
+            _ = Waiting.Ask.writeHelper(to: URL(fileURLWithPath: currentHelper))
+            write(paths.askHelper, "#!/bin/zsh\n# an old helper\n", mode: 0o700)
             let up = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", now: Date(timeIntervalSince1970: 1_800_000_000), version: version)
+            check("cap: the rewrite also rewrites the helper script (the kit's own, owner only and runnable)", up == .success(true) && text(paths.askHelper) == text(currentHelper) && mode(paths.askHelper) == 0o700, "\(up)")
             let after = text(capDir + "/settings.json")
             let capBackups = names(paths.backups.path).filter { $0.contains("capk-cap-ask-") }
             check("cap: the older entry is rewritten (one entry, the new cap and timeout), a backup of the file as it was is kept",
