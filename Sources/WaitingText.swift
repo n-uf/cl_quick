@@ -358,11 +358,11 @@ enum WaitingTranscript {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
-    /// Cut at `n` characters with "…", made safe to draw (controls, bidi and invisibles as their codes) and masked.
+    /// Made safe to draw (controls, bidi and invisibles as their codes), masked, then cut at `n` characters with "…" (masked first, so a
+    /// cut can't leave half a secret that the mask no longer recognises).
     static func cap(_ s: String, _ n: Int) -> String {
-        let safe = Waiting.Ask.Display.make(s).full
-        let cut = safe.count > n ? String(safe.prefix(n)) + "…" : safe
-        return WaitingMask.text(cut)
+        let masked = WaitingMask.text(Waiting.Ask.Display.make(s).full)
+        return masked.count > n ? String(masked.prefix(n)) + "…" : masked
     }
 
     /// The look at a transcript file (its tail), or nothing.
