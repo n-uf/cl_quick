@@ -56,6 +56,7 @@
 //   --version
 
 import AppKit
+import Combine
 import SwiftUI
 
 let args = CommandLine.arguments
@@ -94,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The icon's fill: the default profile's usage (StatusIcon.swift).
     private var icon: QCStatusIcon?
     private let chat = QuickChat.shared
+    /// The profiles changing: "Waiting on you" follows them (WaitingModel).
+    private var waitingWatch: AnyCancellable?
 
     /// Before launch ends, so a Services request that launched the app finds its provider (Sources/Service.swift).
     func applicationWillFinishLaunching(_ note: Notification) {
@@ -135,6 +138,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chat.openSettings = { id in SettingsWindow.shared.show(profile: id) }
         chat.openAddAccount = { id in SettingsWindow.shared.show(profile: id, addAccount: true) }
         chat.start()
+        // "Waiting on you": for each profile that has it on, the sessions that wait for you and the permission requests (the
+        // listener runs only while a profile's switch is on, and the app runs)
+        func waitingProfiles(_ list: [Profile]) -> [WaitingProfile] {
+            list.map { WaitingProfile(id: $0.id, name: $0.name, folder: $0.path, isDefault: $0.isDefaultFolder) }
+        }
+        WaitingModel.shared.start(profiles: waitingProfiles(store.profiles))
+        waitingWatch = store.$profiles.dropFirst().sink { WaitingModel.shared.profilesChanged(waitingProfiles($0)) }
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // the bubble fills with the default profile's fuller limit (amber from 80%, crimson when full)
         icon = QCStatusIcon(button: it.button) { [chat] in store.profile(chat.settings.defaultProfile) ?? store.profiles.first }
@@ -153,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ note: Notification) {
         AccountSwitcher.shared.stopForQuit()          // a sign-in under way: its login and its window end with cl_quick
+        WaitingModel.shared.stop()          // no one listens from here on: Claude Code's own prompt stays
         chat.shutdown()
     }
 
