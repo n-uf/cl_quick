@@ -1371,6 +1371,10 @@ struct ChatCard: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelCatalog.changed)) { _ in modelsTick += 1 }
         .task { await lookAtVoice() }
+        // the keyboard's language is what "On this Mac" works for: a change of input source while the page is open looks again
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))) { _ in
+            Task { await lookAtVoice() }
+        }
     }
 
     /// Whether "On this Mac" can run here, looked at when the page opens (the language, macOS, the microphone's permission):
