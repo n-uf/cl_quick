@@ -62,12 +62,19 @@ final class FakeVoiceRun: QCVoiceRecognizing {
     init(_ l: Locale, _ i: Bool) { locale = l; installFirst = i }
     func start() { started += 1 }
     func stop() { stopped += 1 }
+    /// Something that happens while a stop waits (a new chat, say), 0.02 s into the wait.
+    var midFlush: (() -> Void)?
+    /// The real order: a result is delivered by a queued block on the main queue, and the flushed signal is queued after it (so
+    /// the wait can't end before the result has been delivered).
     func stopGracefully(within seconds: TimeInterval) {
         graceful += 1
+        if let during = midFlush { midFlush = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { during() } }
         guard let words = late else { return }
         late = nil
         var done = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + lateDelay) { self.onFinal?(words); done = true }
+        let at = DispatchTime.now() + lateDelay
+        DispatchQueue.main.asyncAfter(deadline: at) { self.onFinal?(words) }
+        DispatchQueue.main.asyncAfter(deadline: at) { done = true }
         let end = Date().addingTimeInterval(seconds)
         while !done, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
@@ -112,6 +119,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     let m = chat.model
     let keep = (mode: QuickChat.voiceMode, system: QuickChat.voiceSystem, make: QuickChat.voiceMake, timeout: QuickChat.voiceStartTimeout,
                 send: QCDictation.send, handles: QCDictation.handles, isOff: QCDictation.isOff)
+    let defaultMode = chat.voiceModeNow          // before any check sets its own: what the app itself reads under QCQuiet
     let mac = FakeMac()
     var mode = QCVoiceMode.auto
     var runs: [FakeVoiceRun] = []
@@ -163,7 +171,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     check("setting: the settings file holds the choice under voiceInput with the words' raw values",
           { var s = QuickChatSettings(); s.voiceInput = .onThisMac
             return String(data: (try? JSONEncoder().encode(s)) ?? Data(), encoding: .utf8)?.contains(#""voiceInput":"onThisMac""#) == true }())
-    check("setting: the checks never read this Mac's own settings (QCQuiet makes the default engine Dictation)", keep.mode() == .dictation)
+    check("setting: the checks never read this Mac's own settings (QCQuiet makes the default engine Dictation, read from the chat's own settings)", keep.mode == nil && defaultMode == .dictation)
     // (no defaults key named voiceEngine remains: Checks/panel.sh greps the sources for it, and for UserDefaults in Voice.swift)
 
     // the row's quiet line: what each choice says, and for On this Mac what it says when it can't run here
@@ -497,6 +505,15 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         check("stop: the button waits for the last words too, and commits them", r.graceful == 1 && r.stopped == 1 && !marked() && m.field == "button words and the end" && m.dictation == .off,
               m.field.debugDescription)
     } else { check("stop: a run for the button's last words", false) }
+    if let r = listening("old chat words") {
+        // a new chat while a stop waits for the last words: the run's late result must not land in the new chat's field
+        r.late = "and the late old words"
+        r.midFlush = { m.newChat() }
+        m.dictate(false)
+        spin(0.3)
+        check("stop: a new chat while a stop waits for the last words: the late words never reach the new chat's field",
+              m.field.isEmpty && !marked() && m.dictation == .off && r.stopped == 1 && r.graceful == 1, "\(m.field.debugDescription) \(marked()) \(r.stopped)")
+    } else { check("stop: a run for a new chat during the wait", false) }
     if let r = listening("slow words") {
         // a last result that comes after the window is dropped (the provisional words stay as they were)
         let was = QuickChat.voiceFlush
@@ -548,6 +565,36 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         p.quietKey = false
         runs[k].running()
         check("stop: ready with the keyboard elsewhere, it stops instead of listening to another window", m.dictation == .off && runs[k].stopped == 1 && !m.isDictationActive)
+        p.makeKey(); p.focusField(); spin(0.1)
+        // …except the very first press: macOS's microphone question took the keyboard and the person answered it
+        mac.mic = .undetermined
+        let j = runs.count
+        m.dictate(true); spinUntil(5) { runs.count == j + 1 }
+        p.quietKey = false
+        runs[j].running()
+        check("first press: the microphone question was asked, so the panel takes the keyboard back and listens", m.dictation == .on && p.isKeyWindow && runs[j].stopped == 0,
+              "\(m.dictation) \(p.isKeyWindow)")
+        m.dictate(false)
+        mac.mic = .granted
+        // …and a failure of that first press still falls back to Dictation with the keyboard elsewhere
+        sent = []
+        mac.mic = .undetermined
+        let i = runs.count
+        m.dictate(true); spinUntil(5) { runs.count == i + 1 }
+        p.quietKey = false
+        runs[i].fail(.microphoneDenied)
+        waitDictationSent()
+        check("first press: refused at macOS's question, Dictation starts even with the keyboard elsewhere", sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine) == "dictation(microphone denied)",
+              "\(sent.count) \(voiceWords(m.voiceEngine))")
+        m.dictate(false)
+        mac.mic = .granted
+        p.makeKey(); p.focusField(); spin(0.1)
+        // a press after the question was answered is an ordinary one again (no exception)
+        let h = runs.count
+        m.dictate(true); spinUntil(5) { runs.count == h + 1 }
+        p.quietKey = false
+        runs[h].running()
+        check("first press: the exception is that press's only, the next one ends on a lost keyboard", m.dictation == .off && runs[h].stopped == 1)
         p.makeKey(); p.focusField(); spin(0.1)
     }
 
