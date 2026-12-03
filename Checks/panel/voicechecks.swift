@@ -23,12 +23,18 @@ final class FakeMac {
     var installedIDs: Set<String> = ["en-US", "en-GB", "de-DE"]
     var asked: [Locale] = [], installs: [Locale] = []
     var supportedCalls = 0
+    /// Seconds the Mac takes to say which locales are supported (a slow engine choice).
+    var slow = 0.0
 
     var system: QCVoiceSystem {
         QCVoiceSystem(
             osSupported: { self.os }, available: { self.available },
             keyboardLanguage: { self.keyboard }, preferred: { self.preferred },
-            supported: { want in self.supportedCalls += 1; self.asked.append(want); return self.resolve(want) },
+            supported: { want in
+                self.supportedCalls += 1; self.asked.append(want)
+                if self.slow > 0 { try? await Task.sleep(nanoseconds: UInt64(self.slow * 1_000_000_000)) }
+                return self.resolve(want)
+            },
             installed: { self.installedIDs.contains($0.identifier(.bcp47)) },
             mic: { self.mic }, install: { self.installs.append($0) })
     }
@@ -48,10 +54,23 @@ final class FakeVoiceRun: QCVoiceRecognizing {
     var onFinal: ((String) -> Void)?
     var onFail: ((QCVoiceFailure) -> Void)?
     let locale: Locale, installFirst: Bool
-    var started = 0, stopped = 0
+    var started = 0, stopped = 0, graceful = 0
+    /// What the analyzer still delivers after a user's stop, and how long after it: `stopGracefully` waits for it like the real
+    /// run does (the run loop keeps running), up to its window.
+    var late: String?
+    var lateDelay = 0.05
     init(_ l: Locale, _ i: Bool) { locale = l; installFirst = i }
     func start() { started += 1 }
     func stop() { stopped += 1 }
+    func stopGracefully(within seconds: TimeInterval) {
+        graceful += 1
+        guard let words = late else { return }
+        late = nil
+        var done = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + lateDelay) { self.onFinal?(words); done = true }
+        let end = Date().addingTimeInterval(seconds)
+        while !done, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+    }
     func running() { onRunning?() }
     func heard(_ s: String) { onVolatile?(s) }
     func said(_ s: String) { onFinal?(s) }
@@ -122,7 +141,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     func reset() {
         mac.os = true; mac.available = true; mac.mic = .granted; mac.keyboard = "en"; mac.preferred = ["en-US"]
         mac.supportedIDs = ["en-US", "en-GB", "de-DE"]; mac.installedIDs = ["en-US", "en-GB", "de-DE"]
-        mac.asked = []; mac.installs = []; mac.supportedCalls = 0
+        mac.asked = []; mac.installs = []; mac.supportedCalls = 0; mac.slow = 0
     }
 
     // ── the trial switch's words ────────────────────────────────────────────────────────────────────────────────────────
@@ -375,21 +394,52 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         chat.open(); spin(0.3); p.makeKey(); p.focusField()
     } else { check("stop: a run for hide", false) }
     if let r = listening("partial four") {
-        // what the model reads right after Send's own stop: the field as the message will take it
+        // the last words: the analyzer delivers one more final result just after the stop (inside the 0.5 s window); Send
+        // waits for it, so the message holds it. (A stand-in `claude` that never answers keeps the turn on screen.)
+        let askKept = m.resolveClaude
+        m.resolveClaude = { _ in }
+        defer { m.resolveClaude = askKept }
+        r.late = "partial four and the last words"
         var readAfterStop: String?
         let stop = m.dictate
         m.dictate = { on in stop(on); if !on, readAfterStop == nil { readAfterStop = m.field } }
         m.send()
         m.dictate = stop
-        check("stop: Send ends it first, so the message is read with the provisional words, and nothing is left marked",
-              m.dictation == .off && r.stopped == 1 && !marked() && readAfterStop == "partial four",
-              "\(String(describing: readAfterStop))")
+        let sentText = (m.turns.map(\.question) + m.queued.map(\.question)).first
+        check("stop: Send ends it first and waits for the last words, so the message is read with them, and nothing is left marked",
+              m.dictation == .off && r.stopped == 1 && r.graceful == 1 && !marked() && readAfterStop == "partial four and the last words",
+              "\(String(describing: readAfterStop)) \(r.graceful)")
+        check("stop: …and the message that is sent has those words", sentText == "partial four and the last words", "\(String(describing: sentText)) \(m.turns.count) \(m.queued.count)")
         m.newChat(); spin(0.2)
     } else { check("stop: a run for send", false) }
     if let r = listening("partial five") {
+        r.late = "never waited for"
         m.newChat()
-        check("stop: a new chat ends it", m.dictation == .off && r.stopped == 1 && !marked())
+        check("stop: a new chat ends it at once (no waiting for last words)", m.dictation == .off && r.stopped == 1 && r.graceful == 0 && !marked() && m.field.isEmpty,
+              "\(r.graceful) \(m.field.debugDescription)")
     } else { check("stop: a run for a new chat", false) }
+    if let r = listening("button words") {
+        r.late = "button words and the end"
+        m.dictate(false)
+        check("stop: the button waits for the last words too, and commits them", r.graceful == 1 && r.stopped == 1 && !marked() && m.field == "button words and the end" && m.dictation == .off,
+              m.field.debugDescription)
+    } else { check("stop: a run for the button's last words", false) }
+    if let r = listening("slow words") {
+        // a last result that comes after the window is dropped (the provisional words stay as they were)
+        let was = QuickChat.voiceFlush
+        QuickChat.voiceFlush = 0.1
+        defer { QuickChat.voiceFlush = was }
+        r.late = "too late"; r.lateDelay = 0.6
+        m.dictate(false)
+        spin(0.8)
+        check("stop: a last result later than the window is dropped, the words shown stay", m.field == "slow words" && !marked() && r.stopped == 1, m.field.debugDescription)
+    } else { check("stop: a run for the window", false) }
+    if let r = listening("hidden words") {
+        r.late = "never waited for"
+        chat.hide()
+        check("stop: hiding ends it at once too", r.graceful == 0 && r.stopped == 1 && !marked() && m.field == "hidden words", m.field.debugDescription)
+        chat.open(); spin(0.3); p.makeKey(); p.focusField()
+    } else { check("stop: a run for hide at once", false) }
     if let r = listening("partial six") {
         p.onKeyLost()
         check("stop: the panel losing the keyboard ends a listening run (its words stay)", m.dictation == .off && r.stopped == 1 && !marked() && m.field == "partial six")
@@ -417,8 +467,15 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         p.onKeyLost()
         check("stop: the keyboard leaving during a start doesn't cancel it", m.dictation == .starting && runs.last?.stopped == 0)
         runs.last?.running()
-        check("stop: and it listens after", m.dictation == .on)
+        check("stop: and when the panel has the keyboard again it listens", m.dictation == .on)
         m.dictate(false)
+        // …but a run that is ready while the panel still hasn't the keyboard (the question was answered elsewhere) doesn't listen
+        let k = runs.count
+        m.dictate(true); spinUntil(5) { runs.count == k + 1 }
+        p.quietKey = false
+        runs[k].running()
+        check("stop: ready with the keyboard elsewhere, it stops instead of listening to another window", m.dictation == .off && runs[k].stopped == 1 && !m.isDictationActive)
+        p.makeKey(); p.focusField(); spin(0.1)
     }
 
     // ── errors fall back to Dictation ───────────────────────────────────────────────────────────────────────────────────
@@ -451,6 +508,79 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         spinUntil(5) { !sent.isEmpty }
         check("fallback: a run that never listens gives way to Dictation", runs[n].stopped == 1 && sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine).hasPrefix("dictation(failed"),
               voiceWords(m.voiceEngine))
+        m.dictate(false)
+    }
+    // the whole start is timed, the engine choice included (a Mac that is slow to answer)
+    sent = []
+    do {
+        let was = QuickChat.voiceStartTimeout
+        QuickChat.voiceStartTimeout = 0.15
+        defer { QuickChat.voiceStartTimeout = was; mac.slow = 0 }
+        let n = runs.count
+        mac.slow = 0.7
+        m.dictate(true)
+        spinUntil(5) { !sent.isEmpty }
+        check("fallback: an engine choice that takes too long gives way to Dictation", sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine) == "dictation(failed: didn't start in time)",
+              "\(sent.count) \(voiceWords(m.voiceEngine))")
+        spin(1.0)
+        check("fallback: …and the choice that comes in late starts nothing", runs.count == n && voiceWords(m.voiceEngine) == "dictation(failed: didn't start in time)", "\(runs.count) \(n)")
+        m.dictate(false)
+    }
+    // …but while macOS's microphone question is up the time is the user's
+    sent = []
+    do {
+        let was = QuickChat.voiceStartTimeout
+        QuickChat.voiceStartTimeout = 0.2
+        defer { QuickChat.voiceStartTimeout = was; mac.mic = .granted }
+        mac.mic = .undetermined
+        let n = runs.count
+        m.dictate(true); spinUntil(5) { runs.count == n + 1 }
+        spin(0.8)
+        check("fallback: while the microphone question is undecided there is no fallback (a few rounds of the watch pass)", m.dictation == .starting && runs[n].stopped == 0 && sent.isEmpty,
+              "\(m.dictation) \(runs[n].stopped) \(sent.count)")
+        mac.mic = .denied
+        spinUntil(5) { !sent.isEmpty }
+        check("fallback: …and once it is decided with no listening run it gives way to Dictation", runs[n].stopped == 1 && sent.first?.0 == QCDictation.start, "\(runs[n].stopped) \(sent.count)")
+        m.dictate(false)
+    }
+    // no audio input: a tap on 0 Hz / 0 channels would raise an exception nothing catches, so it is refused before any tap
+    do {
+        check("input: no audio input (0 Hz or no channels) is not usable, a normal one is",
+              !QCVoice.usableInput(sampleRate: 0, channelCount: 0) && !QCVoice.usableInput(sampleRate: 48000, channelCount: 0) && !QCVoice.usableInput(sampleRate: 0, channelCount: 1)
+                && QCVoice.usableInput(sampleRate: 48000, channelCount: 1) && QCVoice.usableInput(sampleRate: 16000, channelCount: 2))
+        var thrown: QCVoiceFailure?
+        do { try QCVoice.requireInput(sampleRate: 0, channelCount: 0) } catch { thrown = error as? QCVoiceFailure }
+        var fine = true
+        do { try QCVoice.requireInput(sampleRate: 44100, channelCount: 1) } catch { fine = false }
+        check("input: the guard throws noAudioFormat for it (the run reports that, and Dictation takes over), and nothing for a usable one", thrown == .noAudioFormat && fine, "\(String(describing: thrown))")
+        sent = []
+        if let r = listening("") {
+            r.fail(.noAudioFormat)
+            waitDictationSent()
+            check("input: with no audio input the voice falls back to Dictation", r.stopped == 1 && sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine) == "dictation(failed: no audio format)",
+                  "\(sent.count) \(voiceWords(m.voiceEngine))")
+            m.dictate(false)
+        } else { check("input: a run for no audio input", false) }
+    }
+    // an error while the panel has lost the keyboard: stop, but Dictation (which follows the keyboard) doesn't start
+    sent = []
+    if let r = listening("kept words") {
+        p.quietKey = false
+        r.fail(.other("boom"))
+        spin(0.3)
+        check("fallback: with the keyboard elsewhere the run just stops (its words stay), Dictation isn't started",
+              r.stopped == 1 && sent.isEmpty && m.dictation == .off && m.field == "kept words" && voiceWords(m.voiceEngine) == "dictation(failed: boom)", "\(sent.count) \(m.dictation)")
+        p.makeKey(); p.focusField(); spin(0.1)
+    } else { check("fallback: a run for the keyboard elsewhere", false) }
+    // an input method's composition is committed when the voice starts, so the words don't land inside it
+    do {
+        m.field = ""; spin(0.1); refocus()
+        tv.setMarkedText("ime", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        let n = runs.count
+        m.dictate(true); spinUntil(5) { runs.count == n + 1 }
+        check("start: an input method's composition in the field is committed first", !marked() && m.field == "ime", m.field.debugDescription)
+        runs[n].running(); runs[n].heard("words")
+        check("start: …and the words follow it", marked() && m.field == "ime words", m.field.debugDescription)
         m.dictate(false)
     }
     // the trial switch `transcriber`: no timeout (assets may be installing), and the run is told to install first
@@ -500,6 +630,11 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     mac.os = false
     chat.refreshVoiceEngine()
     check("preview: an older macOS needs no look", voiceWords(m.voiceEngine) == "dictation(oldMacOS)")
+    m.voiceEngine = nil
+    check("button: before any look the mic shows the mark on an older macOS (Dictation is the only engine), none on macOS 26", m.micEngine == .dictation)
+    mac.os = true
+    check("button: …and none on macOS 26 and later (nothing flashes in when the look arrives)", m.micEngine == .transcriber)
+    mac.os = false
     reset(); mode = .dictation
     chat.refreshVoiceEngine()
     check("preview: the switch's dictation too", voiceWords(m.voiceEngine) == "dictation(chosen)")
@@ -536,12 +671,12 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
                 check("mark: the mark shows while the mic is \(state) too, and is the same muted dot", n > 100 && n < 260 && mutedGrey(rgb(b, dotX, dotY)), "\(n) \(rgb(b, dotX, dotY))")
             } else { check("mark: \(state) draws", false) }
         }
-        check("mark: nothing but the mark changed in the model's words: SpeechTranscriber keeps today's tooltip and label",
+        check("mark: SpeechTranscriber keeps today's tooltip and label at rest and while listening, and says \"Starting…\" while it starts",
               QCMicButton.words(state: .off, engine: .transcriber) == ("Dictate (⌘D)", "Dictate")
-                && QCMicButton.words(state: .starting, engine: .transcriber) == ("Starting Dictation…", "Starting dictation")
+                && QCMicButton.words(state: .starting, engine: .transcriber) == ("Starting…", "Starting")
                 && QCMicButton.words(state: .on, engine: .transcriber) == ("Stop dictation (⌘D)", "Stop dictation"))
-        check("mark: with Dictation the resting tooltip and VoiceOver label say \"Dictation (macOS)\", the other states keep their words",
-              QCMicButton.words(state: .off, engine: .dictation) == ("Dictation (macOS)", "Dictation (macOS)")
+        check("mark: with Dictation the resting tooltip says \"Dictation (macOS) · ⌘D\" and the VoiceOver label \"Dictation (macOS)\", the other states keep their words",
+              QCMicButton.words(state: .off, engine: .dictation) == ("Dictation (macOS) · ⌘D", "Dictation (macOS)")
                 && QCMicButton.words(state: .on, engine: .dictation) == ("Stop dictation (⌘D)", "Stop dictation")
                 && QCMicButton.words(state: .starting, engine: .dictation) == ("Starting Dictation…", "Starting dictation"))
         check("mark: the engine value maps to the button (SpeechTranscriber: none; Dictation, whatever the reason: the mark)",

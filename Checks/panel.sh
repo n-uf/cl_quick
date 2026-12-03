@@ -14,6 +14,13 @@ if sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -nE 'AVAudioFile|AVAsse
   echo "FAIL voice lint: Sources/Voice.swift touches a file (the lines above): audio and text stay in memory"
   exit 1
 fi
+# …and so does the voice part of Sources/Chat.swift (from `dictate(_ on:` to `dictationEntered`: the engine choice, the run's
+# wiring, the fallback)
+if awk '/func dictate\(_ on: Bool/ { on = 1 } /func dictationEntered/ { on = 0 } on' "$repo/Sources/Chat.swift" | sed -e 's://.*$::' \
+    | grep -nE 'AVAudioFile|AVAssetWriter|AVAssetExportSession|FileHandle|FileManager|NSTemporaryDirectory|createFile|\.write\(|writeToFile|URL\(fileURLWithPath|outputFileURL|SFSpeechURLRecognitionRequest'; then
+  echo "FAIL voice lint: the voice part of Sources/Chat.swift touches a file (the lines above): audio and text stay in memory"
+  exit 1
+fi
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 build_modules "$out/modules-panel" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-panel")
