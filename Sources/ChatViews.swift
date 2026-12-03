@@ -1062,7 +1062,7 @@ struct QCControls: View {
             }
             QCIconButton(symbol: "camera", help: "Screenshot", enabled: model.canShoot) { model.takeScreenshot() }
                 .qcPointingHand()
-            QCMicButton(state: model.dictation.micState, engine: model.voiceEngine?.micEngine ?? .transcriber) { model.dictate(model.dictation == .off) }
+            QCMicButton(state: model.dictation.micState, engine: model.micEngine) { model.dictate(model.dictation == .off) }
                 .qcMark("mic")
             // images or files alone are a message; so are ones still being read (they go with it)
             let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty
