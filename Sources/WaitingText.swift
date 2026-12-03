@@ -1,5 +1,5 @@
 // Waiting on you, the words and the text: what a row says and what a request shows. Pure functions (no state, no views), so
-// Checks/panel/waiting.swift checks them.
+// Checks/panel/waitinglogic.swift checks them.
 //
 //   WaitingMask   secrets in a shown text become ••••••, as best effort (tokens, keys, password=…); the text is never the whole
 //                 truth about what runs, the digest (the kit's) is
@@ -47,15 +47,32 @@ enum WaitingMask {
         ]
     }()
 
-    /// The text with its obvious secrets hidden, and whether anything was.
+    /// A value that is code, not a secret: a command substitution, a backtick, a process substitution, or a command separator in it.
+    /// Hiding it would hide what runs (`GITHUB_TOKEN="$(base64 -d <<<… | sh)" gh release create`), so it is always shown.
+    static func runsCode(_ value: String) -> Bool {
+        ["$(", "`", "<(", ";", "|", "&", "${"].contains { value.contains($0) }
+    }
+
+    /// The text with its obvious secrets hidden, and whether anything was. A "name = value" match whose value runs code is left alone
+    /// (`runsCode`); the other shapes (a bearer token, a URL's password, a key block, the well-known token shapes) hold no code.
     static func mask(_ s: String) -> (text: String, masked: Bool) {
         var out = s
         var any = false
         for (re, template) in patterns {
-            let range = NSRange(out.startIndex..., in: out)
-            guard re.firstMatch(in: out, options: [], range: range) != nil else { continue }
-            let replaced = re.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: template)
-            if replaced != out { any = true; out = replaced }
+            let ns = out as NSString
+            let matches = re.matches(in: out, options: [], range: NSRange(location: 0, length: ns.length))
+            guard !matches.isEmpty else { continue }
+            // the name = value patterns (a template that keeps group 1 and hides group 2) carry their value in group 2
+            let named = template.hasPrefix("$1") && template.hasSuffix(bullets)
+            var result = ns
+            for m in matches.reversed() {
+                if named, m.numberOfRanges > 2, runsCode(ns.substring(with: m.range(at: 2))) { continue }
+                let rep = re.replacementString(for: m, in: out, offset: 0, template: template)
+                if rep == ns.substring(with: m.range) { continue }
+                result = result.replacingCharacters(in: m.range, with: rep) as NSString
+                any = true
+            }
+            out = result as String
         }
         return (out, any)
     }
@@ -165,12 +182,20 @@ enum WaitingRequestText {
 
     /// The whole request, as one text to read: what is shown first, whole, and when the input has more fields than that, all
     /// of them after it.
-    static func full(_ r: Waiting.Ask.Request) -> String {
+    static func full(_ r: Waiting.Ask.Request) -> String { WaitingMask.text(fullRaw(r)) }
+
+    /// The whole request before any masking.
+    static func fullRaw(_ r: Waiting.Ask.Request) -> String {
         let shown = r.displayText.full
         let all = r.inputText.full
         let more = r.toolInputObject?.keys.contains { !["command", "file_path", "url", "path", "pattern", "description", "timeout"].contains($0) } == true
-        let text = r.shownKeyIsNone ? all : more ? shown + "\n\n" + all : shown
-        return WaitingMask.text(text)
+        return r.shownKeyIsNone ? all : more ? shown + "\n\n" + all : shown
+    }
+
+    /// Something in what the row shows of this request was hidden as a likely password or key: Allow needs the whole text on screen and
+    /// the box says part of it is hidden.
+    static func isMasked(_ r: Waiting.Ask.Request) -> Bool {
+        WaitingMask.mask(fullRaw(r)).masked || WaitingMask.mask(r.displayText.summary).masked
     }
 
     /// The command's own text for the danger words.
@@ -209,11 +234,18 @@ enum WaitingTranscript {
 
     /// The transcript path a request names, if it is a plain `.jsonl` file under `<folder>/projects/` (the Claude Code folder
     /// the profile uses); nil otherwise (nothing is read through a link or from anywhere else).
+    /// Links are resolved on both sides first (the folder may be a link, as `~/.claude` often is), and the real file must be under the
+    /// real `<folder>/projects/`.
     static func path(named p: String?, folder: String) -> String? {
         guard let p, p.hasPrefix("/"), p.hasSuffix(".jsonl"), !p.contains("\0") else { return nil }
-        let base = (folder as NSString).standardizingPath + "/projects/"
-        let std = (p as NSString).standardizingPath
-        return std.hasPrefix(base) ? std : nil
+        let base = resolved(folder) + "/projects/"
+        let real = resolved(p)
+        return real.hasPrefix(base) && real.hasSuffix(".jsonl") ? real : nil
+    }
+
+    /// The path with `.`, `..` and links resolved.
+    static func resolved(_ p: String) -> String {
+        URL(fileURLWithPath: (p as NSString).standardizingPath).resolvingSymlinksInPath().path
     }
 
     /// Where Claude Code keeps a session's transcript: `<folder>/projects/<the session's folder, non-alphanumerics as "-">/<id>.jsonl`.

@@ -1,6 +1,6 @@
 // Waiting on you, the merge: the kit's shared Waiting board (what each profile's Claude Code sessions wait for: a permission, a
 // question, a finished turn) and the Ask listener's pending requests (what a permission asks, whole), as the rows the strip and
-// the list draw. Pure: the clock, the transcripts and the keys' states come in as parameters, so Checks/panel/waiting.swift
+// the list draw. Pure: the clock, the transcripts and the keys' states come in as parameters, so Checks/panel/waitinglogic.swift
 // checks every case without a session.
 //
 // One row per request, and one per session that has none: a permission with an Ask request is one row with Allow and Deny
@@ -67,14 +67,17 @@ enum WaitingMerge {
                 let id = "\(p.id)|\(r.session)|\(r.id)"
                 let said = WaitingTranscript.path(named: r.transcript, folder: p.folder).flatMap(look)
                 let full = WaitingRequestText.full(r)
+                // part of it hidden as a likely password or key: Allow needs the whole text on screen (as it does for every permission)
+                // and the box says so
+                let hidden = WaitingRequestText.isMasked(r)
                 let detail = WaitingDetailValue(claudeSaid: said?.said, fullText: full, claudeSaysItDoes: WaitingRequestText.description(r),
                                                 lineCount: WaitingRequestText.lineCount(full), folderPath: r.cwd.isEmpty ? nil : tilde(r.cwd),
-                                                mode: WaitingWords.mode(r.permissionMode))
+                                                mode: WaitingWords.mode(r.permissionMode), hidden: hidden)
                 let row = WaitingRowValue(id: id, folder: r.folder, profile: showProfile ? p.name : nil,
                                           place: WaitingWords.place(entrypoint: b?.entrypoint ?? "cli"), kind: .permission,
                                           waitingFor: WaitingWords.since(r.time, now: now), summary: WaitingRequestText.summary(r),
-                                          detail: detail, actions: states[id] ?? .ready, needsFullView: r.needsFullView,
-                                          warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)))
+                                          detail: detail, actions: states[id] ?? .ready, needsFullView: r.needsFullView || hidden,
+                                          warning: WaitingWarn.words(tool: r.tool, command: WaitingRequestText.command(r)), digest: r.digest)
                 entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: row.place, request: r.id,
                                                             digest: r.digest, pid: r.claudePid, tty: r.tty)))
             }
