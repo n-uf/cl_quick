@@ -1,4 +1,4 @@
-// cl_quick_ui: the quick chat's colour and size tokens. Claude's own dark colours, and the spacing the bar and the chat
+// The UI module (Modules/ui): the quick chat's colour and size tokens. Claude's own dark colours, and the spacing the bar and the chat
 // window keep (diagrams/cl-quick-chat-design.html in the design notes). Values only: no state, no app types.
 
 import SwiftUI

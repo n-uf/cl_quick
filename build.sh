@@ -2,6 +2,7 @@
 # Build cl_quick and install it into /Applications.
 #   ./build.sh               build, install, open it
 #   ./build.sh --no-install  build into ./build only
+#   ./build.sh --clean       (with either) wipe ./build and rebuild every module, ignoring the content stamps
 #   ./build.sh --check-signing  the code signing plan (identity, notary profile, what it would sign), nothing is built
 # One small program: a menu bar app (no Dock icon), signed ad hoc, as released too (scripts/release.sh packages the app
 # this builds), unless CL_SIGN_ID names a Developer ID identity (scripts/signing.sh, docs/signing.md).
@@ -12,7 +13,13 @@ out="$here/build"
 name="cl_quick"
 dest="/Applications"
 install=1
-[ "${1:-}" = "--no-install" ] && install=0
+modules_clean=0          # --clean: wipe build/ and rebuild every module, ignoring the content stamps (scripts/modules.sh)
+for a in "$@"; do
+  case "$a" in
+    --no-install) install=0 ;;
+    --clean) modules_clean=1 ;;
+  esac
+done
 if [ "${1:-}" = "--check-signing" ]; then . "$here/scripts/signing.sh"; check_signing; exit 0; fi
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
@@ -20,7 +27,9 @@ if [ "${1:-}" = "--check-signing" ]; then . "$here/scripts/signing.sh"; check_si
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 
-rm -rf "$out"; mkdir -p "$out"
+# build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
+[ "$modules_clean" = 1 ] && rm -rf "$out"
+mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app"
 # The shared modules (ProfileCore, Runs, ClaudeAuth with ClaudeSignIn, and AddressPrivacy) from the vendored cl_kit tag
 # (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh); never the Keychain read. Then cl_quick's own UI
 # module, cl_quick_ui (UI/, scripts/ui.sh), the same way, before Sources/ and linked with it.
