@@ -2130,6 +2130,7 @@ final class QuickChat {
         guard let p = panel, p.isVisible else { return }
         endVoice()
         voiceAsked = false
+        voicePreview += 1          // a look still under way (from an earlier stop) is about an older state: it must not overwrite this start's engine
         let mode = voiceModeNow
         // Dictation as ever, with nothing asked of SpeechTranscriber: the switch says so, or macOS is older than 26
         if mode == .dictation || !Self.voiceSystem.osSupported() {
