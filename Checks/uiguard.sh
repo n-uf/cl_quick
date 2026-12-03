@@ -219,6 +219,7 @@ cat > "$work/mod/Ok.swift" <<'EOF'
 import SwiftUI
 import AppKit
 import Foundation
+import cl_ui
 import ProfileCore
 import AddressPrivacy
 import MenuRows
@@ -236,7 +237,7 @@ let multi = """
 let fonts = NSFontManager.shared
 let colours = NSColorPanel.shared
 EOF
-if "$lint" "$work/mod" > /dev/null 2>&1; then pass "the import lint accepts the allowed imports, words in comments and strings, and NSFontManager/NSColorPanel .shared"; else fail "the import lint refused allowed code: $("$lint" "$work/mod" 2>&1)"; fi
+if "$lint" "$work/mod" > /dev/null 2>&1; then pass "the import lint accepts the allowed imports (cl_ui among them), words in comments and strings, and NSFontManager/NSColorPanel .shared"; else fail "the import lint refused allowed code: $("$lint" "$work/mod" 2>&1)"; fi
 
 rm -rf "$work" "$work.standin.txt" "$repo/build/checks/uiguard-stamp"
 [ "$fails" = 0 ] && echo "uiguard: all passed" || echo "uiguard: $fails FAILED"
