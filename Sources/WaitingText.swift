@@ -47,10 +47,12 @@ enum WaitingMask {
         ]
     }()
 
-    /// A value that is code, not a secret: a command substitution, a backtick, a process substitution, or a command separator in it.
-    /// Hiding it would hide what runs (`GITHUB_TOKEN="$(base64 -d <<<… | sh)" gh release create`), so it is always shown.
+    /// A value that is code, not a secret: a command substitution, a backtick, a process substitution, a command separator, a
+    /// parenthesis (a call: `api_key=eval(atob('…'))`), a redirection or a line break in it. Hiding it would hide what runs
+    /// (`GITHUB_TOKEN="$(base64 -d <<<… | sh)" gh release create`), so it is always shown. (Chosen over "no Allow when anything is
+    /// masked": a real secret is a plain word, and this keeps the view unchanged; a masked row still needs its whole text on screen.)
     static func runsCode(_ value: String) -> Bool {
-        ["$(", "`", "<(", ";", "|", "&", "${"].contains { value.contains($0) }
+        ["$(", "`", "<(", ";", "|", "&", "${", "(", ")", "<", ">", "\n", "\r"].contains { value.contains($0) }
     }
 
     /// The text with its obvious secrets hidden, and whether anything was. A "name = value" match whose value runs code is left alone
