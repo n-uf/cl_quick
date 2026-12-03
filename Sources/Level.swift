@@ -1,33 +1,33 @@
 // Level: a profile's week (and 5-hour limit) as Claude Code reported it after the last answer on it (what is kept, and
 // how a report changes it), and how it shows: by ProfileCore's rules (cl_kit), the same as cl_audit's. Its time words,
 // its colour level (green, amber from 50%, red from 80%, crimson from 95%), its ages (fresh, last known, not shown), what
-// holds the account back and the week-only rule are the kit's (ProfileDisplay); only the colours themselves and the
-// words around them are cl_quick's.
+// holds the account back and the week-only rule are the kit's (ProfileDisplay); the colours themselves are cl_ui's
+// (LevelInk); only the words around them are cl_quick's.
 
 import AppKit
 import ProfileCore
 import Runs
 import SwiftUI
+import cl_ui
 import quick_ui
 
-/// The level colours under cl_audit's names, which Faces.swift uses as it is. Which one a share takes is ProfileCore's
-/// one level rule (Level.of).
-enum Painter {
-    static let green = NSColor(srgbRed: 0x22 / 255, green: 0xc5 / 255, blue: 0x5e / 255, alpha: 1)
-    static let amber = NSColor(srgbRed: 0xf5 / 255, green: 0x9e / 255, blue: 0x0b / 255, alpha: 1)
-    static let red = NSColor(srgbRed: 0xef / 255, green: 0x44 / 255, blue: 0x44 / 255, alpha: 1)
-    static let crimson = NSColor(displayP3Red: 0xeb / 255, green: 0x44 / 255, blue: 0x5b / 255, alpha: 1)
-    static let grey = NSColor(srgbRed: 0x6b / 255, green: 0x72 / 255, blue: 0x80 / 255, alpha: 1)
-    /// A level's colour: grey for none (no number, or old numbers).
-    static func color(_ level: Level) -> NSColor {
+extension LevelTone {
+    /// ProfileCore's level as the look draws it: none (no number, or old numbers) is grey.
+    init(_ level: Level) {
         switch level {
-        case .none: return grey
-        case .green: return green
-        case .amber: return amber
-        case .red: return red
-        case .crimson: return crimson
+        case .none: self = .grey
+        case .green: self = .green
+        case .amber: self = .amber
+        case .red: self = .red
+        case .crimson: self = .crimson
         }
     }
+}
+
+/// The level colours are cl_ui's `LevelInk`; which one a share takes is ProfileCore's one level rule (Level.of).
+extension LevelInk {
+    /// A level's colour: grey for none (no number, or old numbers).
+    static func color(_ level: Level) -> NSColor { color(LevelTone(level)) }
     static func color(_ p: Double?, stale: Bool) -> NSColor { color(Level.of(p, stale: stale)) }
     /// One of twelve segments (0 = first): six green, three amber, two red, the last crimson.
     static func segment(_ i: Int) -> NSColor { i < 6 ? green : i < 9 ? amber : i < 11 ? red : crimson }
@@ -200,7 +200,7 @@ struct QuickChatLevel: Codable, Equatable {
     }
 
     /// A share's colour (never grey: the chat draws only numbers that are the account's now).
-    static func color(_ p: Double?) -> Color { Color(nsColor: Painter.color(p, stale: false)) }
+    static func color(_ p: Double?) -> Color { Color(nsColor: LevelInk.color(p, stale: false)) }
     static func pct(_ p: Double?) -> String { p.map { "\(Int($0.rounded()))%" } ?? "–" }
 }
 

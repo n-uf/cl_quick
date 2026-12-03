@@ -14,6 +14,7 @@
 import AppKit
 import Combine
 import ProfileCore
+import cl_ui
 
 /// What the icon shows, as numbers and words (the image is drawn from it; the checks read it).
 struct QCStatusIconState: Equatable {
@@ -77,7 +78,7 @@ enum QCStatusIconImage {
     /// The icon for a state. Plain (no colour) it is a template image, so macOS draws it in the menu bar's colour; amber
     /// and crimson ones aren't, and draw the outline in the label colour of the menu bar they are drawn on.
     static func image(_ s: QCStatusIconState) -> NSImage {
-        let colour: NSColor? = s.full ? Painter.crimson : s.warn ? amber : nil
+        let colour: NSColor? = s.full ? LevelInk.crimson : s.warn ? amber : nil
         let img = NSImage(size: size, flipped: true) { _ in
             let ink = colour == nil ? NSColor.black : NSColor.labelColor
             let path = bubble()

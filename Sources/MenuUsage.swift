@@ -27,6 +27,7 @@ import AppKit
 import ClaudeAuth
 import Combine
 import MenuRows
+import cl_ui
 import ProfileCore
 import Runs
 
@@ -55,7 +56,7 @@ struct QCMenuProfile: Equatable {
         /// Last known, not now (no longer fresh by QuickChatLevel.ages): drawn grey.
         var stale = false
         /// The level's colour (cl_audit's: green, amber from 50%, red from 80%, crimson from 95%); grey when stale.
-        var colour: NSColor { Painter.color(p, stale: stale) }
+        var colour: NSColor { LevelInk.color(p, stale: stale) }
         var text: String { [label, share, resets].filter { !$0.isEmpty }.joined(separator: " ") }
     }
 
@@ -371,10 +372,10 @@ final class QCMenuUsageBlock: NSView {
         NSColor.labelColor.withAlphaComponent(0.12).setFill()
         NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
         guard let p, p > 0 else { return }
-        let c = Painter.color(p, stale: stale)
+        let c = LevelInk.color(p, stale: stale)
         let w = max(r.height, r.width * CGFloat(min(100, p)) / 100)
         let fill = NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY, width: w, height: r.height), xRadius: r.height / 2, yRadius: r.height / 2)
-        NSGradient(starting: c.withAlphaComponent(c == Painter.crimson ? 1 : 0.7), ending: c)?.draw(in: fill, angle: 0)
+        NSGradient(starting: c.withAlphaComponent(c == LevelInk.crimson ? 1 : 0.7), ending: c)?.draw(in: fill, angle: 0)
     }
 
     override func draw(_ dirty: NSRect) {
@@ -382,9 +383,9 @@ final class QCMenuUsageBlock: NSView {
         let x0 = Self.padX
         // the header: the profile's dot (the colour of its fuller limit), its name, and a full limit at the right
         let headMid = Self.top + Self.headH / 2
-        lamp(Painter.color(m.dotP, stale: false), glow: false, midY: headMid)
+        lamp(LevelInk.color(m.dotP, stale: false), glow: false, midY: headMid)
         text(m.title, Self.titleFont, .labelColor, x: x0 + Self.textGap, midY: headMid)
-        if let note = m.fullNote { textRight(note, Self.noteFont, m.fullNoteStale ? Painter.grey : Painter.crimson, right: bounds.width - Self.padX, midY: headMid) }
+        if let note = m.fullNote { textRight(note, Self.noteFont, m.fullNoteStale ? LevelInk.grey : LevelInk.crimson, right: bounds.width - Self.padX, midY: headMid) }
         // the account in use: a green lamp, the address (blurred until the pointer is on it), "· in use"
         let accMid = accountY + Self.accountH / 2
         switch m.account {

@@ -7,6 +7,7 @@ import ClaudeAuth
 import Combine
 import MenuRows
 import ProfileCore
+import cl_ui
 
 Files.readOnly = true
 _ = NSApplication.shared
@@ -46,10 +47,10 @@ let rich = make(level(five: 13, week: 88))
 check("lines: header, account in use (masked), the two bars' words, how old", rich.lines == [
     "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour 13% in 1h 5m", "Week 88% in 1d 5h", "Updated just now"], "\(rich.lines)")
 check("rows: 13% and 88% with the time to each reset", rich.rows.map(\.share) == ["13%", "88%"] && rich.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"])
-check("colours: 13% green, 88% red (cl_audit's scale)", rich.rows[0].colour == Painter.green && rich.rows[1].colour == Painter.red)
+check("colours: 13% green, 88% red (cl_audit's scale)", rich.rows[0].colour == LevelInk.green && rich.rows[1].colour == LevelInk.red)
 check("colours: amber from 50%, red from 80%, crimson from 95%",
-      Painter.color(49, stale: false) == Painter.green && Painter.color(50, stale: false) == Painter.amber
-      && Painter.color(80, stale: false) == Painter.red && Painter.color(95, stale: false) == Painter.crimson)
+      LevelInk.color(49, stale: false) == LevelInk.green && LevelInk.color(50, stale: false) == LevelInk.amber
+      && LevelInk.color(80, stale: false) == LevelInk.red && LevelInk.color(95, stale: false) == LevelInk.crimson)
 check("colours: the profile's dot takes the fuller window's colour", rich.dotP == 88)
 check("a name that starts with Claude is not given a second one", QCMenuProfile.title("Claude Work") == "Claude Work" && QCMenuProfile.title("Work") == "Claude Work")
 check("the words never hold the full address", !rich.lines.joined().contains(mainAddress) && !rich.spoken.contains(mainAddress) && rich.spoken.contains(AddressText.mask(mainAddress)))
@@ -60,24 +61,24 @@ check("countdown: minutes, hours, days", [TimeWords.countdown(now.addingTimeInte
 // ── relative time of the numbers' age ──────────────────────────────────────────────────────────────
 check("updated: just now", make(level(five: 13, week: 88, ago: 20)).updated == "Updated just now")
 check("updated: 3 min ago, still fresh, in colour", make(level(five: 13, week: 88, ago: 3 * 60)).updated == "Updated 3 min ago"
-      && make(level(five: 13, week: 88, ago: 3 * 60)).rows[1].colour == Painter.red)
+      && make(level(five: 13, week: 88, ago: 3 * 60)).rows[1].colour == LevelInk.red)
 // numbers over a few minutes old are what Claude Code said last, not the account now
 let lastKnown = make(level(five: 13, week: 88, ago: 12 * 60))
 check("stale: 12 min old numbers are 'Last known', grey, with no dot colour",
-      lastKnown.updated == "Last known 12 min ago" && lastKnown.rows.allSatisfy { $0.colour == Painter.grey } && lastKnown.dotP == nil,
+      lastKnown.updated == "Last known 12 min ago" && lastKnown.rows.allSatisfy { $0.colour == LevelInk.grey } && lastKnown.dotP == nil,
       "\(lastKnown.lines)")
 // a 5-hour account whose window has reset since (no number now): its row stays, "–"
 let staleFull = make(level(five: 30, fiveIn: -60, week: 100, ago: 12 * 60))
 check("stale: a full week 12 min old stays visible, grey: 'Week full · last known', both rows grey, no dot, 'Last known 12 min ago' under the bars",
       staleFull.fullNote == "Week full · last known" && staleFull.fullNoteStale && staleFull.dotP == nil && staleFull.updated == "Last known 12 min ago"
-      && staleFull.rows.map(\.share) == ["–", "100%"] && staleFull.rows.allSatisfy { $0.colour == Painter.grey } && staleFull.rows[1].resets.hasPrefix("back"), "\(staleFull.lines)")
+      && staleFull.rows.map(\.share) == ["–", "100%"] && staleFull.rows.allSatisfy { $0.colour == LevelInk.grey } && staleFull.rows[1].resets.hasPrefix("back"), "\(staleFull.lines)")
 // a saved full limit whose reset is still ahead stays, grey, however old
 let savedWeek = make(level(five: 40, week: 100, ago: 2 * 3600))
 check("saved full: a 2 h old full week with its reset ahead: grey 'Week full · last known', no dot colour, 'Last known 2 h ago' under the bars",
       savedWeek.fullNote == "Week full · last known" && savedWeek.fullNoteStale && savedWeek.dotP == nil && !savedWeek.noUsage && savedWeek.updated == "Last known 2 h ago",
       "\(savedWeek.lines)")
 check("saved full: the full window's row grey at 100% with when it is back; the other one's 40% (2 h old) grey as last known, with its countdown",
-      savedWeek.rows.map(\.id) == ["5h", "wk"] && savedWeek.rows.map(\.share) == ["40%", "100%"] && savedWeek.rows.allSatisfy { $0.colour == Painter.grey }
+      savedWeek.rows.map(\.id) == ["5h", "wk"] && savedWeek.rows.map(\.share) == ["40%", "100%"] && savedWeek.rows.allSatisfy { $0.colour == LevelInk.grey }
       && savedWeek.rows[1].resets == TimeWords.back(now.addingTimeInterval(29 * 3600), now: now) && savedWeek.rows[0].resets == "in 1h 5m",
       "\(savedWeek.lines)")
 check("saved full: the words never read as now ('last known', no 'Updated')", !savedWeek.lines.joined().contains("Updated") && savedWeek.spoken.contains("last known"))
@@ -100,7 +101,7 @@ var oldRefusal = level(five: 30, week: 40, ago: 3 * 3600)
 oldRefusal.refusedUntil = now.addingTimeInterval(2 * 3600); oldRefusal.refusedAt = now.addingTimeInterval(-3 * 3600)
 let oldRefusalBlock = make(oldRefusal)
 check("saved full: the same refusal 3 h old with 5-hour 30% and week 40%: those numbers grey as last known, same note",
-      oldRefusalBlock.fullNote == refusalBlock.fullNote && oldRefusalBlock.rows.map(\.share) == ["30%", "40%"] && oldRefusalBlock.rows.allSatisfy { $0.colour == Painter.grey }
+      oldRefusalBlock.fullNote == refusalBlock.fullNote && oldRefusalBlock.rows.map(\.share) == ["30%", "40%"] && oldRefusalBlock.rows.allSatisfy { $0.colour == LevelInk.grey }
       && oldRefusalBlock.shape == rich.shape, "\(oldRefusalBlock.lines)")
 // a dateless 100% (no reset given) read 20 minutes ago: last known, grey, at 100% with no reset words; it never acts, so
 // no full note, and the chat isn't held back by it (ProfileStore.shownLevel takes only fresh numbers, and its display
@@ -109,7 +110,7 @@ var undatedFull = QuickChatLevel()
 undatedFull.fiveHour = 30; undatedFull.fiveHourResets = now.addingTimeInterval(65 * 60); undatedFull.week = 100; undatedFull.at = now.addingTimeInterval(-20 * 60)
 let undatedBlock = make(undatedFull)
 check("dateless full: a 100% with no reset, 20 min old, shows grey at 100% with no reset words and no full note",
-      undatedBlock.rows.map(\.share) == ["30%", "100%"] && undatedBlock.rows[1].resets == "" && undatedBlock.rows.allSatisfy { $0.colour == Painter.grey }
+      undatedBlock.rows.map(\.share) == ["30%", "100%"] && undatedBlock.rows[1].resets == "" && undatedBlock.rows.allSatisfy { $0.colour == LevelInk.grey }
       && undatedBlock.fullNote == nil && !undatedBlock.fullNoteStale && undatedBlock.dotP == nil && undatedBlock.updated == "Last known 20 min ago",
       "\(undatedBlock.lines)")
 check("dateless full: the chat isn't held back by it (not fresh for shownLevel, nothing held back)",
@@ -142,7 +143,7 @@ check("saved full: both windows reset since: 'No usage yet'", afterResetFive.noU
 // numbers however old show, grey, as last known (the menu reads fresh ones as it opens)
 let twoHours = make(level(five: 40, week: 88, ago: 2 * 3600))
 check("last known: 2 h old 40% and 88% show grey with their countdowns, 'Last known 2 h ago', no dot colour, no note",
-      twoHours.rows.map(\.share) == ["40%", "88%"] && twoHours.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"] && twoHours.rows.allSatisfy { $0.colour == Painter.grey }
+      twoHours.rows.map(\.share) == ["40%", "88%"] && twoHours.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"] && twoHours.rows.allSatisfy { $0.colour == LevelInk.grey }
       && twoHours.updated == "Last known 2 h ago" && twoHours.dotP == nil && twoHours.fullNote == nil && twoHours.shape == rich.shape, "\(twoHours.lines)")
 let dayOld = make(level(five: nil, week: 100, weekIn: -3600, ago: 28 * 3600))
 check("last known: a day-old week whose reset is past says nothing now: 'No usage yet', no bars, no note, no age",
@@ -190,7 +191,7 @@ check("no 5-hour window on the account: the week's row alone, no \"5-hour\" row"
       "\(no5h.rows)")
 let full = make(level(five: 100, week: 64))
 check("a full 5-hour limit: 100% in crimson, the header says so, the bar's reset is when it is back",
-      full.rows[0].share == "100%" && full.rows[0].colour == Painter.crimson && full.fullNote == "5-hour full · in 1h 5m" && !full.fullNoteStale && full.rows[0].resets.hasPrefix("back"),
+      full.rows[0].share == "100%" && full.rows[0].colour == LevelInk.crimson && full.fullNote == "5-hour full · in 1h 5m" && !full.fullNoteStale && full.rows[0].resets.hasPrefix("back"),
       "\(full.rows[0]) \(String(describing: full.fullNote))")
 check("signed out: one line, no bars, no usage", make(level(five: 13, week: 88), address: nil).lines == ["Claude Main", "Signed out."])
 check("a sign-in that stopped: its words, no bars, no usage", make(level(five: 13, week: 88), problem: .stopped).lines == ["Claude Main", "The sign-in stopped working."])

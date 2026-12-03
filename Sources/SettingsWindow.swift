@@ -381,7 +381,7 @@ struct LimitBars: View {
                 let lit = (p ?? 0) > 0 ? max(1, Int(((p ?? 0) / 100 * 12).rounded())) : 0
                 ForEach(0..<12, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(i < lit ? Color(nsColor: Painter.segment(i)) : face.segOff)
+                        .fill(i < lit ? Color(nsColor: LevelInk.segment(i)) : face.segOff)
                         .frame(height: 7)
                 }
             }

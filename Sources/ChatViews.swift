@@ -1025,7 +1025,7 @@ struct QCNote: View {
     init(words: QCWords) { self.words = words }
     var body: some View {
         HStack(spacing: 7) {
-            Circle().fill(Color(nsColor: Painter.green)).frame(width: 7, height: 7)
+            Circle().fill(Color(nsColor: LevelInk.green)).frame(width: 7, height: 7)
             QCSentence(words: words, size: 12.5, color: QCColor.muted, lineLimit: 2).font(.system(size: 12.5))
             Spacer(minLength: 0)
         }
