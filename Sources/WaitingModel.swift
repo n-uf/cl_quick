@@ -172,7 +172,8 @@ final class WaitingModel: ObservableObject {
         }
         // profiles that are gone are forgotten
         let known = Set(profiles.map(\.id))
-        if !onSet.isSubset(of: known) { onSet.formIntersection(known); changed = true }
+        // (not while the list is empty: the store may not have loaded yet, and the record would be wiped)
+        if !known.isEmpty, !onSet.isSubset(of: known) { onSet.formIntersection(known); changed = true }
         if changed { saveOnLocked() }
         for p in profiles {
             if let busy = values[p.id], busy.phase == .turningOn || busy.phase == .turningOff { continue }
@@ -305,20 +306,23 @@ final class WaitingModel: ObservableObject {
     /// Allow or Deny on a permission row: the answer goes to the helper with the digest of the request the row showed. The row
     /// goes to "sending", then "sent"; it leaves when the request ends, whatever the word. Never claims what happened.
     /// `digest`: the digest the view drew the row with (`WaitingRowValue.digest`); the answer goes only if it is the request's now.
-    func allow(_ id: String, digest: String? = nil) { decide(id, .allow, digest: digest) }
-    func deny(_ id: String, digest: String? = nil) { decide(id, .deny, digest: digest) }
+    /// The digest is required: no answer goes without the digest of the request as the view drew it. A nil one (the row is no longer in
+    /// what the view holds, say) is refused with a notice.
+    func allow(_ id: String, digest: String?) { decide(id, .allow, digest: digest) }
+    func deny(_ id: String, digest: String?) { decide(id, .deny, digest: digest) }
 
-    func decide(_ id: String, _ d: Waiting.Ask.Decision, digest drawn: String? = nil) {
+    func decide(_ id: String, _ d: Waiting.Ask.Decision, digest drawn: String?) {
         q.async { self.decideLocked(id, d, drawn: drawn) }
     }
 
-    func decideLocked(_ id: String, _ d: Waiting.Ask.Decision, drawn: String? = nil) {
+    func decideLocked(_ id: String, _ d: Waiting.Ask.Decision, drawn: String?) {
         guard let b = bindings[id], let rid = b.request, let shown = b.digest, var s = slots[b.profile] else { return }
-        // what was drawn must be what the model holds for the row
-        if let drawn, drawn != shown {
+        // what was drawn must be what the model holds for the row, and nothing is answered for a row nothing was drawn for
+        guard let drawn, drawn == shown else {
             states[id] = WaitingRowValue.ActionState.none
             recomputeLocked()
-            say("That request changed after it was shown, so it wasn't answered. Look at it again in the session.")
+            say(drawn == nil ? "That request is no longer on screen, so it wasn't answered. Look at it in the session."
+                             : "That request changed after it was shown, so it wasn't answered. Look at it again in the session.")
             return
         }
         // one answer per row: a row already sending or sent, or one that can't be answered, is left alone
@@ -392,10 +396,24 @@ final class WaitingModel: ObservableObject {
         }
     }
 
+    /// Another profile on the same folder is turning it on or off right now: two changes to one folder's settings must not overlap, so
+    /// the second is refused (in plain words, to be tried again in a moment).
+    private func siblingBusyLocked(_ profile: String, key: String) -> Bool {
+        profiles.contains { $0.id != profile && $0.key == key && (setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff) }
+    }
+
+    private static let busyWords = "Another change to this Claude Code folder is still under way. Try again in a moment."
+
     /// Allow: the entries are added (off this queue: Claude Code's version is asked), then the listener starts.
     func allowTurnOn(_ profile: String, done: @escaping (Bool) -> Void = { _ in }) {
         q.async {
             guard let p = self.profiles.first(where: { $0.id == profile }), self.setupValues[profile]?.asking == true else { done(false); return }
+            if self.siblingBusyLocked(profile, key: p.key) {
+                self.setupValues[profile] = WaitingSetupValue(phase: .off, asking: false, problem: Self.busyWords)
+                self.publishSetup()
+                done(false)
+                return
+            }
             let cfg = self.config
             let key = p.key
             // the folder already has both entries (another profile on it turned them on): only this profile's wish is recorded
@@ -433,12 +451,21 @@ final class WaitingModel: ObservableObject {
     func turnOff(_ profile: String, done: @escaping (Bool) -> Void = { _ in }) {
         q.async {
             guard let p = self.profiles.first(where: { $0.id == profile }) else { done(false); return }
+            let key = p.key
+            if self.siblingBusyLocked(profile, key: key) {
+                var v = self.setupValues[profile] ?? WaitingSetupValue()
+                v.problem = Self.busyWords
+                self.setupValues[profile] = v
+                self.publishSetup()
+                done(false)
+                return
+            }
             // nothing on for this profile: nothing to take out
             guard self.setupValues[profile]?.isOn == true || self.onSet.contains(profile) else { done(true); return }
-            let key = p.key
             self.onSet.remove(profile); self.saveOnLocked()
-            // another profile on the same folder still has it on: its entries and its listener stay, only this profile's wish goes
-            if self.profiles.contains(where: { $0.id != profile && $0.key == key && self.onSet.contains($0.id) }) {
+            // another profile on the same folder still has it on (or is turning it on): its entries and its listener stay, only this
+            // profile's wish goes
+            if self.profiles.contains(where: { $0.id != profile && $0.key == key && (self.onSet.contains($0.id) || self.setupValues[$0.id]?.phase == .turningOn) }) {
                 self.setupValues[profile] = WaitingSetupValue(phase: .off)
                 self.syncSlotsLocked(); self.publishSetup(); self.refreshLocked()
                 done(true)
