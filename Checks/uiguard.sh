@@ -143,17 +143,21 @@ enum PlantedB { struct Item: View { var body: some View { Text("b") } } }
 let plantedString = "struct PlantedInString: View {}"
 struct PlantedNotAView: ShapeStyle {}
 enum PlantedKind: Anchor {}
-enum PlantedHolder2 { struct PlantedInner: View { var body: some View { Text("i") } } }
-final class PlantedUsesInner: PlantedInner {}
+class PlantedContainer { final class PlantedBase: NSView {}; final class PlantedSubN: PlantedBase {} }
+extension PlantedContainer { final class PlantedExtSub: PlantedBase {} }
+enum PlantedOther { final class PlantedBad: PlantedBase {} }
+struct PlantedBrace { } struct PlantedAfterBrace: View { var body: some View { Text("x") } }
 EOF
 out="$(guard 2>&1)"; rc=$?
 ok=1
 for t in PlantedSub PlantedSub2 PlantedWrapped PlantedStyle PlantedLayout PlantedProto PlantedConformer PlantedSlider PlantedLayer PlantedPackage PlantedNonisolated PlantedAfterString 'Item' 'Item#2'; do
   grep -q "view type $t in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed $t"; }
 done
-grep -q "view type PlantedInner in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed PlantedInner (a nested view is still a view type)"; }
-for t in PlantedInBlock PlantedInString PlantedNotAView PlantedKind PlantedUsesInner; do grep -q "$t" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
-if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "the guard sees view-parent subclasses (to a fixed point), wrapped headers, *Style, Layout, a local view protocol and its conformers, NSSlider, CALayer, package/nonisolated, same-named nested types; it ignores comments and strings; a nested view type (Anchor) is no parent (enum Kind: Anchor is not a view)"
+for t in PlantedBase PlantedSubN PlantedExtSub PlantedAfterBrace; do
+  grep -q "view type $t in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed $t (a nested view and its sibling subclasses, a declaration after a })"; }
+done
+for t in PlantedInBlock PlantedInString PlantedNotAView PlantedKind PlantedBad; do grep -q "$t" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
+if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "the guard sees view-parent subclasses (to a fixed point), wrapped headers, *Style, Layout, a local view protocol and its conformers, NSSlider, CALayer, package/nonisolated, same-named nested types; it ignores comments and strings; a nested view type is a parent for the types beside it and in it (class C { class Base: NSView; class Sub: Base }) but not at top level (enum Kind: Anchor is not a view); a type declared after a }"
 else fail "planted misses: rc=$rc ok=$ok out=$out"; fi
 
 # 7e. raw strings: #"..."# closes only on a quote and its hashes, and a backslash is an escape only with the hashes

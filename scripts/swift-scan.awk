@@ -6,11 +6,13 @@
 #         prints `type Sources/File.swift Name` for each view type and `file Sources/File.swift` for each file that imports
 #         SwiftUI. A view type is a struct, class, enum, extension, actor or protocol with a view parent: a SwiftUI View,
 #         ViewModifier, Shape, *Style or Layout, an NSViewRepresentable, an AppKit view, panel, window, button, control,
-#         slider ..., a CALayer; or a parent that is itself a top-level view type found in this run (to a fixed point:
-#         `final class X: QCDragView`, a local `protocol P: View` and its conformers). A nested view type is no parent:
-#         `enum Kind: Anchor` is not a view because some other type nests an `Anchor`. (The baseline always equals the
-#         tree, so the types found here are the baseline's.) A declaration's header may run over lines up to its `{`.
-#         The same name twice in one file (nested types) is Name, Name#2, Name#3. Raw strings (#"..."#) are read as such.
+#         slider ..., a CALayer; or a parent that is itself a view type found in this run and visible from the subclass
+#         (to a fixed point: `final class X: QCDragView`, a local `protocol P: View` and its conformers). Visible means
+#         top level, or declared in a type around the subclass (`class C { class Base: NSView {}; class Sub: Base {} }`
+#         flags both; a top-level `enum Kind: Anchor` is not a view because some type nests an `Anchor`). (The baseline
+#         always equals the tree, so the types found here are the baseline's.) A declaration's header may run over lines
+#         up to its `{`, and a declaration may follow a `{`, `;` or `}` on a line. The same name twice in one file (nested
+#         types) is Name, Name#2, Name#3. Raw strings (#"..."#) are read as such.
 
 function clean(s,   out, i, n, k, c, c2, c3) {
   out = ""; n = length(s)
@@ -78,6 +80,7 @@ function seed(p) {
 
 # one declaration that starts `text` (line i of the file, or what follows a `{` or `;` on it); its header may run on
 function decl(text, i, depth,   j, name, rest, np, k, parts, p, hit) {
+  # (j, k, p are reused below for the scope; the parent loop is done by then)
   text = strip_mods(text)
   if (!match(text, /^(struct|class|enum|extension|actor|protocol)[[:space:]]+/)) return
   for (j = i; text !~ /\{/ && j < i + 10 && j < n; j++) text = text " " strip_mods(cl[j + 1])
@@ -85,6 +88,7 @@ function decl(text, i, depth,   j, name, rest, np, k, parts, p, hit) {
   if (!match(text, /^[A-Za-z_][A-Za-z0-9_.]*/)) return
   name = substr(text, 1, RLENGTH); rest = substr(text, RLENGTH + 1)
   if (name ~ /^(func|var|let|init|subscript|deinit|typealias|associatedtype)$/) return
+  pend = name; pend_depth = depth          # its scope opens at the next `{` of this depth (finish_file)
   while (sub(/<[^<>]*>/, "", rest)) {}
   sub(/[[:space:]]+where[[:space:]].*$/, "", rest); sub(/\{.*$/, "", rest)
   if (rest !~ /^[[:space:]]*:/) return
@@ -98,21 +102,43 @@ function decl(text, i, depth,   j, name, rest, np, k, parts, p, hit) {
     dpar[dn] = dpar[dn] "," p
     if (seed(p)) hit = 1
   }
-  dfile[dn] = rel; dname[dn] = name; dview[dn] = hit; dnest[dn] = (depth > 0)
+  dfile[dn] = rel; dname[dn] = name; dview[dn] = hit
+  # where it is declared: the type it sits in (its last name part), and every type name around it. A parent name is
+  # looked up from there, as Swift does: top level, or a type that sits in one of the types around the declaration.
+  dscope[dn] = ""; dchain[dn] = "|"
+  if (sp > 0) { k = split(sname[sp], parts, "."); dscope[dn] = parts[k] }
+  for (j = 1; j <= sp; j++) { k = split(sname[j], parts, "."); for (p = 1; p <= k; p++) dchain[dn] = dchain[dn] parts[p] "|" }
 }
 
 function finish_file(   i, p, line, ch, depth) {
-  depth = 0
+  depth = 0; sp = 0; pend = ""
   for (i = 1; i <= n; i++) {
     line = cl[i]
     if (line ~ /(^|[;{])[[:space:]]*(@[A-Za-z_][A-Za-z0-9_]*[[:space:]]+)*import[[:space:]]+((struct|class|enum|protocol|typealias|func|var|let)[[:space:]]+)?SwiftUI([^A-Za-z0-9_]|$)/) files[rel] = 1
     decl(line, i, depth)
     for (p = 1; p <= length(line); p++) {
       ch = substr(line, p, 1)
-      if (ch == "}") depth--
-      else if (ch == "{" || ch == ";") { if (ch == "{") depth++; decl(substr(line, p + 1), i, depth) }
+      if (ch == "}") {
+        depth--
+        while (sp > 0 && sdepth[sp] > depth) sp--
+        decl(substr(line, p + 1), i, depth)
+      } else if (ch == "{" || ch == ";") {
+        if (ch == "{") {
+          if (pend != "" && depth == pend_depth) { sp++; sname[sp] = pend; sdepth[sp] = depth + 1 }
+          pend = ""; depth++
+        }
+        decl(substr(line, p + 1), i, depth)
+      }
     }
   }
+}
+
+# can the parent name p be meant by declaration d: a view type at top level, or one declared in a type around d
+function resolves(p, d,   cs, nc, c) {
+  if ((p SUBSEP "") in vis) return 1
+  nc = split(dchain[d], cs, "|")
+  for (c = 1; c <= nc; c++) if (cs[c] != "" && (p SUBSEP cs[c]) in vis) return 1
+  return 0
 }
 
 FNR == 1 {
@@ -125,15 +151,15 @@ mode == "clean" { print clean($0); next }
 END {
   if (mode != "scan") exit
   finish_file()
-  # only a top-level view type is a parent others are matched against: a nested one (`Anchor` inside another type) is
-  # no `Anchor` the rest of the file's `: Anchor` means
-  for (d = 1; d <= dn; d++) if (dview[d] && !dnest[d]) known[dname[d]] = 1
+  # a parent is a view type the scan found and the subclass can see (resolves): a top-level one, or one in a type around the
+  # subclass. A nested `Anchor` is no `: Anchor` at top level, but is for a sibling class of the same type.
+  for (d = 1; d <= dn; d++) if (dview[d]) vis[dname[d] SUBSEP dscope[d]] = 1
   do {
     changed = 0
     for (d = 1; d <= dn; d++) {
       if (dview[d]) continue
       np = split(dpar[d], ps, ",")
-      for (k = 2; k <= np; k++) if (ps[k] in known) { dview[d] = 1; if (!dnest[d]) known[dname[d]] = 1; changed = 1; break }
+      for (k = 2; k <= np; k++) if (resolves(ps[k], d)) { dview[d] = 1; vis[dname[d] SUBSEP dscope[d]] = 1; changed = 1; break }
     }
   } while (changed)
   for (d = 1; d <= dn; d++) {
