@@ -37,6 +37,10 @@ jobs:
       - name: Build
         run: ./build.sh --no-install
 
+      # new UI goes in Modules/quick_ui: the guard's own checks, and the baseline never grows against origin/main
+      - name: Checks/uiguard.sh
+        run: Checks/uiguard.sh
+
       - name: Checks/addressprivacy.sh
         run: Checks/addressprivacy.sh
 
