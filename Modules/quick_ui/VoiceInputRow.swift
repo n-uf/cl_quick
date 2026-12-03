@@ -36,46 +36,51 @@ public enum QCVoiceInputUnavailable: Equatable, Sendable {
 }
 
 public enum QCVoiceInputWords {
-    /// The one quiet line under the row for the choice made; when "On this Mac" is chosen and can't run, the line says so and
-    /// that macOS Dictation is used (plain words, never how it works).
-    public static func note(_ choice: QCVoiceInputChoice, unavailable: QCVoiceInputUnavailable?) -> String {
+    /// The one quiet line under the row, only when it matters: "On this Mac" is chosen and can't run here. It says so and that
+    /// macOS Dictation is used (plain words, never how it works). Otherwise nil: the row is just the choices, as tall as the
+    /// page's other choice rows (the page is held to a height, and a line that is always there doesn't fit).
+    public static func note(_ choice: QCVoiceInputChoice, unavailable: QCVoiceInputUnavailable?) -> String? {
+        guard choice == .onThisMac, let why = unavailable else { return nil }
+        let reason: String
+        switch why {
+        case .oldMacOS: reason = "Needs macOS 26 or later."
+        case .language(let name): reason = "Not available for \(name ?? "this language") on this Mac."
+        case .thisMac: reason = "Not available on this Mac."
+        case .microphone: reason = "cl_quick isn't allowed to use the microphone."
+        }
+        return reason + " Using macOS Dictation."
+    }
+
+    /// What a choice does, for its tooltip.
+    public static func help(_ choice: QCVoiceInputChoice) -> String {
         switch choice {
-        case .automatic:
-            return "Turns your words into text on this Mac when it can; otherwise macOS Dictation does it."
-        case .dictation:
-            return "macOS Dictation types your words, as before."
-        case .onThisMac:
-            guard let why = unavailable else {
-                return "Turns your words into text on this Mac. A language that isn't ready yet is set up first."
-            }
-            let reason: String
-            switch why {
-            case .oldMacOS: reason = "Needs macOS 26 or later."
-            case .language(let name): reason = "Not available for \(name ?? "this language") on this Mac."
-            case .thisMac: reason = "Not available on this Mac."
-            case .microphone: reason = "cl_quick isn't allowed to use the microphone."
-            }
-            return reason + " Using macOS Dictation."
+        case .automatic: return "Turns your words into text on this Mac when it can; otherwise macOS Dictation does it."
+        case .onThisMac: return "Turns your words into text on this Mac. A language that isn't ready yet is set up first."
+        case .dictation: return "macOS Dictation types your words, as before."
         }
     }
 }
 
-/// The row's content: the choices (the page's own control, passed in) and the quiet line under them.
+/// The row's content: the choices (the page's own control, passed in) and, only when there is one, a quiet line under them.
 public struct QCVoiceInputRow<Control: View>: View {
-    let note: String
+    let note: String?
     let noteColor: Color
+    let help: String
     let control: Control
 
-    public init(note: String, noteColor: Color, @ViewBuilder control: () -> Control) {
+    public init(note: String?, noteColor: Color, help: String = "", @ViewBuilder control: () -> Control) {
         self.note = note
         self.noteColor = noteColor
+        self.help = help
         self.control = control()
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            control
-            Text(note).font(.system(size: 11)).foregroundStyle(noteColor).fixedSize(horizontal: false, vertical: true)
+            control.help(help)
+            if let note {
+                Text(note).font(.system(size: 11)).foregroundStyle(noteColor).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
