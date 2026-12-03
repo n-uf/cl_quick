@@ -15,16 +15,21 @@ notary_profile="${CL_NOTARY_PROFILE:-}"
 # sign PATH [codesign options...]: ad hoc without CL_SIGN_ID, the very command build.sh always ran (its errors hidden, as
 # before); with it, the Developer ID, the hardened runtime and a secure timestamp, errors shown. Never --deep: build.sh
 # signs inside out, each nested piece before the bundle that seals it (today there is only the app: see sign_plan).
-# Under the hardened runtime the one entitlement cl_quick needs is audio input, for voice input (SpeechTranscriber listens to
-# the microphone, Signing/cl_quick.entitlements; docs/signing.md ▸ Entitlements). Ad hoc builds pass none: they have no runtime.
-signing_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 sign() {
   local path="$1"; shift
   if [ -z "$sign_id" ]; then
     codesign --force --sign - "$@" "$path" 2>/dev/null
   else
-    codesign --force --sign "$sign_id" --options runtime --entitlements "$signing_root/Signing/cl_quick.entitlements" --timestamp "$@" "$path"
+    codesign --force --sign "$sign_id" --options runtime --timestamp "$@" "$path"
   fi
+}
+
+# sign_app APP: the app's entry in sign_plan. Under the hardened runtime the one entitlement cl_quick needs is audio input,
+# for voice input (SpeechTranscriber listens to the microphone, Signing/cl_quick.entitlements; docs/signing.md ▸ Entitlements).
+# Only the app gets it, and only under a Developer ID: an ad hoc build has no hardened runtime, so no entitlement to give.
+signing_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+sign_app() {
+  if [ -z "$sign_id" ]; then sign "$1"; else sign "$1" --entitlements "$signing_root/Signing/cl_quick.entitlements"; fi
 }
 
 # What gets signed, in order (inside out), relative to build/: what --check-signing lists. build.sh follows this order.

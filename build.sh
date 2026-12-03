@@ -86,7 +86,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 # The app is the one thing to sign (no helper, plug-in, framework or dylib inside it: the shared modules are static
 # libraries linked into the program), so sign_plan in scripts/signing.sh has one line. Ad hoc: the command this file always ran.
-sign "$app"
+sign_app "$app"
 echo "built $name $version ($build), $(du -sh "$app" | cut -f1)"
 
 if [ "$install" = 1 ]; then
