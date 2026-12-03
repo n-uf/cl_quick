@@ -14,6 +14,13 @@ if sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -nE 'AVAudioFile|AVAsse
   echo "FAIL voice lint: Sources/Voice.swift touches a file (the lines above): audio and text stay in memory"
   exit 1
 fi
+# The voice engine is chosen in Settings ▸ Chat ▸ Voice input, never by a hidden defaults key: no `voiceEngine` key name, no
+# `defaults write` advice, and no UserDefaults in Voice.swift (comments cut off).
+if grep -rnE '"voiceEngine"|forKey: *"voice|defaults write' "$repo/Sources" "$repo/Modules" \
+   || sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -n 'UserDefaults'; then
+  echo "FAIL voice lint: a defaults key or a defaults command for voice input (the lines above); it is a Settings row"
+  exit 1
+fi
 # …and so does the voice part of Sources/Chat.swift (from `dictate(_ on:` to `dictationEntered`: the engine choice, the run's
 # wiring, the fallback)
 if awk '/func dictate\(_ on: Bool/ { on = 1 } /func dictationEntered/ { on = 0 } on' "$repo/Sources/Chat.swift" | sed -e 's://.*$::' \

@@ -1,6 +1,6 @@
 // The voice input's checks (Sources/Voice.swift, Sources/Chat.swift ▸ SpeechTranscriber): which engine each start uses (an older
-// macOS, a supported language with its assets, with none, an unsupported language, a refused microphone, the `voiceEngine` trial
-// switch), the words going into the field (volatile then final, at the caret, with text after it and with picture chips near),
+// macOS, a supported language with its assets, with none, an unsupported language, a refused microphone, the Voice input
+// setting of Settings ▸ Chat), the words going into the field (volatile then final, at the caret, with text after it and with picture chips near),
 // stopping (the button, ⌘D, Esc, hide, send, the keyboard leaving) leaving no provisional text, the fallback to Dictation, the
 // mic button's mark for Dictation (drawn, pixels) and nothing written to disk.
 //
@@ -144,11 +144,84 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         mac.asked = []; mac.installs = []; mac.supportedCalls = 0; mac.slow = 0
     }
 
-    // ── the trial switch's words ────────────────────────────────────────────────────────────────────────────────────────
-    check("voice: voiceEngine reads auto, transcriber, dictation (any case, spaces); nothing or anything else is auto",
-          QCVoiceMode(nil) == .auto && QCVoiceMode("") == .auto && QCVoiceMode("auto") == .auto && QCVoiceMode("Transcriber") == .transcriber
-            && QCVoiceMode(" DICTATION ") == .dictation && QCVoiceMode("whisper") == .auto)
-    check("voice: the checks never read this Mac's defaults (QCQuiet makes the default Dictation)", keep.mode() == .dictation)
+    // ── the Voice input setting (Settings ▸ Chat): its choices, storage, words and the engine choice ───────────────────────
+    check("setting: the three choices, in order, with their plain words (Automatic, On this Mac, macOS Dictation)",
+          QCVoiceInputChoice.allCases == [.automatic, .onThisMac, .dictation] && QCVoiceInputChoice.allCases.map(\.title) == ["Automatic", "On this Mac", "macOS Dictation"])
+    check("setting: the choices map to the engine choice: Automatic is auto, On this Mac is transcriber, macOS Dictation is dictation",
+          QCVoiceMode(.automatic) == .auto && QCVoiceMode(.onThisMac) == .transcriber && QCVoiceMode(.dictation) == .dictation)
+    var voiceSettings = QuickChatSettings()
+    check("setting: Automatic is the default, and a settings file with no such key (or an unknown choice) is Automatic",
+          voiceSettings.voiceInput == .automatic
+            && (try? JSONDecoder().decode(QuickChatSettings.self, from: Data("{}".utf8)))?.voiceInput == .automatic
+            && (try? JSONDecoder().decode(QuickChatSettings.self, from: Data(#"{"voiceInput":"whisper"}"#.utf8)))?.voiceInput == .automatic)
+    check("setting: each choice is kept with the other settings (the file holds it) and read back",
+          QCVoiceInputChoice.allCases.allSatisfy { c in
+              voiceSettings.voiceInput = c
+              guard let data = try? JSONEncoder().encode(voiceSettings), let back = try? JSONDecoder().decode(QuickChatSettings.self, from: data) else { return false }
+              return back.voiceInput == c && back == voiceSettings && QuickChat.voiceInputMode(for: back) == QCVoiceMode(c)
+          })
+    check("setting: the settings file holds the choice under voiceInput with the words' raw values",
+          { var s = QuickChatSettings(); s.voiceInput = .onThisMac
+            return String(data: (try? JSONEncoder().encode(s)) ?? Data(), encoding: .utf8)?.contains(#""voiceInput":"onThisMac""#) == true }())
+    check("setting: the checks never read this Mac's own settings (QCQuiet makes the default engine Dictation)", keep.mode() == .dictation)
+    // (no defaults key named voiceEngine remains: Checks/panel.sh greps the sources for it, and for UserDefaults in Voice.swift)
+
+    // the row's quiet line: what each choice says, and for On this Mac what it says when it can't run here
+    check("setting: the line under the row for each choice, in plain words",
+          QCVoiceInputWords.note(.automatic, unavailable: nil) == "Turns your words into text on this Mac when it can; otherwise macOS Dictation does it."
+            && QCVoiceInputWords.note(.dictation, unavailable: nil) == "macOS Dictation types your words, as before."
+            && QCVoiceInputWords.note(.onThisMac, unavailable: nil) == "Turns your words into text on this Mac. A language that isn't ready yet is set up first.")
+    check("setting: On this Mac that can't run says so in one line, and that macOS Dictation is used (Russian, an older macOS, no microphone)",
+          QCVoiceInputWords.note(.onThisMac, unavailable: .language("Russian")) == "Not available for Russian on this Mac. Using macOS Dictation."
+            && QCVoiceInputWords.note(.onThisMac, unavailable: .language(nil)) == "Not available for this language on this Mac. Using macOS Dictation."
+            && QCVoiceInputWords.note(.onThisMac, unavailable: .oldMacOS) == "Needs macOS 26 or later. Using macOS Dictation."
+            && QCVoiceInputWords.note(.onThisMac, unavailable: .thisMac) == "Not available on this Mac. Using macOS Dictation."
+            && QCVoiceInputWords.note(.onThisMac, unavailable: .microphone) == "cl_quick isn't allowed to use the microphone. Using macOS Dictation.")
+    check("setting: the unavailable note only shows when On this Mac is the choice (the other two say their own line)",
+          QCVoiceInputWords.note(.automatic, unavailable: .oldMacOS) == QCVoiceInputWords.note(.automatic, unavailable: nil)
+            && QCVoiceInputWords.note(.dictation, unavailable: .language("Russian")) == QCVoiceInputWords.note(.dictation, unavailable: nil))
+    check("setting: the lines name no plumbing (no framework, API or file words)",
+          QCVoiceInputChoice.allCases.flatMap { c in [nil, .oldMacOS, .language("Russian"), .thisMac, .microphone].map { QCVoiceInputWords.note(c, unavailable: $0) } }
+            .allSatisfy { line in !["Speech", "Transcriber", "Analyzer", "AssetInventory", "defaults", "plist", "JSON", "API"].contains { line.contains($0) } })
+    // what the row finds out about this Mac (the stand-in Mac answers; nothing real is asked)
+    func unavailable() -> QCVoiceInputUnavailable? {
+        var out: QCVoiceInputUnavailable??
+        Task { @MainActor in out = .some(await QCVoice.unavailability(mac.system)) }
+        spinUntil(5) { out != nil }
+        return out ?? nil
+    }
+    reset()
+    check("setting: On this Mac can run here (a supported language): no note", unavailable() == nil)
+    mac.installedIDs = []
+    check("setting: …also when its language still has to be set up (that choice does it)", unavailable() == nil && mac.installs.isEmpty)
+    reset(); mac.keyboard = "ru"; mac.preferred = ["ru-RU"]
+    check("setting: with Russian on the keyboard it can't: \"Not available for Russian…\"", unavailable() == .language("Russian")
+            && QCVoiceInputWords.note(.onThisMac, unavailable: unavailable()) == "Not available for Russian on this Mac. Using macOS Dictation.")
+    mac.keyboard = nil; mac.preferred = ["uk-UA"]
+    check("setting: …Ukrainian too", unavailable() == .language("Ukrainian"))
+    reset(); mac.os = false
+    check("setting: an older macOS can't: it needs macOS 26", unavailable() == .oldMacOS)
+    reset(); mac.mic = .denied
+    check("setting: a refused microphone says so", unavailable() == .microphone)
+    reset(); mac.available = false
+    check("setting: a Mac that can't do it says so", unavailable() == .thisMac)
+    reset()
+    // the row drawn headless (no window): the note is under the choices, and the choices are the page's own control
+    do {
+        let plain = QCVoiceInputRow(note: "", noteColor: .white) { Color.clear.frame(width: 200, height: 22) }
+        let noted = QCVoiceInputRow(note: QCVoiceInputWords.note(.onThisMac, unavailable: .language("Russian")), noteColor: .white) { Color.clear.frame(width: 200, height: 22) }
+        func lit(_ v: some View) -> Int {
+            let r = ImageRenderer(content: v.frame(width: 420, alignment: .leading).background(Color.black).environment(\.colorScheme, .dark))
+            r.scale = 2
+            guard let cg = r.cgImage else { return -1 }
+            let rep = NSBitmapImageRep(cgImage: cg)
+            var n = 0
+            for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide { if let c = rep.colorAt(x: x, y: y), c.brightnessComponent > 0.5 { n += 1 } } }
+            return n
+        }
+        let a = MainActor.assumeIsolated { lit(plain) }, b = MainActor.assumeIsolated { lit(noted) }
+        check("setting: the row draws its quiet line under the control (text pixels appear with a note, none without)", a == 0 && b > 100, "\(a) \(b)")
+    }
 
     // ── the language ────────────────────────────────────────────────────────────────────────────────────────────────────
     check("voice: the keyboard's language comes first, and takes the region of a preferred one of the same language",
@@ -186,15 +259,15 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     check("engine: SpeechTranscriber unavailable on this Mac is Dictation", voiceWords(choose(.auto)) == "dictation(unavailable)")
     reset(); mac.keyboard = nil; mac.preferred = []
     check("engine: no language at all is Dictation", voiceWords(choose(.auto)) == "dictation(unsupported )")
-    // the trial switch
+    // the Voice input setting's other two choices
     reset()
-    check("engine: voiceEngine dictation is Dictation, with the Mac never asked", voiceWords(choose(.dictation)) == "dictation(chosen)" && mac.supportedCalls == 0)
-    check("engine: voiceEngine transcriber with everything in place is SpeechTranscriber", voiceWords(choose(.transcriber)) == "transcriber(en-US)")
+    check("engine: macOS Dictation (the setting) is Dictation, with the Mac never asked", voiceWords(choose(.dictation)) == "dictation(chosen)" && mac.supportedCalls == 0)
+    check("engine: On this Mac (the setting) with everything in place is SpeechTranscriber", voiceWords(choose(.transcriber)) == "transcriber(en-US)")
     mac.installedIDs = []
-    check("engine: voiceEngine transcriber with no assets still starts SpeechTranscriber (the run installs them first), asking for nothing itself",
+    check("engine: On this Mac with no language set up still starts SpeechTranscriber (the run installs them first), asking for nothing itself",
           voiceWords(choose(.transcriber)) == "transcriber(en-US)" && mac.installs.isEmpty)
     mac.keyboard = "ru"; mac.preferred = ["ru-RU"]
-    check("engine: voiceEngine transcriber can't make Russian work: Dictation", voiceWords(choose(.transcriber)) == "dictation(unsupported ru)")
+    check("engine: On this Mac can't make Russian work: Dictation", voiceWords(choose(.transcriber)) == "dictation(unsupported ru)")
     reset(); mac.os = false
     check("engine: nor an older macOS", voiceWords(choose(.transcriber)) == "dictation(oldMacOS)")
     reset(); mac.mic = .denied
@@ -583,12 +656,12 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         check("start: …and the words follow it", marked() && m.field == "ime words", m.field.debugDescription)
         m.dictate(false)
     }
-    // the trial switch `transcriber`: no timeout (assets may be installing), and the run is told to install first
+    // On this Mac: no timeout (the language may be installing), and the run is told to install it first
     do {
         mode = .transcriber; mac.installedIDs = []
         let n = runs.count
         m.dictate(true); spinUntil(5) { runs.count == n + 1 }
-        check("switch: voiceEngine transcriber with no assets runs SpeechTranscriber, told to install the assets first", runs[n].installFirst && voiceWords(m.voiceEngine) == "transcriber(en-US)")
+        check("setting: On this Mac with no language set up runs SpeechTranscriber, told to install it first", runs[n].installFirst && voiceWords(m.voiceEngine) == "transcriber(en-US)")
         m.dictate(false)
         mode = .auto; mac.installedIDs = ["en-US", "en-GB", "de-DE"]
     }
@@ -613,7 +686,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     m.dictate(false)
     reset(); sent = []; mode = .dictation
     m.dictate(true); waitDictationSent()
-    check("switch: voiceEngine dictation starts Dictation and never asks the Mac", sent.count == 1 && sent[0].0 == QCDictation.start && mac.supportedCalls == 0 && voiceWords(m.voiceEngine) == "dictation(chosen)")
+    check("setting: macOS Dictation starts Dictation and never asks the Mac", sent.count == 1 && sent[0].0 == QCDictation.start && mac.supportedCalls == 0 && voiceWords(m.voiceEngine) == "dictation(chosen)")
     m.dictate(false)
     mode = .auto
 
@@ -637,7 +710,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     mac.os = false
     reset(); mode = .dictation
     chat.refreshVoiceEngine()
-    check("preview: the switch's dictation too", voiceWords(m.voiceEngine) == "dictation(chosen)")
+    check("preview: the setting's macOS Dictation too", voiceWords(m.voiceEngine) == "dictation(chosen)")
     mode = .auto; reset()
     chat.refreshVoiceEngine(); spinUntil(5) { voiceWords(m.voiceEngine) == "transcriber(en-US)" }
 
