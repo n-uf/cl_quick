@@ -126,7 +126,8 @@ struct QCVoiceSystem {
             default: return .denied
             }
         },
-        install: { locale in if #available(macOS 26, *) { QCVoice.installInBackground(locale) } })
+        // (the choice runs on the main actor and asks for the install from there)
+        install: { locale in if #available(macOS 26, *) { MainActor.assumeIsolated { QCVoice.installInBackground(locale) } } })
 }
 
 enum QCVoice {
@@ -158,6 +159,7 @@ enum QCVoice {
 
     /// The engine for this start. `install`: whether a supported locale with no assets asks for them (a preview of what the
     /// next start would use asks for nothing).
+    @MainActor
     static func choose(_ system: QCVoiceSystem, mode: QCVoiceMode, install: Bool = true) async -> QCVoiceEngine {
         if mode == .dictation { return .dictation(.chosen) }
         guard system.osSupported() else { return .dictation(.oldMacOS) }
@@ -182,10 +184,11 @@ enum QCVoice {
         await SpeechTranscriber.installedLocales.contains { same($0, locale) }
     }
 
-    private static var installing = Set<String>()
-    /// Asks AssetInventory to install the language's assets (Apple's own, system-managed), once at a time per locale. A
-    /// failure is only that it isn't installed yet: the next start asks again.
-    @available(macOS 26, *)
+    @MainActor private static var installing = Set<String>()
+    /// Asks AssetInventory to install the language's assets (Apple's own, system-managed), once at a time per locale. The
+    /// request reserves the locale for this app by itself (Apple's docs: AssetInventory ▸ Install assets, step 2; it throws
+    /// when that would pass `maximumReservedLocales`). A failure is only that it isn't installed yet: the next start asks again.
+    @MainActor @available(macOS 26, *)
     static func installInBackground(_ locale: Locale) {
         let id = locale.identifier(.bcp47)
         guard !installing.contains(id) else { return }
@@ -197,7 +200,7 @@ enum QCVoice {
                     try await request.downloadAndInstall()
                 }
             } catch {}
-            await MainActor.run { _ = installing.remove(id) }
+            await MainActor.run { _ = QCVoice.installing.remove(id) }
         }
     }
 }
@@ -300,6 +303,17 @@ enum QCVoiceFailure: Error, Equatable {
     }
 }
 
+extension QCVoice {
+    /// Whether an input format can be tapped: a Mac with no audio input reports 0 Hz and 0 channels, and installing a tap on
+    /// that raises an Objective-C exception that nothing can catch.
+    static func usableInput(sampleRate: Double, channelCount: UInt32) -> Bool { sampleRate > 0 && channelCount > 0 }
+
+    /// Throws `noAudioFormat` (the fallback to Dictation) for an input that can't be tapped.
+    static func requireInput(sampleRate: Double, channelCount: UInt32) throws {
+        guard usableInput(sampleRate: sampleRate, channelCount: channelCount) else { throw QCVoiceFailure.noAudioFormat }
+    }
+}
+
 /// One listening run. Every callback is on the main thread; after `stop()` none comes. A check's stand-in implements it too.
 protocol QCVoiceRecognizing: AnyObject {
     var onRunning: (() -> Void)? { get set }
@@ -307,7 +321,12 @@ protocol QCVoiceRecognizing: AnyObject {
     var onFinal: ((String) -> Void)? { get set }
     var onFail: ((QCVoiceFailure) -> Void)? { get set }
     func start()
+    /// Ends the run at once (hide, a new chat): nothing more is delivered.
     func stop()
+    /// A user's stop (the button, ⌘D, Return, Send): stops listening, then waits (the main run loop keeps running, so
+    /// callbacks still come) until the analyzer has delivered its last results or `seconds` are up, so the last words are
+    /// in the field before it is read. Returns when that is over; the run is still to be `stop()`ped.
+    func stopGracefully(within seconds: TimeInterval)
 }
 
 /// SpeechTranscriber on the microphone: AVAudioEngine's input, converted to the analyzer's best format, into a SpeechAnalyzer
@@ -322,36 +341,64 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
 
     private let locale: Locale
     private let installFirst: Bool
+    /// `ended` (stop() was called) and `flushed` (after a graceful stop, the analyzer has delivered its last results) are read
+    /// from any thread; everything else below belongs to the main actor, and `run` and `teardown` run there, one at a time
+    /// (teardowns are chained), so the microphone, the feed and the analyzer are always let go exactly once.
     private let lock = NSLock()
     private var ended = false
-    private var task: Task<Void, Never>?
-    private var resultsTask: Task<Void, Never>?
-    private var analyzer: SpeechAnalyzer?
-    private var audio: AVAudioEngine?
-    private var feed: AsyncStream<AnalyzerInput>.Continuation?
-    private var reserved = false
-    private var watch: NSObjectProtocol?
+    private var flushed = false
+    @MainActor private var task: Task<Void, Never>?
+    @MainActor private var resultsTask: Task<Void, Never>?
+    @MainActor private var analyzer: SpeechAnalyzer?
+    @MainActor private var audio: AVAudioEngine?
+    @MainActor private var feed: AsyncStream<AnalyzerInput>.Continuation?
+    @MainActor private var analyzerFormat: AVAudioFormat?
+    @MainActor private var watch: NSObjectProtocol?
+    @MainActor private var restarts: [Date] = []
+    @MainActor private var chain: Task<Void, Never>?
 
     /// `installFirst`: the assets are installed first when they aren't (the trial switch's `transcriber`).
     init(locale: Locale, installFirst: Bool) { self.locale = locale; self.installFirst = installFirst }
 
     private var isEnded: Bool { lock.lock(); defer { lock.unlock() }; return ended }
+    private var isFlushed: Bool { lock.lock(); defer { lock.unlock() }; return flushed }
+    private func setFlushed() { lock.lock(); flushed = true; lock.unlock() }
 
     func start() {
-        task = Task { [weak self] in
-            guard let self else { return }
-            do { try await self.run() }
-            catch is CancellationError {}
-            catch let f as QCVoiceFailure { self.fail(f) }
-            catch { self.fail(.other(error.localizedDescription)) }
+        MainActor.assumeIsolated {
+            task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do { try await self.run() }
+                catch is CancellationError {}
+                catch let f as QCVoiceFailure { self.fail(f) }
+                catch { self.fail(.other(error.localizedDescription)) }
+                // whichever way it ended, a run that was stopped holds nothing
+                if self.isEnded { await self.teardown() }
+            }
         }
     }
 
     func stop() {
         lock.lock(); let was = ended; ended = true; lock.unlock()
         guard !was else { return }
-        task?.cancel()
-        Task { [self] in await teardown() }
+        MainActor.assumeIsolated {
+            task?.cancel()
+            Task { @MainActor [self] in await teardown() }
+        }
+    }
+
+    func stopGracefully(within seconds: TimeInterval) {
+        guard !isEnded else { return }
+        MainActor.assumeIsolated {
+            stopCapture()
+            Task { @MainActor [self] in
+                try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+                await resultsTask?.value
+                setFlushed()
+            }
+        }
+        let end = Date().addingTimeInterval(seconds)
+        while !isFlushed, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
 
     private func deliver(_ body: @escaping () -> Void) {
@@ -362,21 +409,35 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
         deliver { [weak self] in self?.onFail?(f) }
     }
 
-    private func run() async throws {
+    /// The locale is reserved for this app (a persistent list, at most `AssetInventory.maximumReservedLocales`): it is in
+    /// `reservedLocales`, or `reserve` puts it there. Never released per run (Apple's docs: release frees the reservation and
+    /// the system removes the assets later).
+    @MainActor private func ensureReserved() async throws {
+        func held() async -> Bool { await AssetInventory.reservedLocales.contains { QCVoice.same($0, locale) } }
+        if await held() { return }
+        if try await AssetInventory.reserve(locale: locale) { return }
+        if await held() { return }
+        throw QCVoiceFailure.other("no speech language reservation is free")
+    }
+
+    @MainActor private func run() async throws {
         guard await Self.microphoneAllowed() else { throw QCVoiceFailure.microphoneDenied }
+        if isEnded { return }
         let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
         if installFirst, let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await request.downloadAndInstall()
         }
         if isEnded { return }
-        try await AssetInventory.reserve(locale: locale)
-        reserved = true
+        try await ensureReserved()
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw QCVoiceFailure.noAudioFormat }
+        if isEnded { return }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
-        let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        analyzerFormat = format
+        // a backlog (the analyzer behind) keeps the newest buffers: a few seconds at most
+        let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingNewest(100))
         self.feed = feed
-        resultsTask = Task { [weak self] in
+        resultsTask = Task { @MainActor [weak self] in
             do {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
@@ -384,28 +445,59 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
                     self?.deliver { [weak self] in if final { self?.onFinal?(text) } else { self?.onVolatile?(text) } }
                 }
             } catch is CancellationError {} catch { self?.fail(.other(error.localizedDescription)) }
+            self?.setFlushed()
         }
         try await analyzer.start(inputSequence: inputs)
-        if isEnded { await teardown(); return }
+        if isEnded { return }
         try startAudio(format: format, feed: feed)
+        if isEnded { await teardown(); return }          // stopped while the engine started: the microphone goes off again
         deliver { [weak self] in self?.onRunning?() }
     }
 
-    private func startAudio(format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation) throws {
+    /// Taps the microphone into the feed. A Mac with no audio input (0 Hz, no channels) is `noAudioFormat`: a tap on it would
+    /// raise an exception nothing catches.
+    @MainActor private func startAudio(format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation) throws {
         let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let inFormat = input.outputFormat(forBus: 0)
-        input.installTap(onBus: 0, bufferSize: 4096, format: inFormat, block: Self.tap(from: inFormat, to: format, feed: feed))
         audio = engine
-        watch = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            self?.fail(.deviceChanged)
+        try installTap(on: engine, format: format, feed: feed)
+        // The input changed (a Bluetooth headset right after the start, a device plugged in): the engine has stopped itself
+        // and starts again on the new input. A change that keeps coming (more than 5 in 10 s) is an error.
+        watch = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.inputChanged() }
         }
         engine.prepare()
         try engine.start()
     }
 
+    @MainActor private func installTap(on engine: AVAudioEngine, format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation) throws {
+        let input = engine.inputNode
+        let inFormat = input.outputFormat(forBus: 0)
+        try QCVoice.requireInput(sampleRate: inFormat.sampleRate, channelCount: inFormat.channelCount)
+        input.installTap(onBus: 0, bufferSize: 4096, format: inFormat, block: Self.tap(from: inFormat, to: format, feed: feed))
+    }
+
+    @MainActor private func inputChanged() {
+        guard !isEnded, let engine = audio, let format = analyzerFormat, let feed else { return }
+        let now = Date()
+        restarts = restarts.filter { now.timeIntervalSince($0) < 10 } + [now]
+        guard restarts.count <= 5 else { fail(.deviceChanged); return }
+        engine.inputNode.removeTap(onBus: 0)
+        do {
+            try installTap(on: engine, format: format, feed: feed)
+            engine.prepare()
+            try engine.start()
+        } catch let f as QCVoiceFailure { fail(f) } catch { fail(.deviceChanged) }
+    }
+
+    /// Stops listening (the engine, its tap, the feed) and keeps the analyzer, which still has results to deliver.
+    @MainActor private func stopCapture() {
+        if let w = watch { NotificationCenter.default.removeObserver(w); watch = nil }
+        if let engine = audio { engine.inputNode.removeTap(onBus: 0); engine.stop(); audio = nil }
+        feed?.finish(); feed = nil
+    }
+
     /// The tap's block, made outside any actor (it runs on the audio thread): converts a buffer to the analyzer's format and feeds it.
-    private static func tap(from inFormat: AVAudioFormat, to format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation)
+    nonisolated private static func tap(from inFormat: AVAudioFormat, to format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation)
         -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
         let converter = inFormat == format ? nil : AVAudioConverter(from: inFormat, to: format)
         return { buffer, _ in
@@ -424,18 +516,22 @@ final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
         }
     }
 
-    /// Everything the run holds, let go: the engine and its tap, the feed, the analyzer, the locale's reservation. Safe to
-    /// call twice.
-    private func teardown() async {
-        if let w = watch { NotificationCenter.default.removeObserver(w); watch = nil }
-        if let engine = audio { engine.inputNode.removeTap(onBus: 0); engine.stop(); audio = nil }
-        feed?.finish(); feed = nil
-        resultsTask?.cancel(); resultsTask = nil
-        if let a = analyzer { analyzer = nil; await a.cancelAndFinishNow() }
-        if reserved { reserved = false; await AssetInventory.release(reservedLocale: locale) }
+    /// Everything the run holds, let go: the engine and its tap, the feed, the analyzer (the locale's reservation stays: it is
+    /// the app's, not the run's). Each call waits for the one before it and then lets go of whatever exists by then, so two
+    /// never run at once and nothing created late is left holding the microphone.
+    @MainActor private func teardown() async {
+        let before = chain
+        let mine = Task { @MainActor [self] in
+            await before?.value
+            stopCapture()
+            resultsTask?.cancel(); resultsTask = nil
+            if let a = analyzer { analyzer = nil; await a.cancelAndFinishNow() }
+        }
+        chain = mine
+        await mine.value
     }
 
-    private static func microphoneAllowed() async -> Bool {
+    nonisolated private static func microphoneAllowed() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return true
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
