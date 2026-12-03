@@ -11,12 +11,15 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   plain text as each phrase ends; text after the caret and picture chips stay where they are. If the language is supported but
   its assets aren't installed yet, macOS Dictation is used this time and the assets are asked for in the background (Apple's
   own, system-managed; cl_quick never bundles or downloads a speech model). With an older macOS, an unsupported language
-  (Russian, Ukrainian), no microphone permission or any error, macOS Dictation works exactly as before. Stops on the mic button,
-  ⌘D, Esc (the first Esc ends it, the next hides the chat), hiding, Send, a new chat, or the chat losing the keyboard; the
-  words so far stay in the field. The microphone question appears the first time, with "cl_quick listens only while the mic
+  (Russian, Ukrainian), no microphone permission, no audio input or any error, macOS Dictation works exactly as before.
+  Stops on the mic button, ⌘D, Esc (the first Esc ends it, the next hides the chat), hiding, Send, a new chat, or the chat
+  losing the keyboard; the words so far stay in the field, and a stop of yours (the button, ⌘D, Return, Send) waits up to half
+  a second for the last words, so Return and Send keep them. A start that hasn't begun listening after 10 seconds gives way
+  to Dictation (the time macOS's microphone question is up doesn't count). The microphone question appears the first time, with "cl_quick listens only while the mic
   button is on, to turn your words into text on this Mac." Audio and text live in memory only: nothing is written to disk. The
   mic keeps today's look and words with SpeechTranscriber; when the next start would use Dictation it carries a tiny muted dot
-  at its lower-right corner, and its tooltip and VoiceOver label say "Dictation (macOS)". A trial switch compares the two on the
+  at its lower-right corner, and its tooltip and VoiceOver label say "Dictation (macOS)" (tooltip: "Dictation (macOS) · ⌘D");
+  while SpeechTranscriber starts the tooltip says "Starting…". A trial switch compares the two on the
   same phrases: `defaults write local.n-uf.cl-quick voiceEngine auto|transcriber|dictation` (`auto` by default; `transcriber`
   also installs missing assets first and waits for them). Developer ID builds carry the audio-input entitlement
   (`Signing/cl_quick.entitlements`).
