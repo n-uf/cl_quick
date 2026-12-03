@@ -7,6 +7,19 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [next-features-sketch.html](next-features-sketch.html): four features the operator picked, one page with four sections,
+  at real size in the 520 pt chat window and the 600 pt Settings card. (1) Allow and Deny from the keyboard in "Waiting
+  on you": keys A (recommended, ⌘↩ Allow and ⌘⌫ Deny on an opened, fully visible request, a held ⌘↩ for warned
+  requests, hints only on the chosen row), B (arm, then confirm), C (single letters, not recommended). (2) Answering a
+  session's question from cl_quick: the feasibility facts for Claude Code 2.1.335 with sources (feasible, tried live
+  with both the before-tool and the permission-request hook), then answer A (a form in the opened row, then Send,
+  recommended), B (option keys on the closed row), C (Open and Copy question, also the fallback). (3) A fixed voice
+  language: language A (one pop-up with On this Mac and macOS Dictation languages, recommended), B (only languages
+  cl_quick can fix), C (A plus a switch on the mic); where A (on the engine line, the Chat page keeps its height) or
+  where B (a second line, shorter Instructions box); how the mic shows the language. (4) Hold to talk, send on release:
+  hold A (hold ⌘D, recommended), B (fn/Globe), C (a key you choose); release, Esc and the visuals; one switch in
+  General ▸ App. Each section ends with the exact reply words. `src/build-next-features.py` builds it (with
+  `src/sketch-base.css` and `src/sketch-symbols.svg`). Proposed 2026-12-03, not approved yet.
 - [waiting-on-you-actions-sketch.html](waiting-on-you-actions-sketch.html): "Waiting on you", placement B (the slim
   strip in the chat) with the list opening right in the chat and keys on the rows. Round 2: Open is on every row, and
   Deny and Allow are extra keys on a permission row only (order Open · Deny · Allow, recommended); a click on a row
