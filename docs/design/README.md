@@ -7,6 +7,14 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [waiting-on-you-actions-sketch.html](waiting-on-you-actions-sketch.html): "Waiting on you", placement B (the slim
+  strip in the chat) with the list opening right in the chat and keys on the rows: Deny and Allow on a Needs
+  permission row (with the request in one short line: a command, a file or the tool's name), Open on Question and
+  Finished rows. Real-size 520 pt states: the strip closed (one, several), the list open, Allow sent / Allowed / gone,
+  answered in the session or timed out, seven rows (1–3 of 7, Show all), nothing waiting and the first-run offer.
+  Also: buttons always visible (recommended) or on hover, a question answered from the list (possible, documented,
+  not the main design), what Open can bring forward, a cloud or SSH row without keys, Deny without a reason in the
+  first version, and the keyboard. Proposed 2026-12-02, not approved yet.
 - [inline-picture-anchors-sketch.html](inline-picture-anchors-sketch.html): a pasted or dropped picture gets an inline
   chip in the typing field's text at the caret, as in T3 Code (a tiny rounded thumbnail, the name and the size in muted
   text, in a pill with a hairline border); removing the picture removes its chip. A (recommended): the thumbnail row
@@ -27,13 +35,14 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   margins: the ✕ alone in the panel's top right corner, a horizontal toolbar on top (A, recommended) or at the bottom
   (B) for a landscape picture, a vertical one on the right for a portrait (C), the rule for a square (D), where the
   colour card opens (E) and how a zoomed picture pans; each at real size in the 520 × 520 bar and the 520 × 680 chat
-  window. Proposed 2026-11-30, not approved yet.
+  window. Proposed 2026-11-30; superseded by picture-viewer-zoom-polish-sketch.html (O), which was built.
 - [waiting-on-you-sketch.html](waiting-on-you-sketch.html): "Waiting on you", the Claude Code sessions on this Mac that
   wait for you (a permission, a question, a finished turn), in cl_audit's approved words and the same cl_kit 26.11.12
   feature. Shared pieces (the row's words, the Allow dialog and its blocked answers, Settings ▸ the profile) and three
   placements at real size: A, a section in each profile's menu plus an amber count on the menu-bar icon (recommended);
   B, a slim strip in the chat that opens a small list; C, its own key opening a floating list (later). Each with empty,
-  one, several and first-run states. Proposed 2026-11-30, not approved yet.
+  one, several and first-run states. Proposed 2026-11-30, not approved yet. B picked 2026-12-02, with the list in the
+  chat and actions: see waiting-on-you-actions-sketch.html.
 - [limit-resets-sketch.html](limit-resets-sketch.html): week resets in cl_quick, in cl_audit's decided words. R1 (works
   now, no token): from 80 % of the week (95 % since cl_kit 26.11.11, one threshold with cl_audit) a "Use a week reset…"
   item opens Claude Code's own `/limit-reset` in Terminal, with no count. R2 (later): ↺2 after the bubble, "· 2 resets" on the Week line, "Use a week reset (2 left)…" and the
@@ -41,16 +50,20 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   opens `/limit-reset weekly`); R2 not built.
 - [settings-strip-width-sketch.html](settings-strip-width-sketch.html): the Settings strip (General, profile tiles,
   APP / CHAT) reaches the window's right edge as cl_audit's does; tiles keep their width, left-aligned; today vs
-  proposed, plus wrapping in a narrow window. Proposed 2026-11-22, not approved yet.
+  proposed, plus wrapping in a narrow window. Proposed 2026-11-22; built (26.11.2: "Settings' strip of tiles reaches
+  the window's right edge, as in cl_audit").
 - [chat-tools-sketch.html](chat-tools-sketch.html): four chat tools and two helpers, six states at real size: find in
   chat (⌘F, a slim bar with "2 of 5" and ▲ ▼), quick actions (Explain, Shorter, Ask about this) floating above a
   selection, the quoted selection in the field, read aloud in an answer's footer, ↑ to recall the last message, and
-  the right-click menu with Copy chat as Markdown; plus a light variant of the find bar. Proposed 2026-11-21, not
-  approved yet.
+  the right-click menu with Copy chat as Markdown; plus a light variant of the find bar. Proposed 2026-11-21; built
+  in 26.11.1: find in chat (⌘F), the Explain / Shorter / Ask about this quick actions, Read aloud, ↑ recall, and Copy
+  chat as Markdown (⌥⇧⌘C).
 - [chat-navigation-sketch.html](chat-navigation-sketch.html): the chat's new navigation, six states at real size: no
   forced scrolling, the floating ▲ ▼ ↓ control (New mark while text arrives), ⤒ in an answer's footer, the keys list
-  with Thinking and Model on ⌥⌘ arrows, and the Shortcut row's new presets with the ⌥Space note. Proposed 2026-11-21,
-  not approved yet.
+  with Thinking and Model on ⌥⌘ arrows, and the Shortcut row's new presets with the ⌥Space note. Proposed 2026-11-21;
+  built in 26.11.1: no forced scrolling, the Jump to latest button, ▲ ▼ ↓ and ⤒ (as edge handles and in an answer's
+  footer), the three-page keys list and the new Shortcut presets with the ⌥Space note. Changed on the way: Thinking and
+  Model went on the fn arrows, not ⌥⌘ arrows.
 - [chat-settings-instructions-sketch.html](chat-settings-instructions-sketch.html): Settings ▸ General split into
   App and Chat, and the Instructions row (the built-in text and your own, one document with jump links). Option E,
   the track with a raised key under the tiles, approved 2026-11-21.
@@ -58,7 +71,8 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 - [inline-preview-sketch.html](inline-preview-sketch.html): an html code block in an answer shows its rendered
   page in place: Code | Page switch, open-big and copy in the block's header; five states (page by default, code
   chosen by the model, a tall page that scrolls inside its block, a still picture with a muted "still" tag, and
-  streaming with no switch yet) plus a light variant. Proposed 2026-11-21, not approved yet.
+  streaming with no switch yet) plus a light variant. Proposed 2026-11-21; built in 26.11.1 (the Code | Page
+  switch, ⤢ and Copy in the block's header, the page shown by default).
 
 ## App sketches
 
