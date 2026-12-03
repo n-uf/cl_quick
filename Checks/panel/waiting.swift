@@ -94,7 +94,8 @@ import quick_ui
           && WaitingListState(open: true, expanded: "w3", fullShown: ["w3"]).allowEnabled(bigRow))
     check("waiting allow: a request of six lines or fewer is whole as soon as the row is open; a closed row never is",
           WaitingListState(open: true, expanded: "w1").allowEnabled(perm("w1", "website", "npm test", "1 min", full: true)) && !WaitingListState(open: true).allowEnabled(perm("w1", "website", "npm test", "1 min", full: true)))
-    check("waiting allow: without needsFullView, Allow is always on", WaitingListState(open: true).allowEnabled(npm))
+    check("waiting allow: whatever needsFullView says, a closed row's Allow is off (its line is cut at about 45 characters): the row must be opened and shown whole",
+          !WaitingListState(open: true).allowEnabled(npm) && WaitingListState(open: true, expanded: "w1").allowEnabled(npm))
     check("waiting list: opening another row lets go of the first one's full box", { var c = WaitingListState(open: true, expanded: "w3", fullShown: ["w3"]); c.toggleExpanded("w1"); return c.expanded == "w1" && c.fullShown.isEmpty }())
 
     // ── drawn offscreen at the chat's 520 pt ─────────────────────────────────────────────────────────────────────────
@@ -203,7 +204,7 @@ import quick_ui
     } else { check("waiting strip: nothing waiting draws nothing (no strip, no room)", true) }
     // the mixed list: two permissions, a question, a finished one
     if let m = look("2-mixed", mixed, WaitingListState(open: true), openRows: 4, keyRows: 2), m.smalls.count == 2 {
-        check("waiting mixed: Allow is the lit key, brighter than Open's own fill", m.smalls[0].lift > m.openLift + 3 && m.smalls[1].lift > m.openLift + 3, "\(m.smalls) open \(m.openLift)")
+        check("waiting mixed: on closed rows Allow is dimmed (under Open's own lift) until the row is opened and read", m.smalls[0].lift < m.openLift && m.smalls[1].lift < m.openLift, "\(m.smalls) open \(m.openLift)")
         check("waiting mixed: rows have one height whatever they carry (permission and finished rows are 62 pt apart)",
               zip(m.opens, m.opens.dropFirst()).allSatisfy { abs(($1.0 - $0.0) - 62) <= 1 }, "\(m.opens)")
     }
@@ -213,14 +214,14 @@ import quick_ui
     let whole = look("3b-script-whole", [long, edit], WaitingListState(open: true, selected: "w3", expanded: "w3", fullShown: ["w3"]), openRows: 2, keyRows: 2)
     if let c = capped, let w = whole, c.smalls.count == 2, w.smalls.count == 2 {
         check("waiting script: the box is capped at six lines of the 34, Allow is dimmed (under Open's own lift)", c.smalls[0].lift < c.openLift && c.smalls[0].lift > 1, "\(c.smalls[0].lift) open \(c.openLift)")
-        check("waiting script: with the whole request on screen Allow is the lit key", w.smalls[0].lift > w.openLift + 3 && abs(w.smalls[0].lift - w.smalls[1].lift) < 6, "\(w.smalls[0].lift) \(w.smalls[1].lift)")   // the opened row's fill is lighter, so its step reads a little smaller
+        check("waiting script: with the whole request on screen Allow is the lit key", w.smalls[0].lift > w.openLift + 3, "\(w.smalls[0].lift) \(w.smalls[1].lift)")
         check("waiting script: the whole box is taller than the capped one by the 10 lines past the sixth (up to the sixteen-line cap)", CGFloat(w.rep.pixelsHigh - c.rep.pixelsHigh) / scale >= 10 * 17 - 4, "\(w.rep.pixelsHigh) \(c.rep.pixelsHigh)")
-        check("waiting script: another row's Allow is not dimmed by it", c.smalls[1].lift > c.openLift + 3, "\(c.smalls[1].lift)")
+        check("waiting script: another, closed row's Allow is dimmed too (only the row opened and read has a live Allow)", c.smalls[1].lift < c.openLift, "\(c.smalls[1].lift)")
     }
     // a warned row: the tag, Allow quiet
     if let w = look("4-warned", [force, delete, npm], WaitingListState(open: true), openRows: 3, keyRows: 3), w.smalls.count == 3 {
-        check("waiting warned: Allow is quiet (under Open's lift, like Deny) on both warned rows and lit on the third",
-              w.smalls[0].lift < w.openLift && w.smalls[1].lift < w.openLift && w.smalls[2].lift > w.openLift + 3, "\(w.smalls) open \(w.openLift)")
+        check("waiting warned: Allow is under Open's lift on all three closed rows (quiet on the warned ones, dimmed on the third)",
+              w.smalls.allSatisfy { $0.lift < w.openLift }, "\(w.smalls) open \(w.openLift)")
     }
     look("4b-warned-open", [force], WaitingListState(open: true, selected: "w2", expanded: "w2"), openRows: 1, keyRows: 1)
     // sending, then sent: the keys are replaced, Open stays where it was

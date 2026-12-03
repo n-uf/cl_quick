@@ -94,9 +94,11 @@ public struct WaitingListState: Equatable {
         return d.lineCount <= WaitingMetrics.boxLines || fullShown.contains(row.id)
     }
 
-    /// Allow is on only when the row can be answered, and (if it asks for it) the whole request is on screen.
-    public func allowEnabled(_ row: WaitingRowValue) -> Bool { !row.needsFullView || fullVisible(row) }
-
+    /// Allow is on only once the whole request is on screen, for every permission row: the row's own line is cut at about 45 characters
+    /// (a command that ends "npm publish" past the cut would otherwise get a live Allow), so the row must be opened and its box shown
+    /// whole (with "Show all" when it is capped) first, whatever `needsFullView` says. A request over `boxMaxLines` lines scrolls inside
+    /// its box; the view doesn't track the scroll, so it is not asked to reach the end (the box says "N lines" and Show all opens it).
+    public func allowEnabled(_ row: WaitingRowValue) -> Bool { fullVisible(row) }
     /// What the row's actions say now: a click shows "Sending…" at once, before the logic's value arrives.
     public func effectiveActions(_ row: WaitingRowValue) -> WaitingRowValue.ActionState {
         row.actions == .ready && clicked.contains(row.id) ? .sending : row.actions

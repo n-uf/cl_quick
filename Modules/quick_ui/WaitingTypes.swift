@@ -31,11 +31,16 @@ public struct WaitingRowValue: Identifiable, Equatable {
     public var needsFullView: Bool
     /// A plain word for a few clear risks ("Force push", "Deletes files"): an outlined amber tag, and Allow drawn quiet.
     public var warning: String?
+    /// The digest of the request as this row shows it: the view hands it back with Allow and Deny, so the answer is for exactly what was
+    /// drawn. nil: the row has no request to answer.
+    public var digest: String?
 
     public init(id: String, folder: String, profile: String? = nil, place: Place, kind: Kind, waitingFor: String, summary: String,
-                detail: WaitingDetailValue? = nil, actions: ActionState = .none, needsFullView: Bool = false, warning: String? = nil) {
+                detail: WaitingDetailValue? = nil, actions: ActionState = .none, needsFullView: Bool = false, warning: String? = nil,
+                digest: String? = nil) {
         self.id = id; self.folder = folder; self.profile = profile; self.place = place; self.kind = kind; self.waitingFor = waitingFor
         self.summary = summary; self.detail = detail; self.actions = actions; self.needsFullView = needsFullView; self.warning = warning
+        self.digest = digest
     }
 }
 
@@ -52,10 +57,13 @@ public struct WaitingDetailValue: Equatable {
     public var folderPath: String?
     /// The permission mode in plain words ("asks before changes").
     public var mode: String?
+    /// Something in the request looked like a password or key and is hidden in `fullText`: the box says so in a plain line.
+    public var hidden: Bool
 
-    public init(claudeSaid: String? = nil, fullText: String, claudeSaysItDoes: String? = nil, lineCount: Int, folderPath: String? = nil, mode: String? = nil) {
+    public init(claudeSaid: String? = nil, fullText: String, claudeSaysItDoes: String? = nil, lineCount: Int, folderPath: String? = nil, mode: String? = nil,
+                hidden: Bool = false) {
         self.claudeSaid = claudeSaid; self.fullText = fullText; self.claudeSaysItDoes = claudeSaysItDoes
-        self.lineCount = lineCount; self.folderPath = folderPath; self.mode = mode
+        self.lineCount = lineCount; self.folderPath = folderPath; self.mode = mode; self.hidden = hidden
     }
 }
 

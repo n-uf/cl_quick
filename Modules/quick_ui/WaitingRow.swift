@@ -195,6 +195,10 @@ struct WaitingDetailView: View {
                 if detail.lineCount > 1 { Text("\(detail.lineCount) lines").font(.system(size: 11)).foregroundColor(QCColor.muted).padding(.top, 8) }
             }
             box
+            if detail.hidden && row.kind == .permission {
+                Text("Some of this is hidden (it looks like a password or key). Answer it in the session if you need to see it.")
+                    .font(.system(size: 11.5)).foregroundColor(WaitingStyle.attention).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
+            }
             if let does = detail.claudeSaysItDoes, !does.isEmpty {
                 (Text("Claude says it does: ").foregroundColor(QCColor.muted) + Text(does).foregroundColor(QCColor.soft))
                     .font(.system(size: 11.5)).padding(.top, 8).fixedSize(horizontal: false, vertical: true)

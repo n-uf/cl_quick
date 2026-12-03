@@ -104,11 +104,15 @@ struct QCWindow: View {
     var body: some View {
         VStack(spacing: 0) {
             QCHeader(model: model).zIndex(1)         // its hover card hangs over the chat
-            WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
-                               onOpen: { waiting.open($0) }, onAllow: { waiting.allow($0) }, onDeny: { waiting.deny($0) },
-                               onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
-                               onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 })
-                .padding(.horizontal, QCSpace.gap).padding(.bottom, 4)
+            if !waiting.rows.isEmpty || waiting.notice != nil {
+                WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
+                                   onOpen: { waiting.open($0) },
+                                   onAllow: { id in waiting.allow(id, digest: waiting.row(id)?.digest) },
+                                   onDeny: { id in waiting.deny(id, digest: waiting.row(id)?.digest) },
+                                   onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
+                                   onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice)
+                    .padding(.horizontal, QCSpace.gap).padding(.bottom, 4)
+            }
             if rendering {
                 // a picture can't draw a scroll view: the chat's end, clipped to the window, as if scrolled down
                 Color.clear

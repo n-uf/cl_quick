@@ -16,6 +16,8 @@ public struct WaitingSectionView: View {
     let onToggle: (String) -> Void
     let onShowAll: () -> Void
     let onClose: () -> Void
+    /// One quiet line under the strip, in plain words, for what a key couldn't do ("It couldn't be sent…"); the logic clears it.
+    let notice: String?
     @State private var state: WaitingListState
     @State private var focusTick = 0
     @Environment(\.qcRendering) private var rendering
@@ -24,23 +26,30 @@ public struct WaitingSectionView: View {
     public init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
                 onOpen: @escaping (String) -> Void, onAllow: @escaping (String) -> Void, onDeny: @escaping (String) -> Void,
                 onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
-                onClose: @escaping () -> Void = {}) {
+                onClose: @escaping () -> Void = {}, notice: String? = nil) {
         self.strip = strip; self.rows = rows; self.onOpen = onOpen; self.onAllow = onAllow; self.onDeny = onDeny; self.onAsk = onAsk
-        self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose
+        self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose; self.notice = notice
         _state = State(initialValue: state)
     }
 
     public var body: some View {
-        if let text = waitingStripText(strip) {
-            VStack(spacing: 0) {
-                stripButton(text)
-                if state.open { list }
+        VStack(alignment: .leading, spacing: 4) {
+            if let text = waitingStripText(strip) {
+                VStack(spacing: 0) {
+                    stripButton(text)
+                    if state.open { list }
+                }
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(Group { if !rendering { WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle) } })
+                .onChange(of: rows) { _ in state.reconcile(rows) }
+                .accessibilityElement(children: .contain)
             }
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .background(Group { if !rendering { WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle) } })
-            .onChange(of: rows) { _ in state.reconcile(rows) }
-            .accessibilityElement(children: .contain)
+            if let notice, !notice.isEmpty {
+                Text(notice).font(.system(size: 11.5)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(notice)
+            }
         }
     }
 
