@@ -10,6 +10,7 @@
 
 import ClaudeAuth
 import Foundation
+import quick_ui
 
 /// One profile that has Waiting on, as the merge reads it.
 struct WaitingProfileInput {

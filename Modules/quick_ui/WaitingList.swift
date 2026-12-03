@@ -1,0 +1,148 @@
+// The UI module (Modules/quick_ui): "Waiting on you" in the chat. The strip ("● 3 need you · 4 waiting" and a chevron) sits under the
+// header; a click on it shows the list right under it: the rows, longest wait first as the logic hands them over, five to a page with a
+// footer ("1–5 of 7", ▲ ▼, Show all). Nothing waits: nothing is drawn. Values and closures only; the list remembers its own open state,
+// its page and the opened row (WaitingListState).
+
+import AppKit
+import SwiftUI
+
+public struct WaitingSectionView: View {
+    let strip: WaitingStripValue
+    let rows: [WaitingRowValue]
+    let onOpen: (String) -> Void
+    let onAllow: (String) -> Void
+    let onDeny: (String) -> Void
+    let onAsk: (String) -> Void
+    let onToggle: (String) -> Void
+    let onShowAll: () -> Void
+    let onClose: () -> Void
+    @State private var state: WaitingListState
+    @State private var focusTick = 0
+    @Environment(\.qcRendering) private var rendering
+
+    /// `state` is the list's starting state (closed, nothing chosen); a picture starts from any.
+    public init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
+                onOpen: @escaping (String) -> Void, onAllow: @escaping (String) -> Void, onDeny: @escaping (String) -> Void,
+                onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
+                onClose: @escaping () -> Void = {}) {
+        self.strip = strip; self.rows = rows; self.onOpen = onOpen; self.onAllow = onAllow; self.onDeny = onDeny; self.onAsk = onAsk
+        self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose
+        _state = State(initialValue: state)
+    }
+
+    public var body: some View {
+        if let text = waitingStripText(strip) {
+            VStack(spacing: 0) {
+                stripButton(text)
+                if state.open { list }
+            }
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(Group { if !rendering { WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle) } })
+            .onChange(of: rows) { _ in state.reconcile(rows) }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func stripButton(_ text: (lead: String, rest: String)) -> some View {
+        Button {
+            state.open.toggle()
+            if state.open { focusTick += 1 } else { state.expanded = nil; state.fullShown = []; onClose() }
+        } label: {
+            HStack(spacing: 7) {
+                Circle().fill(strip.needYou > 0 ? WaitingStyle.attention : QCColor.muted).frame(width: 7, height: 7)
+                (Text(text.lead).fontWeight(.semibold).foregroundColor(QCColor.soft) + Text(text.rest).foregroundColor(QCColor.muted))
+                    .font(.system(size: 12.5)).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(QCColor.muted)
+                    .rotationEffect(.degrees(state.open ? 180 : 0)).frame(width: 14, height: 14)
+            }
+            .padding(.horizontal, 10).frame(height: 30).frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .qcControl()
+        .accessibilityLabel(text.lead + text.rest)
+        .accessibilityValue(state.open ? "List shown" : "List hidden")
+        .accessibilityHint(state.open ? "Hides the list" : "Shows the sessions that wait for you")
+    }
+
+    private var list: some View {
+        let shown = state.visible(rows)
+        let scrolls = (state.showAll || state.expanded != nil) && !rendering
+        return VStack(spacing: 0) {
+            if scrolls {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) { rowStack(shown) }
+                        .frame(maxHeight: 400)
+                        .onChange(of: state.expanded) { id in if let id { proxy.scrollTo(id, anchor: .top) } }
+                }
+            } else {
+                rowStack(shown)
+            }
+            if rows.count > WaitingMetrics.pageSize { footer }
+        }
+    }
+
+    private func rowStack(_ shown: [WaitingRowValue]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(shown) { row in
+                Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+                WaitingRowView(
+                    row: row, expanded: state.expanded == row.id, selected: state.selected == row.id,
+                    actions: state.effectiveActions(row), allowEnabled: state.allowEnabled(row), fullShown: state.fullShown.contains(row.id),
+                    onOpen: onOpen,
+                    onAllow: { id in state.clicked.insert(id); onAllow(id) },
+                    onDeny: { id in state.clicked.insert(id); onDeny(id) },
+                    onAsk: onAsk,
+                    onToggle: { id in state.toggleExpanded(id); focusTick += 1; onToggle(id) },
+                    onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } })
+                .id(row.id)
+            }
+        }
+    }
+
+    private var footer: some View {
+        let pages = WaitingListState.pageCount(rows.count)
+        let page = min(max(state.page, 0), pages - 1)
+        return VStack(spacing: 0) {
+            Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+            HStack(spacing: 8) {
+                Text(state.range(rows)).font(.system(size: 11.5)).foregroundColor(QCColor.muted).monospacedDigit()
+                Spacer(minLength: 0)
+                if !state.showAll {
+                    pageKey("chevron.up", "Previous rows", enabled: page > 0) { state.showPage(-1, rows) }
+                    pageKey("chevron.down", "Next rows", enabled: page < pages - 1) { state.showPage(1, rows) }
+                }
+                Button { let was = state.showAll; state.toggleShowAll(); if !was { onShowAll() } } label: {
+                    Text(state.showAll ? "Show fewer" : "Show all").padding(.horizontal, 6)
+                }
+                .buttonStyle(WaitingKeyStyle(role: .text))
+                .accessibilityLabel(state.showAll ? "Show fewer sessions" : "Show all \(rows.count) sessions")
+            }
+            .padding(.horizontal, WaitingMetrics.rowInset).frame(height: 28)
+        }
+    }
+
+    private func pageKey(_ symbol: String, _ label: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold)).frame(width: 22, height: WaitingMetrics.smallKeyHeight)
+        }
+        .buttonStyle(WaitingKeyStyle(role: .text))
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    /// A key from the keyboard catcher: the state decides, the app hears of an Open, a toggle or the close. While the list is open every
+    /// key it reads is taken (a Return with nothing chosen does nothing).
+    private func handle(_ key: WaitingKey) -> Bool {
+        guard state.open else { return false }
+        switch state.handle(key, rows) {
+        case .open(let id)?: onOpen(id)
+        case .toggled(let id)?: onToggle(id)
+        case .closed?: onClose()
+        case nil: break
+        }
+        return true
+    }
+}

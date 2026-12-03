@@ -14,6 +14,7 @@
 import ClaudeAuth
 import Combine
 import Foundation
+import quick_ui
 
 /// A profile as the model needs it.
 struct WaitingProfile: Equatable {

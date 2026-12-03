@@ -91,6 +91,8 @@ struct QCWindow: View {
     @ObservedObject private var scroll: QCChatScroll
     /// Find in chat (ChatFind.swift): its bar over the top of the answers, and the matches the turns draw.
     @ObservedObject private var find: QCFindState
+    /// "Waiting on you": the strip under the header and its list (Sources/WaitingModel.swift); nothing waits, nothing is drawn.
+    @ObservedObject private var waiting = WaitingModel.shared
     @Environment(\.qcRendering) private var rendering
 
     init(model: QuickChatModel) {
@@ -102,6 +104,11 @@ struct QCWindow: View {
     var body: some View {
         VStack(spacing: 0) {
             QCHeader(model: model).zIndex(1)         // its hover card hangs over the chat
+            WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
+                               onOpen: { waiting.open($0) }, onAllow: { waiting.allow($0) }, onDeny: { waiting.deny($0) },
+                               onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
+                               onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 })
+                .padding(.horizontal, QCSpace.gap).padding(.bottom, 4)
             if rendering {
                 // a picture can't draw a scroll view: the chat's end, clipped to the window, as if scrolled down
                 Color.clear

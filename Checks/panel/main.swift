@@ -5555,6 +5555,9 @@ imageViewerChecks()
 // ── the attach row: 112 pt cards, one row height, the ✕ only while hovered, "Remove" for VoiceOver (Checks/panel/attachrow.swift) ─
 MainActor.assumeIsolated { attachRowChecks() }
 
+// ── "Waiting on you": the strip and the list at the chat's 520 pt (Checks/panel/waiting.swift) ──
+MainActor.assumeIsolated { waitingChecks() }
+
 // ── the picture anchors: a chip in the text for each picture, the pairing with its card, the removals, the copy, the order sent (Checks/panel/anchorchips.swift) ──
 MainActor.assumeIsolated { anchorChecks() }
 
@@ -5765,7 +5768,7 @@ quickActionChecks()
 
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
-waitingChecks()
+waitingLogicChecks()
 
 // The camera key (Sources/Screenshot.swift): the picker is a stand-in, so `screencapture` never starts and nothing shows
 func screenshotChecks() {

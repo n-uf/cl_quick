@@ -4,6 +4,7 @@
 // sends.
 
 import Foundation
+import quick_ui
 
 enum WaitingAskOutcome: Equatable {
     /// Sent as a message of the chat.

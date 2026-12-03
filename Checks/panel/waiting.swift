@@ -1,631 +1,247 @@
-// Waiting on you (branch waitlogic): the words and the text (secrets masked, danger words, how long, the request as a row shows
-// it, Claude's last words from a transcript, the Ask block), the merge of the kit's board and the Ask listener into rows (every
-// kind, two profiles, the strip's counts), the model on the kit's real board and listener against temp folders and a fake helper
-// (Allow and Deny, sending → sent → gone, every end word, a request that changed, turning it on and off with backups), Open's tty
-// matching (pure; the system is a stand-in, no AppleScript runs) and the words of the switch.
-//
-// Everything is in a throwaway folder under the system's temporary folder (a fake Claude Code folder, a fake ask folder, a
-// stand-in for the helper that writes the requests and the end marks as the helper does). Never a real Claude Code folder, its
-// settings or its sessions; no window, no keyboard, no clipboard, no sound, no Keychain.
+// "Waiting on you" checks (Modules/quick_ui/Waiting*.swift, docs/design/waiting-on-you-actions-sketch.html, round 2 and the operator's
+// corrections): the strip and the list drawn offscreen at the chat's 520 pt width (ImageRenderer, nothing shown, no mouse, no key, no
+// clipboard) in the sketch's states, and what can be said of them from the drawn pixels: Open at one x on every row and on every
+// line 1; Deny and Allow on line 2, under Open, ending at its edge; Allow quiet on a warned row and off until the whole request is
+// on screen; "Sending…" and "Sent" instead of the keys; the page's rows; and the list's state (paging, ↑ ↓ Return Space Esc, the
+// click guard) as plain values. With QC_WAITING_PNG_DIR set it also writes a picture of each state. Sample data only.
 //   (called from Checks/panel/main.swift)
 
 import AppKit
-import ClaudeAuth
-import Combine
-import Foundation
+import SwiftUI
 import quick_ui
 
-func waitingChecks() {
-    let fm = FileManager.default
-    let tmp = fm.temporaryDirectory.appendingPathComponent("cl_quick-waiting-\(UUID().uuidString.prefix(8))")
-    try? fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-    defer { try? fm.removeItem(at: tmp) }
-    func mkdir(_ p: String) { try? fm.createDirectory(atPath: p, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-    func write(_ p: String, _ s: String, mode: Int = 0o600) {
-        mkdir((p as NSString).deletingLastPathComponent)
-        try? fm.removeItem(atPath: p)
-        fm.createFile(atPath: p, contents: Data(s.utf8), attributes: [.posixPermissions: mode])
+@MainActor func waitingChecks() {
+    typealias Row = WaitingRowValue
+    let script = (["#!/usr/bin/env bash", "set -euo pipefail", "VERSION=\"${1:?usage: release.sh <version>}\"", "cd \"$(dirname \"$0\")/..\"",
+                   "echo \"Checking the working tree\""] + (1...29).map { "step_\($0) --version \"$VERSION\"" }).joined(separator: "\n")
+    let scriptDetail = WaitingDetailValue(
+        claudeSaid: "The build passes locally. I’ll add a release script so the steps are the same every time, then run it for 2.4.0.",
+        fullText: script, claudeSaysItDoes: "Create the release script and run it for 2.4.0.", lineCount: 34, folderPath: "/Users/sample/work/website", mode: "asks before changes")
+    let shortDetail = WaitingDetailValue(claudeSaid: "The tests run in a minute.", fullText: "npm test", claudeSaysItDoes: "Run the project's tests.", lineCount: 1,
+                                         folderPath: "/Users/sample/work/website", mode: "asks before changes")
+    func perm(_ id: String, _ folder: String, _ sum: String, _ wait: String, profile: String? = "Main", place: Row.Place = .terminal,
+              detail: WaitingDetailValue? = shortDetail, actions: Row.ActionState = .ready, full: Bool = false, warning: String? = nil) -> Row {
+        Row(id: id, folder: folder, profile: profile, place: place, kind: .permission, waitingFor: wait, summary: sum, detail: detail, actions: actions, needsFullView: full, warning: warning)
     }
-    func text(_ p: String) -> String { fm.contents(atPath: p).map { String(decoding: $0, as: UTF8.self) } ?? "" }
-    func exists(_ p: String) -> Bool { var st = stat(); return lstat(p, &st) == 0 }
-    func mode(_ p: String) -> Int { ((try? fm.attributesOfItem(atPath: p))?[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
-    func names(_ d: String) -> [String] { ((try? fm.contentsOfDirectory(atPath: d)) ?? []).sorted() }
-    let t0 = Date()
-
-    // ── words: how long ──────────────────────────────────────────────────────────────────────────────────────────────────
-    do {
-        func w(_ s: TimeInterval) -> String { WaitingWords.since(t0.addingTimeInterval(-s), now: t0) }
-        check("wait words: under a minute is \"now\", then minutes, hours, days",
-              [w(0), w(59), w(60), w(120), w(59 * 60 + 59), w(3600), w(5 * 3600 + 20), w(25 * 3600)] == ["now", "now", "1 min", "2 min", "59 min", "1 h", "5 h", "1 d"],
-              "\([w(0), w(59), w(60), w(120), w(59 * 60 + 59), w(3600), w(5 * 3600 + 20), w(25 * 3600)])")
-        check("wait words: a time in the future is \"now\"", WaitingWords.since(t0.addingTimeInterval(30), now: t0) == "now")
-        check("place: cli is the terminal, claude-desktop the Claude app, anything else (or none) elsewhere",
-              WaitingWords.place(entrypoint: "cli") == .terminal && WaitingWords.place(entrypoint: "claude-desktop") == .claudeApp
-              && WaitingWords.place(entrypoint: "claude-vscode") == .elsewhere && WaitingWords.place(entrypoint: nil) == .elsewhere)
-        check("mode in words", WaitingWords.mode("acceptEdits") == "Accept edits" && WaitingWords.mode("default") == "Ask before changes" && WaitingWords.mode(nil) == nil
-              && WaitingWords.mode("someNewMode") == "Some new mode", "\(String(describing: WaitingWords.mode("someNewMode")))")
+    let npm = perm("w1", "website", "npm test", "12 min")
+    let edit = perm("a1", "api", "Edit src/app.ts  +24 −16", "7 min")
+    let question = Row(id: "d1", folder: "dashboard", profile: "Work", place: .claudeApp, kind: .question, waitingFor: "3 min", summary: "Which database should the API use?",
+                       detail: WaitingDetailValue(fullText: "Which database should the API use?", lineCount: 1), actions: .none)
+    let finished = Row(id: "m1", folder: "mobile", profile: "Main", place: .terminal, kind: .finished, waitingFor: "1 min", summary: "Added the sign-in screen and its tests.", actions: .none)
+    let mixed = [npm, edit, question, finished]
+    let force = perm("w2", "website", "git push --force origin main", "9 min", warning: "Force push")
+    let delete = perm("a2", "api", "rm -rf node_modules dist .cache && rm -rf ../old-build", "8 min", warning: "Deletes files")
+    let there = perm("c1", "mobile", "npm test", "2 min", place: .elsewhere, detail: nil, actions: .none)
+    let seven = (0..<7).map { i in
+        perm("p\(i)", ["website", "api", "mobile", "docs", "dashboard", "scripts", "backend"][i], ["npm test", "Edit src/app.ts", "git status", "npm run build", "ls -la", "cat notes.md", "make"][i], "\(12 - i) min",
+             profile: i % 2 == 0 ? "Main" : "Work")
     }
-
-    // ── words: danger ────────────────────────────────────────────────────────────────────────────────────────────────────
-    do {
-        func warn(_ c: String, tool: String = "Bash") -> String? { WaitingWarn.words(tool: tool, command: c) }
-        check("danger: rm -r in its spellings is \"Deletes files\"",
-              ["rm -rf build", "rm -r dir", "rm -fr x", "rm -Rf x", "cd a && rm -rf b", "ls; rm --recursive x", "sudo rm -rf /tmp/x", "rm -i -rf x", "echo hi\nrm -rf x"].allSatisfy { warn($0)?.contains("Deletes files") == true },
-              "\(["rm -rf build", "rm -r dir", "rm -fr x", "rm -Rf x", "cd a && rm -rf b", "ls; rm --recursive x", "sudo rm -rf /tmp/x", "rm -i -rf x", "echo hi\nrm -rf x"].map { "\($0)=\(String(describing: warn($0)))" })")
-        check("danger: rm of a file, a name that holds rm, an echo of it: nothing", ["rm file.txt", "rm -f file.txt", "form -rf x", "echo rm -rf x", "ls -r"].allSatisfy { warn($0) == nil },
-              "\(["rm file.txt", "rm -f file.txt", "form -rf x", "echo rm -rf x", "ls -r"].map { "\($0)=\(String(describing: warn($0)))" })")
-        check("danger: git push --force, -f and -fu are \"Force push\"", ["git push --force origin main", "git push -f", "git push origin main -f", "git push -fu origin x", "git -C repo push --force"].allSatisfy { warn($0) == "Force push" },
-              "\(["git push --force origin main", "git push -f", "git push origin main -f", "git push -fu origin x", "git -C repo push --force"].map { "\($0)=\(String(describing: warn($0)))" })")
-        check("danger: a plain push, a lease, a force in another command: nothing", ["git push origin main", "git push --force-with-lease", "git commit -f x", "git fetch --force"].allSatisfy { warn($0) == nil },
-              "\(["git push origin main", "git push --force-with-lease", "git commit -f x", "git fetch --force"].map { "\($0)=\(String(describing: warn($0)))" })")
-        check("danger: sudo at a command's start", warn("sudo apt install x") == "Runs as administrator" && warn("ls && sudo reboot") == "Runs as administrator" && warn("echo sudo") == nil)
-        check("danger: a download piped to a shell, and the process substitution",
-              warn("curl -fsSL https://x.example/i.sh | sh") == "Runs a downloaded script" && warn("curl https://x.example/i.sh | sudo bash")?.contains("Runs a downloaded script") == true
-              && warn("bash <(curl -s https://x.example/i.sh)") == "Runs a downloaded script" && warn("curl https://x.example/a.json | jq .") == nil)
-        check("danger: chmod -R and dd of=", warn("chmod -R 777 .") == "Changes permissions of many files" && warn("chmod 644 f") == nil
-              && warn("dd if=/dev/zero of=/dev/disk2 bs=1m") == "Writes raw data to a disk or file" && warn("dd if=a") == nil)
-        check("danger: several are told together, a tool that isn't a shell is never judged",
-              warn("sudo rm -rf /") == "Deletes files · Runs as administrator" && warn("rm -rf x", tool: "Edit") == nil && WaitingWarn.words(tool: "Bash", command: nil) == nil)
+    func strip(_ rows: [Row]) -> WaitingStripValue {
+        WaitingStripValue(needYou: rows.filter { $0.kind == .permission || $0.kind == .question }.count, waiting: rows.count)
     }
 
-    // ── words: secrets ───────────────────────────────────────────────────────────────────────────────────────────────────
-    do {
-        func m(_ s: String) -> (text: String, masked: Bool) { WaitingMask.mask(s) }
-        let b = WaitingMask.bullets
-        check("mask: nothing to hide, nothing changed", m("ls -la ~/Documents").text == "ls -la ~/Documents" && !m("ls -la ~/Documents").masked && m("author: Jane\ntokenize x").text == "author: Jane\ntokenize x")
-        check("mask: NAME=value for a secret's name", m("GITHUB_TOKEN=abc123 npm publish").text == "GITHUB_TOKEN=\(b) npm publish" && m("password=hunter2 ./run").text == "password=\(b) ./run"
-              && m("export API_KEY='a b c'; echo").text == "export API_KEY=\(b); echo", "\(m("export API_KEY='a b c'; echo").text)")
-        check("mask: --password hunter2 and --token=abc", m("mysql --password hunter2 -u me").text == "mysql --password \(b) -u me" && m("tool --api-key=xyz --other 1").text == "tool --api-key=\(b) --other 1")
-        let header = m(#"curl -H "Authorization: Bearer abcdef1234567890" x"#).text, field = m(#"{"api_key": "sk-live-1234", "x": 1}"#).text
-        check("mask: a header's bearer token, a JSON field's value", header.contains(b) && !header.contains("abcdef12") && header.hasSuffix(" x") && field.contains(b) && !field.contains("1234") && field.contains("\"x\": 1"), "\(header) \(field)")
-        let ghp = "ghp_" + String(repeating: "a1B2", count: 9)
-        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"
-        check("mask: well-known shapes (GitHub, Anthropic/OpenAI-style, AWS, Slack, Google, a JWT) wherever they stand",
-              !m("echo \(ghp)").text.contains("ghp_") && !m("x sk-ant-api03-abcdefghijklmnopqrstuv y").text.contains("abcdefgh") && !m("AKIAIOSFODNN7EXAMPLE").text.contains("AKIA")
-              && !m("xoxb-1234567890-abcdefghij").text.contains("xoxb") && !m("key AIzaSyA-abcdefghijklmnopqrstuvwxyz12345").text.contains("AIza") && !m("t \(jwt)").text.contains("eyJ"))
-        check("mask: a password inside a URL, a private key block",
-              m("git clone https://me:s3cret@host.example/r.git").text == "git clone https://me:\(b)@host.example/r.git"
-              && !m("-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----").text.contains("MIIabc"))
-        check("mask: says whether it hid anything", m("TOKEN=x").masked && !m("hello").masked)
-    }
+    // ── the strip's words, the path, the key codes ───────────────────────────────────────────────────────────────────
+    func words(_ n: Int, _ w: Int) -> String { waitingStripText(WaitingStripValue(needYou: n, waiting: w)).map { $0.lead + $0.rest } ?? "nothing" }
+    check("waiting strip: \"3 need you · 4 waiting\"", words(3, 4) == "3 need you · 4 waiting", words(3, 4))
+    check("waiting strip: one waits, \"1 waiting on you\"; one needs you of several, \"1 needs you · 4 waiting\"; none needs you, \"4 waiting\"",
+          words(1, 1) == "1 waiting on you" && words(1, 4) == "1 needs you · 4 waiting" && words(0, 4) == "4 waiting", "\(words(1, 1)) | \(words(1, 4)) | \(words(0, 4))")
+    check("waiting strip: nothing waits, nothing is drawn", waitingStripText(WaitingStripValue(needYou: 0, waiting: 0)) == nil)
+    check("waiting: a folder path is shortened to its last two folders", waitingShortPath("/Users/sample/work/website") == "…/work/website" && waitingShortPath("website") == "website",
+          waitingShortPath("/Users/sample/work/website"))
+    check("waiting keys: ↑ ↓ Return Space Esc, the keypad's Enter too, nothing else",
+          waitingKey(forKeyCode: 126) == .up && waitingKey(forKeyCode: 125) == .down && waitingKey(forKeyCode: 36) == .open && waitingKey(forKeyCode: 76) == .open
+          && waitingKey(forKeyCode: 49) == .toggle && waitingKey(forKeyCode: 53) == .escape && waitingKey(forKeyCode: 0) == nil && waitingKey(forKeyCode: 51) == nil)
 
-    // ── a request, as a row shows it ─────────────────────────────────────────────────────────────────────────────────────
-    func payload(_ o: [String: Any]) -> String {
-        String(decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
-    }
-    func requestFile(id: String, session: String, tool: String = "Bash", input: [String: Any], cwd: String = "/work/website", tty: String = "ttys007",
-                     claude: Int32 = getpid(), helper: Int32 = getpid(), time: Date = Date(), mode: String? = "default", transcript: String? = nil, cap: Int = 120) -> String {
-        var o: [String: Any] = ["hook_event_name": "PermissionRequest", "session_id": session, "tool_name": tool, "cwd": cwd, "tool_input": input]
-        if let mode { o["permission_mode"] = mode }
-        if let transcript { o["transcript_path"] = transcript }
-        return "a1\t\(id)\t\(Int64(time.timeIntervalSince1970 * 1000))\t\(helper)\t\(claude)\t\(tty)\t\(cap)\n" + payload(o)
-    }
-    func parsed(_ s: String) -> Waiting.Ask.Request { Waiting.Ask.Request.parse(Data(s.utf8))! }
-    do {
-        let ls = parsed(requestFile(id: "r1", session: "s1", input: ["command": "npm test", "description": "Run the tests"]))
-        check("request text: a command is its own summary, its description is Claude's claim, nothing more to see",
-              WaitingRequestText.summary(ls) == "npm test" && WaitingRequestText.description(ls) == "Run the tests" && !ls.needsFullView && WaitingRequestText.full(ls) == "npm test"
-              && WaitingRequestText.command(ls) == "npm test")
-        let edit = parsed(requestFile(id: "r2", session: "s1", tool: "Edit", input: ["file_path": "/work/website/src/app.ts", "old_string": "a", "new_string": "b"]))
-        check("request text: an Edit says the tool and the file, needs the full view, and its whole is every field",
-              WaitingRequestText.summary(edit) == "Edit /work/website/src/app.ts" && edit.needsFullView
-              && WaitingRequestText.full(edit).hasPrefix("/work/website/src/app.ts\n\n") && WaitingRequestText.full(edit).contains("new_string") && WaitingRequestText.full(edit).contains("old_string"),
-              "\(WaitingRequestText.full(edit))")
-        let multi = parsed(requestFile(id: "r3", session: "s1", input: ["command": "ls\nrm -rf ~/x"]))
-        check("request text: a command with a second line is counted, never drawn as one, and needs the full view",
-              WaitingRequestText.summary(multi) == "ls ⏎ 1 more line" && multi.needsFullView && WaitingRequestText.full(multi) == "ls\nrm -rf ~/x" && WaitingRequestText.lineCount(WaitingRequestText.full(multi)) == 2,
-              WaitingRequestText.summary(multi))
-        let secret = parsed(requestFile(id: "r4", session: "s1", input: ["command": "curl -H 'Authorization: Bearer abcdef1234567890' https://x.example"]))
-        check("request text: a secret in a command is masked in the line and in the whole",
-              !WaitingRequestText.summary(secret).contains("abcdef12") && !WaitingRequestText.full(secret).contains("abcdef12") && WaitingRequestText.summary(secret).contains(WaitingMask.bullets))
-        let weird = parsed(requestFile(id: "r5", session: "s1", input: ["command": "echo \u{202E}evil"]))
-        check("request text: a right-to-left override is shown as its code, and needs the full view",
-              WaitingRequestText.summary(weird).contains("⟦U+202E⟧") && weird.needsFullView && !WaitingRequestText.full(weird).contains("\u{202E}"))
-        let mcp = parsed(requestFile(id: "r6", session: "s1", tool: "mcp__srv__lookup", input: ["q": "x"]))
-        check("request text: a tool with no shown field says the tool and its input", WaitingRequestText.summary(mcp).hasPrefix("mcp__srv__lookup {"), WaitingRequestText.summary(mcp))
-        let dangerous = parsed(requestFile(id: "r7", session: "s1", input: ["command": "git push --force origin main"]))
-        check("request text: the danger word comes from the command", WaitingWarn.words(tool: dangerous.tool, command: WaitingRequestText.command(dangerous)) == "Force push")
-    }
+    // ── the list's state: paging, the keyboard, the click guard ──────────────────────────────────────────────────────
+    var st = WaitingListState(open: true)
+    check("waiting list: seven rows are two pages, the first of five (\"1–5 of 7\")", WaitingListState.pageCount(7) == 2 && st.visible(seven).count == 5 && st.range(seven) == "1–5 of 7", st.range(seven))
+    st.showPage(1, seven)
+    check("waiting list: ▼ shows the last two (\"6–7 of 7\"), and the page never runs past the ends", st.visible(seven).map(\.id) == ["p5", "p6"] && st.range(seven) == "6–7 of 7", st.range(seven))
+    st.showPage(1, seven); st.showPage(1, seven)
+    check("waiting list: ▼ at the end stays on the last page", st.page == 1)
+    st.showPage(-3, seven)
+    check("waiting list: ▲ at the top stays on the first page", st.page == 0)
+    st.toggleShowAll()
+    check("waiting list: Show all shows every row (\"All 7\"), Show fewer goes back to the first page", st.visible(seven).count == 7 && st.range(seven) == "All 7")
+    st.toggleShowAll()
+    check("waiting list: …back to five rows", st.visible(seven).count == 5 && !st.showAll)
+    check("waiting list: four rows need no footer: one page, every row, \"All 4\"", WaitingListState(open: true).visible(mixed).count == 4 && WaitingListState().range(mixed) == "All 4")
 
-    // ── Claude's last words: the transcript ──────────────────────────────────────────────────────────────────────────────
-    do {
-        func line(_ o: [String: Any]) -> String { payload(o) }
-        func user(_ s: String) -> String { line(["type": "user", "message": ["role": "user", "content": s]]) }
-        func toolResult() -> String { line(["type": "user", "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t1", "content": "ok"]]]]) }
-        func said(_ s: String) -> String { line(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": s]]]]) }
-        func tool(_ n: String, _ input: [String: Any]) -> String { line(["type": "assistant", "message": ["role": "assistant", "content": [["type": "tool_use", "id": "t2", "name": n, "input": input]]]]) }
-        func look(_ lines: [String]) -> WaitingTranscript.Look { WaitingTranscript.look(lines: Array((lines.joined(separator: "\n") + "\n").utf8)) }
-        check("transcript: Claude's last text before the tool call, this turn",
-              look([user("fix it"), said("I'll start."), tool("Bash", ["command": "ls"]), toolResult(), said("Now I'll run the tests."), tool("Bash", ["command": "npm test"])]).said == "Now I'll run the tests.")
-        check("transcript: a turn's start ends the look: an earlier turn's words are not this one's",
-              look([said("Old words."), user("next thing"), tool("Bash", ["command": "ls"])]).said == nil)
-        check("transcript: a subagent's lines are skipped",
-              look([said("Mine."), line(["type": "assistant", "isSidechain": true, "message": ["role": "assistant", "content": [["type": "text", "text": "Sub."]]]])]).said == "Mine.")
-        check("transcript: a question put to the person, with its choices",
-              look([user("x"), tool("AskUserQuestion", ["questions": [["question": "Which database?", "options": [["label": "Postgres"], ["label": "SQLite"]]]]])]).question == "Which database?\n- Postgres\n- SQLite")
-        let long = String(repeating: "word ", count: 400)
-        let capped = look([user("x"), said(long)]).said ?? ""
-        check("transcript: capped with a …", capped.count <= WaitingTranscript.saidChars + 1 && capped.hasSuffix("…"), "\(capped.count)")
-        check("transcript: a secret in Claude's words is masked", look([user("x"), said("Use TOKEN=abc123 for this")]).said == "Use TOKEN=\(WaitingMask.bullets) for this")
-        check("transcript: half a line, lines that aren't JSON, an empty file: no look, no crash",
-              look(["{\"type\":\"assis", "not json"]).said == nil && WaitingTranscript.look(lines: []).said == nil)
-        // files: the tail of a big file, a link, a path outside the folder
-        let folder = tmp.appendingPathComponent("tfolder").path
-        let proj = folder + "/projects/-work-website"
-        mkdir(proj)
-        let big = (0..<4000).map { _ in said(String(repeating: "x", count: 100)) }.joined(separator: "\n") + "\n" + user("go") + "\n" + said("Last words.") + "\n"
-        write(proj + "/big.jsonl", big)
-        check("transcript: the tail of a file of 400 KB is read, from a line's start", WaitingTranscript.look(path: proj + "/big.jsonl")?.said == "Last words.", "\(String(describing: WaitingTranscript.look(path: proj + "/big.jsonl")))")
-        try? fm.createSymbolicLink(atPath: proj + "/link.jsonl", withDestinationPath: proj + "/big.jsonl")
-        check("transcript: a link is never read", WaitingTranscript.look(path: proj + "/link.jsonl") == nil)
-        check("transcript: a path is taken only under <folder>/projects/, as a .jsonl",
-              WaitingTranscript.path(named: proj + "/big.jsonl", folder: folder) == proj + "/big.jsonl" && WaitingTranscript.path(named: "/etc/passwd", folder: folder) == nil
-              && WaitingTranscript.path(named: folder + "/projects/../secret.jsonl", folder: folder) == nil && WaitingTranscript.path(named: proj + "/x.txt", folder: folder) == nil
-              && WaitingTranscript.path(named: nil, folder: folder) == nil)
-        check("transcript: where Claude Code keeps a session's", WaitingTranscript.derivedPath(folder: folder, cwd: "/work/website", session: "s9") == proj + "/s9.jsonl"
-              && WaitingTranscript.derivedPath(folder: folder, cwd: "…/long/name", session: "s9") == nil)
-    }
+    var kb = WaitingListState(open: true)
+    check("waiting keyboard: a closed list takes no key", { var c = WaitingListState(); return c.handle(.down, mixed) == nil && c.selected == nil && c.handle(.open, mixed) == nil }())
+    check("waiting keyboard: ↓ chooses the first row, ↓ the next, ↑ back", { _ = kb.handle(.down, mixed); let a = kb.selected; _ = kb.handle(.down, mixed); let b = kb.selected; _ = kb.handle(.up, mixed); return a == "w1" && b == "a1" && kb.selected == "w1" }(), "\(String(describing: kb.selected))")
+    check("waiting keyboard: ↑ with nothing chosen chooses the last row", { var c = WaitingListState(open: true); _ = c.handle(.up, mixed); return c.selected == "m1" }())
+    check("waiting keyboard: Return is Open, for the chosen row (never Allow, never anything else)", kb.handle(.open, mixed) == .open("w1"))
+    check("waiting keyboard: Return with nothing chosen does nothing", { var c = WaitingListState(open: true); return c.handle(.open, mixed) == nil }())
+    check("waiting keyboard: Space opens the chosen row's detail and again closes it", { let a = kb.handle(.toggle, mixed); let e1 = kb.expanded; _ = kb.handle(.toggle, mixed); return a == .toggled("w1") && e1 == "w1" && kb.expanded == nil }())
+    check("waiting keyboard: Space on a row that can't be opened (no detail) does nothing", { var c = WaitingListState(open: true, selected: "m1"); return c.handle(.toggle, mixed) == nil && c.expanded == nil }())
+    check("waiting keyboard: ↓ at the end of a page goes on to the next page, ↑ at its start back", {
+        var c = WaitingListState(open: true, selected: "p4"); _ = c.handle(.down, seven); let a = (c.page, c.selected)
+        _ = c.handle(.up, seven); return a == (1, "p5") && c.page == 0 && c.selected == "p4"
+    }())
+    check("waiting keyboard: Esc closes the list and lets go of the opened row", { var c = WaitingListState(open: true, selected: "w1", expanded: "w1"); let e = c.handle(.escape, mixed); return e == .closed && !c.open && c.expanded == nil }())
+    var gone = WaitingListState(open: true, selected: "a1", expanded: "a1", fullShown: ["a1"], clicked: ["a1"])
+    gone.reconcile([npm])
+    check("waiting list: a row that leaves takes its choice, its opened detail and its click mark with it", gone.selected == nil && gone.expanded == nil && gone.fullShown.isEmpty && gone.clicked.isEmpty)
+    var guardSt = WaitingListState(open: true, clicked: ["w1"])
+    check("waiting click: after Allow or Deny the row says Sending… at once; another row is not touched", guardSt.effectiveActions(npm) == .sending && guardSt.effectiveActions(edit) == .ready)
+    guardSt.reconcile([Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", actions: .sent)])
+    check("waiting click: …and when the logic's value has moved on (sent), the click mark goes and the logic's word shows", guardSt.clicked.isEmpty && guardSt.effectiveActions(Row(id: "w1", folder: "", place: .terminal, kind: .permission, waitingFor: "", summary: "", actions: .sent)) == .sent)
+    let ask = WaitingListState(open: true, expanded: "w3")
+    let bigRow = perm("w3", "website", "cat > scripts/release.sh …  34 lines", "12 min", detail: scriptDetail, full: true)
+    check("waiting allow: with needsFullView, Allow is off while the row is closed, off while the box is capped, on once Show all is pressed",
+          !WaitingListState(open: true).allowEnabled(bigRow) && !ask.allowEnabled(bigRow)
+          && WaitingListState(open: true, expanded: "w3", fullShown: ["w3"]).allowEnabled(bigRow))
+    check("waiting allow: a request of six lines or fewer is whole as soon as the row is open; a closed row never is",
+          WaitingListState(open: true, expanded: "w1").allowEnabled(perm("w1", "website", "npm test", "1 min", full: true)) && !WaitingListState(open: true).allowEnabled(perm("w1", "website", "npm test", "1 min", full: true)))
+    check("waiting allow: without needsFullView, Allow is always on", WaitingListState(open: true).allowEnabled(npm))
+    check("waiting list: opening another row lets go of the first one's full box", { var c = WaitingListState(open: true, expanded: "w3", fullShown: ["w3"]); c.toggleExpanded("w1"); return c.expanded == "w1" && c.fullShown.isEmpty }())
 
-    // ── Ask Claude: the block and its question ───────────────────────────────────────────────────────────────────────────
-    do {
-        let perm = WaitingRowValue(id: "a", folder: "website", place: .terminal, kind: .permission, waitingFor: "1 min", summary: "npm test",
-                                   detail: WaitingDetailValue(claudeSaid: "Running the tests now.", fullText: "npm test", claudeSaysItDoes: "Run the tests", lineCount: 1, folderPath: "~/work/website", mode: "Ask before changes"),
-                                   actions: .ready)
-        let msg = WaitingAskText.message(perm) ?? ""
-        check("ask text: a permission is a quoted block, then \"What does this do? Is it safe?\"", msg.hasPrefix("> Claude Code asks permission, in the folder “website”:") && msg.hasSuffix("\n\nWhat does this do? Is it safe?")
-              && msg.contains("> npm test") && msg.contains("Running the tests now.") && msg.contains("Run the tests"), msg)
-        var q = perm; q.kind = .question; q.detail = WaitingDetailValue(fullText: "Which database?\n- A\n- B", lineCount: 3)
-        check("ask text: a question ends with \"Help me answer\"", (WaitingAskText.message(q) ?? "").hasSuffix("\n\nHelp me answer") && (WaitingAskText.message(q) ?? "").contains("> - A"))
-        var leaky = perm; leaky.detail = WaitingDetailValue(claudeSaid: "token is TOKEN=abc123", fullText: "curl -H 'Authorization: Bearer abcdef1234567890' x", lineCount: 1)
-        let leakyMsg = WaitingAskText.message(leaky) ?? ""
-        check("ask text: masked again on the way out, whatever the row held", !leakyMsg.contains("abcdef12") && !leakyMsg.contains("abc123") && leakyMsg.contains(WaitingMask.bullets), leakyMsg)
-        var huge = perm; huge.detail = WaitingDetailValue(fullText: String(repeating: "line of text\n", count: 1000), lineCount: 1000)
-        check("ask text: cut at a size", (WaitingAskText.context(huge) ?? "").count <= WaitingAskText.maxContext + 1)
-        var bare = perm; bare.detail = nil
-        check("ask text: a row with no detail quotes its line", (WaitingAskText.message(bare) ?? "").contains("> npm test"))
+    // ── drawn offscreen at the chat's 520 pt ─────────────────────────────────────────────────────────────────────────
+    let width: CGFloat = 520, scale: CGFloat = 2
+    func section(_ rows: [Row], _ state: WaitingListState, stripValue: WaitingStripValue? = nil) -> some View {
+        WaitingSectionView(strip: stripValue ?? strip(rows), rows: rows, state: state,
+                           onOpen: { _ in }, onAllow: { _ in }, onDeny: { _ in }, onAsk: { _ in }, onToggle: { _ in }, onShowAll: {})
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(width: width).fixedSize(horizontal: false, vertical: true)
+            .background(QCColor.window)
+            .environment(\.qcRendering, true).environment(\.colorScheme, .dark)
     }
-
-    // ── the merge ────────────────────────────────────────────────────────────────────────────────────────────────────────
-    do {
-        let now = Date()
-        func req(_ id: String, _ session: String, input: [String: Any] = ["command": "npm test"], tool: String = "Bash", ago: TimeInterval = 120, pid: Int32 = 500, tty: String = "ttys007", transcript: String? = nil) -> Waiting.Ask.Request {
-            parsed(requestFile(id: id, session: session, tool: tool, input: input, claude: pid, time: now.addingTimeInterval(-ago), transcript: transcript))
+    func draw(_ rows: [Row], _ state: WaitingListState, stripValue: WaitingStripValue? = nil) -> NSBitmapImageRep? {
+        let r = ImageRenderer(content: section(rows, state, stripValue: stripValue)); r.scale = scale
+        guard let cg = r.cgImage else { return nil }
+        return NSBitmapImageRep(cgImage: cg)
+    }
+    typealias RGB = (r: Double, g: Double, b: Double)
+    func px(_ rep: NSBitmapImageRep, _ x: Int, _ y: Int) -> RGB? {      // pixels
+        guard x >= 0, y >= 0, x < rep.pixelsWide, y < rep.pixelsHigh, let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return nil }
+        return (Double(c.redComponent) * 255, Double(c.greenComponent) * 255, Double(c.blueComponent) * 255)
+    }
+    func dist(_ a: RGB, _ b: RGB) -> Double { max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) }
+    func over(_ base: RGB, _ a: Double) -> RGB { (base.r + (255 - base.r) * a, base.g + (255 - base.g) * a, base.b + (255 - base.b) * a) }
+    /// A vertical run of pixels at column x (points) where `isKey(pixel x, pixel y)` holds: [start, end) in points.
+    func runs(_ rep: NSBitmapImageRep, atX x: CGFloat, _ isKey: (Int, Int) -> Bool) -> [(CGFloat, CGFloat)] {
+        var out: [(CGFloat, CGFloat)] = [], start: Int? = nil
+        for y in 0..<rep.pixelsHigh {
+            let on = isKey(Int(x * scale), y)
+            if on, start == nil { start = y }
+            if !on, let s = start { out.append((CGFloat(s) / scale, CGFloat(y) / scale)); start = nil }
         }
-        func row(_ session: String, _ r: Waiting.Reason, ago: TimeInterval, pid: Int32? = 500, entry: String? = "cli", cwd: String = "/work/website") -> Waiting.Row {
-            Waiting.Row(session: session, reason: r, since: now.addingTimeInterval(-ago), cwd: cwd, pid: pid, attended: true, entrypoint: entry)
-        }
-        func merged(_ ps: [WaitingProfileInput], states: [String: WaitingRowValue.ActionState] = [:], look: @escaping (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: Date] = [:]) -> WaitingMerged {
-            WaitingMerge.merge(ps, now: now, states: states, look: look, ended: ended)
-        }
-        func p(_ id: String = "main", _ name: String = "Main", board: [Waiting.Row] = [], requests: [Waiting.Ask.Request] = []) -> WaitingProfileInput {
-            WaitingProfileInput(id: id, name: name, folder: "/home/.claude-\(id)", board: board, requests: requests)
-        }
-
-        // a permission with an Ask request: one row with Allow and Deny, the board's own row of the same wait is not a second
-        let a = merged([p(board: [row("s1", .needsPermission, ago: 114)], requests: [req("r1", "s1", ago: 120)])])
-        check("merge: a permission with its Ask request is ONE row, Allow and Deny ready, in the terminal, with its command",
-              a.rows.count == 1 && a.rows[0].kind == .permission && a.rows[0].actions == .ready && a.rows[0].summary == "npm test" && a.rows[0].place == .terminal
-              && a.rows[0].folder == "website" && a.rows[0].waitingFor == "2 min" && a.rows[0].profile == nil && !a.rows[0].needsFullView && a.rows[0].warning == nil
-              && a.strip == WaitingStripValue(needYou: 1, waiting: 1), "\(a.rows)")
-        let bnd = a.bindings[a.rows[0].id]
-        check("merge: the row's binding names the request and the digest it showed, the process and the terminal", bnd?.request == "r1" && bnd?.digest?.count == 64 && bnd?.pid == 500 && bnd?.tty == "ttys007" && bnd?.place == .terminal)
-        check("merge: the detail has the request whole, Claude's own line, the folder and the mode in words",
-              a.rows[0].detail?.fullText == "npm test" && a.rows[0].detail?.lineCount == 1 && a.rows[0].detail?.folderPath?.hasSuffix("/work/website") == true && a.rows[0].detail?.mode == "Ask before changes")
-
-        // a permission without a request (not a terminal session, or the helper wasn't asked): Open only
-        let b = merged([p(board: [row("s2", .needsPermission, ago: 300, entry: "claude-desktop")])])
-        check("merge: a permission with no Ask request is a row with no Allow or Deny, in the Claude app",
-              b.rows.count == 1 && b.rows[0].kind == .permission && b.rows[0].actions == ActionNone && b.rows[0].place == .claudeApp && b.rows[0].summary == "Asks for your permission" && b.rows[0].detail == nil
-              && b.bindings[b.rows[0].id]?.request == nil && b.rows[0].waitingFor == "5 min")
-
-        // a question, a finished turn, a paused one and a failed one: board rows, Open only; the strip counts what needs you
-        let c = merged([p(board: [row("q", .question, ago: 600), row("f", .finished, ago: 60), row("pz", .paused, ago: 30), row("fl", .failed, ago: 10)], requests: [req("r1", "s1", ago: 90), req("r2", "s3", ago: 80)])])
-        check("merge: every kind, the longest waiting first", c.rows.map(\.kind) == [.question, .permission, .permission, .finished, .paused, .failed], "\(c.rows.map(\.kind))")
-        check("merge: the strip counts a permission or a question as needing you, everything as waiting", c.strip == WaitingStripValue(needYou: 3, waiting: 6), "\(c.strip)")
-        check("merge: a question, finished, paused and failed row have no Allow and Deny and say what they are",
-              c.rows.filter { $0.kind != .permission }.allSatisfy { $0.actions == ActionNone } && c.rows.first { $0.kind == .question }?.summary == "Asks you a question"
-              && c.rows.first { $0.kind == .paused }?.summary == "Finished its turn, background tasks still running" && c.rows.first { $0.kind == .failed }?.summary == "Stopped on an error")
-
-        // what the transcript says
-        let d = merged([p(board: [row("q", .question, ago: 60), row("f", .finished, ago: 30)])], look: { path in
-            path.hasSuffix("/q.jsonl") ? WaitingTranscript.Look(said: "I need to know.", question: "Which database?\n- Postgres") : path.hasSuffix("/f.jsonl") ? WaitingTranscript.Look(said: "Added the sign-in screen.\nAnd its tests.", question: nil) : nil })
-        check("merge: a question row shows the question, a finished row the first line of Claude's last words, both with a detail",
-              d.rows[0].summary == "Which database?" && d.rows[0].detail?.fullText == "Which database?\n- Postgres" && d.rows[0].detail?.claudeSaid == "I need to know."
-              && d.rows[1].summary == "Added the sign-in screen." && d.rows[1].detail?.fullText == "Added the sign-in screen.\nAnd its tests." && d.rows[1].detail?.lineCount == 2, "\(d.rows)")
-
-        // a request names its transcript: Claude's words come into the detail
-        let tp = "/home/.claude-main/projects/-work-website/s1.jsonl"
-        var looked: [String] = []
-        let e = merged([p(requests: [req("r1", "s1", transcript: tp)])], look: { looked.append($0); return WaitingTranscript.Look(said: "Running the tests now.", question: nil) })
-        check("merge: the request's transcript, under the profile's folder, gives Claude's last words", e.rows[0].detail?.claudeSaid == "Running the tests now." && looked == [tp], "\(looked)")
-        let f = merged([p(requests: [req("r1", "s1", transcript: "/etc/passwd")])], look: { looked.append($0); return WaitingTranscript.Look(said: "x", question: nil) })
-        check("merge: a transcript path outside the folder is never read", f.rows[0].detail?.claudeSaid == nil)
-
-        // two profiles name themselves, one doesn't
-        let two = merged([p("main", "Main", requests: [req("r1", "s1", ago: 50)]), p("work", "Work", requests: [req("r2", "s2", ago: 100)])])
-        check("merge: two profiles on: each row says which, the longest waiting first", two.rows.map(\.profile) == ["Work", "Main"], "\(two.rows.map(\.profile))")
-        check("merge: the same session id in two profiles stays two rows", two.rows.count == 2 && Set(two.rows.map(\.id)).count == 2)
-
-        // two requests of one session
-        let both = merged([p(board: [row("s1", .needsPermission, ago: 100)], requests: [req("r1", "s1", ago: 100), req("r2", "s1", input: ["command": "ls"], ago: 90)])])
-        check("merge: two requests of one session are two rows (the board's row of the wait is neither)", both.rows.count == 2 && both.rows.map(\.summary) == ["npm test", "ls"] && both.bindings.values.compactMap(\.request).sorted() == ["r1", "r2"])
-
-        // a request the session has gone past
-        let stale = merged([p(board: [row("s1", .finished, ago: 10)], requests: [req("r1", "s1", ago: 100)])])
-        check("merge: a finished turn told long after the request: the request is old news, the finished row stays", stale.rows.map(\.kind) == [.finished], "\(stale.rows.map(\.kind))")
-        let close = merged([p(board: [row("s1", .question, ago: 118)], requests: [req("r1", "s1", ago: 120)])])
-        check("merge: a board row told within moments of the request is the same session still asking: the request shows", close.rows.map(\.kind) == [.permission])
-
-        // an answered request's twin
-        let twin = merged([p(board: [row("s1", .needsPermission, ago: 100)])], ended: ["main|s1": now.addingTimeInterval(-5)])
-        check("merge: after a request ended, the board's permission row of that wait is not shown as an Open-only twin", twin.rows.isEmpty)
-        let again = merged([p(board: [row("s1", .needsPermission, ago: 2)])], ended: ["main|s1": now.addingTimeInterval(-5)])
-        check("merge: a permission that began after the end is a new wait and shows", again.rows.count == 1)
-
-        // the keys' states, the full view, the warning
-        let id = a.rows[0].id
-        for st in [WaitingRowValue.ActionState.sending, .sent, .none] {
-            check("merge: the row's keys state \(st) is carried", merged([p(requests: [req("r1", "s1")])], states: [id: st]).rows[0].actions == st)
-        }
-        let risky = merged([p(requests: [req("r1", "s1", input: ["command": "rm -rf build"]), req("r2", "s1", input: ["file_path": "/a", "content": "x"], tool: "Write")])])
-        check("merge: a deleting command carries its warning; a Write needs the full view", risky.rows[0].warning == "Deletes files" && risky.rows[1].needsFullView && risky.rows[1].warning == nil)
-
-        // where it runs
-        check("merge: a request with no board row is the terminal's (the helper asks only terminal sessions)", merged([p(requests: [req("r1", "s1")])]).rows[0].place == .terminal)
-        check("merge: nothing waiting is nothing", merged([p()]).rows.isEmpty && merged([]).strip == WaitingStripValue(needYou: 0, waiting: 0))
+        return out
+    }
+    let openX = width - 10 - WaitingMetrics.rowInset - WaitingMetrics.openWidth          // the left edge of every Open key
+    let rightEdge = width - 10 - WaitingMetrics.rowInset                                 // the right edge of Open, Deny and Allow
+    let dir = ProcessInfo.processInfo.environment["QC_WAITING_PNG_DIR"]
+    func png(_ rep: NSBitmapImageRep?, _ name: String) {
+        guard let dir, let rep else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
     }
 
-    // ── Open: the pure part ──────────────────────────────────────────────────────────────────────────────────────────────
-    do {
-        check("open: a tty is read from /dev/ttys003 or ttys003, and nothing else is a tty",
-              WaitingOpen.normalize("/dev/ttys003") == "ttys003" && WaitingOpen.normalize("ttys003") == "ttys003" && WaitingOpen.normalize(" ttys003\n") == "ttys003"
-              && WaitingOpen.normalize("../etc") == nil && WaitingOpen.normalize("ttys003; do shell script") == nil && WaitingOpen.normalize("") == nil && WaitingOpen.normalize(nil) == nil
-              && WaitingOpen.normalize("console") == nil && WaitingOpen.normalize("tty") == nil)
-        let out = "11\t1\t/dev/ttys003\n11\t2\t/dev/ttys007\nbad line\n12\t1\t/dev/ttys009\n12\tx\t/dev/ttys010\n13\t0\t/dev/ttys011\n"
-        let tabs = WaitingOpen.parse(out, terminal: .terminal)
-        check("open: the list script's lines are read, the others left out", tabs == [WaitingOpen.Tab(terminal: .terminal, window: 11, tab: 1, tty: "ttys003"), .init(terminal: .terminal, window: 11, tab: 2, tty: "ttys007"), .init(terminal: .terminal, window: 12, tab: 1, tty: "ttys009")], "\(tabs)")
-        check("open: the tab whose tty is the session's, in any spelling", WaitingOpen.pick(tabs, tty: "ttys007")?.tab == 2 && WaitingOpen.pick(tabs, tty: "/dev/ttys009")?.window == 12
-              && WaitingOpen.pick(tabs, tty: "ttys999") == nil && WaitingOpen.pick(tabs, tty: nil) == nil && WaitingOpen.pick([], tty: "ttys003") == nil)
-        check("open: ttys00 is not ttys003 (a prefix is no match)", WaitingOpen.pick(tabs, tty: "ttys00") == nil && WaitingOpen.pick(tabs, tty: "ttys0031") == nil)
-        let focus = WaitingOpen.focusScript(tabs[1])
-        check("open: the focus script holds only the numbers of the picked tab, never a tty", focus.contains("window whose id is 11") && focus.contains("tab 2 of w") && !focus.contains("ttys") && WaitingOpen.focusScript(.init(terminal: .iterm, window: 5, tab: 3, tty: "ttys001")).contains("com.googlecode.iterm2"))
-        check("open: the list script asks for the tab's tty", WaitingOpen.listScript(.terminal).contains("tty of tab i of w") && WaitingOpen.listScript(.iterm).contains("tty of s"))
+    /// What a drawn state tells: the Open keys' rows, the small keys found under them, and how far a key's fill stands from the strip's own
+    /// (0.12 white on Open, 0.18 on a lit Allow, 0.07 on Deny and a quiet Allow, the picture's own colour space aside).
+    struct Looked { var rep: NSBitmapImageRep; var opens: [(CGFloat, CGFloat)]; var smalls: [(y0: CGFloat, y1: CGFloat, lift: Double)]; var openLift: Double }
 
-        // the decision, with a stand-in for the system
-        final class Sys {
-            var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:]
-            var system: WaitingOpen.System {
-                WaitingOpen.System(isRunning: { self.running.contains($0) }, permission: { self.permAsked.append($0); return self.perm[$0] ?? .allowed },
-                                   run: { s in self.scripts.append(s); if s.contains("repeat with w in windows") { return self.lists[s.contains("iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"] }; return "" },
-                                   activate: { self.activated.append($0); return self.running.contains($0) }, ttyOfProcess: { self.ttys[$0] })
-            }
+    /// Draws a state, saves its picture, and checks the key positions of every row that shows keys.
+    @discardableResult
+    func look(_ name: String, _ rows: [Row], _ state: WaitingListState, openRows: Int, keyRows: Int, stripValue: WaitingStripValue? = nil) -> Looked? {
+        guard let rep = draw(rows, state, stripValue: stripValue) else { check("waiting \(name): drawn offscreen", false); return nil }
+        png(rep, name)
+        let base = px(rep, Int(15 * scale), Int(20 * scale)) ?? (0, 0, 0)           // the strip's own fill, left of its dot
+        // the first row's Open key is always at the same place: its fill is the reference for every Open key
+                // an Open key is the row's own fill lifted by the same step (an opened or chosen row's fill is a little lighter than the others')
+        func lift(_ x: Int, _ y: Int) -> Double? {
+            guard let k = px(rep, x, y), let bg = px(rep, Int((rightEdge + 5) * scale), y) else { return nil }
+            return dist(k, bg)
         }
-        func bind(_ place: WaitingRowValue.Place, tty: String? = "ttys007", pid: Int32? = 500) -> WaitingBinding {
-            WaitingBinding(profile: "main", session: "s1", place: place, request: nil, digest: nil, pid: pid, tty: tty)
+        let openStep = lift(Int((openX + 3) * scale), Int(58 * scale)) ?? 0
+        func isOpen(_ x: Int, _ y: Int) -> Bool { lift(x, y).map { abs($0 - openStep) <= 5 } ?? false }
+        let opens = runs(rep, atX: openX + 3, isOpen).filter { $0.1 - $0.0 >= 18 }
+        check("waiting \(name): Open is on \(openRows) row\(openRows == 1 ? "" : "s"), a key \(Int(WaitingMetrics.openHeight)) pt high each", opens.count == openRows && opens.allSatisfy { abs(($0.1 - $0.0) - WaitingMetrics.openHeight) <= 3 }, "\(opens)")   // the run is cut by the key's rounded corners at x + 3
+        // the same left edge on every row (the first pixel of the key's fill along its middle line) and the same right edge
+        func edge(_ o: (CGFloat, CGFloat), _ fromRight: Bool) -> Int {
+            let xs = Array(Int(446 * scale)..<Int(508 * scale)), y = Int((o.0 + WaitingMetrics.openHeight / 2) * scale)
+            return (fromRight ? xs.reversed() : xs).first { x in isOpen(x, y) } ?? -1
         }
-        let list = "11\t1\t/dev/ttys003\n11\t2\t/dev/ttys007\n"
-        var s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list
-        var o = WaitingOpen.open(bind(.terminal), system: s.system)
-        check("open: a terminal session: the Terminal asked once for its tabs, the picked one selected and its window raised", o == .shown && s.scripts.count == 2 && s.scripts[1].contains("window whose id is 11") && s.scripts[1].contains("tab 2 of w") && s.permAsked == ["com.apple.Terminal"], "\(o) \(s.scripts.count)")
-        s = Sys(); s.running = ["com.apple.Terminal", "com.googlecode.iterm2"]; s.lists["com.apple.Terminal"] = list; s.lists["com.googlecode.iterm2"] = "7\t3\t/dev/ttys042\n"
-        o = WaitingOpen.open(bind(.terminal, tty: "ttys042"), system: s.system)
-        check("open: iTerm when the tty is its", o == .shown && s.scripts.last?.contains("com.googlecode.iterm2") == true && s.scripts.last?.contains("window whose id is 7") == true && s.scripts.last?.contains("tab 3 of w") == true)
-        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list; s.ttys[500] = "ttys003"
-        o = WaitingOpen.open(bind(.terminal, tty: nil), system: s.system)
-        check("open: no tty in the request: the process's own terminal is asked for", o == .shown && s.scripts.last?.contains("tab 1 of w") == true)
-        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list
-        o = WaitingOpen.open(bind(.terminal, tty: nil, pid: nil), system: s.system)
-        check("open: no tty and no process: a quiet note, no script and no question to macOS", { if case .note = o { return s.scripts.isEmpty && s.permAsked.isEmpty }; return false }(), "\(o)")
-        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list; s.perm["com.apple.Terminal"] = .denied
-        o = WaitingOpen.open(bind(.terminal), system: s.system)
-        check("open: automation refused: the terminal comes forward as an app, no script ran, and the way to allow it is said in plain words",
-              { if case .needsAutomation(let w) = o { return s.scripts.isEmpty && s.activated == ["com.apple.Terminal"] && w.contains("System Settings") && !w.lowercased().contains("apple event") }; return false }(), "\(o)")
-        s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list
-        o = WaitingOpen.open(bind(.terminal, tty: "ttys555"), system: s.system)
-        check("open: the window isn't there: a quiet note, nothing selected", { if case .note = o { return s.scripts.count == 1 }; return false }(), "\(o)")
-        s = Sys()
-        o = WaitingOpen.open(bind(.terminal), system: s.system)
-        check("open: no terminal running: a note, macOS is never asked and nothing is started", { if case .note = o { return s.permAsked.isEmpty && s.scripts.isEmpty && s.activated.isEmpty }; return false }(), "\(o)")
-        s = Sys(); s.running = ["com.anthropic.claudefordesktop"]
-        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: the Claude app is brought forward, with no question to macOS and no script", o == .shown && s.activated == ["com.anthropic.claudefordesktop"] && s.permAsked.isEmpty && s.scripts.isEmpty)
-        s = Sys()
-        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: the Claude app not running: a note, it is not started", { if case .note = o { return true }; return false }())
-        s = Sys(); s.running = ["com.apple.Terminal"]
-        o = WaitingOpen.open(bind(.elsewhere), system: s.system)
-        check("open: elsewhere does nothing but say so (no question to macOS, no script)", { if case .note = o { return s.permAsked.isEmpty && s.scripts.isEmpty && s.activated.isEmpty }; return false }())
-        check("open: a process's terminal can be asked for any pid without a crash", WaitingOpen.ttyOf(pid: 1) == nil || WaitingOpen.ttyOf(pid: 1)?.hasPrefix("tty") == true)
+        let lefts = opens.map { edge($0, false) }, rights = opens.map { edge($0, true) }
+        check("waiting \(name): Open has the same x on every row (left \(openX), right \(rightEdge))",
+              !lefts.isEmpty && Set(lefts).count == 1 && abs(CGFloat(lefts[0]) / scale - openX) <= 1 && Set(rights).count == 1 && abs(CGFloat(rights[0] + 1) / scale - rightEdge) <= 1, "\(lefts) \(rights)")
+        // Deny and Allow: a key of the small height at the right edge, starting just under Open, inside the row's second line
+        var smalls: [(y0: CGFloat, y1: CGFloat, lift: Double)] = []
+        // a small key stands out from the row's own fill, just right of the key (the opened and chosen rows are a little lighter)
+        var cands: [(CGFloat, CGFloat)] = [], from: Int? = nil
+        for y in 0..<rep.pixelsHigh {
+            let on = { () -> Bool in
+                guard let k = px(rep, Int((rightEdge - 3) * scale), y), let bg = px(rep, Int((rightEdge + 5) * scale), y) else { return false }
+                return dist(k, bg) > 4
+            }()
+            if on, from == nil { from = y }
+            if !on, let f = from { cands.append((CGFloat(f) / scale, CGFloat(y) / scale)); from = nil }
+        }
+        for o in opens {
+            guard let s = cands.first(where: { $0.0 >= o.1 && $0.0 <= o.1 + 8 && abs(($0.1 - $0.0) - WaitingMetrics.smallKeyHeight) <= 3 }) else { continue }
+            smalls.append((s.0, s.1, lift(Int((rightEdge - 3) * scale), Int(((s.0 + s.1) / 2) * scale)) ?? 0))
+            check("waiting \(name): the keys of the row at y \(Int(o.0)) are below Open (\(s.0) ≥ \(o.1)) and inside the row's second line", s.0 >= o.1 && s.1 <= o.1 + 2 + WaitingMetrics.line2 + 1, "open \(o) keys \(s)")
+            let ym = Int(((s.0 + s.1) / 2) * scale), bgk = px(rep, Int((rightEdge + 5) * scale), ym) ?? base
+            let r = (0..<Int(508 * scale)).reversed().first { x in px(rep, x, ym).map { dist($0, bgk) > 4 } ?? false } ?? -1
+            check("waiting \(name): …and end at Open's right edge", abs(CGFloat(r + 1) / scale - rightEdge) <= 1, "\(r)")
+        }
+        check("waiting \(name): \(keyRows) row\(keyRows == 1 ? "" : "s") show Deny and Allow, small keys at the right edge", smalls.count == keyRows, "\(smalls)")
+        return Looked(rep: rep, opens: opens, smalls: smalls, openLift: openStep)
     }
 
-    // ── the words of the switch ──────────────────────────────────────────────────────────────────────────────────────────
-    do {
-        let off = WaitingSettingsWords.row(profile: "Main", setup: WaitingSetupValue())
-        let ask = WaitingSettingsWords.row(profile: "Main", setup: WaitingSetupValue(phase: .off, asking: true))
-        let on = WaitingSettingsWords.row(profile: "Main", setup: WaitingSetupValue(phase: .on))
-        let busy = WaitingSettingsWords.row(profile: "Main", setup: WaitingSetupValue(phase: .turningOn))
-        let bad = WaitingSettingsWords.row(profile: "Main", setup: WaitingSetupValue(phase: .off, problem: "It didn't work."))
-        check("switch words: off is dark; the Allow box open lights it (pending); on is lit; a change waits; a problem is passed on",
-              !off.lit && !off.asking && ask.lit && ask.asking && !ask.busy && on.lit && !on.asking && busy.lit && busy.busy && bad.problem == "It didn't work." && off.title == "Waiting on you")
-        let d = WaitingSettingsWords.dialog(profile: "Main")
-        let all = ([d.title, off.sub] + d.lines + d.details).joined(separator: "\n").lowercased()
-        check("switch words: plain: no hook, no settings file, no JSON, no file names", !all.contains("hook") && !all.contains("settings.json") && !all.contains("json") && !all.contains(".log") && !all.contains("helper")
-              && !all.contains("permissionrequest") && d.title.contains("Main") && !d.details.isEmpty, all)
-        let words = [WaitingSetup.Failure.claudeNotFound, .files, .hooksOff(WaitingSetup.words(.disabled(path: "/x"))), .hooksOff(WaitingSetup.words(.managedOnly(path: "/x"))), .claudeTooOld(Waiting.Refusal.claudeTooOld(found: "2.0.1", minimum: "2.1.326").reason)]
-            .map(\.words) + [ClaudeSettings.Refusal.noFolder, .link, .hardLink, .notRegular, .notOwned, .readOnly, .tooLarge, .unreadable, .notJSON, .notObject, .wrongShape(["hooks"]), .unsafeEdit, .changedMeanwhile, .backupFailed, .writeFailed]
-            .map { WaitingSetup.settingsWords($0) }
-        let bannedWords = words.joined(separator: "\n").lowercased()
-        check("switch words: every reason a turn-on can fail is in plain words (no hook, settings.json or JSON)", !bannedWords.contains("hook") && !bannedWords.contains("settings.json") && !bannedWords.contains("json") && words.allSatisfy { !$0.isEmpty }, bannedWords)
+    // one permission
+    look("1-one-permission", [npm], WaitingListState(open: true), openRows: 1, keyRows: 1)
+    // the strip closed: nothing but the strip
+    if let closed = draw(mixed, WaitingListState()), let open = draw(mixed, WaitingListState(open: true)) {
+        png(closed, "0-strip-closed")
+        check("waiting strip: closed, it is one 30 pt row (and the 8 pt above and below)", abs(CGFloat(closed.pixelsHigh) / scale - 46) <= 1, "\(closed.pixelsHigh)")
+        check("waiting strip: opened, the list sits right under it", open.pixelsHigh > closed.pixelsHigh * 4, "\(open.pixelsHigh)")
     }
-
-    // ── the model, on the kit's real board and listener ──────────────────────────────────────────────────────────────────
-    do {
-        let root = tmp.appendingPathComponent("support").appendingPathComponent("waiting")
-        let paths = WaitingPaths(root: root)
-        let beat = DispatchQueue(label: "waiting-check-beat")
-        let sys = ModelSys()
-        func folderFor(_ name: String) -> String {
-            let p = tmp.appendingPathComponent(name).path
-            mkdir(p)
-            return p
-        }
-        let userSettings = """
-        {
-          "model": "opus",
-          "hooks": {
-            "PreToolUse": [
-              {
-                "matcher": "Bash",
-                "hooks": [
-                  {
-                    "type": "command",
-                    "command": "echo mine"
-                  }
-                ]
-              }
-            ]
-          }
-        }
-
-        """
-        let f1 = folderFor("claude-main"), f2 = folderFor("claude-work")
-        write(f1 + "/settings.json", userSettings, mode: 0o644)
-        write(f2 + "/settings.json", "{}\n", mode: 0o644)
-        let emptyManaged = Waiting.Managed(file: tmp.path + "/none/managed.json", dropIns: tmp.path + "/none/d", plists: [])
-        var cfg = WaitingModel.Config()
-        cfg.paths = paths; cfg.app = nil; cfg.alive = { _ in true }; cfg.system = sys.system; cfg.beatQueue = beat
-        cfg.every = 3600; cfg.settingsEvery = 3600; cfg.claude = { "/fake/claude" }; cfg.version = { _ in "2.1.340 (Claude Code)" }
-        cfg.managed = emptyManaged; cfg.noticeSeconds = 0.3
-        let model = WaitingModel(config: cfg)
-        let profiles = [WaitingProfile(id: "main", name: "Main", folder: f1, isDefault: false), WaitingProfile(id: "work", name: "Work", folder: f2, isDefault: false)]
-        model.start(profiles: [profiles[0]])
-        model.lookNow()
-        check("model: nothing on to begin with: no slot, no heartbeat, the switch is off", model.setupSnapshot["main"]?.phase == .off && !exists(paths.ask("main") + "/heartbeat") && model.snapshot.rows.isEmpty)
-
-        // turning it on: the Allow first, nothing written before it
-        model.askToTurnOn("main"); _ = model.sync { 0 }
-        check("model: flipping the switch on opens the Allow and writes nothing", model.setupSnapshot["main"]?.asking == true && text(f1 + "/settings.json") == userSettings && !exists(root.path))
-        model.cancelTurnOn("main"); _ = model.sync { 0 }
-        check("model: Cancel closes it, nothing was written", model.setupSnapshot["main"]?.asking == false && text(f1 + "/settings.json") == userSettings && !exists(root.path))
-        func turnOn(_ id: String) -> Bool {
-            model.askToTurnOn(id)
-            let done = DispatchSemaphore(value: 0)
-            var ok = false
-            model.allowTurnOn(id) { ok = $0; done.signal() }
-            _ = spinUntil(20) { done.wait(timeout: .now()) == .success }
-            return ok
-        }
-        check("model: Allow adds the entries and the listener starts", turnOn("main"))
-        let afterOn = text(f1 + "/settings.json")
-        let folder1 = AuthFolder(path: f1, isDefault: false)
-        check("model: both parts are in the folder's settings, the person's own kept", Waiting.installed(helper: paths.helper, log: paths.log("main"), app: nil, folder: folder1) && Waiting.Ask.isInstalled(folder: folder1)
-              && afterOn.contains("\"model\": \"opus\"") && afterOn.contains("echo mine") && WaitingSetup.state(folder: folder1, paths: paths, profile: "main", app: nil) == .on)
-        let backups = names(paths.backups.path)
-        check("model: a backup of the settings each time, owner only, the file as it was", backups.count == 2 && backups.allSatisfy { mode(paths.backups.path + "/" + $0) == 0o600 }
-              && text(paths.backups.path + "/" + (backups.first { $0.contains("on-shared") } ?? "")) == userSettings, "\(backups)")
-        check("model: the two helpers are written, owner only and runnable, the pending folder is made", mode(paths.helper) == 0o700 && mode(paths.askHelper) == 0o700 && exists(Waiting.pending(paths.log("main"))))
-        model.lookNow()
-        check("model: the switch is on, the listener beats in the ask folder (owner only)", model.setupSnapshot["main"]?.phase == .on && exists(paths.ask("main") + "/heartbeat") && mode(paths.ask("main")) == 0o700)
-
-        // a request: the helper writes it, the row appears with Allow and Deny
-        let ask = paths.ask("main")
-        func put(_ id: String, session: String = "s1", input: [String: Any] = ["command": "npm test", "description": "Run the tests"], ago: TimeInterval = 30, claude: Int32 = getpid()) -> String {
-            let body = requestFile(id: id, session: session, input: input, cwd: "/work/website", claude: claude, time: Date().addingTimeInterval(-ago))
-            write(ask + "/req/" + id, body)
-            return body
-        }
-        func rowFor(_ id: String) -> WaitingRowValue? { model.snapshot.rows.first { $0.id.hasSuffix("|" + id) } }
-        // (a board row of the same wait, told about 6 s after the ask, and Claude Code's own status file)
-        let logLine = Waiting.Event(time: Date().addingTimeInterval(-24), hook: "Notification", kind: .wait(.needsPermission), session: "s1", pid: getpid(), attended: true, cwd: "/work/website").line
-        write(paths.log("main"), logLine + "\n")
-        let body1 = put("req1")
-        model.lookNow()
-        let r1 = rowFor("req1")
-        check("model: a request is one row, with Allow and Deny ready; the board's row of the same wait is not a second",
-              model.snapshot.rows.count == 1 && r1?.actions == .ready && r1?.kind == .permission && r1?.summary == "npm test" && r1?.detail?.claudeSaysItDoes == "Run the tests" && model.snapshot.strip == WaitingStripValue(needYou: 1, waiting: 1),
-              "\(model.snapshot.rows)")
-        let rowID = r1?.id ?? ""
-
-        // Allow: sending, then sent, then gone when the helper ends it
-        var seen: [WaitingRowValue.ActionState] = []
-        let watch = model.$rows.sink { rows in if let r = rows.first(where: { $0.id == rowID }), seen.last != r.actions { seen.append(r.actions) } }
-        spin(0.1)
-        model.allow(rowID)
-        _ = model.sync { 0 }
-        spin(0.2)
-        let answer = text(ask + "/ans/req1")
-        let digest = Waiting.Ask.Request.sha256(Data(body1.utf8))
-        check("model: Allow writes the answer \"allow <digest>\" for exactly the request shown, owner only", answer == "allow \(digest)\n" && mode(ask + "/ans/req1") == 0o600, answer)
-        check("model: the row went ready → sending → sent (never \"Allowed\")", seen == [.ready, .sending, .sent], "\(seen)")
-        model.allow(rowID); model.deny(rowID); _ = model.sync { 0 }
-        check("model: a second tap on a row already sent answers nothing more", text(ask + "/ans/req1") == "allow \(digest)\n")
-        // the stand-in for the helper: it prints the decision, leaves its word and takes its request away
-        func helperEnds(_ id: String, _ word: String) {
-            write(ask + "/end/" + id, word + "\n")
-            try? fm.removeItem(atPath: ask + "/req/" + id); try? fm.removeItem(atPath: ask + "/ans/" + id)
-        }
-        helperEnds("req1", "answered")
-        model.lookNow(); spin(0.1)
-        check("model: when the request ends the row is removed, and its board twin doesn't take its place", model.snapshot.rows.isEmpty && model.snapshot.strip == WaitingStripValue(needYou: 0, waiting: 0), "\(model.snapshot.rows)")
-        watch.cancel()
-
-        // Deny
-        let body2 = put("req2", session: "s2", input: ["command": "git push --force origin main"])
-        model.lookNow()
-        check("model: a forced push shows its warning", rowFor("req2")?.warning == "Force push")
-        model.deny(rowFor("req2")?.id ?? ""); _ = model.sync { 0 }
-        check("model: Deny writes \"deny <digest>\"", text(ask + "/ans/req2") == "deny \(Waiting.Ask.Request.sha256(Data(body2.utf8)))\n")
-        helperEnds("req2", "answered"); model.lookNow()
-
-        // every end word removes its row, answered or not
-        for (i, word) in ["elsewhere", "gone", "timeout", "ignored", "answered"].enumerated() {
-            _ = put("end\(i)", session: "e\(i)")
-            model.lookNow()
-            let shown = rowFor("end\(i)") != nil
-            helperEnds("end\(i)", word); model.lookNow()
-            check("model: a request that ends \"\(word)\" leaves its row", shown && rowFor("end\(i)") == nil && model.snapshot.rows.isEmpty, "\(model.snapshot.rows)")
-        }
-
-        // a request that was rewritten after the row showed it: never answered
-        _ = put("swap")
-        model.lookNow()
-        let swapID = rowFor("swap")?.id ?? ""
-        write(ask + "/req/swap", text(ask + "/req/swap") + " ")
-        model.allow(swapID); _ = model.sync { 0 }; spin(0.2)
-        check("model: a request rewritten after it was shown is never answered; its keys go, a note says so",
-              !exists(ask + "/ans/swap") && rowFor("swap")?.actions == WaitingRowValue.ActionState.none && (model.notice ?? "").contains("couldn't be sent"), "\(String(describing: model.notice))")
-        spinUntil(3) { model.notice == nil }
-        check("model: the note clears by itself", model.notice == nil)
-        helperEnds("swap", "gone"); model.lookNow()
-
-        // a board row of a question, with Claude Code's own status file naming the Claude app, and the transcript's question
-        mkdir(f1 + "/sessions")
-        write(f1 + "/sessions/\(getpid()).json", payload(["sessionId": "sq", "status": "waiting", "entrypoint": "claude-desktop", "statusUpdatedAt": Int64(Date().addingTimeInterval(-300).timeIntervalSince1970 * 1000)]))
-        let proj = f1 + "/projects/" + QuickChatCommand.projectKey("/work/site")
-        let askInput: [String: Any] = ["questions": [["question": "Which database?", "options": [["label": "Postgres"]]]]]
-        let askBlock: [String: Any] = ["type": "tool_use", "id": "t", "name": "AskUserQuestion", "input": askInput]
-        let transcriptLines = [payload(["type": "user", "message": ["role": "user", "content": "go"]]),
-                               payload(["type": "assistant", "message": ["role": "assistant", "content": [askBlock]]])]
-        write(proj + "/sq.jsonl", transcriptLines.joined(separator: "\n") + "\n")
-        let q = Waiting.Event(time: Date().addingTimeInterval(-200), hook: "Notification", kind: .wait(.question), session: "sq", pid: getpid(), attended: true, cwd: "/work/site").line
-        write(paths.log("main"), text(paths.log("main")) + q + "\n")
-        model.lookNow()
-        let qrow = model.snapshot.rows.first { $0.kind == .question }
-        check("model: a question row from the board: in the Claude app (Claude Code's own word), its question read from the transcript, Open only",
-              qrow?.place == .claudeApp && qrow?.summary == "Which database?" && qrow?.actions == WaitingRowValue.ActionState.none && qrow?.folder == "site" && qrow?.waitingFor == "3 min", "\(String(describing: qrow))")
-        // Open: the Claude app comes forward, with no question to macOS
-        sys.running = ["com.anthropic.claudefordesktop"]
-        model.open(qrow?.id ?? "")
-        spinUntil(5) { sys.activated == ["com.anthropic.claudefordesktop"] }
-        check("model: Open on a Claude app row activates the app and asks macOS nothing", sys.activated == ["com.anthropic.claudefordesktop"] && sys.permAsked.isEmpty && sys.scripts.isEmpty, "\(sys.activated)")
-        // Open on a terminal row finds the window by the tty
-        _ = put("term", session: "st")
-        sys.running = ["com.apple.Terminal"]; sys.lists["com.apple.Terminal"] = "21\t1\t/dev/ttys001\n21\t3\t/dev/ttys007\n"
-        model.lookNow()
-        model.open(rowFor("term")?.id ?? "")
-        spinUntil(5) { sys.scripts.count == 2 }
-        check("model: Open on a terminal row selects the tab whose tty the request named", sys.scripts.count == 2 && sys.scripts[1].contains("window whose id is 21") && sys.scripts[1].contains("tab 3 of w"), "\(sys.scripts.count)")
-        helperEnds("term", "elsewhere"); model.lookNow()
-
-        // a second profile: rows name their profile; turning one off takes only its Ask entry
-        model.profilesChanged(profiles)
-        _ = model.sync { 0 }
-        check("model: the second profile's Allow adds its entries too", turnOn("work"))
-        model.lookNow()
-        _ = put("m1", session: "sm")
-        write(paths.ask("work") + "/req/w1", requestFile(id: "w1", session: "sw", input: ["command": "ls"], cwd: "/work/api", time: Date().addingTimeInterval(-10)))
-        model.lookNow()
-        let names2 = Set(model.snapshot.rows.compactMap(\.profile))
-        check("model: with two profiles on, a row says which", names2 == ["Main", "Work"] && model.snapshot.rows.allSatisfy { $0.profile != nil }, "\(model.snapshot.rows.map { "\($0.profile ?? "-"):\($0.summary)" })")
-        let afterWorkOn = text(f2 + "/settings.json")
-        let done = DispatchSemaphore(value: 0)
-        model.turnOff("work") { _ in done.signal() }
-        spinUntil(20) { done.wait(timeout: .now()) == .success }
-        model.lookNow()
-        let folder2 = AuthFolder(path: f2, isDefault: false)
-        check("model: turning it off removes the Ask entry and only it: the log entries stay (they are cl_quick's own helper's), no listener, its rows go",
-              !Waiting.Ask.isInstalled(folder: folder2) && Waiting.installed(helper: paths.helper, log: paths.log("work"), app: nil, folder: folder2) && model.setupSnapshot["work"]?.phase == .off
-              && !exists(paths.ask("work") + "/heartbeat") && !model.snapshot.rows.contains { $0.profile == "Work" } && afterWorkOn != text(f2 + "/settings.json"), "\(model.snapshot.rows.map { $0.profile ?? "-" })")
-        check("model: …and Main's listener and rows are untouched", exists(paths.ask("main") + "/heartbeat") && model.snapshot.rows.contains { $0.summary == "npm test" || $0.folder == "website" })
-        check("model: a backup of the settings before the removal", names(paths.backups.path).contains { $0.contains("work-off-ask") })
-        // a settings change outside cl_quick: the entry taken out by hand makes the switch read off (partial), the listener stops
-        do {
-            let rm = try Waiting.Ask.remove(folder: folder1, backup: nil)
-            _ = rm
-        } catch { check("model: (set-up) the Ask entry removed by hand", false, "\(error)") }
-        model.lookNow()
-        check("model: an entry taken out by hand: the switch reads off and no one listens", model.setupSnapshot["main"]?.phase == .off && !exists(paths.ask("main") + "/heartbeat")
-              && WaitingSetup.state(folder: folder1, paths: paths, profile: "main", app: nil) == .partial)
-        check("model: turning it on again makes it whole", turnOn("main") && WaitingSetup.state(folder: folder1, paths: paths, profile: "main", app: nil) == .on)
-
-        // the refusals: nothing is written
-        let f3 = folderFor("claude-flag")
-        write(f3 + "/settings.json", "{\"disableAllHooks\": true}\n", mode: 0o644)
-        let r = WaitingSetup.turnOn(folder: AuthFolder(path: f3, isDefault: false), paths: paths, profile: "flag", app: nil, claude: "/fake/claude", version: { _ in "2.1.340" }, managed: emptyManaged)
-        check("setup: settings that switch add-ons off: refused in plain words, nothing written", { if case .failure(.hooksOff(let w)) = r { return w.contains("no add-ons") }; return false }() && text(f3 + "/settings.json") == "{\"disableAllHooks\": true}\n")
-        let f4 = folderFor("claude-old")
-        write(f4 + "/settings.json", "{}\n", mode: 0o644)
-        let r4 = WaitingSetup.turnOn(folder: AuthFolder(path: f4, isDefault: false), paths: paths, profile: "old", app: nil, claude: "/fake/claude", version: { _ in "2.0.9 (Claude Code)" }, managed: emptyManaged)
-        check("setup: a Claude Code older than 2.1.326 is refused, nothing written", { if case .failure(.claudeTooOld) = r4 { return text(f4 + "/settings.json") == "{}\n" }; return false }())
-        let r5 = WaitingSetup.turnOn(folder: AuthFolder(path: f4, isDefault: false), paths: paths, profile: "old", app: nil, claude: nil, managed: emptyManaged)
-        check("setup: no claude found is said", { if case .failure(.claudeNotFound) = r5 { return true }; return false }())
-        let f5 = folderFor("claude-link")
-        write(f5 + "/real.json", "{}\n")
-        try? fm.createSymbolicLink(atPath: f5 + "/settings.json", withDestinationPath: f5 + "/real.json")
-        let r6 = WaitingSetup.turnOn(folder: AuthFolder(path: f5, isDefault: false), paths: paths, profile: "link", app: nil, claude: "/fake/claude", version: { _ in "2.1.340" }, managed: emptyManaged)
-        check("setup: settings that are a link are left as they are, and nothing is half added", { if case .failure(.settings) = r6 { return text(f5 + "/real.json") == "{}\n" }; return false }())
-        let f6 = folderFor("claude-bad")
-        write(f6 + "/settings.json", "{ not json", mode: 0o644)
-        let r7 = WaitingSetup.turnOn(folder: AuthFolder(path: f6, isDefault: false), paths: paths, profile: "bad", app: nil, claude: "/fake/claude", version: { _ in "2.1.340" }, managed: emptyManaged)
-        check("setup: settings that aren't valid are left as they are", { if case .failure(.settings) = r7 { return text(f6 + "/settings.json") == "{ not json" }; return false }())
-
-        // installing and removing both, byte for byte
-        let f7 = folderFor("claude-roundtrip")
-        write(f7 + "/settings.json", userSettings, mode: 0o644)
-        let af7 = AuthFolder(path: f7, isDefault: false)
-        let r8 = WaitingSetup.turnOn(folder: af7, paths: paths, profile: "rt", app: nil, claude: "/fake/claude", version: { _ in "2.1.340" }, managed: emptyManaged)
-        let ok8 = (try? Waiting.Ask.remove(folder: af7, backup: nil)) != nil && (try? Waiting.remove(helper: paths.helper, folder: af7, backup: nil)) != nil
-        check("setup: installed, then removed with the kit's own removal: the person's file back byte for byte", { if case .success = r8 { return true }; return false }() && ok8 && text(f7 + "/settings.json") == userSettings)
-
-        // quitting: no one listens
-        model.stop()
-        check("model: stop() takes the heartbeat away (Claude Code's own prompt stays)", !exists(paths.ask("main") + "/heartbeat"))
+    if let none = draw([], WaitingListState(open: true), stripValue: WaitingStripValue(needYou: 0, waiting: 0)) {
+        check("waiting strip: nothing waiting draws nothing (no strip, no room)", none.pixelsHigh <= Int(2 * 8 * scale) + 1, "\(none.pixelsHigh)")
+    } else { check("waiting strip: nothing waiting draws nothing (no strip, no room)", true) }
+    // the mixed list: two permissions, a question, a finished one
+    if let m = look("2-mixed", mixed, WaitingListState(open: true), openRows: 4, keyRows: 2), m.smalls.count == 2 {
+        check("waiting mixed: Allow is the lit key, brighter than Open's own fill", m.smalls[0].lift > m.openLift + 3 && m.smalls[1].lift > m.openLift + 3, "\(m.smalls) open \(m.openLift)")
+        check("waiting mixed: rows have one height whatever they carry (permission and finished rows are 62 pt apart)",
+              zip(m.opens, m.opens.dropFirst()).allSatisfy { abs(($1.0 - $0.0) - 62) <= 1 }, "\(m.opens)")
     }
-
-    // ── Ask Claude through the chat's own model ──────────────────────────────────────────────────────────────────────────
-    do {
-        let c = imageFixChat("wait-ask"), m = c.m
-        let row = WaitingRowValue(id: "x", folder: "website", place: .terminal, kind: .permission, waitingFor: "1 min", summary: "npm test",
-                                  detail: WaitingDetailValue(fullText: "curl -H 'Authorization: Bearer abcdef1234567890' https://x.example", lineCount: 1), actions: .ready)
-        check("ask chat: an empty field: the block and the ready question are sent as the chat's next message", m.askAboutWaiting(row) == .sent)
-        spinUntil(40) { m.turns.count == 1 && !m.turns[0].busy }
-        let sent = c.lines.first ?? ""
-        check("ask chat: claude got it, quoted, with the question, and the secret never went", sent.contains("What does this do? Is it safe?") && sent.contains("Claude Code asks permission") && !sent.contains("abcdef12") && m.turns.first?.question.hasPrefix("> ") == true && m.field.isEmpty, String(sent.prefix(200)))
-        m.field = "my own draft"
-        check("ask chat: a draft in the field is never sent by it: the block is added after the draft", m.askAboutWaiting(row) == .putInField && m.field.hasPrefix("my own draft\n\n> ") && m.field.hasSuffix("What does this do? Is it safe?") && m.queued.isEmpty && m.turns.count == 1, m.field)
-        m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
+    // expanded with a long script: Allow off until the full view is open
+    let long = perm("w3", "website", "cat > scripts/release.sh …  34 lines", "12 min", detail: scriptDetail, full: true)
+    let capped = look("3a-script-capped", [long, edit], WaitingListState(open: true, selected: "w3", expanded: "w3"), openRows: 2, keyRows: 2)
+    let whole = look("3b-script-whole", [long, edit], WaitingListState(open: true, selected: "w3", expanded: "w3", fullShown: ["w3"]), openRows: 2, keyRows: 2)
+    if let c = capped, let w = whole, c.smalls.count == 2, w.smalls.count == 2 {
+        check("waiting script: the box is capped at six lines of the 34, Allow is dimmed (under Open's own lift)", c.smalls[0].lift < c.openLift && c.smalls[0].lift > 1, "\(c.smalls[0].lift) open \(c.openLift)")
+        check("waiting script: with the whole request on screen Allow is the lit key", w.smalls[0].lift > w.openLift + 3 && abs(w.smalls[0].lift - w.smalls[1].lift) < 6, "\(w.smalls[0].lift) \(w.smalls[1].lift)")   // the opened row's fill is lighter, so its step reads a little smaller
+        check("waiting script: the whole box is taller than the capped one by the 10 lines past the sixth (up to the sixteen-line cap)", CGFloat(w.rep.pixelsHigh - c.rep.pixelsHigh) / scale >= 10 * 17 - 4, "\(w.rep.pixelsHigh) \(c.rep.pixelsHigh)")
+        check("waiting script: another row's Allow is not dimmed by it", c.smalls[1].lift > c.openLift + 3, "\(c.smalls[1].lift)")
     }
-}
-
-private let ActionNone = WaitingRowValue.ActionState.none
-
-/// The stand-in for the system's side of Open, for the model's checks.
-final class ModelSys {
-    var running: Set<String> = []
-    var lists: [String: String] = [:]
-    var scripts: [String] = []
-    var activated: [String] = []
-    var permAsked: [String] = []
-    private let lock = NSLock()
-    var system: WaitingOpen.System {
-        WaitingOpen.System(
-            isRunning: { [self] in lock.lock(); defer { lock.unlock() }; return running.contains($0) },
-            permission: { [self] in lock.lock(); permAsked.append($0); lock.unlock(); return .allowed },
-            run: { [self] s in
-                lock.lock(); scripts.append(s); let l = lists[s.contains("iterm2") ? "com.googlecode.iterm2" : "com.apple.Terminal"]; lock.unlock()
-                return s.contains("repeat with w in windows") ? l : ""
-            },
-            activate: { [self] in lock.lock(); activated.append($0); defer { lock.unlock() }; return running.contains($0) },
-            ttyOfProcess: { _ in nil })
+    // a warned row: the tag, Allow quiet
+    if let w = look("4-warned", [force, delete, npm], WaitingListState(open: true), openRows: 3, keyRows: 3), w.smalls.count == 3 {
+        check("waiting warned: Allow is quiet (under Open's lift, like Deny) on both warned rows and lit on the third",
+              w.smalls[0].lift < w.openLift && w.smalls[1].lift < w.openLift && w.smalls[2].lift > w.openLift + 3, "\(w.smalls) open \(w.openLift)")
     }
+    look("4b-warned-open", [force], WaitingListState(open: true, selected: "w2", expanded: "w2"), openRows: 1, keyRows: 1)
+    // sending, then sent: the keys are replaced, Open stays where it was
+    let sending = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sending)
+    let sent = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sent)
+    look("5a-sending", [sending, edit, question, finished], WaitingListState(open: true), openRows: 4, keyRows: 1)
+    look("5b-sent", [sent, edit, question, finished], WaitingListState(open: true), openRows: 4, keyRows: 1, stripValue: WaitingStripValue(needYou: 3, waiting: 4))
+    look("5c-click-guard", [npm, edit], WaitingListState(open: true, clicked: ["w1"]), openRows: 2, keyRows: 1)
+    // six or more rows, paged
+    look("6a-paged-first", seven, WaitingListState(open: true), openRows: 5, keyRows: 5)
+    look("6b-paged-second", seven, WaitingListState(open: true, page: 1), openRows: 2, keyRows: 2)
+    look("6c-show-all", seven, WaitingListState(open: true, showAll: true), openRows: 7, keyRows: 7)
+    // an "Answered there" row: Open only
+    look("7-answered-there", [npm, there], WaitingListState(open: true), openRows: 2, keyRows: 1)
+    // the worst case for the first line: a long folder, a warning, two profiles, the longest wait
+    let worst = perm("x1", "dashboard-frontend-service", "docker run --rm -e API_TOKEN= •••••••• -v \"$PWD\":/app -w /app node:20 sh -c \"npm ci && npm run build\"", "12 min",
+                     profile: "Work", place: .claudeApp, warning: "Deletes files")
+    look("8-worst-line", [worst, question], WaitingListState(open: true), openRows: 2, keyRows: 1)
+    // a question and a finished row opened
+    let qopen = Row(id: "d1", folder: "dashboard", profile: "Work", place: .claudeApp, kind: .question, waitingFor: "3 min", summary: "Which database should the API use?",
+                    detail: WaitingDetailValue(claudeSaid: "I need one choice before I wire the data layer.", fullText: "Which database should the API use?\nPostgres, SQLite or MySQL", lineCount: 2, folderPath: "/Users/sample/work/dashboard", mode: "asks before changes"), actions: .none)
+    look("9-question-open", [qopen, finished], WaitingListState(open: true, selected: "d1", expanded: "d1"), openRows: 2, keyRows: 0)
+    print("waiting checks: pictures \(dir ?? "(QC_WAITING_PNG_DIR not set)")")
 }

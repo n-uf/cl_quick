@@ -11,6 +11,7 @@
 
 import ClaudeAuth
 import Foundation
+import quick_ui
 
 // MARK: - secrets
 

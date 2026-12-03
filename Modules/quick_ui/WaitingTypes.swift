@@ -1,24 +1,35 @@
-// SCRATCH, REMOVED AT THE MERGE: an identical copy of the value types the UI module (Modules/quick_ui/WaitingTypes.swift, the UI
-// builder's branch `waitui`) defines for "Waiting on you". The model (WaitingModel.swift) maps to these; the views take them. When
-// the UI branch lands, delete this file and add `import quick_ui` to the Sources/ and Checks/ files that use them.
+// The UI module (Modules/quick_ui): "Waiting on you", the values its views take. The logic fills them and passes them in; a view never
+// reaches the sessions, the helper or any file. Sketch: docs/design/waiting-on-you-actions-sketch.html (round 2).
 
 import Foundation
 
+/// One session that waits for the person: what the list's row shows.
 public struct WaitingRowValue: Identifiable, Equatable {
     public enum Kind: Equatable { case permission, question, finished, paused, failed }
+    /// Where the session runs: what Open can bring forward (the Terminal window, the Claude app), or `elsewhere` (SSH, the cloud),
+    /// where the request is answered there and cl_quick only says so.
     public enum Place: Equatable { case terminal, claudeApp, elsewhere }
+    /// Allow and Deny: `.ready` only for a permission row the app can answer; `.sending` right after a click, `.sent` once the
+    /// answer has gone to the helper (the row says "Sent", never the outcome: a terminal answer can win a race).
     public enum ActionState: Equatable { case none, ready, sending, sent }
 
     public var id: String
+    /// The session's folder, e.g. "website".
     public var folder: String
+    /// The profile's name, shown only when two profiles are on.
     public var profile: String?
     public var place: Place
     public var kind: Kind
+    /// How long it has waited, formatted by the logic ("12 min").
     public var waitingFor: String
+    /// One line: what is asked (the command, the file), the question, or the start of the last answer.
     public var summary: String
+    /// What a click on the row opens in place; nil: the row can't be opened.
     public var detail: WaitingDetailValue?
     public var actions: ActionState
+    /// Allow is enabled only once the whole request is on screen (the row opened and its box shown whole).
     public var needsFullView: Bool
+    /// A plain word for a few clear risks ("Force push", "Deletes files"): an outlined amber tag, and Allow drawn quiet.
     public var warning: String?
 
     public init(id: String, folder: String, profile: String? = nil, place: Place, kind: Kind, waitingFor: String, summary: String,
@@ -28,12 +39,18 @@ public struct WaitingRowValue: Identifiable, Equatable {
     }
 }
 
+/// What an opened row shows besides the row itself.
 public struct WaitingDetailValue: Equatable {
+    /// Claude's last words before the request (why it asks).
     public var claudeSaid: String?
+    /// The whole request, already escaped (secrets masked): a command, an edit, a question, the last answer.
     public var fullText: String
+    /// Claude's own one-line description of it, shown as Claude's claim.
     public var claudeSaysItDoes: String?
     public var lineCount: Int
+    /// The session's folder; the view shortens it.
     public var folderPath: String?
+    /// The permission mode in plain words ("asks before changes").
     public var mode: String?
 
     public init(claudeSaid: String? = nil, fullText: String, claudeSaysItDoes: String? = nil, lineCount: Int, folderPath: String? = nil, mode: String? = nil) {
@@ -42,6 +59,7 @@ public struct WaitingDetailValue: Equatable {
     }
 }
 
+/// The strip's two counts: what needs the person (a permission or a question) and everything that waits.
 public struct WaitingStripValue: Equatable {
     public var needYou: Int
     public var waiting: Int
