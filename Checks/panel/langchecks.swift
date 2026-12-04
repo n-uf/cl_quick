@@ -139,7 +139,11 @@ import SwiftUI
         check("line: the engine keys and the language pop-up stay on the line at the window's least width (≤ 406 pt) for the longest names and the widest letters",
               keys > 200 && widths.allSatisfy { $0.1 <= 406 }, "keys \(keys) \(widths)")
         print("NOTE engine line widths at 585 pt (limit 406): keys \(keys), \(widths.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))")
-        func ideal(_ s: String) -> CGFloat { width(Text(s).font(.system(size: 11, weight: .semibold)).lineLimit(1).fixedSize()) }
+        func ideal(_ s: String, _ size: CGFloat = 11) -> CGFloat { width(Text(s).font(.system(size: size, weight: .semibold)).lineLimit(1).fixedSize()) }
+        // (the engine keys' own type is 11.5 pt with 8 pt padding: "Follow keyboard" at that size, with that padding, the 3 pt gap and
+        // the chevron, would not leave the key inside the line; the pop-up's 11 pt with 5 pt padding does)
+        let atKeySize = keys + 8 + ideal("Follow keyboard", 11.5) + 16 + 3 + 7.5
+        print("NOTE pop-up at the keys' type (11.5 pt, 8 pt padding): Follow keyboard words \(ideal("Follow keyboard", 11.5)) pt, the line would be \(atKeySize) pt (limit 406); at 11 pt with 5 pt padding \(ideal("Follow keyboard"))")
         check("line: the words' room (94 pt) holds \"Follow keyboard\", \"Portuguese (BR)\" and \"Chinese (CN)\" whole; the longest names are cut, not overflowed",
               ["Follow keyboard", "Portuguese (BR)", "Chinese (CN)", "Spanish (ES)", "English (UK)"].allSatisfy { ideal($0) <= QCVoiceLanguageWords.keyWidth },
               "\(["Follow keyboard", "Portuguese (BR)", "Chinese (CN)"].map { ideal($0) })")
@@ -194,6 +198,11 @@ import SwiftUI
           QCVoiceLanguages.dictationNote(enGB, engine: .automatic, own: ["de_DE"], availability: QCVoiceInputAvailability()) == nil
             && QCVoiceLanguages.dictationNote(enGB, engine: .onThisMac, own: ["de_DE"], availability: QCVoiceInputAvailability()) == nil
             && QCVoiceLanguages.dictationNote(esES, engine: .onThisMac, own: ["en_GB"], availability: toDownload) == nil)
+    let micNote = "Dictation is set to English (UK), not Ukrainian.", mic = QCVoiceInputAvailability(onThisMac: .microphone)
+    check("note: a refused microphone's reason and Microphone link win over the note (the note is secondary), whichever key is chosen",
+          QCVoiceInputWords.line(.automatic, mic, languageNote: micNote) == QCVoiceInputWords.line(.automatic, mic)
+            && QCVoiceInputWords.line(.onThisMac, mic, languageNote: micNote) == QCVoiceInputLine(text: "cl_quick can't use the microphone. Using macOS Dictation instead.", fix: .microphone)
+            && QCVoiceInputWords.line(.automatic, mic, languageNote: micNote).fix == .microphone)
     check("note: Dictation's own language is read only through a plain list of language identifiers (an odd value is not read)",
           QCDictation.isLanguageID("en_GB") && !QCDictation.isLanguageID("English") && !QCDictation.isLanguageID("") && !QCDictation.isLanguageID("en_GB; rm"))
 

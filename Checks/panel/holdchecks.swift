@@ -187,6 +187,15 @@ final class HoldJob {
         holdFor(0.5); now += 0.5; chat.holdRelease(at: now)
         check("silence: an empty field and nothing said sends nothing, no message of nothing", texts().isEmpty && r.stopped == 1 && note() == "Heard nothing. Nothing was sent.")
     } else { check("silence: a run (empty)", false) }
+    // noise: a provisional "uh", then an empty final takes it away: the field is the stale draft exactly, and that is never sent
+    reopen("a stale draft")
+    if let r = press() {
+        holdFor(0.5); r.heard("uh"); r.said("")
+        check("silence: noise gave a provisional \"uh\" that an empty final took away: the field is the draft exactly and nothing is sent", field?.string == "a stale draft", String(describing: field?.string))
+        now += 0.5; chat.holdRelease(at: now)
+        check("silence: …so the release says Heard nothing and sends nothing", texts().isEmpty && m.field == "a stale draft" && note() == "Heard nothing. Nothing was sent." && r.stopped == 1,
+              "\(texts()) \(m.field.debugDescription) \(String(describing: note()))")
+    } else { check("silence: a run (noise)", false) }
     // a microphone that gave nothing / a hold released while the engine was still starting
     reopen("kept draft")
     chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
@@ -331,6 +340,33 @@ final class HoldJob {
     _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_ANSI_X), chars: "x"))          // their key: the field is theirs again
     chat.dictationExited(); spin(0.1)
     check("late: a key of the person's before the exit notice ends the guard (what they typed stays)", m.field == "draft typed by me", "\(m.field.debugDescription)")
+    // a click of the person's (a right-click paste, a Waiting row's Ask) ends the guard too: the panel's sendEvent tells it
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}"))
+    field?.insertText(" pasted by a right-click", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    p.sendEvent(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: -5000, y: -5000), modifierFlags: [], timestamp: now, windowNumber: p.windowNumber,
+                                   context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+    chat.dictationExited(); spin(0.1)
+    check("late: a click in the panel ends the guard: what came with it (a right-click paste) stays", m.field == "draft pasted by a right-click" && chat.hold.lateGuard == nil, "\(m.field.debugDescription)")
+    // a field filled some other way with no key or click (a Waiting row's Ask by a link, say) is not the guard's to undo
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}"))
+    m.field = "A question filled in from elsewhere"; spin(0.1)
+    chat.dictationExited(); spin(0.1)
+    check("late: a field that is not what the hold left plus something after it is left alone", m.field == "A question filled in from elsewhere", "\(m.field.debugDescription)")
+    // a Dictation started from the mic button is not reset by the guard
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}"))
+    check("late: the guard is up after Esc", chat.hold.lateGuard == "draft")
+    m.dictate(true); spin(0.1)
+    check("late: starting Dictation from the mic button ends it first (nothing of the new Dictation is reset)", chat.hold.lateGuard == nil)
+    m.dictate(false)
     reopen("draft"); mode = .dictation
     chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
     holdFor(0.5)
