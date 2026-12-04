@@ -161,9 +161,10 @@ extension QuickChat {
             while Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         }
         dictate(false)          // the last words are in the field before it is read
-        // heard: SpeechTranscriber delivered words (a pasted or typed change is not "heard"); Dictation writes into the field, and
-        // every key was taken during the press, so for it a changed field is the sign
-        let heard = hold.voiceHeard || (dictation && model.field.trimmingCharacters(in: .whitespacesAndNewlines) != before)
+        // heard: the voice delivered words (SpeechTranscriber's results; a pasted or typed change is not "heard"; Dictation writes into
+        // the field itself, and every key was taken during the press) AND the field is not the draft it was: noise can give a
+        // provisional "uh" that an empty final then takes away, which leaves the stale draft exactly, and that is never sent
+        let heard = (hold.voiceHeard || dictation) && model.field.trimmingCharacters(in: .whitespacesAndNewlines) != before
         // the note row stays from the hold's note to this one: the outcome is set before the hold's state is let go
         guard heard else { holdFlash(.nothingHeard); holdReset(); holdGuardLate(dictation, model.field); return }
         model.send()
