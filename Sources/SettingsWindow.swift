@@ -1138,6 +1138,8 @@ struct GeneralSample {
     var part: QuickChatInstructions.Part = .custom
     /// What the Voice input row finds about this Mac (a picture holds no Mac's facts: everything works unless it says so).
     var voice = QCVoiceInputAvailability()
+    /// The languages the voice language pop-up lists in a picture (sample: Apple's, as on a Mac with the English ones installed).
+    var voiceLists: QCVoiceLanguageLists?
 }
 
 /// General: the sub-page the strip's track chose, APP (one card, one grid: every label on the left, every control in the
@@ -1358,6 +1360,8 @@ struct ChatCard: View {
     @State private var jumpID = 0
     /// Which Voice input choices can work here, once looked at (everything can until then, and in pictures and checks).
     @State private var voiceAvailability = QCVoiceInputAvailability()
+    /// The voice languages each engine has on this Mac, and the language Dictation itself is set to, looked at the same time.
+    @State private var voiceLists = QCVoiceLanguageLists()
     @Environment(\.face) private var face
 
     var body: some View {
@@ -1391,6 +1395,7 @@ struct ChatCard: View {
                 QCVoiceInputRow(choice: state.settings.voiceInput, availability: voiceNow,
                                 look: QCVoiceInputLook(legend: face.legend, trackLegend: face.trackLegend, legendShadow: face.legendShadow,
                                                        legendShadowY: face.legendShadowY, note: face.muted, link: face.soft),
+                                language: voiceLanguage,
                                 track: { WellShape(well: face.track, radius: 5) },
                                 key: { RaisedShape(finish: face.key, radius: 3) },
                                 pick: { c in state.settings.voiceInput = c; state.save() },
@@ -1415,11 +1420,29 @@ struct ChatCard: View {
     /// in a check (they hold no Mac's facts).
     private func lookAtVoice() async {
         guard sample == nil, !QCQuiet.on else { return }
-        voiceAvailability = await QCVoice.availability(QuickChat.voiceSystem)
+        voiceAvailability = await QCVoice.availability(QuickChat.voiceSystem, fixed: state.settings.voiceLanguage)
+        voiceLists = await QCVoiceLanguageLists.look(QuickChat.voiceSystem)
     }
 
     /// What the row shows: a picture's own sample, else what was looked at.
     private var voiceNow: QCVoiceInputAvailability { sample?.voice ?? voiceAvailability }
+
+    /// The language pop-up beside the engine keys: the list of each engine's languages, the choice, and the note when Dictation
+    /// speaks another language than the one chosen. A picture holds its own sample lists.
+    private var voiceLanguage: QCVoiceInputLanguage {
+        let lists = sample?.voiceLists ?? voiceLists
+        let engine = state.settings.voiceInput, current = state.settings.voiceLanguage
+        let list = QCVoiceLanguages.list(supported: lists.supported, installed: lists.installed, dictation: lists.dictation, engine: engine)
+        let usesDictation = current.map { QCVoiceLanguages.usesDictation($0, engine: engine) } ?? false
+        return QCVoiceInputLanguage(
+            shown: current.map { QCVoiceLanguages.shown($0, dictation: usesDictation) }, current: current, list: list,
+            note: QCVoiceLanguages.dictationNote(current, engine: engine, own: lists.dictationOwn), asPicture: sample != nil,
+            pick: { l in
+                state.settings.voiceLanguage = l; state.save()
+                Task { await lookAtVoice() }          // what On this Mac can do for the new language
+            },
+            openDictation: { QCVoice.openSettings(.dictation) })
+    }
 
     /// Claude Code's list for the default profile's account in use (new chats start there), as last given; nil before
     /// a chat on it has started once.
@@ -1613,6 +1636,17 @@ enum SettingsRender {
             if page == "chat-voice-mic" { st.settings.voiceInput = .onThisMac; voice.onThisMac = .microphone }
             if page == "chat-voice-ru" || page == "chat-voice-none" { st.settings.voiceInput = .onThisMac; voice.onThisMac = .language("Russian") }
             if page == "chat-voice-none" { voice.dictation = .off }
+            // the fixed voice language: chat-voice-uk (Ukrainian from the Dictation group under Automatic, which Dictation speaks
+            // as English (UK): the reason and the note together, the longest the line gets), chat-voice-gb (Portuguese (BR) fixed
+            // with macOS Dictation chosen: the pop-up's longest key, with the note that Dictation speaks English (UK))
+            let voiceLists = QCVoiceLanguageLists(dictationOwn: ["en_GB"])
+            if page == "chat-voice-uk" {
+                st.settings.voiceInput = .automatic; st.settings.voiceLanguage = QCVoiceLanguage(id: "uk", group: .dictation)
+                voice.onThisMac = .language("Ukrainian")
+            }
+            if page == "chat-voice-gb" {
+                st.settings.voiceInput = .dictation; st.settings.voiceLanguage = QCVoiceLanguage(id: "pt-BR", group: .onThisMac)
+            }
             if page == "general-haiku" { st.settings.thinking = .max }
             if page.hasSuffix("noweb") { st.settings.webLinks = false }
             // General ▸ Chat, with Custom instructions in sample text only: chat (empty box), chat-custom (the example),
@@ -1643,7 +1677,7 @@ enum SettingsRender {
                                        registered: page == "general-taken" ? QuickChatShortcut.optionSpace.title + " is taken by another app." : nil,
                                        models: page == "general-nolist" ? nil : models,
                                        part: page.contains("builtin") ? .builtIn : .custom,
-                                       voice: voice)
+                                       voice: voice, voiceLists: voiceLists)
             view = AnyView(GeneralPage(state: st, store: ProfileStore.shared, sample: sample))
         }
         let whole = VStack(alignment: .leading, spacing: 14) {

@@ -93,6 +93,7 @@ struct QCBar: View {
             }
             QCAttachRow(model: model)
             QCField(model: model, placeholder: "Ask anything", size: 15, grows: true)
+            if let note = model.voiceNote { note }
             QCControls(model: model, inBar: true)
         }
         .padding(QCSpace.barPadding)
@@ -188,6 +189,7 @@ struct QCWindow: View {
                 // the whole box above the picker row is the field: its padding and the gap to the row press into it
                 QCField(model: model, placeholder: "Reply…", size: 15,
                         area: EdgeInsets(top: model.images.isEmpty && model.files.isEmpty && model.preparing == 0 ? QCSpace.boxPadding.top : 0, leading: QCSpace.boxPadding.leading, bottom: 8, trailing: QCSpace.boxPadding.trailing))
+                if let note = model.voiceNote { note.padding(.bottom, 2) }
                 QCControls(model: model, inBar: false)
             }
             .padding(QCSpace.boxPadding)
@@ -1102,7 +1104,7 @@ struct QCControls: View {
             }
             QCIconButton(symbol: "camera", help: "Screenshot", enabled: model.canShoot) { model.takeScreenshot() }
                 .qcPointingHand()
-            QCMicButton(state: model.dictation.micState, engine: model.micEngine) { model.dictate(model.dictation == .off) }
+            QCMicButton(state: model.dictation.micState, engine: model.micEngine, language: model.micLanguage) { model.dictate(model.dictation == .off) }
                 .qcMark("mic")
             // images or files alone are a message; so are ones still being read (they go with it)
             let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty

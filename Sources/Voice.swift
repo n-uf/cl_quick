@@ -36,6 +36,9 @@ import quick_ui
 enum QCVoiceReason: Equatable {
     /// The Voice input setting says macOS Dictation.
     case chosen
+    /// The voice language was picked from the macOS Dictation group of Settings ▸ Chat (a bare code: "uk"), and the engine is
+    /// Automatic: that language is Dictation's.
+    case fixedLanguage(String)
     /// macOS before 26: no SpeechTranscriber.
     case oldMacOS
     /// This Mac can't run SpeechTranscriber (SpeechTranscriber.isAvailable is false).
@@ -89,6 +92,14 @@ extension QuickChat {
         if let own = Self.voiceMode { return own() }
         return QCQuiet.on ? .dictation : Self.voiceInputMode(for: settings)
     }
+    /// A check's own answer for the fixed voice language (nil: the setting is read; `.some(nil)`: Follow keyboard).
+    static var voiceLanguage: (() -> QCVoiceLanguage?)?
+    /// The voice language fixed in Settings ▸ Chat now; nil is Follow keyboard. A check that sets none gets Follow keyboard
+    /// under QCQuiet, as for the mode.
+    var voiceLanguageNow: QCVoiceLanguage? {
+        if let own = Self.voiceLanguage { return own() }
+        return QCQuiet.on ? nil : settings.voiceLanguage
+    }
     /// Whether macOS Dictation can run, so that choosing it is Dictation as ever with nothing asked of the Mac's languages. A
     /// check that sets no voice mode of its own (the chat is then Dictation under QCQuiet) never reads this Mac's preferences.
     var dictationRuns: Bool { (QCQuiet.on && Self.voiceMode == nil) || Self.voiceSystem.dictation() == nil }
@@ -127,6 +138,14 @@ struct QCVoiceSystem {
     var install: (Locale) -> Void
     /// Why macOS Dictation can't run (off in System Settings, or not allowed); nil when it can.
     var dictation: () -> QCDictationUnavailable? = { nil }
+    /// The locales SpeechTranscriber supports, and the ones whose assets are installed (the voice language menu lists them).
+    var supportedLocales: () async -> [Locale] = { [] }
+    var installedLocales: () async -> [Locale] = { [] }
+    /// The languages macOS Dictation lists on this Mac ("uk-UA"); empty when none can be told.
+    var dictationLanguages: () -> [String] = { [] }
+    /// The languages Dictation itself is set to speak (System Settings ▸ Keyboard ▸ Dictation), the first being its current
+    /// one ("en_GB"); nil when the preference can't be read reliably (then nothing is said about it).
+    var dictationOwn: () -> [String]? = { nil }
 
     static let live = QCVoiceSystem(
         osSupported: { if #available(macOS 26, *) { return true } else { return false } },
@@ -150,7 +169,17 @@ struct QCVoiceSystem {
         },
         // (the choice runs on the main actor and asks for the install from there)
         install: { locale in if #available(macOS 26, *) { MainActor.assumeIsolated { QCVoice.installInBackground(locale) } } },
-        dictation: { QCDictation.systemState() })
+        dictation: { QCDictation.systemState() },
+        supportedLocales: {
+            if #available(macOS 26, *) { return await SpeechTranscriber.supportedLocales }
+            return []
+        },
+        installedLocales: {
+            if #available(macOS 26, *) { return await SpeechTranscriber.installedLocales }
+            return []
+        },
+        dictationLanguages: { QCDictation.languages() },
+        dictationOwn: { QCDictation.ownLanguages() })
 }
 
 enum QCVoice {
@@ -182,8 +211,14 @@ enum QCVoice {
 
     /// The engine for this start. `install`: whether a supported locale with no assets asks for them (a preview of what the
     /// next start would use asks for nothing).
+    ///
+    /// `fixed`: the language fixed in Settings ▸ Chat (nil: Follow keyboard, as above). The table (the design sketch's 3D):
+    ///   - a language of On this Mac's group: Automatic uses On this Mac when it is installed, else Dictation this time (the
+    ///     install is asked for); On this Mac installs it first and waits; Dictation is Dictation, in its own language;
+    ///   - a language of the Dictation group: Automatic is Dictation; On this Mac has no such language (`unsupportedLanguage`,
+    ///     the quiet line says so and Dictation is used); Dictation is Dictation.
     @MainActor
-    static func choose(_ system: QCVoiceSystem, mode: QCVoiceMode, install: Bool = true) async -> QCVoiceEngine {
+    static func choose(_ system: QCVoiceSystem, mode: QCVoiceMode, fixed: QCVoiceLanguage? = nil, install: Bool = true) async -> QCVoiceEngine {
         // macOS Dictation can't run on this Mac (off, or not allowed): the Settings row says On this Mac is used instead, so
         // Automatic and Dictation are On this Mac, which doesn't give up on missing assets (the run installs them first):
         // falling back to Dictation, which is off, would leave the person with nothing
@@ -192,13 +227,18 @@ enum QCVoice {
         if mode == .dictation {
             if !dictationOut { return .dictation(.chosen) }
             // Dictation it is anyway when nothing else can run
-            let other = await choose(system, mode: .transcriber, install: install)
+            let other = await choose(system, mode: .transcriber, fixed: fixed, install: install)
             return other.isTranscriber ? other : .dictation(.chosen)
         }
         if mode == .auto && dictationOut { mode = .transcriber }
+        // a language of the Dictation group is Dictation's, unless On this Mac is the engine key (which then says it has none)
+        if mode == .auto, let fixed, fixed.group == .dictation { return .dictation(.fixedLanguage(fixed.code)) }
         guard system.osSupported() else { return .dictation(.oldMacOS) }
         guard system.available() else { return .dictation(.unavailable) }
-        guard let wanted = wanted(keyboard: system.keyboardLanguage(), preferred: system.preferred()) else {
+        // a fixed language with its region is that locale; with none, the Mac's preferred language's region when it is the same
+        // language (else the recognizer's own first), as for the keyboard's
+        let explicit = fixed.flatMap { $0.id.contains("-") || $0.id.contains("_") ? Locale(identifier: $0.id) : nil }
+        guard let wanted = explicit ?? wanted(keyboard: fixed?.id ?? system.keyboardLanguage(), preferred: system.preferred()) else {
             return .dictation(.unsupportedLanguage(""))
         }
         guard let locale = await system.supported(wanted) else {
@@ -216,12 +256,14 @@ enum QCVoice {
     /// itself, so it counts as can, with `needsDownload`). Looks only: nothing is installed, recorded or asked of the person
     /// (the supported and installed lists, the microphone's permission status, two preferences).
     @MainActor
-    static func availability(_ system: QCVoiceSystem) async -> QCVoiceInputAvailability {
+    static func availability(_ system: QCVoiceSystem, fixed: QCVoiceLanguage? = nil) async -> QCVoiceInputAvailability {
         var out = QCVoiceInputAvailability(dictation: system.dictation())
-        // what On this Mac itself would do: asked as if Dictation could run, so a missing language shows as to download
+        // what On this Mac itself would do: asked as if Dictation could run, so a missing language shows as to download (and a
+        // language of the Dictation group asked of On this Mac, which has none: "isn't available for Ukrainian")
         var probe = system
         probe.dictation = { nil }
-        switch await choose(probe, mode: .auto, install: false) {
+        let ask = fixed.map { QCVoiceLanguage(id: $0.id, group: .onThisMac) }
+        switch await choose(probe, mode: .auto, fixed: ask, install: false) {
         case .transcriber: break
         case .dictation(.assetsMissing): out.needsDownload = true
         case .dictation(let reason):
@@ -231,7 +273,7 @@ enum QCVoice {
             case .microphoneDenied: out.onThisMac = .microphone
             case .unsupportedLanguage(let code):
                 out.onThisMac = .language(code.isEmpty ? nil : Locale(identifier: "en").localizedString(forLanguageCode: code))
-            case .chosen, .assetsMissing, .failed: break
+            case .chosen, .fixedLanguage, .assetsMissing, .failed: break
             }
         }
         return out
@@ -244,6 +286,8 @@ enum QCVoice {
         switch fix {
         case .keyboard: pane = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
         case .microphone: pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        // (Dictation is a section of the Keyboard pane; a Mac that doesn't know the anchor opens the pane itself)
+        case .dictation: pane = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation"
         }
         if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
     }

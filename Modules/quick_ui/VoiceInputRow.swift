@@ -71,11 +71,14 @@ public struct QCVoiceInputAvailability: Equatable, Sendable {
 public enum QCVoiceInputFix: Equatable, Sendable {
     case keyboard
     case microphone
+    /// System Settings ▸ Keyboard ▸ Dictation, where Dictation's own language is set.
+    case dictation
 
     public var title: String {
         switch self {
         case .keyboard: return "Open Keyboard Settings"
         case .microphone: return "Open Microphone Settings"
+        case .dictation: return "Open Dictation Settings"
         }
     }
 }
@@ -178,7 +181,7 @@ public enum QCVoiceInputWords {
     /// one because of a reason (the reason and what Automatic uses), a chosen choice that can't work (why, and what is used
     /// instead), and both out (nothing works, and why). The small link goes where a system setting fixes it. The reason of a
     /// choice that isn't chosen is in its own segment's tooltip.
-    public static func line(_ choice: QCVoiceInputChoice, _ a: QCVoiceInputAvailability) -> QCVoiceInputLine {
+    public static func line(_ choice: QCVoiceInputChoice, _ a: QCVoiceInputAvailability, languageNote: String? = nil) -> QCVoiceInputLine {
         let mac = reason(.onThisMac, a), dictation = reason(.dictation, a)
         if let mac, let dictation {
             // the reason that the link fixes, so the line names what the link opens (the microphone, or Dictation)
@@ -189,13 +192,15 @@ public enum QCVoiceInputWords {
             let instead = used(choice, a).map { " Using \($0.title) instead." } ?? ""
             return QCVoiceInputLine(text: why + instead, fix: fix(choice, a))
         }
-        if choice == .automatic {
-            if let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { reason($0, a) != nil }), let why = named(other, a) {
-                return QCVoiceInputLine(text: why + (used(choice, a).map { " Using \($0.title)." } ?? ""), fix: fix(other, a))
-            }
-            if a.needsDownload {
-                return QCVoiceInputLine(text: "Your language isn't set up on this Mac yet: macOS Dictation is used until it is.", fix: nil)
-            }
+        // Dictation speaks another language than the fixed one: said instead of what the choice does, whichever it is (the page's
+        // height is held: with Automatic's own reason added it would be three lines at the window's least width)
+        if let note = languageNote { return QCVoiceInputLine(text: note, fix: .dictation) }
+        if choice == .automatic, let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { reason($0, a) != nil }),
+           let why = named(other, a) {
+            return QCVoiceInputLine(text: why + (used(choice, a).map { " Using \($0.title)." } ?? ""), fix: fix(other, a))
+        }
+        if choice == .automatic, a.needsDownload {
+            return QCVoiceInputLine(text: "Your language isn't set up on this Mac yet: macOS Dictation is used until it is.", fix: nil)
         }
         return QCVoiceInputLine(text: description(choice, needsDownload: a.needsDownload), fix: nil)
     }
@@ -286,22 +291,50 @@ struct QCVoiceInputLink: View {
     }
 }
 
-/// The row's content: the choices, then the quiet line or two.
+/// The fixed voice language the row offers beside the engine keys: what the pop-up shows and does, and Dictation's own-language
+/// note when it differs. nil in the row: no pop-up (a picture, a Mac with nothing to list).
+public struct QCVoiceInputLanguage {
+    public var shown: QCVoiceLanguageShown?
+    public var current: QCVoiceLanguage?
+    public var list: QCVoiceLanguageList
+    /// "Dictation is set to English (UK), not Ukrainian." when Dictation speaks another language than the one chosen.
+    public var note: String?
+    public var pick: (QCVoiceLanguage?) -> Void
+    public var openDictation: () -> Void
+    /// A picture of the page: the pop-up is drawn closed (a menu can't be drawn offscreen).
+    public var asPicture: Bool
+
+    public init(shown: QCVoiceLanguageShown?, current: QCVoiceLanguage?, list: QCVoiceLanguageList, note: String?, asPicture: Bool = false,
+                pick: @escaping (QCVoiceLanguage?) -> Void, openDictation: @escaping () -> Void) {
+        self.shown = shown
+        self.current = current
+        self.list = list
+        self.note = note
+        self.asPicture = asPicture
+        self.pick = pick
+        self.openDictation = openDictation
+    }
+}
+
+/// The row's content: the choices with the language pop-up at their right, then the quiet line or two.
 public struct QCVoiceInputRow<Track: View, Key: View>: View {
     let choice: QCVoiceInputChoice
     let availability: QCVoiceInputAvailability
     let look: QCVoiceInputLook
     let track: Track
     let key: Key
+    let language: QCVoiceInputLanguage?
     let pick: (QCVoiceInputChoice) -> Void
     let open: (QCVoiceInputFix) -> Void
 
     public init(choice: QCVoiceInputChoice, availability: QCVoiceInputAvailability, look: QCVoiceInputLook,
+                language: QCVoiceInputLanguage? = nil,
                 @ViewBuilder track: () -> Track, @ViewBuilder key: () -> Key,
                 pick: @escaping (QCVoiceInputChoice) -> Void, open: @escaping (QCVoiceInputFix) -> Void) {
         self.choice = choice
         self.availability = availability
         self.look = look
+        self.language = language
         self.track = track()
         self.key = key()
         self.pick = pick
@@ -310,9 +343,16 @@ public struct QCVoiceInputRow<Track: View, Key: View>: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            QCVoiceInputPicker(choice: choice, availability: availability, look: look, track: track, key: key, pick: pick)
-                .padding(.bottom, 2)
-            let line = QCVoiceInputWords.line(choice, availability)
+            // the keys and the language pop-up on one line: the row stays one line high
+            HStack(spacing: 8) {
+                QCVoiceInputPicker(choice: choice, availability: availability, look: look, track: track, key: key, pick: pick)
+                if let l = language {
+                    QCVoiceLanguagePopUp(shown: l.shown, current: l.current, list: l.list, engine: choice, look: look, asPicture: l.asPicture,
+                                         key: { key }, pick: l.pick, openDictation: l.openDictation)
+                }
+            }
+            .padding(.bottom, 2)
+            let line = QCVoiceInputWords.line(choice, availability, languageNote: language?.note)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(line.text).font(.system(size: 11)).foregroundStyle(look.note).fixedSize(horizontal: false, vertical: true)
                 if let fix = line.fix { QCVoiceInputLink(title: fix.title, color: look.link) { open(fix) } }

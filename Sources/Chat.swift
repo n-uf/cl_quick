@@ -58,6 +58,9 @@ struct QuickChatSettings: Codable, Equatable {
     var dictationReturn: QuickChatDictationReturn = .showFirst
     /// Voice input (Settings ▸ Chat): Automatic by default (a key missing from the file, or one that isn't a choice, is the default).
     var voiceInput: QCVoiceInputChoice = .automatic
+    /// The voice language fixed in Settings ▸ Chat ▸ Voice input; nil is Follow keyboard (the default, and a key missing from the
+    /// file, or one that isn't a language, is that).
+    var voiceLanguage: QCVoiceLanguage? = nil
     /// cl_audit's quick chat settings were looked at once, on the first run.
     var importedFromAudit = false
     /// About once a day, ask GitHub whether a newer release exists (Updates.swift); a key missing from the file is on.
@@ -83,6 +86,7 @@ struct QuickChatSettings: Codable, Equatable {
         thinking = (try? c.decodeIfPresent(QuickChatThinking.self, forKey: .thinking)) ?? .off
         dictationReturn = (try? c.decodeIfPresent(QuickChatDictationReturn.self, forKey: .dictationReturn)) ?? .showFirst
         voiceInput = (try? c.decodeIfPresent(QCVoiceInputChoice.self, forKey: .voiceInput)) ?? .automatic
+        voiceLanguage = (try? c.decodeIfPresent(QCVoiceLanguage.self, forKey: .voiceLanguage)).flatMap { $0.code.isEmpty ? nil : $0 }
         importedFromAudit = (try? c.decodeIfPresent(Bool.self, forKey: .importedFromAudit)) ?? false
         checkForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)) ?? true
         webLinks = (try? c.decodeIfPresent(Bool.self, forKey: .webLinks)) ?? true
@@ -393,6 +397,24 @@ final class QuickChatModel: ObservableObject {
     /// The voice engine the next mic start would use (idle), or the one running or starting (Voice.swift): the mic button
     /// shows it (a mark for Dictation). nil until the first look (panel open).
     @Published var voiceEngine: QCVoiceEngine?
+    /// The voice language fixed in Settings ▸ Chat (nil: Follow keyboard); the mic shows its code, QuickChat keeps it current.
+    @Published var voiceLanguage: QCVoiceLanguage?
+    /// The Voice input engine key as set, for the dot and the words of a fixed language.
+    var voiceEngineKey: QCVoiceInputChoice = .automatic
+    /// The fixed language as the mic names it: its code, its full name, the engine it uses (the running one, or the next start's).
+    var micLanguage: QCVoiceLanguageShown? {
+        guard let l = voiceLanguage else { return nil }
+        let dictation = voiceEngine.map { !$0.isTranscriber } ?? QCVoiceLanguages.usesDictation(l, engine: voiceEngineKey)
+        return QCVoiceLanguages.shown(l, dictation: dictation)
+    }
+    /// The quiet line of voice input inside the field box (between the text and the keys): with a fixed language, while it
+    /// listens, the language and the engine ("Listening · Ukrainian · macOS Dictation · ⌘D stops"). Nothing otherwise.
+    var voiceNote: QCVoiceNote? {
+        if dictation == .on, let l = micLanguage {
+            return .listening(language: l.name, engine: l.dictation ? "macOS Dictation" : "On this Mac", key: "⌘D")
+        }
+        return nil
+    }
     /// One line over the field when the mic button finds Dictation off in macOS (once a run); goes with the next send.
     @Published var dictationNote: String?
     /// That line has been said for the Dictation that is off (once a run); it is said again once the note has gone with a send.
@@ -1936,7 +1958,7 @@ final class QuickChat {
     func settingsChanged(_ s: QuickChatSettings) {
         var rest = s; rest.instructions = settings.instructions
         let onlyInstructions = s.instructions != settings.instructions && rest == settings
-        let voiceChanged = s.voiceInput != settings.voiceInput
+        let voiceChanged = s.voiceInput != settings.voiceInput || s.voiceLanguage != settings.voiceLanguage
         settings = s
         s.save()
         if voiceChanged { refreshVoiceEngine() }          // the mic shows what its next start would use
@@ -2142,6 +2164,8 @@ final class QuickChat {
         voiceAsked = false
         voicePreview += 1          // a look still under way (from an earlier stop) is about an older state: it must not overwrite this start's engine
         let mode = voiceModeNow
+        let language = voiceLanguageNow
+        syncVoiceLanguage()
         // Dictation as ever, with nothing asked of SpeechTranscriber: the switch says so, or macOS is older than 26
         // (macOS Dictation chosen but off on this Mac is not as ever: it goes through the choice, which uses On this Mac)
         if (mode == .dictation && dictationRuns) || !Self.voiceSystem.osSupported() {
@@ -2161,7 +2185,7 @@ final class QuickChat {
         let patient = voicePatient
         if !patient { armVoiceWatchdog(generation) }
         Task { @MainActor [weak self, weak p] in
-            let engine = await QCVoice.choose(Self.voiceSystem, mode: mode)
+            let engine = await QCVoice.choose(Self.voiceSystem, mode: mode, fixed: language)
             guard let self, let p, generation == self.voiceGeneration, self.voiceChoosing, p.isVisible else { return }
             self.voiceChoosing = false
             self.model.voiceEngine = engine
@@ -2384,19 +2408,29 @@ final class QuickChat {
     /// Looks what the next start would use, so the button can show it before the press (a supported language with no assets
     /// asks for nothing here). Not while a run or a start is under way: those say what they use.
     func refreshVoiceEngine() {
+        syncVoiceLanguage()
         guard !voiceBusy, model.dictation == .off else { return }
         let mode = voiceModeNow
+        let language = voiceLanguageNow
         if mode == .dictation && dictationRuns { setEngine(.dictation(.chosen)); return }
         if !Self.voiceSystem.osSupported() { setEngine(.dictation(.oldMacOS)); return }
         voicePreview += 1
         let look = voicePreview
         Task { @MainActor [weak self] in
-            let engine = await QCVoice.choose(Self.voiceSystem, mode: mode, install: false)
+            let engine = await QCVoice.choose(Self.voiceSystem, mode: mode, fixed: language, install: false)
             guard let self, look == self.voicePreview, !self.voiceBusy, self.model.dictation == .off else { return }
             self.setEngine(engine)
         }
     }
     private func setEngine(_ e: QCVoiceEngine) { if model.voiceEngine != e { model.voiceEngine = e } }
+
+    /// The mic shows the fixed voice language and the engine key as they are now (Settings ▸ Chat changed, a start).
+    func syncVoiceLanguage() {
+        let language = voiceLanguageNow
+        if model.voiceLanguage != language { model.voiceLanguage = language }
+        let key: QCVoiceInputChoice = { switch voiceModeNow { case .auto: return .automatic; case .transcriber: return .onThisMac; case .dictation: return .dictation } }()
+        if model.voiceEngineKey != key { model.voiceEngineKey = key }
+    }
 
     /// Dictation entered Dictation mode (the button, macOS's shortcut, the Dictation key): the button is on, also when it
     /// showed off or starting (a late notice after the timeout included, which takes its quiet line away). Counted only

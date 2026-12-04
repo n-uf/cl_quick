@@ -129,6 +129,39 @@ enum QCDictation {
         (enabled ?? autoEnable) == false ? .off : nil
     }
 
+    // MARK: Dictation's languages (read only, nothing started, nothing written)
+
+    /// The languages Dictation offers on this Mac, as the system lists them for its offline status in the Assistant preferences
+    /// (one key per language, "uk-UA"). That list is not a published setting: when it is missing or does not look like a list
+    /// of languages, the ones macOS 26 ships are used instead (`builtInLanguages`).
+    static func languages() -> [String] {
+        let status = CFPreferencesCopyAppValue("Offline Dictation Status" as CFString, "com.apple.assistant.support" as CFString) as? [String: Any]
+        let found = (status?.keys.filter(isLanguageID)) ?? []
+        return found.count >= 10 ? found.sorted() : builtInLanguages
+    }
+
+    /// The 54 languages macOS 26's Dictation lists (this Mac's own list, 2026-12-03).
+    static let builtInLanguages = [
+        "ar-SA", "ca-ES", "cs-CZ", "da-DK", "de-AT", "de-CH", "de-DE", "el-GR", "en-AU", "en-CA", "en-GB", "en-IE", "en-IN", "en-NZ",
+        "en-SG", "en-US", "en-ZA", "es-CL", "es-ES", "es-MX", "es-US", "fi-FI", "fr-BE", "fr-CA", "fr-CH", "fr-FR", "he-IL", "hi-IN",
+        "hr-HR", "hu-HU", "id-ID", "it-CH", "it-IT", "ja-JP", "ko-KR", "ms-MY", "nb-NO", "nl-BE", "nl-NL", "pl-PL", "pt-BR", "pt-PT",
+        "ro-RO", "ru-RU", "sk-SK", "sv-SE", "th-TH", "tr-TR", "uk-UA", "vi-VN", "yue-CN", "zh-CN", "zh-HK", "zh-TW"]
+
+    /// A language identifier as the preferences write it: a language, then a region ("en-GB", "en_GB", "yue-CN").
+    static func isLanguageID(_ s: String) -> Bool {
+        s.range(of: "^[a-z]{2,3}[-_][A-Za-z0-9]{2,4}$", options: .regularExpression) != nil
+    }
+
+    /// The languages Dictation itself is set to (System Settings ▸ Keyboard ▸ Dictation writes `DictationIMPreferredLanguageIdentifiers`
+    /// in the speech recognition preferences; not a published setting), first the current one; nil unless it is a plain list of
+    /// language identifiers.
+    static func ownLanguages() -> [String]? {
+        let raw = CFPreferencesCopyAppValue("DictationIMPreferredLanguageIdentifiers" as CFString,
+                                            "com.apple.speech.recognition.AppleSpeechRecognition.prefs" as CFString)
+        guard let list = raw as? [String], !list.isEmpty, list.allSatisfy(isLanguageID) else { return nil }
+        return list
+    }
+
     /// Whether Dictation can't run (off in macOS or not allowed); a check replaces it.
     static var isOff: () -> Bool = { systemState() != nil }
     /// Whether it is an administrator that forbids it (the quiet line then says so); a check replaces it (and never reads this
