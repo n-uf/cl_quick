@@ -12,6 +12,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   go early cancels it. Return still opens the session and never allows; no letter allows or denies; a held key does not repeat;
   and a key is for the request drawn when it was pressed (a request that changed, or a row that moved, never takes it). The chosen
   row shows the keys that work right now on its own keys, and a hint line under the list names only those.
+- **Hold to talk.** A new switch in Settings ▸ General ▸ App (**Hold to talk**, off until you choose it): hold ⌘D to talk, and
+  letting go sends. A tap on ⌘D still starts and stops voice input as before; a press held for about a third of a second
+  becomes hold-to-talk. While you hold, the line under the field says "Listening · let go to send · Esc cancels", the Send key
+  reads "Release to send" and the field gets a lit edge. Letting go sends what the field holds, but only if something new was
+  said during that hold (otherwise "Heard nothing. Nothing was sent." and your draft stays); Esc drops what you said and puts the
+  field back as it was ("Cancelled. Nothing was sent."); other keys do nothing while you hold; the chat losing the keyboard
+  cancels and never sends. Both ways of listening deliver their last words before it sends. With the switch on, the mic's
+  tooltip says "hold to talk".
 - **A fixed language for voice input.** Settings ▸ General ▸ Chat ▸ Voice input has a pop-up beside the three keys (the page
   is no taller): **Follow keyboard**, as before, or a language picked from "On this Mac" (the languages Apple's recognizer
   supports on the Mac; one that isn't installed yet says "downloads first", and a language with several regions opens a short
