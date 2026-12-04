@@ -188,13 +188,14 @@ public enum QCVoiceInputWords {
             let micLink = fix(.dictation, a) == nil && fix(.onThisMac, a) != nil
             return QCVoiceInputLine(text: "Nothing works right now. \(micLink ? (named(.onThisMac, a) ?? mac) : dictation)", fix: fix(.dictation, a) ?? fix(.onThisMac, a))
         }
+        // The fixed language ends in Dictation (its own pick, or On this Mac can't have it) and Dictation speaks another language:
+        // said instead of what the choice does or why (the page's height is held: with the reason added it would be three lines at
+        // the window's least width; the reason is in the engine key's tooltip, and the pop-up shows the language)
+        if let note = languageNote { return QCVoiceInputLine(text: note, fix: .dictation) }
         if let why = reason(choice, a) {
             let instead = used(choice, a).map { " Using \($0.title) instead." } ?? ""
             return QCVoiceInputLine(text: why + instead, fix: fix(choice, a))
         }
-        // Dictation speaks another language than the fixed one: said instead of what the choice does, whichever it is (the page's
-        // height is held: with Automatic's own reason added it would be three lines at the window's least width)
-        if let note = languageNote { return QCVoiceInputLine(text: note, fix: .dictation) }
         if choice == .automatic, let other = [QCVoiceInputChoice.onThisMac, .dictation].first(where: { reason($0, a) != nil }),
            let why = named(other, a) {
             return QCVoiceInputLine(text: why + (used(choice, a).map { " Using \($0.title)." } ?? ""), fix: fix(other, a))

@@ -1445,7 +1445,7 @@ struct ChatCard: View {
         let usesDictation = current.map { QCVoiceLanguages.usesDictation($0, engine: engine) } ?? false
         return QCVoiceInputLanguage(
             shown: current.map { QCVoiceLanguages.shown($0, dictation: usesDictation) }, current: current, list: list,
-            note: QCVoiceLanguages.dictationNote(current, engine: engine, own: lists.dictationOwn), asPicture: sample != nil,
+            note: QCVoiceLanguages.dictationNote(current, engine: engine, own: lists.dictationOwn, availability: voiceNow), asPicture: sample != nil,
             pick: { l in
                 state.settings.voiceLanguage = l; state.save()
                 Task { await lookAtVoice() }          // what On this Mac can do for the new language

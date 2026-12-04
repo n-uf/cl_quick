@@ -99,6 +99,13 @@ enum QCVoiceLanguages {
         engine == .dictation || (engine == .automatic && l.group == .dictation)
     }
 
+    /// Whether this fixed language really ends in macOS Dictation, whatever the reason: Dictation's own pick (above), or On this Mac
+    /// can't have it (a language it lacks, an older macOS, a refused microphone) or not yet (Automatic waits for the download with
+    /// Dictation); `availability` is what the page found out with this language asked of On this Mac.
+    static func goesToDictation(_ l: QCVoiceLanguage, engine: QCVoiceInputChoice, availability: QCVoiceInputAvailability) -> Bool {
+        usesDictation(l, engine: engine) || QCVoiceInputWords.used(engine, availability) == .dictation
+    }
+
     /// The fixed language as the mic, the pop-up and the listening note name it. `dictation`: the engine it uses now (the one
     /// the next start would pick, or the running one).
     static func shown(_ l: QCVoiceLanguage, dictation: Bool) -> QCVoiceLanguageShown {
@@ -108,8 +115,9 @@ enum QCVoiceLanguages {
     /// "Dictation is set to English (UK), not Ukrainian." when the language goes to Dictation and Dictation's own language
     /// (System Settings ▸ Keyboard ▸ Dictation) is another. Nothing when it can't be read, when it is the one chosen (any of the
     /// languages Dictation is set to, when there are several), or when the language doesn't go to Dictation.
-    static func dictationNote(_ l: QCVoiceLanguage?, engine: QCVoiceInputChoice, own: [String]?) -> String? {
-        guard let l, usesDictation(l, engine: engine), let own, let first = own.first else { return nil }
+    static func dictationNote(_ l: QCVoiceLanguage?, engine: QCVoiceInputChoice, own: [String]?,
+                              availability: QCVoiceInputAvailability = QCVoiceInputAvailability()) -> String? {
+        guard let l, goesToDictation(l, engine: engine, availability: availability), let own, let first = own.first else { return nil }
         if own.contains(where: { QCVoice.languageCode($0) == l.code }) { return nil }
         return QCVoiceLanguageWords.dictationSetTo(short(first), not: short(l.id))
     }
