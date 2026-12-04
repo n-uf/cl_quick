@@ -304,7 +304,7 @@ public struct WaitingListState: Equatable {
         // a session's question: ⌘↩ is Send once every question has an answer; ⌘⌫ is nothing there
         if let s = selected, expanded == s, let q = filtered(all).first(where: { $0.id == s }), q.kind == .question {
             guard key == .allow, canSend(q) else { return nil }
-            guard answers(q) != nil else { quiet = WaitingFormWords.readFirst; return nil }
+            guard answers(q) != nil else { quiet = typedProblem(q) ?? WaitingFormWords.readFirst; return nil }
             return sendAnswer(s, all, moveRing: true)
         }
         guard let s = selected, expanded == s, let row = filtered(all).first(where: { $0.id == s }), canAnswer(row), let digest = row.digest else { return nil }
@@ -374,7 +374,7 @@ public struct WaitingListState: Equatable {
             if form(row.id).focus != nil {
                 // the typed field has the keyboard: its own keys (Return is a new line, Esc leaves the field before it closes the list)
                 if sendEnabled(row) { items.append(WaitingHintItem("⌘↩", "Send")) }
-                return items + [WaitingHintItem("↩", "new line"), WaitingHintItem("Esc", "leave the field")]
+                return items + [WaitingHintItem("↩", "new line (sent as a space)"), WaitingHintItem("Esc", "leave the field")]
             }
             if sendEnabled(row) {
                 let one = qs.count == 1 ? answerWords(row, question: 0) : nil
@@ -451,6 +451,8 @@ public struct WaitingListState: Equatable {
         case .pick(let n):
             // the digits are the open question's own numbers; only the opened row's form takes them, and nothing is sent by a pick
             guard let s = selected, expanded == s, let row = rows.first(where: { $0.id == s }), canSend(row), let qs = row.questions else { return nil }
+            // (a Tab that asked the typed field for the keyboard has not been answered yet: a digit meanwhile is dropped, not a pick)
+            guard form(s).focus == nil else { return nil }
             let at = min(form(s).current, qs.count - 1)
             guard n >= 1, n <= min(4, qs[at].options.count) else { return nil }
             pick(row, question: at, option: n - 1)

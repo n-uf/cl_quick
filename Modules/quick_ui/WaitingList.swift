@@ -245,6 +245,7 @@ public struct WaitingSectionView: View {
     private func handle(_ key: WaitingKey) -> Bool {
         guard state.open else { return false }
         if key == .clear && onClear == nil { return true }          // (a host with no Clear has no such key)
+        if key == .nextQuestion && !state.takesTab(rows) { return false }          // (Tab is the list's only on an opened question that can be answered)
         now = Date()
         switch state.handle(key, rows, now: now) {
         case .open(let id)?: onOpen(id)
