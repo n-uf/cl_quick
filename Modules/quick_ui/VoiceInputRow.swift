@@ -191,7 +191,8 @@ public enum QCVoiceInputWords {
         // The fixed language ends in Dictation (its own pick, or On this Mac can't have it) and Dictation speaks another language:
         // said instead of what the choice does or why (the page's height is held: with the reason added it would be three lines at
         // the window's least width; the reason is in the engine key's tooltip, and the pop-up shows the language)
-        if let note = languageNote { return QCVoiceInputLine(text: note, fix: .dictation) }
+        // (a refused microphone is the more urgent word, with its own link: the language note is secondary then)
+        if let note = languageNote, a.onThisMac != .microphone { return QCVoiceInputLine(text: note, fix: .dictation) }
         if let why = reason(choice, a) {
             let instead = used(choice, a).map { " Using \($0.title) instead." } ?? ""
             return QCVoiceInputLine(text: why + instead, fix: fix(choice, a))
