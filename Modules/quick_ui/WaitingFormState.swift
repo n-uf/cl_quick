@@ -63,9 +63,11 @@ enum WaitingTyped: Equatable {
 func waitingTypedCheck(_ text: String) -> WaitingTyped {
     var one = ""
     for u in text.unicodeScalars { one.unicodeScalars.append(waitingFolded.contains(u.value) ? " " : u) }
+    // (blank is only white space: empty, spaces, line breaks; a zero-width space is a character that can't go, though Foundation trims it)
+    if text.unicodeScalars.allSatisfy({ waitingFolded.contains($0.value) || $0.properties.generalCategory == .spaceSeparator }) { return .blank }
     let t = one.trimmingCharacters(in: .whitespacesAndNewlines)
     let s = t.unicodeScalars
-    if t.isEmpty { return .blank }
+    if t.isEmpty { return .badCharacter }
     if t.utf8.count > waitingMaxAnswerBytes { return .tooLong }
     if s.contains(where: { $0.properties.generalCategory == .control || $0.value == 0xFEFF }) { return .badCharacter }
     if !s.contains(where: { !$0.properties.isWhitespace && $0.properties.generalCategory != .format }) { return .badCharacter }
