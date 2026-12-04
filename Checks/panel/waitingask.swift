@@ -152,9 +152,48 @@ func waitingAskStateChecks() {
     let corpus = ["", " ", "x", "Copy them.", "a\u{200B}", "\u{200B}", "\u{FEFF}x", "é✓", "a b", "\u{00A0}", "\u{2003}", "\u{202E}", "tab\there", "bell\u{7}", "del\u{7F}", "nul\u{0}", "ok\u{85}", String(repeating: "é", count: 1000), String(repeating: "é", count: 1001), String(repeating: "x", count: 2000), String(repeating: "x", count: 2001)]
     check("waiting answer typed: the module's rule is the kit's `validAnswer`, string for string (after folding line breaks)",
           corpus.allSatisfy { s in
-              let folded = String(String.UnicodeScalarView(s.unicodeScalars.map { [0x09, 0x0A, 0x0D].contains($0.value) ? " " : $0 })).trimmingCharacters(in: .whitespacesAndNewlines)
+              let folded = String(String.UnicodeScalarView(s.unicodeScalars.map { [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029].contains($0.value) ? " " : $0 })).trimmingCharacters(in: .whitespacesAndNewlines)
               return (waitingTypedAnswer(s) != nil) == Waiting.Ask.validAnswer(folded)
           } && waitingMaxAnswerBytesMatches(), "")
+    check("waiting answer typed: a vertical tab, form feed, NEL and the line and paragraph separators fold to spaces too (and are noted)",
+          waitingTypedAnswer("a\u{0B}b\u{0C}c\u{85}d\u{2028}e\u{2029}f") == "a b c d e f" && ["\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"].allSatisfy { waitingTypedFolds("x\($0)y") })
+    // the module's display escaping is the kit's `Display.escape`, character for character
+    let escapeCorpus = ["plain", "Safe\u{202E}evil", "a\u{200B}b", "nul\u{0}x", "bell\u{7}", "nb\u{00A0}sp", "ideo\u{3000}space", "tag\u{E0001}x", "pua\u{E000}x", "unassigned\u{0378}x", "fe0f\u{FE0F}", "bom\u{FEFF}", "line\u{2028}sep", "é✓ ok", "braille\u{2800}"]
+    check("waiting answer typed: the module's escaping of what is drawn is the kit's `Display.escape`, string for string",
+          escapeCorpus.allSatisfy { waitingEscaped($0) == Waiting.Ask.Display.escape($0).text } && waitingEscaped("a\u{202E}b") == "a⟦U+202E⟧b")
+    // why a typed answer can't go, in plain words, on the line under the choices and on ⌘↩ (never "Answer every question first")
+    for (name, text, words) in [("over 2000 bytes", String(repeating: "x", count: 2001), "Too long: at most 2000 bytes"), ("a control character", "ab\u{7}c", "It has a character that can't be sent"),
+                                ("a zero-width space only", "\u{200B}", "It has a character that can't be sent"), ("a byte order mark", "a\u{FEFF}", "It has a character that can't be sent")] {
+        var c = openState("q4"); c.setTyped(free, question: 0, text: text)
+        let line = c.formLine(free), effect = c.handle(.allow, [free], now: t0)
+        check("waiting answer typed: \(name): the line under the choices says why (\"\(words)\"), ⌘↩ says the same and sends nothing, Send stays dimmed",
+              line == words && c.quiet == words && effect == nil && c.clicked.isEmpty && !c.sendEnabled(free) && waitingTypedProblem(text) == words, "\(String(describing: line)) \(String(describing: c.quiet))")
+    }
+    check("waiting answer typed: blank text is no problem, only no answer yet (⌘↩ says to answer first); fixing the text takes the reason away",
+          { var c = openState("q4"); c.setTyped(free, question: 0, text: "   "); _ = c.handle(.allow, [free], now: t0); let blank = c.quiet == WaitingFormWords.readFirst && c.typedProblem(free) == nil
+            c.setTyped(free, question: 0, text: String(repeating: "x", count: 2001)); let bad = c.typedProblem(free) != nil
+            c.setTyped(free, question: 0, text: "short"); return blank && bad && c.typedProblem(free) == nil && c.sendEnabled(free) && (c.formLine(free) ?? "").hasPrefix("Sends") }())
+    check("waiting answer typed: with several questions the reason replaces the progress line, and a question answered by a pick has none",
+          { var c = openState("q3"); let many3 = qrow("q3", [dbQuestion, featuresQuestion, hostingQuestion], folder: "api")
+            _ = c.handle(.pick(1), [many3], now: t0); c.openQuestion(many3, question: 2); c.setTyped(many3, question: 2, text: "a\u{7}"); let withProblem = c.formLine(many3)
+            _ = c.handle(.pick(1), [many3], now: t0); return withProblem == "It has a character that can't be sent" && c.typedProblem(many3) == nil }())
+    check("waiting answer typed: what is sent is drawn through the display escaping in the line under the choices, the folded words and the hint (a right-to-left override can't reorder it)",
+          { var c = openState("q4"); c.setTyped(free, question: 0, text: "Safe\u{202E}evil"); let line = c.formLine(free) ?? ""
+            return c.answerWords(free, question: 0) == "Safe⟦U+202E⟧evil" && line.contains("“Safe⟦U+202E⟧evil”") && !line.contains("\u{202E}")
+              && c.hintLine([free], canClear: true).contains { $0.words == "Send “Safe⟦U+202E⟧evil”" || $0.words == "Send" } }())
+    check("waiting answer typed: several long answers are named by their count, not as \"shown above\"",
+          { let long3 = qrow("q10", [freeQuestion, Q(text: "Second?"), Q(text: "Third?")]); var c = openState("q10")
+            for i in 0..<3 { c.setTyped(long3, question: i, text: String(repeating: "answer ", count: 12) + "\(i)") }
+            return (c.formLine(long3) ?? "").hasPrefix("Sends your 3 answers to the session.") && !(c.formLine(long3) ?? "").contains("shown above") }(), "")
+    // Tab is the list's only on an opened question that can be answered; anywhere else it goes up the responder chain
+    check("waiting answer keys: Tab is taken only by the opened row's answerable question (a closed row, a read-only question, a permission, a closed list: not)",
+          openState("q1").takesTab([one]) && !WaitingListState(open: true, selected: "q1").takesTab([one]) && !openState("q5").takesTab([qrow("q5", [hostingQuestion], place: .claudeApp, actions: .none, note: "x")])
+          && !openState("w1").takesTab([Row(id: "w1", folder: "d", place: .terminal, kind: .permission, waitingFor: "1", summary: "ls", detail: WaitingDetailValue(fullText: "ls", lineCount: 1), actions: .ready, digest: "d")])
+          && !WaitingListState(selected: "q1", expanded: "q1").takesTab([one]) && !WaitingListState(open: true).takesTab([one]) && !openState("zz").takesTab([one]))
+    check("waiting answer keys: a digit pressed after Tab asked the typed field for the keyboard, before the field has it, is dropped (no pick); after the field is left it picks",
+          { var c = openState("q1"); _ = c.handle(.nextQuestion, [one], now: t0); _ = c.handle(.pick(2), [one], now: t0); let dropped = c.answers(one) == nil
+            c.fieldFocus(one, question: 0, has: true); _ = c.handle(.pick(2), [one], now: t0); let still = c.answers(one) == nil
+            c.leaveField(one); _ = c.handle(.pick(2), [one], now: t0); return dropped && still && c.answers(one) == [.chose([1])] }())
     var pickAfter = openState("q1")
     pickAfter.setTyped(one, question: 0, text: "Something else")
     check("waiting answer typed: typing takes the question's answer from the choices; a pick takes it back (the text stays in the field, not sent)",
@@ -184,7 +223,7 @@ func waitingAskStateChecks() {
     check("waiting answer hints: a long answer is just \"Send\" in the line (the line under the choices has it whole)", { var c = openState("q4"); c.setTyped(free, question: 0, text: "Copy them, but mark each one as archived."); return line(c, [free]).contains("⌘↩ Send") }())
     check("waiting answer hints 2D: while the typed field has the keyboard the line names its own keys (Return a new line, Esc leaves the field), ⌘↩ Send only once there is an answer",
           { var c = openState("q4"); c.fieldFocus(free, question: 0, has: true); let before = line(c, [free]); c.setTyped(free, question: 0, text: "Copy them.")
-            return c.fieldHasKeys && before == ["↩ new line", "Esc leave the field"] && line(c, [free]) == ["⌘↩ Send", "↩ new line", "Esc leave the field"] && !openState("q4").fieldHasKeys }(), "")
+            return c.fieldHasKeys && before == ["↩ new line (sent as a space)", "Esc leave the field"] && line(c, [free]) == ["⌘↩ Send", "↩ new line (sent as a space)", "Esc leave the field"] && !openState("q4").fieldHasKeys }(), "")
 
     // ── a question that can't be answered here: Open and Copy question (2E, 2G) ──────────────────────────────────────────
     let app = qrow("q5", [hostingQuestion], folder: "docs", place: .claudeApp, actions: .none, note: "cl_quick can't send an answer to a session that runs in the Claude app. Open it, or copy the question and its options.", waiting: "2 min", profile: "Main")
@@ -427,6 +466,9 @@ func waitingAskLogicChecks() {
         let secret = merged([p(requests: [qreq("r7", "s7", [rawQ("Which key?", [("TOKEN=abc123xyz", ""), ("Another", "")])])])])
         check("question merge: an option whose label a secret mask would change is never offered (what is sent must be what was shown): read-only", secret.rows[0].actions == none && secret.rows[0].digest == nil
               && secret.rows[0].questions?[0].options[0].label.contains("abc123xyz") == false)
+        check("question merge: a read-only question (a Claude app session, five questions, a masked label) has no digest on its row and none on its binding, so no answer can be bound to it",
+              [desk, five, secret].allSatisfy { $0.rows[0].digest == nil && $0.bindings[$0.rows[0].id]?.digest == nil && $0.bindings[$0.rows[0].id]?.request != nil }
+              && a.bindings[a.rows[0].id]?.digest == a.rows[0].digest)
         let bidi = qreq("r8", "s8", [rawQ("Pick one", [("Safe\u{202E}evil", "d\u{200B}x"), ("Other", "")])])
         let bm = merged([p(requests: [bidi])])
         check("question merge: a right-to-left override or an invisible character in a label or a description is drawn as its code, and the answer sent is the label as it came",
@@ -608,6 +650,28 @@ func waitingAskLogicChecks() {
     check("question model: a request rewritten after the row showed it is never answered by an answer meant for the old one (nothing written, a notice, as for a permission)", !exists(ask + "/ans/qi") && (model.notice ?? "").hasPrefix("Not sent"), "\(String(describing: model.notice))")
     helperEnds("qi", "gone"); model.lookNow()
 
+    // what the row says of a sent answer is drawn through the display escaping; what goes is the raw text
+    let rawText = "Safe\u{202E}evil"
+    _ = put("qw", session: "sw", [rawQ("Anything to add?", [])]); model.lookNow()
+    let rw = rowFor("qw")
+    model.send(rw?.id ?? "", digest: rw?.digest, answers: [.typed(rawText)]); _ = model.sync { 0 }
+    check("question model: a typed answer with a right-to-left override goes as typed, and the row's line draws it escaped (Sending… / Answered can't be reordered)",
+          answerFile("qw")?.answers == [rawText] && rowFor("qw")?.summary == "Anything to add? · Safe⟦U+202E⟧evil" && rowFor("qw")?.summary.contains("\u{202E}") == false, "\(String(describing: rowFor("qw")?.summary))")
+    helperEnds("qw", "answered"); model.lookNow()
+    check("question model: …and so does the \"Answered\" row", rowFor("qw")?.actions == .answered && rowFor("qw")?.summary.contains("\u{202E}") == false && rowFor("qw")?.summary.hasSuffix("Safe⟦U+202E⟧evil") == true)
+    _ = put("qx", session: "sx", [rawQ("Pick one", [(rawText, ""), ("Other", "")])]); model.lookNow()
+    let rx = rowFor("qx")
+    model.send(rx?.id ?? "", digest: rx?.digest, answers: [.chose([0])]); _ = model.sync { 0 }
+    check("question model: an option whose label has an override goes as the label came, and the row's line draws it escaped", answerFile("qx")?.answers == [rawText] && rowFor("qx")?.summary == "Pick one · Safe⟦U+202E⟧evil")
+    helperEnds("qx", "answered"); model.lookNow()
+    // a read-only question can't be sent through the model even with its real digest
+    let bodyM = put("qm", session: "sm", [rawQ("Which key?", [("TOKEN=abc123xyz", ""), ("Another", "")])]); model.lookNow()
+    let rm = rowFor("qm")
+    model.send(rm?.id ?? "", digest: Waiting.Ask.Request.sha256(Data(bodyM.utf8)), answers: [.chose([1])]); _ = model.sync { 0 }; spin(0.1)
+    check("question model: a question with a label the mask would change is read-only: no digest on the row or its binding, and Send with the request's real digest writes nothing",
+          rm?.actions == none && rm?.digest == nil && model.bindingSnapshot[rm?.id ?? ""]?.digest == nil && !exists(ask + "/ans/qm") && (model.notice ?? "").hasPrefix("Not sent"), "\(String(describing: model.notice))")
+    helperEnds("qm", "gone"); model.lookNow()
+
     // the person answered in the terminal first
     _ = put("qj", session: "sj", [db]); model.lookNow()
     helperEnds("qj", "elsewhere"); model.lookNow()
@@ -627,6 +691,43 @@ func waitingAskLogicChecks() {
     check("question model: Send on that row writes nothing and says it wasn't sent", !fm.fileExists(atPath: ask + "/ans") || ((try? fm.contentsOfDirectory(atPath: ask + "/ans")) ?? []).allSatisfy { $0 != "qk" })
     write(paths.log(k1), "")
     model.lookNow()
+
+    // a session that runs in the Claude app (Claude Code's own status file says so): its question is read-only, and no digest makes it sendable
+    write(paths.log(k1), Waiting.Event(time: Date().addingTimeInterval(clock - 24), hook: "Notification", kind: .wait(.question), session: "sz", pid: getpid(), attended: true, cwd: "/work/dashboard").line + "\n")
+    write(f1 + "/sessions/\(getpid()).json", "{\"sessionId\":\"sz\",\"status\":\"waiting\",\"entrypoint\":\"claude-desktop\"}")
+    let bodyZ = put("qz", session: "sz", [db]); model.lookNow()
+    let rz = rowFor("qz")
+    model.send(rz?.id ?? "", digest: Waiting.Ask.Request.sha256(Data(bodyZ.utf8)), answers: [.chose([0])]); _ = model.sync { 0 }; spin(0.1)
+    check("question model: a Claude app session's question is read-only (place, no digest on the row or the binding), and Send with the request's real digest writes nothing",
+          rz?.place == .claudeApp && rz?.actions == none && rz?.digest == nil && model.bindingSnapshot[rz?.id ?? ""]?.digest == nil && !exists(ask + "/ans/qz"), "\(String(describing: rz))")
+    helperEnds("qz", "gone"); try? fm.removeItem(atPath: f1 + "/sessions/\(getpid()).json")
+    write(paths.log(k1), "")
+    model.lookNow()
+
+    // the helper's path: a link, a file with another name too, or a wrong mode is replaced by a new file (never followed or written through)
+    do {
+        let hp = WaitingPaths(root: tmp.appendingPathComponent("helperlink"))
+        mkdir(hp.root.path)
+        let target = tmp.appendingPathComponent("helper-target").path
+        write(target, "#!/bin/zsh\n# not ours\n", mode: 0o600)
+        try? fm.createSymbolicLink(atPath: hp.askHelper, withDestinationPath: target)
+        let viaLink = WaitingSetup.upgradeHelper(paths: hp)
+        var st = stat()
+        check("helper upgrade: a link at the helper's path is not current and is replaced by a real file; what it pointed at is left as it was",
+              !(WaitingSetup.askHelperIsCurrent(target)) && viaLink == .success(true) && lstat(hp.askHelper, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+              && text(hp.askHelper) == Waiting.Ask.helperScript && mode(hp.askHelper) == 0o700 && text(target) == "#!/bin/zsh\n# not ours\n" && mode(target) == 0o600, "\(viaLink)")
+        try? fm.removeItem(atPath: hp.askHelper)
+        let other = tmp.appendingPathComponent("helper-other").path
+        write(hp.askHelper, "#!/bin/zsh\n# old\n", mode: 0o700)
+        _ = link(hp.askHelper, other)
+        let viaHard = WaitingSetup.upgradeHelper(paths: hp)
+        check("helper upgrade: a file with another name too is replaced, not written through: the other name keeps its old text",
+              viaHard == .success(true) && text(hp.askHelper) == Waiting.Ask.helperScript && text(other) == "#!/bin/zsh\n# old\n")
+        write(hp.askHelper, Waiting.Ask.helperScript, mode: 0o755)
+        let wrongMode = WaitingSetup.upgradeHelper(paths: hp)
+        check("helper upgrade: the right text with the wrong mode is rewritten owner only", wrongMode == .success(true) && mode(hp.askHelper) == 0o700)
+        check("helper upgrade: the current helper is left alone", WaitingSetup.upgradeHelper(paths: hp) == .success(false))
+    }
 
     // Off: the listener stops, the stamp goes, a question is left to Claude Code's own dialog again
     let off = DispatchSemaphore(value: 0)
