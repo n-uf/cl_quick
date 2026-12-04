@@ -114,6 +114,15 @@ public enum QCVoiceLanguageWords {
     public static let dictationLine = "Dictation speaks the language it is set to in System Settings."
     public static let openDictation = "Open Dictation settings…"
 
+    /// The most letters the closed key shows ("Follow keyboard" and "Portuguese (BR)" are 15): the three engine keys take 279 pt of
+    /// the line's 406 at the window's least width, and the key must fit in what is left.
+    public static let keyLimit = 15
+
+    /// The closed key's words: the name, cut with an ellipsis past `keyLimit` ("Norwegian Bokm…").
+    public static func keyLabel(_ name: String) -> String {
+        name.count <= keyLimit ? name : String(name.prefix(keyLimit - 1)) + "…"
+    }
+
     /// The mic's two-letter code: the language's own code in capitals ("EN", "UK"; Cantonese's is three).
     public static func code(_ language: String) -> String {
         String(language.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "").uppercased()
@@ -166,17 +175,21 @@ public struct QCVoiceLanguagePopUp<Key: View>: View {
         self.openDictation = openDictation
     }
 
-    /// The closed key: the choice's name and a chevron.
+    /// The closed key: the choice's name and a chevron. The live pop-up and the page's picture are drawn with this one view, at
+    /// its own size (`fixedSize`), so a picture shows what the live key takes. The name is cut at `QCVoiceLanguageWords.keyLimit`
+    /// letters so the key stays on the engine line at the window's least width; the tooltip and the menu have it in full.
     private var closed: some View {
-        HStack(spacing: 5) {
-            Text(shown?.short ?? QCVoiceLanguageWords.follow).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+        HStack(spacing: 4) {
+            Text(QCVoiceLanguageWords.keyLabel(shown?.short ?? QCVoiceLanguageWords.follow)).font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
                 .foregroundStyle(look.legend)
             Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold)).foregroundStyle(look.trackLegend)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .frame(height: 22)
         .background(key)
         .contentShape(Rectangle())
+        .fixedSize()
     }
 
     private func isOn(_ id: String, _ group: QCVoiceLanguage.Group) -> Bool { current?.id == id && current?.group == group }
