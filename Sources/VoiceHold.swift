@@ -208,10 +208,13 @@ extension QuickChat {
         hold.lateGuard = nil
     }
 
-    /// Dictation's exit notice came: a late word written since the hold ended is taken out again.
+    /// Dictation's exit notice came: a late word written since the hold ended is taken out again. Only a late word: the guard
+    /// ends on any key or click of the person's (a right-click paste, a Waiting row's Ask are clicks), and the field is put back
+    /// only when it is what the hold left plus something after it (a late insert appends; a field filled some other way, with
+    /// no key or click, is not the guard's to undo).
     func holdLateReapply() {
         guard let kept = hold.lateGuard else { return }
-        if model.field != kept { model.field = kept }
+        if model.field != kept, model.field.hasPrefix(kept) { model.field = kept }
         holdLateEnd()
     }
 

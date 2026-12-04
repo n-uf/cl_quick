@@ -2516,6 +2516,7 @@ final class QuickChat {
         }
         p.onDictate = { [weak self] isRepeat, keyCode, time in self?.dictateKey(isRepeat: isRepeat, keyCode: keyCode, timestamp: time) }
         p.onHoldKey = { [weak self] e in self?.holdTakes(e) ?? false }
+        p.onMouseDown = { [weak self] in self?.holdLateEnd() }
         // ⌘F opens find in chat (only with a chat to search); ⌘G ⇧⌘G step through the matches while the bar is open
         p.onFind = { [weak self] in
             guard let m = self?.model, m.isWindow else { return false }
@@ -2971,6 +2972,8 @@ final class QuickChatPanel: NSPanel {
     var onDictate: (Bool, UInt16, TimeInterval) -> Void = { _, _, _ in }
     /// While ⌘D is held to talk every key down is for it first (Esc drops what was said, the others do nothing): true when taken.
     var onHoldKey: (NSEvent) -> Bool = { _ in false }
+    /// A mouse press in the panel (any button): the person is using the field again (Hold to talk's late-word guard ends).
+    var onMouseDown: () -> Void = {}
     /// Moving in the chat (QCNav): true when the key was taken (the chat window has answers to move in).
     var onNavigate: (QCNav) -> Bool = { _ in false }
     /// ⌘F: opens find in chat; true when taken (the window has a chat to search). Else the key is left alone.
@@ -3153,6 +3156,8 @@ final class QuickChatPanel: NSPanel {
     /// field would take them as text: they are read here, before the event goes anywhere, and handled as the ⌘ digits are
     /// (QCDigitKeys). Caps Lock off again: a text-input window kept invisible for it is back to normal (macOS may reuse it).
     override func sendEvent(_ event: NSEvent) {
+        // a click of the person's ends Hold to talk's guard against Dictation's late words (the field is theirs again)
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown { onMouseDown() }
         // a pinch of the trackpad while the picture viewer is up in this panel zooms the picture, whichever view or responder
         // the window would have handed it to (the canvas, the overlay that has the keyboard, the hosting view, the chat's scroll
         // view behind): taken here, at the window, before it goes anywhere, as the keys below are.
