@@ -93,6 +93,8 @@ final class WaitingModel: ObservableObject {
     private var profiles: [WaitingProfile] = []
     private var slots: [String: Slot] = [:]
     private var states: [String: WaitingRowValue.ActionState] = [:]
+    /// Row id → the words of the answer cl_quick sent for a question (the row's line says "question · answer" until it ends). In memory only.
+    private var sentWords: [String: String] = [:]
     private var bindings: [String: WaitingBinding] = [:]
     private var merged = WaitingMerged(rows: [], bindings: [:])
     /// "<profile>|<session>" → when its request ended: the board's permission row of the same wait is not shown after it.
@@ -182,6 +184,7 @@ final class WaitingModel: ObservableObject {
             folderState[p.key] = WaitingSetup.state(folder: p.auth, paths: config.paths, profile: p.key, app: config.app)
         }
         upgradeCapsLocked(folderState)
+        upgradeHelperLocked(folderState)
         // entries on a folder that no profile of it asked for (the record lost): the folder's first profile keeps them
         var changed = false
         for (key, st) in folderState where st == .on {
@@ -234,6 +237,22 @@ final class WaitingModel: ObservableObject {
         }
     }
 
+    /// The ask helper written by an earlier cl_quick (it left a question to Claude Code's own dialog, whatever the app said) is rewritten
+    /// to the vendored kit's, once it is seen to differ, for a folder that has it on: the helper is a file the entry names by path, so
+    /// the settings are not touched. Retried at the next look when it couldn't be written; never for a folder that has it off.
+    private var helperUpgradeFailed = false
+    private func upgradeHelperLocked(_ looked: [String: WaitingSetup.State]) {
+        guard profiles.contains(where: { looked[$0.key] == .on && onSet.contains($0.id) }),
+              !profiles.contains(where: { setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff }),
+              capUpgrading.isEmpty else { return }          // (a cap rewrite under way writes the helper itself)
+        switch WaitingSetup.upgradeHelper(paths: config.paths) {
+        case .success(let did): helperUpgradeFailed = false; if did { config.system.log("setup: ask helper rewritten") }
+        case .failure(let f):
+            if !helperUpgradeFailed { config.system.log("setup: ask helper not rewritten: \(f.words)") }
+            helperUpgradeFailed = true
+        }
+    }
+
     /// The profiles that have it on, read once.
     private func loadOnLocked() {
         guard !onLoaded else { return }
@@ -267,7 +286,10 @@ final class WaitingModel: ObservableObject {
     private func startSlotLocked(_ p: WaitingProfile) {
         let key = p.key
         let board = Waiting.Board(log: config.paths.log(key), folder: p.auth, now: config.now, alive: config.alive)
-        let listener = Waiting.Ask.Listener(folder: config.paths.ask(key), alive: config.alive, now: config.now)
+        // a slot exists only while Waiting on you is on for a profile of this folder, so this is the one place questions are asked for:
+        // the listener opts in (the kit's questions stamp), and `stop()` (the switch off, the folder's last profile gone, the app quitting)
+        // takes the stamp away, so the helper leaves a question to Claude Code's own dialog again
+        let listener = Waiting.Ask.Listener(folder: config.paths.ask(key), includesQuestions: true, alive: config.alive, now: config.now)
         let started = listener.start(every: 1, queue: q, beatQueue: config.beatQueue) { [weak self] update in
             self?.apply(update, to: key)
         }
@@ -290,7 +312,9 @@ final class WaitingModel: ObservableObject {
     private func apply(_ update: Waiting.Ask.Update, to profile: String) {
         guard var s = slots[profile] else { return }
         let before = Dictionary(uniqueKeysWithValues: s.requests.map { ($0.id, $0) })
-        for e in update.ended { if let r = before[e.id] { endedAt[profile + "|" + r.session] = WaitingEnd(at: config.now(), word: e.end) } }
+        for e in update.ended {
+            if let r = before[e.id] { endedAt[profile + "|" + r.session] = WaitingEnd(at: config.now(), word: e.end, question: r.isQuestion ? r : nil) }
+        }
         s.requests = update.requests
         slots[profile] = s
         recomputeLocked()
@@ -312,14 +336,14 @@ final class WaitingModel: ObservableObject {
                 case .sessionGone: continue
                 case .helperGone:
                     let k = key + "|" + r.session
-                    if (endedAt[k]?.at ?? .distantPast) < r.time { endedAt[k] = WaitingEnd(at: t, word: .gone) }
+                    if (endedAt[k]?.at ?? .distantPast) < r.time { endedAt[k] = WaitingEnd(at: t, word: .gone, question: r.isQuestion ? r : nil) }
                 }
             }
             return WaitingProfileInput(id: key, name: s.profile.name, folder: s.profile.folder,
                                        board: s.boardRows.filter { check.sessionOK($0) }, requests: requests)
         }
         var m = WaitingMerge.merge(inputs, now: t, states: states, look: { [unowned self] in self.transcriptLocked($0) },
-                                   ended: endedAt)
+                                   ended: endedAt, answerWords: sentWords)
         // rows the person cleared stay hidden until something new happens in their session
         cleared = cleared.filter { t.timeIntervalSince($0.value) < 86_400 }
         if !cleared.isEmpty {
@@ -332,6 +356,7 @@ final class WaitingModel: ObservableObject {
         // a row's keys state is only kept while the row is
         let shown = Set(m.rows.map(\.id))
         states = states.filter { shown.contains($0.key) }
+        sentWords = sentWords.filter { shown.contains($0.key) }
         bindings = m.bindings
         guard m != merged else { return }
         merged = m
@@ -436,6 +461,90 @@ final class WaitingModel: ObservableObject {
             say(waitingNotSent)
         }
         recomputeLocked()
+    }
+
+    // MARK: a session's question
+
+    /// Send on a question row: the answers go to the helper with the digest of the request the row showed, as the session's own words
+    /// taken by the kit from the request itself (the picked options' labels, joined the way the session takes several; a typed text as it
+    /// is). The row goes to "sending", then leaves as "Answered" (or "Answered in the session" when the person got there first) when the
+    /// request ends. Never claims what happened before the helper says so. Nothing is sent unless the request is still the one that was
+    /// drawn and every answer is one the kit takes.
+    func send(_ id: String, digest: String?, answers: [WaitingAnswer]) {
+        q.async { self.sendLocked(id, drawn: digest, given: answers) }
+    }
+
+    func sendLocked(_ id: String, drawn: String?, given: [WaitingAnswer]) {
+        guard let b = bindings[id], let rid = b.request, let shown = b.digest, var s = slots[b.profile] else {
+            states[id] = nil
+            say(waitingNotSent)
+            return
+        }
+        guard let drawn, drawn == shown else {
+            states[id] = WaitingRowValue.ActionState.none
+            recomputeLocked()
+            say(drawn == nil ? "That question is no longer on screen, so it wasn't answered. Look at it in the session."
+                             : "That question changed after it was shown, so it wasn't answered. Look at it again in the session.")
+            return
+        }
+        if let st = states[id], st != .ready { return }
+        apply(s.listener.poll(), to: b.profile)
+        guard let now = slots[b.profile] else { return }
+        s = now
+        guard let nb = bindings[id], nb.request == rid, nb.digest == shown else {
+            states[id] = nil
+            say(waitingNotSent)
+            return
+        }
+        guard let r = s.requests.first(where: { $0.id == rid }) else {
+            states[id] = nil
+            recomputeLocked()
+            say(waitingNotSent)
+            return
+        }
+        guard r.digest == shown else {
+            states[id] = WaitingRowValue.ActionState.none
+            recomputeLocked()
+            say("That question changed after it was shown, so it wasn't answered. Look at it again in the session.")
+            return
+        }
+        // the answers in the session's words, by the kit, from this request's own questions: a place that isn't an option, a count that
+        // differs or a text the helper wouldn't take is refused here, nothing written
+        guard let words = Self.answerWords(r, given) else {
+            states[id] = WaitingRowValue.ActionState.none
+            recomputeLocked()
+            say("That answer couldn't be sent, so nothing was. Answer it in the session.")
+            return
+        }
+        states[id] = .sending
+        sentWords[id] = words.joined(separator: " / ")
+        recomputeLocked()
+        if s.listener.answer(id: rid, answers: words) {
+            states[id] = .sent
+        } else {
+            states[id] = WaitingRowValue.ActionState.none
+            sentWords[id] = nil
+            say(waitingNotSent)
+        }
+        recomputeLocked()
+    }
+
+    /// The session's words for each answer of a question request, or nil when any is not one the kit takes.
+    static func answerWords(_ r: Waiting.Ask.Request, _ given: [WaitingAnswer]) -> [String]? {
+        guard r.isQuestion, let qs = r.questions, qs.count == given.count else { return nil }
+        var out: [String] = []
+        for (q, a) in zip(qs, given) {
+            switch a {
+            case .chose(let at):
+                guard Set(at).count == at.count, at.allSatisfy({ q.options.indices.contains($0) }),
+                      let w = q.answer(choosing: at.map { q.options[$0].label }) else { return nil }
+                out.append(w)
+            case .typed(let t):
+                guard let w = q.answer(typed: t) else { return nil }
+                out.append(w)
+            }
+        }
+        return out
     }
 
     /// Open on a row: its terminal window, or the Claude app, forward. Asks macOS for permission the first time (off this queue:
@@ -637,5 +746,8 @@ final class WaitingModel: ObservableObject {
     /// What the views would draw (waited for).
     var snapshot: (rows: [WaitingRowValue], strip: WaitingStripValue) { q.sync { (merged.rows, merged.strip) } }
     var setupSnapshot: [String: WaitingSetupValue] { q.sync { setupValues } }
+    /// Which folders listen, and whether each listener asks for questions (the checks: only a folder with a profile that has it on listens,
+    /// and every listener asks for them).
+    var listenerSnapshot: [String: Bool] { q.sync { slots.mapValues { $0.listener.includesQuestions } } }
     var bindingSnapshot: [String: WaitingBinding] { q.sync { bindings } }
 }

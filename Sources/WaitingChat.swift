@@ -3,8 +3,19 @@
 // send(), as Return does). It goes through the chat's own account and profile, not the row's session's: the chat says what it
 // sends.
 
+import AppKit
 import Foundation
 import quick_ui
+
+/// Copy question: the clipboard is written only when the person clicks Copy question (or presses C on it), with the question and its
+/// options as plain text. `write` is a variable so the checks pass their own and never touch the real clipboard.
+enum WaitingCopy {
+    static var write: (String) -> Void = { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+    static func copy(_ text: String) { write(text) }
+}
 
 enum WaitingAskOutcome: Equatable {
     /// Sent as a message of the chat.

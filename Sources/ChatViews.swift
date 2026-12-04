@@ -63,7 +63,9 @@ func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CG
                        onAsk: { id in if let r = waiting.row(id) { model.askAboutWaiting(r) } },
                        onToggle: { _ in }, onShowAll: {}, onClose: { model.focusTick += 1 }, notice: waiting.notice,
                        listHeight: listHeight, onExpandedChange: onExpandedChange,
-                       onClear: onClear ?? { waiting.clear($0) }, onClearAll: onClearAll ?? { waiting.clearAll($0) })          // Clear only hides (WaitingModel.clear)
+                       onClear: onClear ?? { waiting.clear($0) }, onClearAll: onClearAll ?? { waiting.clearAll($0) },          // Clear only hides (WaitingModel.clear)
+                       onSend: { id, digest, answers in waiting.send(id, digest: digest, answers: answers) },
+                       onCopy: { WaitingCopy.copy($0) })
 }
 
 struct QCBar: View {

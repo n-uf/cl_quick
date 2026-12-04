@@ -210,6 +210,72 @@ enum WaitingRequestText {
     static func lineCount(_ s: String) -> Int { s.isEmpty ? 0 : s.components(separatedBy: "\n").count }
 }
 
+// MARK: - a session's question
+
+/// A session's question (the AskUserQuestion tool) as a row draws it, and whether cl_quick can answer it. Everything drawn goes through the
+/// kit's display texts (`displayText`, `displayHeader`, `displayLabel`, `displayDescription`: control, bidi and invisible characters shown
+/// as their codes), never the raw strings; what is sent is still the option's own label, taken by the kit from the request itself.
+enum WaitingQuestionText {
+    /// A label or a description on one line: a line break shown as " ⏎ ", nothing cut.
+    private static func flat(_ d: Waiting.Ask.Display) -> String { d.full.replacingOccurrences(of: "\n", with: " ⏎ ") }
+
+    /// The questions as the kit reads them, else (it refuses: none, more than four, a repeated text, an option with no label) as far as
+    /// they can be read at all, so the person can still read the question and copy it. nil: no question in the input.
+    static func read(_ r: Waiting.Ask.Request) -> [Waiting.Ask.Request.Question]? {
+        if let qs = r.questions { return qs }
+        guard r.isQuestion, let raw = r.toolInputObject?["questions"] as? [[String: Any]], !raw.isEmpty else { return nil }
+        return raw.prefix(8).compactMap { q -> Waiting.Ask.Request.Question? in
+            guard let text = q["question"] as? String, !text.isEmpty else { return nil }
+            let options = ((q["options"] as? [[String: Any]]) ?? []).prefix(12).compactMap { o -> Waiting.Ask.Request.Question.Option? in
+                (o["label"] as? String).map { .init(label: $0, description: o["description"] as? String ?? "") }
+            }
+            return .init(text: text, header: q["header"] as? String ?? "", options: options, multiSelect: (q["multiSelect"] as? Bool) ?? false)
+        }
+    }
+
+    /// What the form draws (made safe, masked where a likely secret shows, whole).
+    static func values(_ r: Waiting.Ask.Request) -> [WaitingQuestionValue] {
+        (read(r) ?? []).map { q in
+            WaitingQuestionValue(
+                header: WaitingMask.text(flat(q.displayHeader)), text: WaitingMask.text(q.displayText.full),
+                // (a label the mask changes is never offered to be sent: `answerable`, so what is drawn is what goes)
+                options: q.options.map { .init(label: WaitingMask.text(flat($0.displayLabel)), detail: WaitingMask.text(flat($0.displayDescription))) },
+                multiple: q.multiSelect)
+        }
+    }
+
+    /// cl_quick can answer it: the kit reads it (`questions`), and every option's label, alone and (for several answers) all together, is an
+    /// answer the helper takes, and none of them was changed by hiding a likely secret (what is sent must be what was shown).
+    static func answerable(_ r: Waiting.Ask.Request) -> Bool {
+        guard let qs = r.questions else { return false }
+        for q in qs {
+            for o in q.options {
+                guard q.answer(choosing: [o.label]) != nil, !WaitingMask.mask(flat(o.displayLabel)).masked else { return false }
+            }
+            if q.multiSelect, q.options.count > 1, q.answer(choosing: q.options.map(\.label)) == nil { return false }
+        }
+        return true
+    }
+
+    /// The row's one line: the first question, and how many more there are ("+2 more").
+    static func summary(_ r: Waiting.Ask.Request) -> String {
+        guard let qs = read(r), let first = qs.first else { return WaitingWords.plain(.question) }
+        return WaitingMask.text(first.displayText.summary) + (qs.count > 1 ? " +\(qs.count - 1) more" : "")
+    }
+
+    /// The question and its choices as plain text (the detail's words, and what Copy question copies).
+    static func plain(_ values: [WaitingQuestionValue]) -> String {
+        waitingQuestionCopyText(WaitingRowValue(id: "", folder: "", place: .terminal, kind: .question, waitingFor: "", summary: "", questions: values)) ?? ""
+    }
+
+    /// Why the row is read-only here, in plain words.
+    static func readOnlyNote(place: WaitingRowValue.Place, answerable: Bool) -> String? {
+        if place == .claudeApp { return "cl_quick can't send an answer to a session that runs in the Claude app. Open it, or copy the question and its options." }
+        if place != .terminal || !answerable { return "cl_quick can't send an answer to this question. Open the session, or copy the question and its options." }
+        return nil
+    }
+}
+
 extension Waiting.Ask.Request {
     /// None of the fields displayText looks for: it shows the whole input.
     var shownKeyIsNone: Bool {

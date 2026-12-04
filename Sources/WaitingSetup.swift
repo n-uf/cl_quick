@@ -120,10 +120,24 @@ enum WaitingSetup {
     /// The ask helper script as the kit writes it, put there only when it differs (or isn't owner-only and runnable): a helper that is
     /// already the current one is left alone, so a running helper's file isn't replaced for nothing.
     static func ensureAskHelper(_ path: String) -> Bool {
+        askHelperIsCurrent(path) || Waiting.Ask.writeHelper(to: URL(fileURLWithPath: path))
+    }
+
+    /// The helper on disk is exactly the one the vendored kit writes (a plain, owner-only, runnable file with its text).
+    static func askHelperIsCurrent(_ path: String) -> Bool {
         var st = stat()
-        if let have = FileManager.default.contents(atPath: path), have == Data(Waiting.Ask.helperScript.utf8),
-           lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, (st.st_mode & 0o777) == 0o700 { return true }
-        return Waiting.Ask.writeHelper(to: URL(fileURLWithPath: path))
+        return FileManager.default.contents(atPath: path) == Data(Waiting.Ask.helperScript.utf8)
+            && lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && (st.st_mode & 0o777) == 0o700
+    }
+
+    /// An ask helper written by an older cl_quick (before the kit's helper could ask a question) is rewritten to the current one, the same way
+    /// the cap upgrade does it: the kit's own `writeHelper`, atomic, so a helper already running keeps its file and the next one reads the new
+    /// text. The entry in Claude Code's settings names the helper by path and is not touched; nothing else is. `true`: it was rewritten.
+    /// Only for a folder that has it on, so a profile that never allowed anything gets no file.
+    static func upgradeHelper(paths: WaitingPaths) -> Result<Bool, Failure> {
+        guard !askHelperIsCurrent(paths.askHelper) else { return .success(false) }
+        guard Waiting.Ask.writeHelper(to: URL(fileURLWithPath: paths.askHelper)) else { return .failure(.files) }
+        return .success(true)
     }
 
     /// The Ask entry is there exactly as cl_quick writes it, but with a cap other than `askCap`: it is out of date and gets rewritten.

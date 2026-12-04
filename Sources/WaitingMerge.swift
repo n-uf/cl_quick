@@ -41,6 +41,21 @@ struct WaitingBinding: Equatable {
 struct WaitingEnd: Equatable {
     var at: Date
     var word: Waiting.Ask.End
+    /// The request that ended, when it was a session's question (kept in memory only, for the few seconds the row says what became of
+    /// it, and for the row that stays when cl_quick could no longer answer it).
+    var question: Waiting.Ask.Request? = nil
+
+    /// How long a question that was answered ("Answered", "Answered in the session") stays as a row.
+    static let answeredSeconds: TimeInterval = 4
+
+    /// What a question that cl_quick could no longer answer says (the question is still open in the session).
+    var questionNote: String {
+        switch word {
+        case .timedOut: return "Waited as long as it could for an answer here. The question is still open in the session."
+        case .gone: return "cl_quick lost track of this question. It is still open in the session."
+        default: return "cl_quick couldn't send that answer. The question is still open in the session."
+        }
+    }
 
     /// cl_quick stopped being able to answer while the session may still wait in the terminal (the helper's deadline, the helper gone,
     /// an answer it didn't take): the board's row stays, Open only, with `note`. `answered` and `elsewhere` end the wait: the row goes.
@@ -78,22 +93,51 @@ enum WaitingMerge {
 
     /// `ended`: "<profile>|<session>" → when that session's request ended; the board's permission row of the same wait (it began
     /// before the end) is not shown after it, so a row doesn't turn into an Open-only twin of itself as it goes.
+    /// `answerWords`: row id → the words of the answer cl_quick sent for it (the row's line says "question · answer" meanwhile).
     static func merge(_ inputs: [WaitingProfileInput], now: Date, states: [String: WaitingRowValue.ActionState] = [:],
-                      look: (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: WaitingEnd] = [:]) -> WaitingMerged {
+                      look: (String) -> WaitingTranscript.Look? = { _ in nil }, ended: [String: WaitingEnd] = [:],
+                      answerWords: [String: String] = [:]) -> WaitingMerged {
         let showProfile = inputs.count > 1
         var entries: [(since: Date, row: WaitingRowValue, binding: WaitingBinding)] = []
         for p in inputs {
             func board(_ session: String, pid: Int32?) -> Waiting.Row? {
                 p.board.first { $0.session == session && (pid == nil || $0.pid == nil || $0.pid == pid) }
             }
+            /// A session's question as a row: the form's content, answerable only for a terminal session whose question the kit can answer
+            /// (else read-only, with the plain reason as its note). `actions` and `note` as given by the caller for the ended ones.
+            func questionRow(_ r: Waiting.Ask.Request, id: String, place: WaitingRowValue.Place, since: Date, said: WaitingTranscript.Look?,
+                             actions: WaitingRowValue.ActionState?, note: String?, detail wanted: Bool = true, digest: String? = nil) -> WaitingRowValue {
+                let values = WaitingQuestionText.values(r)
+                let reason = WaitingQuestionText.readOnlyNote(place: place, answerable: WaitingQuestionText.answerable(r))
+                let live = note == nil && reason == nil
+                let text = WaitingQuestionText.plain(values)
+                var line = WaitingQuestionText.summary(r)
+                if let w = answerWords[id] { line += " · " + w }
+                let detail = wanted ? WaitingDetailValue(claudeSaid: said?.said, fullText: text, claudeSaysItDoes: nil, lineCount: WaitingRequestText.lineCount(text),
+                                                         folderPath: r.cwd.isEmpty ? nil : tilde(r.cwd), mode: WaitingWords.mode(r.permissionMode)) : nil
+                return WaitingRowValue(id: id, folder: r.folder, profile: showProfile ? p.name : nil, place: place, kind: .question,
+                                       waitingFor: WaitingWords.since(since, now: now), summary: line, detail: detail,
+                                       actions: actions ?? (live ? (states[id] ?? .ready) : .none), needsFullView: false, warning: nil,
+                                       digest: digest ?? (live ? r.digest : nil), title: said?.title, note: note ?? reason, questions: values)
+            }
+            func isTheWait(_ b: Waiting.Row, of r: Waiting.Ask.Request) -> Bool {
+                b.reason == .needsPermission || (r.isQuestion && b.reason == .question)
+            }
             var covered = Set<String>()          // the board rows a request stands for
             for r in p.requests.sorted(by: { ($0.time, $0.id) < ($1.time, $1.id) }) {
                 let b = board(r.session, pid: r.claudePid)
                 // the session went on past the ask (a finished turn, a question, a failure told after it): old news
-                if let b, b.reason != .needsPermission, b.since.timeIntervalSince(r.time) > staleAfter { continue }
+                if let b, !isTheWait(b, of: r), b.since.timeIntervalSince(r.time) > staleAfter { continue }
                 if let b { covered.insert(b.session + "|" + (b.pid.map(String.init) ?? "")) }
                 let id = "\(p.id)|\(r.session)|\(r.id)"
                 let said = WaitingTranscript.path(named: r.transcript, folder: p.folder).flatMap(look)
+                if r.isQuestion {
+                    let place = WaitingWords.place(entrypoint: b?.entrypoint ?? "cli")
+                    let row = questionRow(r, id: id, place: place, since: r.time, said: said, actions: nil, note: nil)
+                    entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: place, request: r.id, digest: r.digest,
+                                                                pid: r.claudePid, tty: r.tty, since: max(r.time, b?.since ?? r.time))))
+                    continue
+                }
                 let full = WaitingRequestText.full(r)
                 // part of it hidden as a likely password or key: Allow needs the whole text on screen (as it does for every permission)
                 // and the box says so
@@ -110,10 +154,37 @@ enum WaitingMerge {
                 entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: row.place, request: r.id,
                                                             digest: r.digest, pid: r.claudePid, tty: r.tty, since: max(r.time, b?.since ?? r.time))))          // (the board row it covers is the same wait: Clear hides up to both)
             }
+            // a question that ended: "Answered" or "Answered in the session" for a few seconds, whatever the board says meanwhile
+            for (key, e) in ended.sorted(by: { $0.key < $1.key }) where key.hasPrefix(p.id + "|") {
+                guard let r = e.question, e.word == .answered || e.word == .elsewhere, now.timeIntervalSince(e.at) < WaitingEnd.answeredSeconds,
+                      r.session == String(key.dropFirst(p.id.count + 1)) else { continue }
+                let id = "\(p.id)|\(r.session)|\(r.id)"
+                let b = board(r.session, pid: r.claudePid)
+                let place = WaitingWords.place(entrypoint: b?.entrypoint ?? "cli")
+                let row = questionRow(r, id: id, place: place, since: r.time, said: nil,
+                                      actions: e.word == .answered ? .answered : .answeredInSession, note: nil, detail: false)
+                entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: place, request: nil, digest: nil,
+                                                            pid: r.claudePid, tty: r.tty, since: e.at)))
+            }
             for b in p.board {
                 guard !covered.contains(b.session + "|" + (b.pid.map(String.init) ?? "")) else { continue }
                 // a permission whose request is shown under another process of the same session (a request for it exists)
                 if b.reason == .needsPermission, p.requests.contains(where: { $0.session == b.session }) { continue }
+                // …and a question's board row, when its request is shown (the request is the same wait)
+                if b.reason == .question, p.requests.contains(where: { $0.session == b.session && $0.isQuestion }) { continue }
+                // a question cl_quick could no longer answer (its time ran out, its helper went, an answer it didn't take) while the session still
+                // waits: the question stays as a read-only row, Open and Copy question, with the plain reason; one answered is shown above
+                if b.reason == .needsPermission || b.reason == .question, let e = ended[p.id + "|" + b.session], let r = e.question,
+                   b.since <= e.at.addingTimeInterval(1) {
+                    guard e.keepsRow else { continue }
+                    let id = "\(p.id)|\(b.session)|\(b.reason.rawValue)"
+                    let seen = WaitingTranscript.path(named: r.transcript, folder: p.folder).flatMap(look)
+                    let place = WaitingWords.place(entrypoint: b.entrypoint)
+                    let row = questionRow(r, id: id, place: place, since: b.since, said: seen, actions: WaitingRowValue.ActionState.none, note: e.questionNote)
+                    entries.append((b.since, row, WaitingBinding(profile: p.id, session: b.session, place: place, request: nil, digest: nil,
+                                                                 pid: b.pid, tty: r.tty, since: b.since)))
+                    continue
+                }
                 // the wait the request stood for ended: gone with it, unless cl_quick merely lost the way to answer it (then it stays, Open only)
                 var note: String?
                 if b.reason == .needsPermission, let e = ended[p.id + "|" + b.session], b.since <= e.at.addingTimeInterval(1) {
