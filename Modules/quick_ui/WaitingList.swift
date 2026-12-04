@@ -29,8 +29,14 @@ public struct WaitingSectionView: View {
     let onClear: ((String) -> Void)?
     /// Hide the rows the list shows now (their ids: what the filter hides stays), until their sessions do something new.
     let onClearAll: (([String]) -> Void)?
+    /// Whether ⌘ and ↩ are both still down now (a held Allow on a warned request asks it every frame); the system's own state by default.
+    let chordHeld: () -> Bool
     @State private var state: WaitingListState
     @State private var focusTick = 0
+    /// The list has the keyboard (the catcher is first responder): the key hints show only then.
+    @State private var hasKeys = false
+    /// The held Allow's clock (the fill runs by it).
+    @State private var now = Date()
     @Environment(\.qcRendering) private var rendering
 
     /// `state` is the list's starting state (closed, nothing chosen); a picture starts from any.
@@ -39,10 +45,12 @@ public struct WaitingSectionView: View {
                 onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
                 onClose: @escaping () -> Void = {}, notice: String? = nil, listHeight: CGFloat? = nil,
                 onExpandedChange: @escaping (Bool) -> Void = { _ in },
-                onClear: ((String) -> Void)? = nil, onClearAll: (([String]) -> Void)? = nil) {
+                onClear: ((String) -> Void)? = nil, onClearAll: (([String]) -> Void)? = nil,
+                chordHeld: @escaping () -> Bool = waitingChordIsDown) {
         self.strip = strip; self.rows = rows; self.onOpen = onOpen; self.onAllow = onAllow; self.onDeny = onDeny; self.onAsk = onAsk
         self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose; self.notice = notice
         self.listHeight = listHeight; self.onExpandedChange = onExpandedChange; self.onClear = onClear; self.onClearAll = onClearAll
+        self.chordHeld = chordHeld
         _state = State(initialValue: state)
     }
 
@@ -59,7 +67,14 @@ public struct WaitingSectionView: View {
                 .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .background(Group { if !rendering { WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle) } })
+                .background(Group {
+                    if !rendering {
+                        WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle, onRelease: { state.hold = nil },
+                                          onFocus: { f in DispatchQueue.main.async { hasKeys = f } })
+                    }
+                })
+                // while ⌘↩ is held on a warned request, a clock steps it (the fill, the allow at 0.6 s, the cancel on release)
+                .background(Group { if !rendering, state.hold != nil { WaitingHoldClock { tickHold($0) } } })
                 .accessibilityElement(children: .contain)
             }
             if let notice, !notice.isEmpty {
@@ -152,6 +167,11 @@ public struct WaitingSectionView: View {
                 }
             }
             if state.filtered(rows).count > WaitingMetrics.pageSize { footer }
+            // the keys that work now, for the chosen row (a picture shows them once a row is chosen)
+            if rendering ? state.selected != nil : hasKeys {
+                let items = state.hintLine(rows, canClear: onClear != nil)
+                if !items.isEmpty { WaitingHintLine(items: items) }
+            }
         }
         .frame(height: rendering ? nil : listHeight, alignment: .top)
         .frame(maxHeight: rendering || listHeight != nil ? nil : .infinity, alignment: .top)
@@ -168,9 +188,11 @@ public struct WaitingSectionView: View {
                     onAllow: { id, digest in state.clicked.insert(id); onAllow(id, digest) },
                     onDeny: { id, digest in state.clicked.insert(id); onDeny(id, digest) },
                     onAsk: onAsk,
-                    onToggle: { id in state.toggleExpanded(id); focusTick += 1; onToggle(id) },
+                    onToggle: { id in state.see(rows); state.toggleExpanded(id); focusTick += 1; onToggle(id) },
                     onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } },
-                    onClear: onClear)
+                    onClear: onClear,
+                    hints: rendering || hasKeys ? state.hints(for: row, now: now) : .none,
+                    quiet: state.selected == row.id && state.expanded == row.id ? state.quiet : nil)
                 .id(row.id)
             }
         }
@@ -211,12 +233,24 @@ public struct WaitingSectionView: View {
     /// key it reads is taken (a Return with nothing chosen does nothing).
     private func handle(_ key: WaitingKey) -> Bool {
         guard state.open else { return false }
-        switch state.handle(key, rows) {
+        if key == .clear && onClear == nil { return true }          // (a host with no Clear has no such key)
+        now = Date()
+        switch state.handle(key, rows, now: now) {
         case .open(let id)?: onOpen(id)
         case .toggled(let id)?: onToggle(id)
         case .closed?: onClose()
+        // the key's answer is the click's: the row's id and the digest of the request as the row was drawn (the app checks it again)
+        case .allow(let id, let digest)?: onAllow(id, digest)
+        case .deny(let id, let digest)?: onDeny(id, digest)
+        case .clear(let id)?: onClear?(id)
         case nil: break
         }
         return true
+    }
+
+    /// One step of the held ⌘↩ (a warned request's Allow): the fill, the allow at 0.6 s, the cancel on a release or a changed request.
+    private func tickHold(_ at: Date) {
+        now = at
+        if case .allow(let id, let digest)? = state.tick(rows, now: at, held: chordHeld()) { onAllow(id, digest) }
     }
 }

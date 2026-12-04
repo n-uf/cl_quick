@@ -72,6 +72,9 @@ struct WaitingRowView: View {
     let onShowFull: (String) -> Void
     /// Hides the row until its session does something new (nil: the host has no such thing, no key).
     let onClear: ((String) -> Void)?
+    /// The keys drawn on this row's own keys (the chosen row only, only what works now) and the quiet line about a chord that couldn't.
+    var hints = WaitingKeyHints.none
+    var quiet: String? = nil
     @State private var hover = false
 
     private var expandable: Bool { row.detail != nil }
@@ -96,7 +99,7 @@ struct WaitingRowView: View {
             }
             if expanded, let d = row.detail {
                 WaitingDetailView(row: row, detail: d, fullShown: fullShown, actions: keys, allowEnabled: allowEnabled,
-                                  onAsk: onAsk, onShowFull: onShowFull, onAllow: onAllow, onDeny: onDeny).padding(.leading, 16)
+                                  onAsk: onAsk, onShowFull: onShowFull, onAllow: onAllow, onDeny: onDeny, hints: hints, quiet: quiet).padding(.leading, 16)
             }
         }
         .padding(.horizontal, WaitingMetrics.rowInset).padding(.top, 6).padding(.bottom, 7)
@@ -144,7 +147,7 @@ struct WaitingRowView: View {
                     .rotationEffect(.degrees(expanded ? 180 : 0)).frame(width: 14, height: 14)
                     .accessibilityHidden(true)
             }
-            Button { onOpen(row.id) } label: { Text("Open").frame(width: WaitingMetrics.openWidth) }
+            Button { onOpen(row.id) } label: { WaitingKeyLabel(title: "Open", hint: hints.open ? "↩" : nil).frame(width: WaitingMetrics.openWidth) }
                 .buttonStyle(WaitingKeyStyle(role: .open))
                 .help(row.place == .elsewhere ? "Bring forward the window that holds this session" : "Bring this session's window forward")
                 .accessibilityLabel("Open \(row.name)")
@@ -215,6 +218,8 @@ struct WaitingDetailView: View {
     let onShowFull: (String) -> Void
     let onAllow: (String, String?) -> Void
     let onDeny: (String, String?) -> Void
+    var hints = WaitingKeyHints.none
+    var quiet: String? = nil
 
     private var lines: [Substring] { detail.fullText.split(separator: "\n", omittingEmptySubsequences: false) }
     private var capped: Bool { row.kind == .permission && detail.lineCount > WaitingMetrics.boxLines }
@@ -234,6 +239,7 @@ struct WaitingDetailView: View {
             }
             label(WaitingStyle.boxLabel(row.kind))
             box
+            if let quiet, !quiet.isEmpty { quietLine(quiet) }
             if detail.hidden && row.kind == .permission {
                 Text("Some of this is hidden (it looks like a password or key). Answer it in the session if you need to see it.")
                     .font(.system(size: 11.5)).foregroundColor(WaitingStyle.attention).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
@@ -256,13 +262,16 @@ struct WaitingDetailView: View {
         HStack(spacing: 6) {
             Spacer(minLength: 0)
             if actions == .ready {
-                Button { onDeny(row.id, row.digest) } label: { Text("Deny").padding(.horizontal, 9) }
+                Button { onDeny(row.id, row.digest) } label: { WaitingKeyLabel(title: "Deny", hint: hints.deny ? "⌘⌫" : nil).padding(.horizontal, 9) }
                     .buttonStyle(WaitingKeyStyle(role: .deny))
                     .help("Refuse it; Claude will be told no")
                     .accessibilityLabel("Deny the request in \(row.name)")
-                Button { onAllow(row.id, row.digest) } label: { Text("Allow").padding(.horizontal, 9) }
+                Button { onAllow(row.id, row.digest) } label: {
+                    WaitingKeyLabel(title: "Allow", hint: hints.allow == .none ? nil : hints.allow == .hold ? "hold ⌘↩" : "⌘↩").padding(.horizontal, 9)
+                }
                     .buttonStyle(WaitingKeyStyle(role: row.warning == nil ? .allow : .allowQuiet))
                     .disabled(!allowEnabled)
+                    .overlay(Group { if let f = hints.fill { WaitingHoldFill(fraction: f) } })
                     .help(allowEnabled ? "Let this command run in the session" : "Show all of the request first")
                     .accessibilityLabel("Allow the request in \(row.name)")
                     .accessibilityHint(allowEnabled ? "" : "Show all of the request first")
@@ -271,6 +280,14 @@ struct WaitingDetailView: View {
             }
         }
         .frame(height: WaitingMetrics.openHeight).padding(.top, 10)
+    }
+
+    /// One quiet line under the box: why a chord did nothing ("Read it all first. …"); its first sentence in the warning's amber.
+    private func quietLine(_ text: String) -> some View {
+        let cut = text.firstIndex(of: ".").map { text.index(after: $0) } ?? text.endIndex
+        return (Text(text[..<cut]).foregroundColor(WaitingStyle.amber) + Text(text[cut...]).foregroundColor(QCColor.soft))
+            .font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+            .accessibilityLabel(text)
     }
 
     private func label(_ s: String) -> some View {

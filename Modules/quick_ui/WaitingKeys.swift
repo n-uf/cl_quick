@@ -58,17 +58,24 @@ struct WaitingKeyStyle: ButtonStyle {
 }
 
 /// The list's keyboard: an AppKit view that is first responder while the list is open (it takes the focus when a click opens the
-/// list or a row), asks `onKey` for ↑ ↓ Return Space Esc and lets every other key, and every key while the list is closed, go on to
-/// the responder chain (the chat's field). It draws nothing and takes no click.
+/// list or a row), asks `onKey` for ↑ ↓ Return Space Esc, S, ⌫, ⌘↩ and ⌘⌫ and lets every other key, and every key while the list is
+/// closed, go on to the responder chain (the chat's field). Only the arrows repeat: a held Return, S, ⌫ or chord acts once (a repeat
+/// is taken and does nothing). It draws nothing and takes no click.
 struct WaitingKeyCatcher: NSViewRepresentable {
     let active: Bool
     let focusTick: Int
     let onKey: (WaitingKey) -> Bool
+    /// ⌘ or ↩ came up: a held chord is over.
+    let onRelease: () -> Void
+    /// The list took the keyboard or lost it (to the field, say): the key hints show only while it has it.
+    let onFocus: (Bool) -> Void
 
     func makeNSView(context: Context) -> CatcherView { CatcherView() }
     func updateNSView(_ view: CatcherView, context: Context) {
         view.active = active
         view.onKey = onKey
+        view.onRelease = onRelease
+        view.onFocus = onFocus
         if view.tick != focusTick {
             view.tick = focusTick
             if active { DispatchQueue.main.async { [weak view] in if let v = view { v.window?.makeFirstResponder(v) } } }
@@ -78,21 +85,61 @@ struct WaitingKeyCatcher: NSViewRepresentable {
     final class CatcherView: NSView {
         var active = false
         var onKey: (WaitingKey) -> Bool = { _ in false }
+        var onRelease: () -> Void = {}
+        var onFocus: (Bool) -> Void = { _ in }
         var tick = 0
         override var acceptsFirstResponder: Bool { active }
+        override func becomeFirstResponder() -> Bool { onFocus(true); return super.becomeFirstResponder() }
+        override func resignFirstResponder() -> Bool { onFocus(false); return super.resignFirstResponder() }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func keyDown(with event: NSEvent) {
-            if active, event.modifierFlags.intersection([.command, .option, .control]).isEmpty, let key = Self.key(event.keyCode), onKey(key) { return }
+            if active, let key = Self.key(event.keyCode, flags: event.modifierFlags) {
+                // a held key does nothing again: only ↑ ↓ repeat (a held chord is timed by the clock, never by repeats)
+                if !waitingKeyActs(key, isRepeat: event.isARepeat) { return }
+                // ⌘D (hold to talk) is down: this Return is that chord's, never an Allow
+                if (key == .allow || key == .deny) && waitingDIsDown() { return }
+                if onKey(key) { return }
+            }
             super.keyDown(with: event)
         }
-        /// The key codes (kVK_UpArrow 126, kVK_DownArrow 125, kVK_Return 36, the keypad's Enter 76, kVK_Space 49, kVK_Escape 53).
-        static func key(_ code: UInt16) -> WaitingKey? {
+        /// ⌘↩ and ⌘⌫ are key equivalents: AppKit offers them to every view first, so the catcher takes them here, and only while it
+        /// is the first responder (the field never gives them up to a list that does not have the keyboard).
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard active, event.type == .keyDown, window?.firstResponder === self,
+                  let key = Self.key(event.keyCode, flags: event.modifierFlags), key == .allow || key == .deny else { return super.performKeyEquivalent(with: event) }
+            if waitingKeyActs(key, isRepeat: event.isARepeat), !waitingDIsDown() { _ = onKey(key) }
+            return true
+        }
+        override func keyUp(with event: NSEvent) {
+            if Self.returnCodes.contains(event.keyCode) { onRelease() }
+            super.keyUp(with: event)
+        }
+        override func flagsChanged(with event: NSEvent) {
+            if !event.modifierFlags.contains(.command) { onRelease() }
+            super.flagsChanged(with: event)
+        }
+        static let returnCodes: Set<UInt16> = [36, 76]
+        /// The key codes (kVK_UpArrow 126, kVK_DownArrow 125, kVK_Return 36, the keypad's Enter 76, kVK_Space 49, kVK_Escape 53,
+        /// kVK_ANSI_S 1, kVK_Delete 51 the backspace key). Return, Space, the arrows and Esc keep ⇧ allowed as before; S and ⌫ take no
+        /// modifier; ⌘↩ Allow and ⌘⌫ Deny take exactly ⌘ (not ⌥ ⌃ ⇧). By key code, so any layout.
+        static func key(_ code: UInt16, flags: NSEvent.ModifierFlags = []) -> WaitingKey? {
+            let mods = flags.intersection([.command, .option, .control, .shift])
+            if mods == [.command] {
+                switch code {
+                case 36, 76: return .allow
+                case 51: return .deny
+                default: return nil
+                }
+            }
+            if !mods.intersection([.command, .option, .control]).isEmpty { return nil }
             switch code {
             case 126: return .up
             case 125: return .down
             case 36, 76: return .open
             case 49: return .toggle
             case 53: return .escape
+            case 1: return mods.isEmpty ? .showAll : nil
+            case 51: return mods.isEmpty ? .clear : nil
             default: return nil
             }
         }
@@ -100,4 +147,79 @@ struct WaitingKeyCatcher: NSViewRepresentable {
 }
 
 /// The key codes the list reads, for the checks (the same table the catcher uses).
-public func waitingKey(forKeyCode code: UInt16) -> WaitingKey? { WaitingKeyCatcher.CatcherView.key(code) }
+public func waitingKey(forKeyCode code: UInt16, flags: NSEvent.ModifierFlags = []) -> WaitingKey? { WaitingKeyCatcher.CatcherView.key(code, flags: flags) }
+
+/// Whether ⌘ and ↩ are both still down right now (the system's own state, read without an event): the held chord's clock asks it, since
+/// a key-up with ⌘ down is not always delivered. A check passes its own answer instead.
+public func waitingChordIsDown() -> Bool {
+    NSEvent.modifierFlags.contains(.command) && !waitingDIsDown()
+        && (CGEventSource.keyState(.combinedSessionState, key: 36) || CGEventSource.keyState(.combinedSessionState, key: 76))
+}
+
+/// Whether the D key is down: ⌘D held is hold-to-talk, and a Return pressed meanwhile arrives as ⌘↩, which must never Allow. The list
+/// refuses the chord (and cancels a held one) while D is down, whatever the order the chat's own key hook runs in.
+func waitingDIsDown() -> Bool { CGEventSource.keyState(.combinedSessionState, key: 2) }
+
+/// The held Allow's clock: it exists only while ⌘↩ is held on a warned request, and calls `step` about thirty times a second.
+struct WaitingHoldClock: View {
+    let step: (Date) -> Void
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+            Color.clear.frame(width: 0, height: 0).onChange(of: context.date) { step($0) }
+        }
+    }
+}
+
+/// A key's label with its hint: "Allow ⌘↩", "Open ↩" (the hint a little smaller and quieter than the words).
+struct WaitingKeyLabel: View {
+    let title: String
+    var hint: String?
+    var body: some View {
+        HStack(spacing: hint == nil ? 0 : 3) {
+            Text(title)
+            if let hint { Text(hint).font(.system(size: 10, weight: .medium)).opacity(0.65) }
+        }
+        .fixedSize()
+    }
+}
+
+/// The hint line under the list: only the keys that work now ("⌘↩ Allow  ⌘⌫ Deny  ↩ Open session  Space close request  Esc close list").
+struct WaitingHintLine: View {
+    let items: [WaitingHintItem]
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+            // (in an overlay: the line never asks for more width than the list has; what doesn't fit is cut at the edge)
+            Color.clear.frame(maxWidth: .infinity).frame(height: 30)
+                .overlay(alignment: .leading) {
+                    HStack(spacing: 11) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            HStack(spacing: 5) {
+                                Text(item.key).font(.system(size: 11, design: .monospaced)).foregroundColor(QCColor.soft)
+                                    .padding(.horizontal, 4).background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.10)))
+                                Text(item.words).font(.system(size: 11.5)).foregroundColor(QCColor.muted)
+                            }
+                            .lineLimit(1).fixedSize()
+                        }
+                    }
+                    .padding(.horizontal, WaitingMetrics.rowInset)
+                }
+                .clipped()
+                .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Keys: " + items.map { "\($0.key) \($0.words)" }.joined(separator: ", "))
+        }
+    }
+}
+
+/// The fill that runs across a held Allow, left to right, in the key's own shape.
+struct WaitingHoldFill: View {
+    let fraction: Double
+    var body: some View {
+        GeometryReader { g in
+            Rectangle().fill(Color.white.opacity(0.22)).frame(width: g.size.width * CGFloat(min(1, max(0, fraction))))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
