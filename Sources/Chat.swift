@@ -421,8 +421,10 @@ final class QuickChatModel: ObservableObject {
     /// to send · Esc cancels", then for a moment Sent, Cancelled or Heard nothing; with a fixed language, while it listens, the
     /// language and the engine ("Listening · Ukrainian · macOS Dictation · ⌘D stops"). Nothing otherwise.
     var voiceNote: QCVoiceNote? {
-        if holding { return .holding() }
+        // (the outcome comes before the hold's own note: the row stays from "Listening…" to "Sent" with no gap, one line added and
+        // one removed around a hold, and nothing in the bar or the answers jumps twice)
         if let f = voiceFlash { return QCVoiceNote(tone: f.tone, text: f.words) }
+        if holding { return .holding() }
         if dictation == .on, let l = micLanguage {
             return .listening(language: l.name, engine: l.dictation ? "macOS Dictation" : "On this Mac", key: "⌘D")
         }
@@ -2368,10 +2370,12 @@ final class QuickChat {
         run.onVolatile = { [weak self] text in
             guard let self, generation == self.voiceGeneration, let f = self.voiceField else { return }
             QCVoiceInsert.volatile(text, in: f)
+            self.holdHeard(text)          // (Hold to talk: words arrived by voice)
         }
         run.onFinal = { [weak self] text in
             guard let self, generation == self.voiceGeneration, let f = self.voiceField else { return }
             QCVoiceInsert.commit(text, in: f)
+            self.holdHeard(text)
         }
         run.onFail = { [weak self] failure in
             guard let self, generation == self.voiceGeneration, !self.voiceFlushing else { return }
@@ -2473,6 +2477,7 @@ final class QuickChat {
     /// `starting` and `on` end with an exit: a stale "Dictation runs" would turn an input method's Return into a stop.
     /// The grace only holds while `starting`; once `on`, the enter notice has come and any exit is this Dictation's.
     func dictationExited() {
+        holdLateReapply()          // Hold to talk: a word Dictation wrote after the hold ended is taken out again
         guard !voiceBusy else { return }
         guard model.dictation == .on
                 || (model.dictation == .starting && Date().timeIntervalSince(dictationStarted) >= Self.exitGrace) else { return }
@@ -2508,7 +2513,7 @@ final class QuickChat {
             guard let m = self?.model, m.isWindow else { return false }
             return m.scroll.perform(nav, turns: m.turns.count)
         }
-        p.onDictate = { [weak self] isRepeat, keyCode in self?.dictateKey(isRepeat: isRepeat, keyCode: keyCode) }
+        p.onDictate = { [weak self] isRepeat, keyCode, time in self?.dictateKey(isRepeat: isRepeat, keyCode: keyCode, timestamp: time) }
         p.onHoldKey = { [weak self] e in self?.holdTakes(e) ?? false }
         // ⌘F opens find in chat (only with a chat to search); ⌘G ⇧⌘G step through the matches while the bar is open
         p.onFind = { [weak self] in
@@ -2960,8 +2965,9 @@ final class QuickChatPanel: NSPanel {
     var onCopyAnswer: () -> Void = {}
     /// ⌥⇧⌘C: copy the whole chat as Markdown (nothing if the chat is empty). The key is taken either way.
     var onCopyChat: () -> Void = {}
-    /// ⌘D: Dictation on or off, as the mic button does (the key's own repeat and its key code come with it: Hold to talk).
-    var onDictate: (Bool, UInt16) -> Void = { _, _ in }
+    /// ⌘D: Dictation on or off, as the mic button does (the key's own repeat, its key code and the event's own time come with it:
+    /// Hold to talk tells a tap from a hold by the events' times).
+    var onDictate: (Bool, UInt16, TimeInterval) -> Void = { _, _, _ in }
     /// While ⌘D is held to talk every key down is for it first (Esc drops what was said, the others do nothing): true when taken.
     var onHoldKey: (NSEvent) -> Bool = { _ in false }
     /// Moving in the chat (QCNav): true when the key was taken (the chat window has answers to move in).
@@ -3026,7 +3032,9 @@ final class QuickChatPanel: NSPanel {
         // the picture viewer's lightbox, while it is up in this panel: Esc, ⌘W, ⌘Z, ⌘+ ⌘− ⌘0 are its (ImageViewer.swift), and
         // no other key is for what is behind the dim (⌘F, ⌘J, ⌘[ ⌘], ⌘D, the digit keys, a key a view behind would answer)
         if let o = QCImageViewer.shared.overlay, o.window === self { return QCImageViewer.shared.handle(e, in: self) }
-        // ⌘D held to talk: Esc drops what was said and every other key does nothing (QuickChat.holdTakes)
+        // ⌘D held to talk (QuickChat.holdTakes): Esc drops what was said and every other key does nothing. It stays FIRST, right after
+        // the lightbox and before every other key routing here and in sendEvent: the Waiting list's ⌘↩ (Allow) and ⌘⌫ (Deny), the digit
+        // keys and the chat's own chords must never fire in the middle of a hold, and a key added later goes below this line.
         if e.type == .keyDown, onHoldKey(e) { return true }
         // the digit keys (QCDigitKeys), by key code: no ⌘ digit is a text edit, and the key is taken at any step. Only while the
         // panel is the key window: ⌘1 typed in Settings is Settings', never the chat's size.
@@ -3074,7 +3082,7 @@ final class QuickChatPanel: NSPanel {
         case "v": action = #selector(NSText.paste(_:))
         case "a": action = #selector(NSText.selectAll(_:))
         case "z": action = shift ? Selector(("redo:")) : Selector(("undo:"))
-        case "d" where !shift: onDictate(e.isARepeat, e.keyCode); return true
+        case "d" where !shift: onDictate(e.isARepeat, e.keyCode, e.timestamp); return true
         // moving in the chat (⌘J the latest, ⇧⌘J the start of the answer in view; ⌘[ ⌘] and ⌥⌘[ ⌥⌘] are above, by key code): taken only
         // when the chat window has something to scroll, and never a text edit, so the field keeps its keys
         case "j" where isKeyWindow: if onNavigate(shift ? .answerStart : .latest) { return true }
@@ -3165,7 +3173,9 @@ final class QuickChatPanel: NSPanel {
         // the picture viewer's lightbox is up in this panel: no key is read for the chat behind the dim (⌃ digits, fn arrows,
         // ⇧fn, Esc's bars); it goes on as it is, to the lightbox (QCViewerOverlay, QuickChatPanel.performKeyEquivalent)
         if event.type == .keyDown, let o = QCImageViewer.shared.overlay, o.window === self { super.sendEvent(event); return }
-        // ⌘D held to talk: Esc drops what was said and every other key does nothing, before it goes anywhere
+        // ⌘D held to talk (QuickChat.holdTakes): Esc drops what was said and every other key does nothing, before it goes anywhere.
+        // It stays FIRST, right after the lightbox and before every other key read here (the digit keys, the function arrows, Esc's
+        // bars, the Waiting list's keys): none of them may fire in the middle of a hold, and a key added later goes below this line.
         if event.type == .keyDown, onHoldKey(event) { return }
         if event.type == .keyDown, !event.modifierFlags.contains(.command), let action = QCDigitKeys.action(for: event) {
             takeDigit(action, event)
