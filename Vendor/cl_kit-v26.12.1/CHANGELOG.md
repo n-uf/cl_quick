@@ -3,6 +3,52 @@
 All notable changes to cl_kit are listed here, newest first. Calendar versions, `YY.M.R`, tagged `vYY.M.R` (see README ▸
 Versions and release).
 
+## 26.12.1
+
+- **`Waiting.Ask`: a cap of 0 means no deadline** (Auth/WaitingAsk.swift, WaitingAskChannel.swift, the ask suite). An app
+  that wants its Allow and Deny buttons answerable exactly as long as Claude Code's own dialog is open (a live try timed out
+  at 120 s while the person was still reading) asks for `cap: 0`; every non-zero cap behaves as before.
+  - API: `Ask.noDeadline` (0), `Ask.noDeadlineTimeout` (3600), `Ask.noDeadlineHelperLimit` (3585) and `Ask.staleGrace`
+    (30) added; `install(cap: Ask.noDeadline)` and `command(cap: 0)` produce it; `Request.hasDeadline` and
+    `Request.staleAfter` added. `clamp(0) == 0`; any other cap is still brought into `capRange`, now `5...900` (was
+    `5...540`), a negative one to 5, never to 0. The default cap stays 120.
+  - Cap 0, the helper: no deadline of the app's. It ends on its real signals: the app's heartbeat goes stale or its pid is
+    gone (within the 10 s heartbeat window, `gone`), claude is gone (`gone`), the person answered in the terminal
+    (`elsewhere`: a Yes sends the hook no signal, `moved()` notices it by the session's status file or the transcript),
+    and SIGTERM (Claude Code sends it for a No or Esc; request removed, mark left). As a last resort it ends by itself
+    after 3585 s (`timeout`), inside the entry's `timeout`. An answer with the right digest is delivered as before. The
+    helper takes `0` only as an explicit `0`; an old, missing or garbled cap argument (anything that isn't `0` or 1 to
+    900) is still the default 120. It writes the cap into the header as plain digits (`007` as `7`).
+  - Cap 0, the entry's `timeout`: 3600 (finite, the last backstop, never unlimited). Any other cap: the clamped cap + 15 s,
+    so 900 gives 915.
+  - Cap 0, the request header: the cap field is `0`. `Request.parse` is now strict about the cap for every value: it must
+    be plain digits exactly as `String(cap)` writes them, 0 to 900 (so no `+5`, `033`, `+0`, `00`, `-0`, spaces, an empty
+    or a missing field; over 900 and negative values are refused as before). `Request.expires` is `Date.distantFuture`
+    for cap 0 (the app shows no deadline). `Listener.poll()` ends a request whose helper pid is dead or that vanished, and
+    one whose pid still looks alive past `Request.staleAfter`: the cap + 30 s as before for cap > 0, and 3600 + 30 s for
+    cap 0, so a request file left by a killed helper (SIGKILL, power loss) whose pid was reused can't stay an answerable
+    phantom.
+  - cl_audit uses the `Board`, its reader and `Listener` paths of Waiting but never `Ask`; nothing there changes. The
+    shared entries, `Waiting.Row` and the `Board` are untouched.
+  - **`SignInScript.write` (Auth/Runs.swift) no longer leaves a window.** It used to remove the file and then create it, so a
+    hook firing in between could run a half-written helper and two writers could collide. It now writes a temp file of its
+    own in the same folder (O_CREAT | O_EXCL | O_NOFOLLOW, 0700 or the asked mode, fchmod) and renames it into place: a
+    reader sees the old file or the new one, a link at the end is replaced and never followed, and a process already running
+    the old file keeps its inode. Nothing is written when the file is already there as a plain file of this user with exactly
+    these bytes, this mode and no other name. Every caller (the helpers, sign-in and week-reset scripts, backups, the
+    Terminal settings file) gets it; their contracts (owner only from the start, never through a link, false on failure) are
+    unchanged. The auth suite checks it: a new file, the same bytes again writing nothing, another content renamed in with
+    a reader of the old file unharmed, the wrong mode or another name made again, a link replaced, no folder or an unwritable
+    one refused without a temp left, 150 rewrites under a reader that never sees a torn or missing file, and two writers.
+  - Docs: where the header and README said a person's terminal answer isn't followed by the hook, they now say what was
+    tried live (2.1.335): No or Esc sends the hook SIGTERM, a Yes sends nothing and `moved()` is the signal for it.
+  - Checks: the ask suite gains the explicit 0 in `parse` (and the refused spellings, padded and signed ones for any cap),
+    the unchanged expiry and dead rule for cap > 0, cap 0 pending at 100 s and one hour, gone past 3630 s and with a dead
+    helper pid, `staleAfter`, the helper at cap 0 (still waiting past a deadline that would have ended a short cap, the
+    answer still delivered, the app gone ending it within the heartbeat window with no output, SIGTERM ending it promptly,
+    a garbled cap argument still the default, a padded one written plainly, the 3585 s limit in the script), and the
+    entry's timeout for cap 0, 900 and 5000.
+
 ## 26.12.0
 
 Answering a permission prompt from an app's buttons (cl_quick's "Waiting on you" list: Allow and Deny on a permission
