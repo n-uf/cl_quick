@@ -67,8 +67,6 @@ public enum WaitingMetrics {
     public static let holdSeconds: TimeInterval = 0.6
     /// The quiet line when ⌘↩ or ⌘⌫ is pressed before every line of the request is shown.
     public static let readFirst = "Read it all first. Allow and Deny work once every line is shown."
-    /// …and when the request changed under a held ⌘↩.
-    public static let changed = "That request changed, so it wasn't allowed. Read it again."
 }
 
 /// What a filter chip stands for: the kinds of wait, grouped as the strip names them. A paused turn counts as finished.
@@ -281,7 +279,8 @@ public struct WaitingListState: Equatable {
         guard let s = selected, expanded == s, let row = filtered(all).first(where: { $0.id == s }), canAnswer(row), let digest = row.digest else { return nil }
         guard fullVisible(row) else { hold = nil; quiet = WaitingMetrics.readFirst; return nil }
         if key == .allow, row.warning != nil {
-            if hold == nil { hold = WaitingHold(id: s, digest: digest, since: now) }
+            // every press starts the hold afresh (a release that was missed must not leave an old start: the next press would allow at once)
+            hold = WaitingHold(id: s, digest: digest, since: now)
             return nil
         }
         return commit(key, s, digest, all)
@@ -302,7 +301,7 @@ public struct WaitingListState: Equatable {
         guard let h = hold else { return nil }
         let row = filtered(all).first(where: { $0.id == h.id })
         guard open, held, selected == h.id, expanded == h.id, let row, canAnswer(row), row.warning != nil, fullVisible(row) else { hold = nil; return nil }
-        guard row.digest == h.digest else { hold = nil; quiet = WaitingMetrics.changed; return nil }
+        guard row.digest == h.digest else { hold = nil; return nil }          // (the row is closed by `see` when its request is replaced: no line)
         guard now.timeIntervalSince(h.since) >= WaitingMetrics.holdSeconds else { return nil }
         return commit(.allow, h.id, h.digest, all)
     }

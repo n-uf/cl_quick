@@ -35,6 +35,7 @@ public struct WaitingSectionView: View {
     @State private var focusTick = 0
     /// The list has the keyboard (the catcher is first responder): the key hints show only then.
     @State private var hasKeys = false
+    @State private var link = WaitingKeyLink()
     /// The held Allow's clock (the fill runs by it).
     @State private var now = Date()
     @Environment(\.qcRendering) private var rendering
@@ -70,7 +71,7 @@ public struct WaitingSectionView: View {
                 .background(Group {
                     if !rendering {
                         WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle, onRelease: { state.hold = nil },
-                                          onFocus: { f in DispatchQueue.main.async { hasKeys = f } })
+                                          onFocus: { f in DispatchQueue.main.async { hasKeys = f; if !f { state.hold = nil } } }, link: link)
                     }
                 })
                 // while ⌘↩ is held on a warned request, a clock steps it (the fill, the allow at 0.6 s, the cancel on release)
@@ -251,6 +252,9 @@ public struct WaitingSectionView: View {
     /// One step of the held ⌘↩ (a warned request's Allow): the fill, the allow at 0.6 s, the cancel on a release or a changed request.
     private func tickHold(_ at: Date) {
         now = at
-        if case .allow(let id, let digest)? = state.tick(rows, now: at, held: chordHeld()) { onAllow(id, digest) }
+        // held only while the list still has the keyboard: first responder, in a window that is key and on screen (a hold whose focus or
+        // window was lost is over, whatever the keys say)
+        let held = hasKeys && link.live && chordHeld()
+        if case .allow(let id, let digest)? = state.tick(rows, now: at, held: held) { onAllow(id, digest) }
     }
 }
