@@ -101,6 +101,7 @@ struct QCBar: View {
         .qcDraggable()
         .background(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).fill(Self.fill))
         .overlay(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).strokeBorder(QCColor.line))
+        .qcHoldLit(model.holding, corner: QCSpace.corner)          // a key held to talk: the field's lit hairline
         .qcDropOutline(model.dropTarget, corner: QCSpace.corner)
     }
 
@@ -197,6 +198,7 @@ struct QCWindow: View {
             .background(RoundedRectangle(cornerRadius: QCSpace.boxCorner, style: .continuous).fill(QCColor.surface))
             .overlay(RoundedRectangle(cornerRadius: QCSpace.boxCorner, style: .continuous).strokeBorder(QCColor.line)
                 .allowsHitTesting(false))          // the outline takes no press: its edge is the field's too
+            .qcHoldLit(model.holding, corner: QCSpace.boxCorner)          // a key held to talk: the field's lit hairline
             .padding([.horizontal, .bottom], QCSpace.gap)
         }
         .frame(maxHeight: .infinity)
@@ -1104,7 +1106,7 @@ struct QCControls: View {
             }
             QCIconButton(symbol: "camera", help: "Screenshot", enabled: model.canShoot) { model.takeScreenshot() }
                 .qcPointingHand()
-            QCMicButton(state: model.dictation.micState, engine: model.micEngine, language: model.micLanguage) { model.dictate(model.dictation == .off) }
+            QCMicButton(state: model.dictation.micState, engine: model.micEngine, language: model.micLanguage, holdToTalk: model.holdToTalk) { model.dictate(model.dictation == .off) }
                 .qcMark("mic")
             // images or files alone are a message; so are ones still being read (they go with it)
             let empty = model.field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.images.isEmpty && model.files.isEmpty
@@ -1113,13 +1115,8 @@ struct QCControls: View {
             // answer runs and nothing is typed, Stop is alone, and once something is typed Send sits beside it, Stop
             // staying where it was
             if !model.busy || !empty {
-                Button(action: model.send) {
-                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
-                        .frame(width: QCSpace.row, height: QCSpace.row)
-                        .foregroundColor(empty ? QCColor.text.opacity(0.38) : .white)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(empty ? QCColor.text.opacity(0.1) : QCColor.send))
-                        .qcControl()
-                }
+                // (while ⌘D is held to talk the key says Release to send: quick_ui's QCSendKey)
+                Button(action: model.send) { QCSendKey(empty: empty, releasing: model.holding) }
                 .buttonStyle(.plain).disabled(empty).help("Send (Return)")
                 .qcMark("send")
             }

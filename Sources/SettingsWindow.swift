@@ -1199,6 +1199,15 @@ struct GeneralPage: View {
                          : "Return after dictation sends the text at once.", face.muted)
                 }
             }
+            // the second line of the Dictation row: one switch, off until chosen (a key that sends is a change in behaviour)
+            GridLine(label: QCHoldWords.label) {
+                VStack(alignment: .leading, spacing: 7) {
+                    SSwitch(isOn: Binding(get: { state.settings.holdToTalk },
+                                          set: { state.settings.holdToTalk = $0; state.save() }),
+                            on: QCHoldWords.line, off: QCHoldWords.line)
+                    note(QCHoldWords.note, face.muted)
+                }
+            }
             GridLine(label: "Blur addresses") {
                 VStack(alignment: .leading, spacing: 7) {
                     SSwitch(isOn: Binding(get: { state.settings.blurAddresses },

@@ -15,8 +15,8 @@ public enum QCVoiceNotePiece: Equatable, Sendable {
     case bars
 }
 
-/// What the dot says: the voice listens (clay), something was done (green), or a quiet remark (muted).
-public enum QCVoiceNoteTone: Equatable, Sendable { case listening, sent, quiet }
+/// What the dot says: the voice listens, or a note is made (clay), something was sent (green), or a quiet remark (muted).
+public enum QCVoiceNoteTone: Equatable, Sendable { case listening, notice, sent, quiet }
 
 public struct QCVoiceNote: View {
     let tone: QCVoiceNoteTone
@@ -41,7 +41,7 @@ public struct QCVoiceNote: View {
 
     private var dot: Color {
         switch tone {
-        case .listening: return QCColor.accent
+        case .listening, .notice: return QCColor.accent
         case .sent: return QCColor.hex(0x4CC764)
         case .quiet: return QCColor.muted
         }

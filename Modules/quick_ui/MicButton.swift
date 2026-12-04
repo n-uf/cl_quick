@@ -24,29 +24,34 @@ public struct QCMicButton: View {
     let state: QCMicState
     let engine: QCMicEngine
     let language: QCVoiceLanguageShown?
+    let holdToTalk: Bool
     let action: () -> Void
     @State private var hover = false
 
     /// `language`: the language fixed in Settings ▸ Chat (its two-letter code at the lower right, the tooltip in full); nil with
-    /// Follow keyboard, when the mic is as it always was.
-    public init(state: QCMicState, engine: QCMicEngine = .transcriber, language: QCVoiceLanguageShown? = nil, action: @escaping () -> Void) {
+    /// Follow keyboard, when the mic is as it always was. `holdToTalk`: the switch in Settings ▸ App is on, the resting tooltip says so.
+    public init(state: QCMicState, engine: QCMicEngine = .transcriber, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false,
+                action: @escaping () -> Void) {
         self.state = state
         self.engine = engine
         self.language = language
+        self.holdToTalk = holdToTalk
         self.action = action
     }
 
     /// The words of the tooltip and of VoiceOver's label for a state and engine.
-    public static func words(state: QCMicState, engine: QCMicEngine, language: QCVoiceLanguageShown? = nil) -> (help: String, label: String) {
+    public static func words(state: QCMicState, engine: QCMicEngine, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false)
+        -> (help: String, label: String) {
+        let hold = holdToTalk ? " · hold to talk" : ""
         switch state {
         case .on: return ("Stop dictation (⌘D)", "Stop dictation")
         case .starting: return engine == .dictation ? ("Starting Dictation…", "Starting dictation") : ("Starting…", "Starting")
         case .off:
             if let language {
-                return (QCVoiceLanguageWords.tooltip(language, key: "⌘D"),
+                return (QCVoiceLanguageWords.tooltip(language, key: "⌘D") + hold,
                         "Voice: \(language.name), \(QCVoiceLanguageWords.engine(dictation: language.dictation))")
             }
-            return engine == .dictation ? ("Dictation (macOS) · ⌘D", "Dictation (macOS)") : ("Dictate (⌘D)", "Dictate")
+            return engine == .dictation ? ("Dictation (macOS) · ⌘D" + hold, "Dictation (macOS)") : ("Dictate (⌘D)" + hold, "Dictate")
         }
     }
 
@@ -56,7 +61,7 @@ public struct QCMicButton: View {
 
     public var body: some View {
         let on = state == .on, starting = state == .starting
-        let words = Self.words(state: state, engine: engine, language: language)
+        let words = Self.words(state: state, engine: engine, language: language, holdToTalk: holdToTalk)
         Button(action: action) {
             Image(systemName: on ? "mic.fill" : "mic").font(.system(size: 13, weight: .medium))
                 .frame(width: QCSpace.row, height: QCSpace.row)

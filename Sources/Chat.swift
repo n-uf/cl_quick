@@ -61,6 +61,9 @@ struct QuickChatSettings: Codable, Equatable {
     /// The voice language fixed in Settings ▸ Chat ▸ Voice input; nil is Follow keyboard (the default, and a key missing from the
     /// file, or one that isn't a language, is that).
     var voiceLanguage: QCVoiceLanguage? = nil
+    /// Hold to talk (Settings ▸ General ▸ App): hold ⌘D to talk, letting go sends. Off by default (a key missing from the file, or
+    /// one that isn't a switch, is off): a key that sends is a change in behaviour.
+    var holdToTalk = false
     /// cl_audit's quick chat settings were looked at once, on the first run.
     var importedFromAudit = false
     /// About once a day, ask GitHub whether a newer release exists (Updates.swift); a key missing from the file is on.
@@ -87,6 +90,7 @@ struct QuickChatSettings: Codable, Equatable {
         dictationReturn = (try? c.decodeIfPresent(QuickChatDictationReturn.self, forKey: .dictationReturn)) ?? .showFirst
         voiceInput = (try? c.decodeIfPresent(QCVoiceInputChoice.self, forKey: .voiceInput)) ?? .automatic
         voiceLanguage = (try? c.decodeIfPresent(QCVoiceLanguage.self, forKey: .voiceLanguage)).flatMap { $0.code.isEmpty ? nil : $0 }
+        holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? false
         importedFromAudit = (try? c.decodeIfPresent(Bool.self, forKey: .importedFromAudit)) ?? false
         checkForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)) ?? true
         webLinks = (try? c.decodeIfPresent(Bool.self, forKey: .webLinks)) ?? true
@@ -407,9 +411,18 @@ final class QuickChatModel: ObservableObject {
         let dictation = voiceEngine.map { !$0.isTranscriber } ?? QCVoiceLanguages.usesDictation(l, engine: voiceEngineKey)
         return QCVoiceLanguages.shown(l, dictation: dictation)
     }
-    /// The quiet line of voice input inside the field box (between the text and the keys): with a fixed language, while it
-    /// listens, the language and the engine ("Listening · Ukrainian · macOS Dictation · ⌘D stops"). Nothing otherwise.
+    /// ⌘D is held to talk (a press held 0.35 s: Hold to talk, VoiceHold.swift): the note, the Send key and the field show it.
+    @Published var holding = false
+    /// What a hold left for a moment: Sent, Cancelled, Heard nothing.
+    @Published var voiceFlash: QCVoiceFlash?
+    /// Hold to talk is on in Settings ▸ General ▸ App (the mic's tooltip says so).
+    @Published var holdToTalk = false
+    /// The quiet line of voice input inside the field box (between the text and the keys): while a key is held "Listening · let go
+    /// to send · Esc cancels", then for a moment Sent, Cancelled or Heard nothing; with a fixed language, while it listens, the
+    /// language and the engine ("Listening · Ukrainian · macOS Dictation · ⌘D stops"). Nothing otherwise.
     var voiceNote: QCVoiceNote? {
+        if holding { return .holding() }
+        if let f = voiceFlash { return QCVoiceNote(tone: f.tone, text: f.words) }
         if dictation == .on, let l = micLanguage {
             return .listening(language: l.name, engine: l.dictation ? "macOS Dictation" : "On this Mac", key: "⌘D")
         }
@@ -1959,6 +1972,7 @@ final class QuickChat {
         var rest = s; rest.instructions = settings.instructions
         let onlyInstructions = s.instructions != settings.instructions && rest == settings
         let voiceChanged = s.voiceInput != settings.voiceInput || s.voiceLanguage != settings.voiceLanguage
+            || s.holdToTalk != settings.holdToTalk
         settings = s
         s.save()
         if voiceChanged { refreshVoiceEngine() }          // the mic shows what its next start would use
@@ -2153,6 +2167,7 @@ final class QuickChat {
     /// (up to `voiceFlush` seconds); hiding the panel and a new chat pass false and stop at once.
     func dictate(_ on: Bool, graceful: Bool = true) {
         guard on else {
+            holdVoiceStopped()          // a stop by anyone but the hold itself ends the hold (it has none to send)
             if endVoice(graceful: graceful) { setDictation(.off); refreshVoiceEngine(); return }
             dictateOff()
             refreshVoiceEngine()
@@ -2285,6 +2300,7 @@ final class QuickChat {
     /// it listens, the panel losing the keyboard ends it (its words stay). A start still under way is left to finish: macOS's
     /// microphone question takes the keyboard for a moment.
     func keyLost() {
+        holdKeyLost()          // a hold is cancelled (the words dropped, nothing sent)
         if voiceBusy {
             if model.dictation == .on { endVoice(); setDictation(.off); refreshVoiceEngine() }
             model.quick.hideBar()
@@ -2298,6 +2314,8 @@ final class QuickChat {
     /// The run listening (or starting), and the field its words go to. Main thread; each start bumps `voiceGeneration`, so a
     /// late callback of an earlier run is never taken for this one's.
     var voiceRun: QCVoiceRecognizing?
+    /// The ⌘D press being watched for Hold to talk (VoiceHold.swift).
+    var hold = QCHold()
     private weak var voiceField: QCTextView?
     private var voiceGeneration = 0
     private var voiceChoosing = false
@@ -2430,6 +2448,7 @@ final class QuickChat {
         if model.voiceLanguage != language { model.voiceLanguage = language }
         let key: QCVoiceInputChoice = { switch voiceModeNow { case .auto: return .automatic; case .transcriber: return .onThisMac; case .dictation: return .dictation } }()
         if model.voiceEngineKey != key { model.voiceEngineKey = key }
+        if model.holdToTalk != holdOn { model.holdToTalk = holdOn }
     }
 
     /// Dictation entered Dictation mode (the button, macOS's shortcut, the Dictation key): the button is on, also when it
@@ -2489,7 +2508,8 @@ final class QuickChat {
             guard let m = self?.model, m.isWindow else { return false }
             return m.scroll.perform(nav, turns: m.turns.count)
         }
-        p.onDictate = { [weak self] in self?.model.toggleDictation() }
+        p.onDictate = { [weak self] isRepeat, keyCode in self?.dictateKey(isRepeat: isRepeat, keyCode: keyCode) }
+        p.onHoldKey = { [weak self] e in self?.holdTakes(e) ?? false }
         // ⌘F opens find in chat (only with a chat to search); ⌘G ⇧⌘G step through the matches while the bar is open
         p.onFind = { [weak self] in
             guard let m = self?.model, m.isWindow else { return false }
@@ -2940,8 +2960,10 @@ final class QuickChatPanel: NSPanel {
     var onCopyAnswer: () -> Void = {}
     /// ⌥⇧⌘C: copy the whole chat as Markdown (nothing if the chat is empty). The key is taken either way.
     var onCopyChat: () -> Void = {}
-    /// ⌘D: Dictation on or off, as the mic button does.
-    var onDictate: () -> Void = {}
+    /// ⌘D: Dictation on or off, as the mic button does (the key's own repeat and its key code come with it: Hold to talk).
+    var onDictate: (Bool, UInt16) -> Void = { _, _ in }
+    /// While ⌘D is held to talk every key down is for it first (Esc drops what was said, the others do nothing): true when taken.
+    var onHoldKey: (NSEvent) -> Bool = { _ in false }
     /// Moving in the chat (QCNav): true when the key was taken (the chat window has answers to move in).
     var onNavigate: (QCNav) -> Bool = { _ in false }
     /// ⌘F: opens find in chat; true when taken (the window has a chat to search). Else the key is left alone.
@@ -3004,6 +3026,8 @@ final class QuickChatPanel: NSPanel {
         // the picture viewer's lightbox, while it is up in this panel: Esc, ⌘W, ⌘Z, ⌘+ ⌘− ⌘0 are its (ImageViewer.swift), and
         // no other key is for what is behind the dim (⌘F, ⌘J, ⌘[ ⌘], ⌘D, the digit keys, a key a view behind would answer)
         if let o = QCImageViewer.shared.overlay, o.window === self { return QCImageViewer.shared.handle(e, in: self) }
+        // ⌘D held to talk: Esc drops what was said and every other key does nothing (QuickChat.holdTakes)
+        if e.type == .keyDown, onHoldKey(e) { return true }
         // the digit keys (QCDigitKeys), by key code: no ⌘ digit is a text edit, and the key is taken at any step. Only while the
         // panel is the key window: ⌘1 typed in Settings is Settings', never the chat's size.
         if isKeyWindow, let action = QCDigitKeys.action(for: e) {
@@ -3050,7 +3074,7 @@ final class QuickChatPanel: NSPanel {
         case "v": action = #selector(NSText.paste(_:))
         case "a": action = #selector(NSText.selectAll(_:))
         case "z": action = shift ? Selector(("redo:")) : Selector(("undo:"))
-        case "d" where !shift: onDictate(); return true
+        case "d" where !shift: onDictate(e.isARepeat, e.keyCode); return true
         // moving in the chat (⌘J the latest, ⇧⌘J the start of the answer in view; ⌘[ ⌘] and ⌥⌘[ ⌥⌘] are above, by key code): taken only
         // when the chat window has something to scroll, and never a text edit, so the field keeps its keys
         case "j" where isKeyWindow: if onNavigate(shift ? .answerStart : .latest) { return true }
@@ -3141,6 +3165,8 @@ final class QuickChatPanel: NSPanel {
         // the picture viewer's lightbox is up in this panel: no key is read for the chat behind the dim (⌃ digits, fn arrows,
         // ⇧fn, Esc's bars); it goes on as it is, to the lightbox (QCViewerOverlay, QuickChatPanel.performKeyEquivalent)
         if event.type == .keyDown, let o = QCImageViewer.shared.overlay, o.window === self { super.sendEvent(event); return }
+        // ⌘D held to talk: Esc drops what was said and every other key does nothing, before it goes anywhere
+        if event.type == .keyDown, onHoldKey(event) { return }
         if event.type == .keyDown, !event.modifierFlags.contains(.command), let action = QCDigitKeys.action(for: event) {
             takeDigit(action, event)
             return
