@@ -225,8 +225,8 @@ final class WaitingModel: ObservableObject {
                 self.q.async {
                     self.capUpgrading.remove(key)
                     switch r {
-                    case .success(let did): if did { cfg.system.log("setup: ask entry rewritten to cap \(WaitingSetup.askCap) s") }
-                    case .failure(let f): self.capFailed.insert(key); cfg.system.log("setup: ask entry not rewritten to cap \(WaitingSetup.askCap) s: \(f.words)")
+                    case .success(let did): if did { cfg.system.log("setup: ask entry rewritten to \(WaitingSetup.askCapWords)") }
+                    case .failure(let f): self.capFailed.insert(key); cfg.system.log("setup: ask entry not rewritten to \(WaitingSetup.askCapWords): \(f.words)")
                     }
                     self.reloadSettingsLocked()
                 }

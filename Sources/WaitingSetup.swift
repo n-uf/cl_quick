@@ -65,14 +65,16 @@ enum WaitingSetup {
     /// Turning it off also takes out cl_quick's own shared entries (the brief: only the Ask entry; the kit's rule would allow both).
     static let removesSharedOnOff = false
 
-    /// How long the helper waits for an answer, in seconds. The row should live as long as Claude Code's own dialog, so the deadline
-    /// is only a safety net and as long as it can be: the helper takes up to 900 s, but the kit's API clamps to
-    /// `Waiting.Ask.capRange` (540 s today; its `timeout(cap:)` adds the 15 s margin), so this is 540 until the kit's range is raised
-    /// (then it follows, up to 900). The kit's default (`Waiting.Ask.defaultCap`, 120 s) is what older entries hold.
-    // TODO(cl_kit): cl_kit v26.12.1 takes `cap 0` = no deadline (the helper ends only on the real signals; hook timeout 3600). When that
-    // tag is vendored this becomes `Waiting.Ask.noDeadline`, so a row lives exactly as long as Claude Code's own dialog; entries with any
-    // other cap, and the helper, are then rewritten by `upgradeCap` (`earlierCaps` already covers every cap this has had).
-    static let askCap = Waiting.Ask.clamp(900)
+    /// How long the helper waits for an answer: no deadline at all (cl_kit v26.12.1's cap 0). A row lives exactly as long as Claude
+    /// Code's own dialog: the helper ends only on the real signals (cl_quick's heartbeat gone stale or its process gone, the session
+    /// gone, answered in the terminal, Claude Code's SIGTERM for a No or Esc), with the kit's last-resort limit (the helper 3585 s,
+    /// the entry's timeout 3600 s, the listener's `Request.staleAfter`) so nothing waits forever. The kit's default
+    /// (`Waiting.Ask.defaultCap`, 120 s) and the 540 s cl_quick wrote before are what older entries hold (`earlierCaps`); they are
+    /// rewritten once by `upgradeCap`.
+    static let askCap = Waiting.Ask.noDeadline
+
+    /// `askCap` for the log: "no deadline" or "cap N s".
+    static var askCapWords: String { askCap == Waiting.Ask.noDeadline ? "no deadline" : "cap \(askCap) s" }
 
     enum State: Equatable {
         case off
@@ -109,9 +111,10 @@ enum WaitingSetup {
         return Waiting.Ask.isInstalled(folder: folder) || shared ? .partial : .off
     }
 
-    /// The caps cl_quick's Ask entry has had (the kit's default 120, the first long one 540; the kit clamps what it writes to 540, so no
-    /// other number was ever written): an entry exactly as cl_quick writes it but with one of these, and not `askCap`, is out of date. When
-    /// the kit's range is raised (900) or a no-deadline cap arrives (0), whatever `askCap` was before it goes in here.
+    /// The caps cl_quick's Ask entry has had (the kit's default 120, the first long one 540; the kit clamped what it wrote to 540, so no
+    /// other number was ever written): an entry exactly as cl_quick writes it but with one of these, and not `askCap`, is out of date.
+    /// Whenever `askCap` changes again, whatever it was before goes in here. Each one is matched strictly (the kit's `installed` compares
+    /// the command's cap digits and the timeout exactly), so an entry with cap 0 is never taken for an older one, and the rewrite doesn't loop.
     static let earlierCaps: [Int] = [Waiting.Ask.defaultCap, 540]
 
     /// The ask helper script as the kit writes it, put there only when it differs (or isn't owner-only and runnable): a helper that is
