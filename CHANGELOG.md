@@ -4,6 +4,20 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Waiting on you: answer a session's question from the list (Terminal sessions only).** With Waiting on you on, a question
+  Claude asks in a Terminal session opens in its row as a form: the choices with their descriptions (round marks for one answer,
+  square for several), "Or type your own answer…" always there, and, when you have the keyboard, **1** to **4** to pick (the
+  session's own numbers) and **Tab** for the next question; a question you have answered folds to one line with a tick. **Send**
+  (the key, or **⌘↩**) stays dimmed until every question has an answer, and the line under the choices says exactly what goes
+  and that it cannot be taken back ("Sends “SQLite” to the session. Claude continues with it; it cannot be taken back."). Nothing
+  is sent by picking. In the typed field Return makes a new line (line breaks go as spaces: an answer is one line), **⌘↩** sends and
+  **Esc** leaves the field first. After Send the row says Sending…, then Answered (green) and goes a few seconds later; if you
+  answered in the session first it says Answered in the session. A session in the Claude app, a question cl_quick can't answer,
+  or a wait that ran out keeps Open and has **Copy question** (the question and its options as plain text, written to the
+  clipboard only when you click it or press **C**). This ends the old promise that cl_quick never answers a question: it
+  answers only when you press Send, only for a question shown whole, and the one-time Allow in Settings now says so. Questions
+  are listed only while Waiting on you is on for the profile; turning it off stops cl_quick asking for them, and the small
+  script an earlier version kept in cl_quick's own folder for answering is brought up to date the next time cl_quick looks.
 - **Waiting on you: Allow and Deny from the keyboard.** While the list has the keyboard, **⌘↩** allows and **⌘⌫** denies the
   chosen request, only once its row is opened and every line of it is on screen (the rule a click on Allow already has); before
   that the key does nothing but say in one quiet line under the box: "Read it all first. Allow and Deny work once every line is

@@ -2,7 +2,9 @@
 // Waiting.Ask), each with a backup of the settings file as it was:
 //
 //   on   the kit's shared Waiting entries (a session waits, finishes or fails) with cl_quick's own helper and log, and the one
-//        Ask entry (a permission asked from cl_quick's buttons), then the listener starts. Refused (nothing written) below
+//        Ask entry (a permission, or a session's question, asked from cl_quick's buttons), then the listener starts (and asks for
+//        questions: the entry itself is the same one, so a profile turned on before questions existed needs only the helper's
+//        file brought up to date, `upgradeHelper`). Refused (nothing written) below
 //        Claude Code 2.1.326, with Claude Code's settings set to run no add-ons, or when the settings file can't be changed safely.
 //   off  the Ask entry, and only it by default (`removesSharedOnOff`): the shared entries name cl_quick's own helper, they only
 //        write a small log and cost nothing, and whoever else uses them (cl_audit has its own helper and log) is untouched.

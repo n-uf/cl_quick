@@ -1,6 +1,7 @@
 // Waiting on you, the model the app owns. Per profile that has it on: the kit's Board (the Claude Code sessions waiting for the
 // person: a permission, a question, a finished turn, read from the log the helper writes and Claude Code's own status files) and
-// the kit's Ask listener (a terminal session's pending permission request, whole, which Allow and Deny answer). `WaitingMerge`
+// the kit's Ask listener (a terminal session's pending permission request, whole, which Allow and Deny answer, or its question, which
+// Send answers with the picks or the typed text, never before the person presses Send). `WaitingMerge`
 // turns both into the rows and the strip the UI module draws; this class keeps them, runs the two keys' states and Open.
 //
 // Threads: one serial queue holds all the state (the boards and listeners are one-caller-at-a-time); what the views read is

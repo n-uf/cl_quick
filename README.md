@@ -60,7 +60,9 @@ the account in use. A profile's page has:
   **Waiting on you**: one switch that, after a one-time Allow (nothing is added before it), lets cl_quick tell you in the
   chat which Claude Code sessions on this profile wait for you (a permission, a question, a finished turn), with Open on every
   row and Allow and Deny on a terminal session's permission (what it asks is shown whole before Allow; secrets are masked;
-  a list of what each key does is in the CHANGELOG). Off removes what it added for the permission requests.
+  a list of what each key does is in the CHANGELOG). A terminal session's question opens as a form in its row (the choices,
+  or a typed answer) and goes to the session only when you press Send, as the answer Claude continues with; a Claude app
+  session's question has Open and Copy question. Off removes what it added for the permission requests and questions.
 - **Remove from cl_quick…**, which leaves the folder, its sign-in and its sessions as they are.
 
 **Forget…** asks first, then drops a standby account from the profile's list. Nothing is signed out and no session is
@@ -500,8 +502,9 @@ cl_quick's data to the Trash.
 - Waiting on you (Settings ▸ a profile ▸ In the chat, off by default): once allowed, it adds two small entries to that
   profile's Claude Code settings (a copy of the file as it was is kept first, under `waiting/backups/` in cl_quick's folder).
   One writes a short line per event (the session, its folder, the time; never what was said) to `waiting/<profile>/`; the
-  other hands a terminal session's permission request to cl_quick and waits for your answer, keeping the request in a private
-  file in the same folder only until it ends. A request's text, Claude's last words (read from the session's transcript) and
+  other hands a terminal session's permission request, or a question Claude asks you, to cl_quick and waits for your answer
+  (cl_quick answers a question only when you press Send, and the small script an earlier version kept there is brought up to
+  date), keeping the request in a private file in the same folder only until it ends. A request's text, Claude's last words (read from the session's transcript) and
   everything the list shows are in memory only and are masked for obvious secrets. Opening a terminal session asks macOS once
   for permission to control Terminal or iTerm.
 - Custom instructions (Settings ▸ General ▸ Chat): your text is kept in settings.json and sent to Claude Code, with the
