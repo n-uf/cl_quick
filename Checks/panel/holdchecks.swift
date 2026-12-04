@@ -27,7 +27,7 @@ final class HoldJob {
     guard let p = panel() else { print("FAIL hold: the panel"); exit(1) }
     let m = chat.model
     let keep = (mode: QuickChat.voiceMode, system: QuickChat.voiceSystem, make: QuickChat.voiceMake, language: QuickChat.voiceLanguage,
-                hold: QuickChat.holdToTalkSetting, clock: QuickChat.holdClock, schedule: QuickChat.holdSchedule, settle: QuickChat.holdSettle,
+                hold: QuickChat.holdToTalkSetting, schedule: QuickChat.holdSchedule, settle: QuickChat.holdSettle,
                 send: QCDictation.send, handles: QCDictation.handles, isOff: QCDictation.isOff, ask: m.resolveClaude)
     let holdOnByDefault = chat.holdOn          // before any override: what the app itself reads under QCQuiet
     let mac = FakeMac()
@@ -42,7 +42,6 @@ final class HoldJob {
     QuickChat.voiceMake = { l, i in let r = FakeVoiceRun(l, i); runs.append(r); return r }
     QuickChat.voiceLanguage = { nil }
     QuickChat.holdToTalkSetting = { on }
-    QuickChat.holdClock = { now }
     QuickChat.holdSchedule = { delay, work in let j = HoldJob(delay, work); jobs.append(j); return { j.live = false } }
     QuickChat.holdSettle = 0
     QCDictation.send = { sel, target in dictationSent.append((sel, target)); return true }
@@ -51,7 +50,7 @@ final class HoldJob {
     m.resolveClaude = { _ in }          // a message that goes is only counted, never asked
     defer {
         QuickChat.voiceMode = keep.mode; QuickChat.voiceSystem = keep.system; QuickChat.voiceMake = keep.make; QuickChat.voiceLanguage = keep.language
-        QuickChat.holdToTalkSetting = keep.hold; QuickChat.holdClock = keep.clock; QuickChat.holdSchedule = keep.schedule; QuickChat.holdSettle = keep.settle
+        QuickChat.holdToTalkSetting = keep.hold; QuickChat.holdSchedule = keep.schedule; QuickChat.holdSettle = keep.settle
         QCDictation.send = keep.send; QCDictation.handles = keep.handles; QCDictation.isOff = keep.isOff; m.resolveClaude = keep.ask
     }
 
@@ -71,7 +70,7 @@ final class HoldJob {
 
     // ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────────
     func event(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, _ code: UInt16, repeating: Bool = false, chars: String = "d") -> NSEvent {
-        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber,
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: now, windowNumber: p.windowNumber,
                          context: nil, characters: type == .flagsChanged ? "" : chars, charactersIgnoringModifiers: type == .flagsChanged ? "" : chars,
                          isARepeat: repeating, keyCode: code)!
     }
@@ -91,7 +90,7 @@ final class HoldJob {
     /// ⌘D goes down and the engine starts listening.
     @discardableResult func press(repeating: Bool = false) -> FakeVoiceRun? {
         let n = runs.count
-        chat.dictateKey(isRepeat: repeating, keyCode: dKey)
+        chat.dictateKey(isRepeat: repeating, keyCode: dKey, timestamp: now)
         spinUntil(5) { runs.count == n + 1 }
         guard runs.count == n + 1 else { return nil }
         runs[n].running()
@@ -105,9 +104,9 @@ final class HoldJob {
     reopen("draft"); on = false
     if let r = press() {
         check("off: ⌘D starts voice input as ever and nothing is watched (no hold, no timer, no monitor)", m.dictation == .on && chat.hold.phase == .idle && jobs.isEmpty && chat.hold.monitor == nil)
-        now += 1; chat.holdRelease(); r.said("more")
+        now += 1; chat.holdRelease(at: now); r.said("more")
         check("off: a release changes nothing, a long press sends nothing", m.dictation == .on && texts().isEmpty && r.stopped == 0)
-        chat.dictateKey(isRepeat: false, keyCode: dKey)
+        chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
         check("off: ⌘D again stops it (the toggle)", m.dictation == .off && r.stopped == 1 && r.graceful == 1)
     } else { check("off: a run", false) }
 
@@ -117,20 +116,20 @@ final class HoldJob {
         check("tap: the press starts voice input at once (nothing waits), and is watched: a 0.35 s timer", m.dictation == .on && chat.hold.phase == .pressed && jobs.count == 1 && jobs[0].delay == 0.35 && !m.holding,
               "\(m.dictation) \(chat.hold.phase) \(jobs.count)")
         check("tap: before 0.35 s nothing shows of a hold (no note, no lit key)", note() == nil && !m.holding)
-        now += 0.1; chat.holdRelease()
+        now += 0.1; chat.holdRelease(at: now)
         check("tap: a release under 0.35 s is a tap: voice input goes on as the toggle left it, nothing is sent, the timer is gone",
               m.dictation == .on && chat.hold.phase == .idle && !m.holding && r.stopped == 0 && texts().isEmpty && jobs[0].live == false && field?.string == "draft",
               "\(chat.hold.phase) \(m.dictation) \(r.stopped)")
-        chat.dictateKey(isRepeat: false, keyCode: dKey)
+        chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
         check("tap: the next ⌘D stops it, as a toggle (a press that stops is never a hold)", m.dictation == .off && chat.hold.phase == .idle && r.stopped == 1 && texts().isEmpty)
     } else { check("tap: a run", false) }
     reopen("draft")
     if let r = press() {
-        for _ in 0..<4 { chat.dictateKey(isRepeat: true, keyCode: dKey) }
+        for _ in 0..<4 { chat.dictateKey(isRepeat: true, keyCode: dKey, timestamp: now) }
         check("repeat: the key's own repeat is ignored (it starts nothing, stops nothing, restarts no timer)", runs.count == 1 && r.stopped == 0 && m.dictation == .on && chat.hold.phase == .pressed && jobs.count == 1)
-        chat.dictateKey(isRepeat: false, keyCode: dKey)
+        chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
         check("repeat: …and a second press while one is down is ignored too", runs.count == 1 && chat.hold.phase == .pressed && r.stopped == 0)
-        now += 0.1; chat.holdRelease(); m.dictate(false)
+        now += 0.1; chat.holdRelease(at: now); m.dictate(false)
     } else { check("repeat: a run", false) }
 
     reopen("draft")
@@ -140,47 +139,60 @@ final class HoldJob {
               chat.hold.phase == .holding && m.holding && note() == "Listening · let go to send · Esc cancels" && QCSendKeyWords.releasing == "Release to send", "\(chat.hold.phase) \(String(describing: note()))")
         r.heard("hello wor"); r.said("hello world")
         check("hold: the words appear in the field as they do today", field?.string == "draft hello world", String(describing: field?.string))
-        now += 1; chat.holdRelease()
+        now += 1; chat.holdRelease(at: now)
         check("hold: letting go stops the run with its last words, sends the message (what was typed before plus what was said) and the field is empty again",
               r.stopped == 1 && r.graceful == 1 && m.dictation == .off && texts() == ["draft hello world"] && m.field.isEmpty && !m.holding && chat.hold.phase == .idle,
               "\(texts()) \(m.field.debugDescription) \(r.graceful)")
         check("hold: the note says Sent for a moment, then it goes", note() == "Sent" && jobs.contains { $0.live && $0.delay == 1.5 } && { fire(1.5); return note() == nil }())
-        chat.holdRelease()
+        chat.holdRelease(at: now)
         check("hold: a second release does nothing", texts() == ["draft hello world"])
     } else { check("hold: a run", false) }
 
-    // a release by the clock when the timer is late (a busy main thread): the clock says it is a hold
+    // tap or hold is decided by the two events' own times (NSEvent.timestamp), never by when cl_quick got to them
     reopen("draft")
     if let r = press() {
-        now += 0.6          // no timer run yet
-        r.said("late timer"); chat.holdRelease()
-        check("hold: a release 0.6 s after the press is a hold even when the timer hasn't run (cl_quick's clock decides)", texts() == ["draft late timer"] && r.stopped == 1, "\(texts())")
+        r.said("late timer"); chat.holdRelease(at: now + 0.6)          // the 0.35 s job has not run yet
+        check("hold: a release stamped 0.6 s after the press is a hold even when the 0.35 s job hasn't run (the events' times decide)",
+              texts() == ["draft late timer"] && r.stopped == 1, "\(texts())")
     } else { check("hold: a run (late timer)", false) }
+    // a busy main thread (an engine starting for 0.4 s, a slow Bluetooth microphone): the tap was over long before it is handled
+    reopen("draft")
+    if let r = press() {
+        let down = now
+        now += 0.5; fire(QuickChat.holdAfter)          // cl_quick gets to the job first: the hold is lit...
+        check("tap: …(the job only lights the hold)", chat.hold.phase == .holding && m.holding && note() == "Listening · let go to send · Esc cancels")
+        r.said("words said right after the tap")
+        chat.holdRelease(at: down + 0.1)          // ...and only then to the key-up, which was stamped 0.1 s after the key-down
+        check("tap: a key-up stamped 0.1 s after the key-down is a tap even when handled after the job ran: nothing is stopped, nothing is sent, the UI is unlit",
+              chat.hold.phase == .idle && !m.holding && note() == nil && r.stopped == 0 && m.dictation == .on && texts().isEmpty && field?.string == "draft words said right after the tap",
+              "\(chat.hold.phase) \(m.holding) \(String(describing: note())) \(r.stopped) \(texts()) \(String(describing: field?.string))")
+        m.dictate(false)
+    } else { check("tap: a run (busy thread)", false) }
 
     // nothing new was said: nothing is sent, the draft stays
     reopen("a draft I typed")
     if let r = press() {
-        holdFor(0.5); now += 0.5; chat.holdRelease()
+        holdFor(0.5); now += 0.5; chat.holdRelease(at: now)
         check("silence: letting go with nothing said sends nothing, leaves the draft, and says so",
               texts().isEmpty && field?.string == "a draft I typed" && r.stopped == 1 && m.dictation == .off && note() == "Heard nothing. Nothing was sent.", "\(texts()) \(String(describing: note()))")
         check("silence: the note clears itself after two seconds", jobs.contains { $0.live && $0.delay == 2 } && { fire(2); return note() == nil }())
     } else { check("silence: a run", false) }
     reopen("a draft I typed")
     if let r = press() {
-        holdFor(0.5); r.heard("   "); r.said("  "); now += 0.5; chat.holdRelease()
+        holdFor(0.5); r.heard("   "); r.said("  "); now += 0.5; chat.holdRelease(at: now)
         check("silence: a hold that heard only blanks sends nothing either", texts().isEmpty && m.field == "a draft I typed", "\(texts()) \(m.field.debugDescription)")
     } else { check("silence: a run (blanks)", false) }
     reopen("")
     if let r = press() {
-        holdFor(0.5); now += 0.5; chat.holdRelease()
+        holdFor(0.5); now += 0.5; chat.holdRelease(at: now)
         check("silence: an empty field and nothing said sends nothing, no message of nothing", texts().isEmpty && r.stopped == 1 && note() == "Heard nothing. Nothing was sent.")
     } else { check("silence: a run (empty)", false) }
     // a microphone that gave nothing / a hold released while the engine was still starting
     reopen("kept draft")
-    chat.dictateKey(isRepeat: false, keyCode: dKey)
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
     spinUntil(5) { runs.count == 1 }
     holdFor(0.5)           // the run never said it was running: still starting
-    now += 0.5; chat.holdRelease()
+    now += 0.5; chat.holdRelease(at: now)
     check("silence: let go while the engine is still starting: the start is cancelled, the draft stays, nothing is sent", texts().isEmpty && m.field == "kept draft" && m.dictation == .off && runs[0].stopped == 1,
           "\(texts()) \(m.dictation) \(runs[0].stopped)")
 
@@ -188,13 +200,13 @@ final class HoldJob {
     reopen("draft")
     if let r = press() {
         holdFor(0.5); r.heard("said just now"); r.late = "said just now and the last words"          // (a final result replaces the provisional words)
-        now += 0.5; chat.holdRelease()
+        now += 0.5; chat.holdRelease(at: now)
         check("last words: the stop waits for what the engine still delivers, and the message is read with it", texts() == ["draft said just now and the last words"] && r.graceful == 1, "\(texts())")
     } else { check("last words: a run", false) }
     reopen("draft")
     if let r = press() {
         holdFor(0.5); r.heard("only provisional")
-        now += 0.5; chat.holdRelease()
+        now += 0.5; chat.holdRelease(at: now)
         check("last words: provisional words at the release are committed and sent", texts() == ["draft only provisional"], "\(texts())")
     } else { check("last words: a run (provisional)", false) }
 
@@ -209,7 +221,7 @@ final class HoldJob {
               r.stopped == 1 && r.graceful == 0 && m.dictation == .off && field?.string == "Draft I had typed before" && m.field == "Draft I had typed before" && texts().isEmpty && !m.holding && chat.hold.phase == .idle && chat.isOpen,
               "\(String(describing: field?.string)) \(r.stopped) \(r.graceful) \(texts())")
         check("esc: the note says Cancelled. Nothing was sent. and clears itself after two seconds", note() == "Cancelled. Nothing was sent." && jobs.contains { $0.live && $0.delay == 2 } && { fire(2); return note() == nil }())
-        now += 1; chat.holdRelease()
+        now += 1; chat.holdRelease(at: now)
         check("esc: letting go afterwards does nothing", texts().isEmpty && m.field == "Draft I had typed before")
         check("esc: the next Esc is Esc as ever (nothing is taken)", !chat.holdTakes(esc))
     } else { check("esc: a run", false) }
@@ -217,7 +229,7 @@ final class HoldJob {
     if let r = press() {
         let esc = event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}")
         check("esc: before 0.35 s (a tap's moment) Esc is not taken: it is Esc as ever (the first one ends voice input)", !chat.holdTakes(esc) && chat.hold.phase == .pressed)
-        now += 0.1; chat.holdRelease(); m.dictate(false); _ = r
+        now += 0.1; chat.holdRelease(at: now); m.dictate(false); _ = r
     } else { check("esc: a run (tap)", false) }
 
     // other keys do nothing while holding
@@ -228,11 +240,107 @@ final class HoldJob {
         let repeatD = event(.keyDown, .command, dKey, repeating: true)
         check("keys: while holding every other key is taken and does nothing (a letter, ⌘V, Return, the key's own repeat)", [x, cmdV, ret, repeatD].allSatisfy { chat.holdTakes($0) })
         check("keys: …nothing changed: still holding, the field as it was, nothing sent", chat.hold.phase == .holding && m.holding && field?.string == "draft" && texts().isEmpty && r.stopped == 0)
-        r.said("ok"); now += 1; chat.holdRelease()
+        r.said("ok"); now += 1; chat.holdRelease(at: now)
         check("keys: …and the hold still sends on release", texts() == ["draft ok"])
     } else { check("keys: a run", false) }
     reopen("draft")
     check("keys: with no hold under way no key is taken (a letter, Esc)", !chat.holdTakes(event(.keyDown, [], UInt16(kVK_ANSI_X), chars: "x")) && !chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}")))
+
+    // the first 0.35 s (the press, not yet a hold): every key but Esc is taken too, so ⌘⌫, ⌘V or ⌘Z can't edit the field and pass as "heard"
+    reopen("draft")
+    if let r = press() {
+        let cmdV = event(.keyDown, .command, UInt16(kVK_ANSI_V), chars: "v"), cmdBack = event(.keyDown, .command, UInt16(kVK_Delete), chars: "\u{7f}")
+        let cmdZ = event(.keyDown, .command, UInt16(kVK_ANSI_Z), chars: "z"), x = event(.keyDown, [], UInt16(kVK_ANSI_X), chars: "x")
+        check("press: in the first 0.35 s ⌘V, ⌘⌫, ⌘Z and a letter are taken (Esc is not: it is Esc as ever)",
+              [cmdV, cmdBack, cmdZ, x].allSatisfy { chat.holdTakes($0) } && !chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}")))
+        m.dictate(false); _ = r
+    } else { check("press: a run", false) }
+    // "heard" is voice-delivered words only: a field changed some other way during the hold is not
+    reopen("draft")
+    if let r = press() {
+        holdFor(0.5); m.field = "draft edited some other way"; spin(0.15)
+        now += 0.5; chat.holdRelease(at: now)
+        check("heard: a field that changed in a hold with no word delivered by voice (a paste, an undo) sends nothing and is left as it is",
+              texts().isEmpty && m.field == "draft edited some other way" && note() == "Heard nothing. Nothing was sent." && r.stopped == 1, "\(texts()) \(m.field.debugDescription)")
+    } else { check("heard: a run", false) }
+    reopen("draft")
+    if let r = press() {
+        holdFor(0.5); r.said("real words"); m.field = "draft real words and a paste"; spin(0.1)
+        now += 0.5; chat.holdRelease(at: now)
+        check("heard: words delivered by voice send the field as it is then", texts() == ["draft real words and a paste"], "\(texts())")
+    } else { check("heard: a run (voice)", false) }
+
+    // ⌘ let go before D: D's auto-repeat must not type "d"s into the field
+    reopen("draft")
+    if let r = press() {
+        holdFor(0.5); r.said("done")
+        chat.holdSees(event(.flagsChanged, [], UInt16(kVK_Command)))
+        let dDown = event(.keyDown, [], dKey, repeating: true)
+        check("release: ⌘ let go first ends the hold and sends, and D's auto-repeat is taken until D's key-up (no \"d\"s in the field)",
+              texts() == ["draft done"] && chat.holdTakes(dDown) && chat.holdTakes(dDown) && !chat.holdTakes(event(.keyDown, [], UInt16(kVK_ANSI_X), chars: "x")),
+              "\(texts())")
+        chat.holdSees(event(.keyUp, [], dKey))
+        check("release: …D's key-up ends it: a key down of D is D again", !chat.holdTakes(dDown) && !chat.hold.trailing)
+    } else { check("release: a run (trailing)", false) }
+    reopen("draft")
+    if let r = press() {
+        holdFor(0.5); r.said("done")
+        chat.holdSees(event(.flagsChanged, [], UInt16(kVK_Command)))
+        check("release: the auto-repeat is taken for at most a second (the cap is a scheduled job)", chat.holdTakes(event(.keyDown, [], dKey, repeating: true)) && jobs.contains { $0.live && $0.delay == QuickChat.holdTail })
+        fire(QuickChat.holdTail)
+        check("release: …and after it D types again", !chat.holdTakes(event(.keyDown, [], dKey, repeating: true)) && !chat.hold.trailing)
+    } else { check("release: a run (cap)", false) }
+
+    // the note row is one row from the hold's note to the outcome's (no gap, nothing added and removed twice)
+    reopen("draft")
+    if let r = press() {
+        holdFor(0.5)
+        var seen: [String?] = [note()]
+        r.said("words"); now += 0.5; chat.holdRelease(at: now); seen.append(note())
+        fire(1.5); seen.append(note())
+        check("note: one row from the hold's note to Sent and then none: Listening…, Sent, nothing (never a moment without it between)",
+              seen == ["Listening · let go to send · Esc cancels", "Sent", nil], "\(seen)")
+    } else { check("note: a run (one row)", false) }
+    check("note: an outcome shows before the hold's own note (the row is not given up in between)",
+          { m.holding = true; m.voiceFlash = .cancelled; defer { m.holding = false; m.voiceFlash = nil }; return note() == "Cancelled. Nothing was sent." }())
+    check("note: a send that could not go says so in plain words",
+          QCVoiceFlash.refused.words == "Couldn't send it. Your words are still in the field." && QCVoiceFlash.refused.tone == .notice)
+
+    // Dictation's late words: after Esc or after the send, a word it writes late is taken out again at its exit notice
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    field?.insertText(" gone", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}"))
+    field?.insertText(" late word", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    chat.dictationExited(); spin(0.1)
+    check("late: a word Dictation writes after Esc is taken out again at its exit notice (the draft is what it was)", m.field == "draft" && texts().isEmpty, "\(m.field.debugDescription)")
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    field?.insertText(" spoken", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    now += 0.5; chat.holdRelease(at: now)
+    field?.insertText(" late", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    chat.dictationExited(); spin(0.1)
+    check("late: …and after the send (the field is empty again, not holding a late word)", texts() == ["draft spoken"] && m.field.isEmpty, "\(texts()) \(m.field.debugDescription)")
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}"))
+    field?.insertText(" typed by me", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_ANSI_X), chars: "x"))          // their key: the field is theirs again
+    chat.dictationExited(); spin(0.1)
+    check("late: a key of the person's before the exit notice ends the guard (what they typed stays)", m.field == "draft typed by me", "\(m.field.debugDescription)")
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    holdFor(0.5)
+    _ = chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}"))
+    check("late: the guard is a second at most (a scheduled job)", jobs.contains { $0.live && $0.delay == QuickChat.holdTail })
+    fire(QuickChat.holdTail)
+    field?.insertText(" much later", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
+    chat.dictationExited(); spin(0.1)
+    check("late: …after it the exit notice changes nothing", m.field == "draft much later", "\(m.field.debugDescription)")
+    mode = .auto
 
     // the panel's own routing: ⌘D down (and its repeat) comes through performKeyEquivalent, Esc through sendEvent
     reopen("draft")
@@ -264,7 +372,7 @@ final class HoldJob {
         check("focus: the chat losing the keyboard while holding cancels: nothing is sent, the field is what it was, voice input has stopped",
               texts().isEmpty && m.field == "Draft I had typed before" && r.stopped >= 1 && m.dictation == .off && chat.hold.phase == .idle && !m.holding && note() == "Cancelled. Nothing was sent.",
               "\(texts()) \(m.field.debugDescription) \(r.stopped) \(m.dictation) \(String(describing: note()))")
-        p.makeKey(); p.focusField(); now += 1; chat.holdRelease()
+        p.makeKey(); p.focusField(); now += 1; chat.holdRelease(at: now)
         check("focus: a release afterwards does nothing", texts().isEmpty)
     } else { check("focus: a run", false) }
     reopen("draft")
@@ -283,7 +391,7 @@ final class HoldJob {
     if let r = press() {
         holdFor(0.5); r.said("typed over"); m.dictate(false)
         check("focus: voice input ended by something else (the mic button) during a hold: no hold any more, and the release sends nothing", chat.hold.phase == .idle && !m.holding)
-        now += 1; chat.holdRelease()
+        now += 1; chat.holdRelease(at: now)
         check("focus: …the release after it does nothing", texts().isEmpty && m.field == "draft typed over")
     } else { check("focus: a run (mic button)", false) }
 
@@ -315,7 +423,7 @@ final class HoldJob {
 
     // ── Dictation (macOS) as the engine ────────────────────────────────────────────────────────────────────────────────────
     reopen("draft"); mode = .dictation
-    chat.dictateKey(isRepeat: false, keyCode: dKey)
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
     spinUntil(5) { !dictationSent.isEmpty }
     chat.dictationEntered(); spin(0.05)
     check("dictation: the press starts Dictation (macOS) for the field and is watched", dictationSent.first?.0 == QCDictation.start && runs.isEmpty && chat.hold.phase == .pressed && m.dictation == .on,
@@ -323,26 +431,26 @@ final class HoldJob {
     holdFor(0.5)
     check("dictation: held, the hold is on (the note, the lit key) with Dictation as the engine", chat.hold.phase == .holding && note() == "Listening · let go to send · Esc cancels")
     field?.insertText(" spoken by dictation", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
-    now += 0.5; chat.holdRelease()
+    now += 0.5; chat.holdRelease(at: now)
     check("dictation: the message has what was typed and what Dictation said", texts() == ["draft spoken by dictation"] && m.dictation == .off, "\(texts()) \(m.dictation)")
     reopen("draft"); mode = .dictation
-    chat.dictateKey(isRepeat: false, keyCode: dKey); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
     holdFor(0.5)
     field?.insertText(" gone", replacementRange: NSRange(location: NSNotFound, length: 0)); spin(0.1)
     check("dictation: Esc while holding drops what Dictation wrote, the draft is back, nothing is sent", chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}")) && m.field == "draft" && texts().isEmpty && m.dictation == .off,
           "\(m.field.debugDescription) \(texts())")
     // Dictation listens a moment longer so the last words land
     reopen("draft"); mode = .dictation; QuickChat.holdSettle = 0.25
-    chat.dictateKey(isRepeat: false, keyCode: dKey); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
     holdFor(0.5)
     let late = field
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { late?.insertText(" last words", replacementRange: NSRange(location: NSNotFound, length: 0)) }
-    let t0 = Date(); now += 0.5; chat.holdRelease()
+    let t0 = Date(); now += 0.5; chat.holdRelease(at: now)
     check("dictation: it listens a moment longer after the release (the settle), and words that come in during it are in the message", Date().timeIntervalSince(t0) >= 0.24 && texts() == ["draft last words"], "\(Date().timeIntervalSince(t0)) \(texts())")
     QuickChat.holdSettle = 0
     // Dictation that never started: nothing to hold
     reopen("draft"); mode = .dictation; QCDictation.isOff = { true }
-    chat.dictateKey(isRepeat: false, keyCode: dKey); spin(0.2)
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spin(0.2)
     holdFor(0.5)
     check("dictation: Dictation turned off (it never started): no hold (the 0.35 s finds nothing to hold), nothing is sent", chat.hold.phase == .idle && !m.holding && texts().isEmpty && m.dictation == .off, "\(chat.hold.phase) \(m.dictation)")
     QCDictation.isOff = { false }

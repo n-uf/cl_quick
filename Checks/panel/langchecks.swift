@@ -8,7 +8,7 @@
 
 import AppKit
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 @MainActor func voiceLanguageChecks() {
     let passedBefore = passed, failedBefore = failed
@@ -119,6 +119,32 @@ import quick_ui
             && QCVoiceLanguageWords.dictationLine == "Dictation speaks the language it is set to in System Settings."
             && QCVoiceLanguageWords.openDictation == "Open Dictation settings…")
 
+    // the engine line at the window's least width: the three keys and the pop-up (drawn as the live key is, at its own size) stay inside
+    // the Chat card's control column (406 pt at 585 pt, measured from the page's picture), for the longest names and the widest letters
+    do {
+        let look = QCVoiceInputLook(legend: .white, trackLegend: .gray, legendShadow: .clear, legendShadowY: 0, note: .gray, link: .gray)
+        func width<V: View>(_ v: V) -> CGFloat { NSHostingView(rootView: v).fittingSize.width }
+        let keys = width(QCVoiceInputPicker(choice: .automatic, availability: QCVoiceInputAvailability(), look: look, track: Color.clear, key: Color.clear, pick: { _ in }))
+        func pop(_ shown: QCVoiceLanguageShown?) -> CGFloat {
+            width(QCVoiceLanguagePopUp(shown: shown, current: nil, list: QCVoiceLanguageList(), engine: .automatic, look: look, asPicture: true,
+                                       key: { Color.clear }, pick: { _ in }, openDictation: {}))
+        }
+        func shown(_ short: String) -> QCVoiceLanguageShown { QCVoiceLanguageShown(name: short, short: short, code: "XX", dictation: false) }
+        let cases: [(String, QCVoiceLanguageShown?)] = [
+            ("Follow keyboard", nil), ("Portuguese (BR)", QCVoiceLanguages.shown(QCVoiceLanguage(id: "pt-BR", group: .onThisMac), dictation: false)),
+            ("Norwegian Bokmål", QCVoiceLanguages.shown(QCVoiceLanguage(id: "nb", group: .dictation), dictation: true)),
+            ("Chinese (CN)", QCVoiceLanguages.shown(QCVoiceLanguage(id: "zh-CN", group: .onThisMac), dictation: false)),
+            ("fifteen widest", shown("WWWWWWWWWWWWWWW")), ("longer than the limit", shown("WWWWWWWWWWWWWWWWWWWWWWWW"))]
+        let widths = cases.map { ($0.0, keys + 8 + pop($0.1)) }
+        check("line: the engine keys and the language pop-up stay on the line at the window's least width (≤ 406 pt) for the longest names and the widest letters",
+              keys > 200 && widths.allSatisfy { $0.1 <= 406 }, "keys \(keys) \(widths)")
+        print("NOTE engine line widths at 585 pt (limit 406): keys \(keys), \(widths.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))")
+        func ideal(_ s: String) -> CGFloat { width(Text(s).font(.system(size: 11, weight: .semibold)).lineLimit(1).fixedSize()) }
+        check("line: the words' room (94 pt) holds \"Follow keyboard\", \"Portuguese (BR)\" and \"Chinese (CN)\" whole; the longest names are cut, not overflowed",
+              ["Follow keyboard", "Portuguese (BR)", "Chinese (CN)", "Spanish (ES)", "English (UK)"].allSatisfy { ideal($0) <= QCVoiceLanguageWords.keyWidth },
+              "\(["Follow keyboard", "Portuguese (BR)", "Chinese (CN)"].map { ideal($0) })")
+    }
+
     // ── names, the mic's code and tooltip, the listening note, Dictation's own language ────────────────────────────────────
     check("words: names in English (English (United Kingdom), Ukrainian) and the short key label (English (UK), Portuguese (BR))",
           QCVoiceLanguages.name("en-GB") == "English (United Kingdom)" && QCVoiceLanguages.name("uk") == "Ukrainian"
@@ -154,8 +180,20 @@ import quick_ui
           noteLine == QCVoiceInputLine(text: "Dictation is set to English (UK), not Ukrainian.", fix: .dictation)
             && QCVoiceInputWords.line(.automatic, QCVoiceInputAvailability(onThisMac: .language("Ukrainian")), languageNote: "Dictation is set to English (UK), not Ukrainian.")
                 == QCVoiceInputLine(text: "Dictation is set to English (UK), not Ukrainian.", fix: .dictation)
-            && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .language("Ukrainian")), languageNote: "x").text.hasPrefix("On this Mac isn't available")
-            && !QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .language("Ukrainian")), languageNote: "x").text.contains("x"))
+            && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .language("Ukrainian")), languageNote: "Dictation is set to English (UK), not Ukrainian.")
+                == QCVoiceInputLine(text: "Dictation is set to English (UK), not Ukrainian.", fix: .dictation)
+            && QCVoiceInputWords.line(.onThisMac, QCVoiceInputAvailability(onThisMac: .language("Ukrainian"))).text == "On this Mac isn't available for Ukrainian. Using macOS Dictation instead.")
+    // whenever the fixed language really falls back to Dictation the note is said, whatever the reason
+    let noUk = QCVoiceInputAvailability(onThisMac: .language("Ukrainian")), toDownload = QCVoiceInputAvailability(needsDownload: true)
+    check("note: also when On this Mac can't have the language (a Dictation-group language under the On this Mac key, a language to download under Automatic, an older macOS, a refused microphone)",
+          QCVoiceLanguages.dictationNote(uk, engine: .onThisMac, own: ["en_GB"], availability: noUk) == "Dictation is set to English (UK), not Ukrainian."
+            && QCVoiceLanguages.dictationNote(esES, engine: .automatic, own: ["en_GB"], availability: toDownload) == "Dictation is set to English (UK), not Spanish (ES)."
+            && QCVoiceLanguages.dictationNote(enGB, engine: .automatic, own: ["de_DE"], availability: QCVoiceInputAvailability(onThisMac: .oldMacOS)) != nil
+            && QCVoiceLanguages.dictationNote(enGB, engine: .onThisMac, own: ["de_DE"], availability: QCVoiceInputAvailability(onThisMac: .microphone)) != nil)
+    check("note: …and not when On this Mac has it (installed, or Dictation off so On this Mac is used)",
+          QCVoiceLanguages.dictationNote(enGB, engine: .automatic, own: ["de_DE"], availability: QCVoiceInputAvailability()) == nil
+            && QCVoiceLanguages.dictationNote(enGB, engine: .onThisMac, own: ["de_DE"], availability: QCVoiceInputAvailability()) == nil
+            && QCVoiceLanguages.dictationNote(esES, engine: .onThisMac, own: ["en_GB"], availability: toDownload) == nil)
     check("note: Dictation's own language is read only through a plain list of language identifiers (an odd value is not read)",
           QCDictation.isLanguageID("en_GB") && !QCDictation.isLanguageID("English") && !QCDictation.isLanguageID("") && !QCDictation.isLanguageID("en_GB; rm"))
 
