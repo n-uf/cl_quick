@@ -136,7 +136,8 @@ enum WaitingMerge {
                 if r.isQuestion {
                     let place = WaitingWords.place(entrypoint: b?.entrypoint ?? "cli")
                     let row = questionRow(r, id: id, place: place, since: r.time, said: said, actions: nil, note: nil)
-                    entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: place, request: r.id, digest: r.digest,
+                    // (the binding's digest is the row's: nil for a read-only question, so no answer can be bound to it)
+                    entries.append((r.time, row, WaitingBinding(profile: p.id, session: r.session, place: place, request: r.id, digest: row.digest,
                                                                 pid: r.claudePid, tty: r.tty, since: max(r.time, b?.since ?? r.time))))
                     continue
                 }

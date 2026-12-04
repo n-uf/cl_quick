@@ -509,6 +509,14 @@ final class WaitingModel: ObservableObject {
             say("That question changed after it was shown, so it wasn't answered. Look at it again in the session.")
             return
         }
+        // defence in depth (the row's own digest is nil unless it is live): a read-only question (a Claude app session, a question the kit
+        // can't answer, an option the mask would change) is never answered, whatever digest comes with the click
+        guard WaitingQuestionText.answerable(r), b.place == .terminal else {
+            states[id] = WaitingRowValue.ActionState.none
+            recomputeLocked()
+            say("This question can't be answered from here. Answer it in the session.")
+            return
+        }
         // the answers in the session's words, by the kit, from this request's own questions: a place that isn't an option, a count that
         // differs or a text the helper wouldn't take is refused here, nothing written
         guard let words = Self.answerWords(r, given) else {
@@ -518,7 +526,9 @@ final class WaitingModel: ObservableObject {
             return
         }
         states[id] = .sending
-        sentWords[id] = words.joined(separator: " / ")
+        // (what the row says of the answer is drawn through the kit's display text and the mask, never the raw words: a right-to-left
+        // override in a label or a typed text must not reorder the line)
+        sentWords[id] = words.map { WaitingMask.text(Waiting.Ask.Display.make($0).summary) }.joined(separator: " / ")
         recomputeLocked()
         if s.listener.answer(id: rid, answers: words) {
             states[id] = .sent

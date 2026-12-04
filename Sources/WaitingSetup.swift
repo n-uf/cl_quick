@@ -127,9 +127,11 @@ enum WaitingSetup {
 
     /// The helper on disk is exactly the one the vendored kit writes (a plain, owner-only, runnable file with its text).
     static func askHelperIsCurrent(_ path: String) -> Bool {
+        // (looked at without following a link first: a link, or a file with another name too, is never "current"; the kit's writeHelper then
+        // replaces it by renaming a new file over the path, never writing through it)
         var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_nlink == 1, (st.st_mode & 0o777) == 0o700 else { return false }
         return FileManager.default.contents(atPath: path) == Data(Waiting.Ask.helperScript.utf8)
-            && lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && (st.st_mode & 0o777) == 0o700
     }
 
     /// An ask helper written by an older cl_quick (before the kit's helper could ask a question) is rewritten to the current one, the same way
