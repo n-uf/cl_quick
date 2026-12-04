@@ -231,7 +231,8 @@ extension WaitingListState {
         guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
         var f = form(row.id)
         f.typed[q] = text
-        if text.unicodeScalars.contains(where: { !$0.properties.isWhitespace }) { f.typedOn.insert(q) } else { f.typedOn.remove(q) }
+        // (words, or characters that can't go, make it the answer, and then say why it can't; only empty or white space gives the choice back)
+        if waitingTypedCheck(text) == .blank { f.typedOn.remove(q) } else { f.typedOn.insert(q) }
         f.current = q
         forms[row.id] = f
     }
