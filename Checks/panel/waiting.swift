@@ -21,7 +21,7 @@ import quick_ui
                                          folderPath: "/Users/sample/work/website", mode: "asks before changes")
     func perm(_ id: String, _ folder: String, _ sum: String, _ wait: String, profile: String? = "Main", place: Row.Place = .terminal,
               detail: WaitingDetailValue? = shortDetail, actions: Row.ActionState = .ready, full: Bool = false, warning: String? = nil) -> Row {
-        Row(id: id, folder: folder, profile: profile, place: place, kind: .permission, waitingFor: wait, summary: sum, detail: detail, actions: actions, needsFullView: full, warning: warning)
+        Row(id: id, folder: folder, profile: profile, place: place, kind: .permission, waitingFor: wait, summary: sum, detail: detail, actions: actions, needsFullView: full, warning: warning, digest: "d-" + id)
     }
     let npm = perm("w1", "website", "npm test", "12 min")
     let edit = perm("a1", "api", "Edit src/app.ts  +24 −16", "7 min")
@@ -128,7 +128,8 @@ import quick_ui
           waitingShortPath("/Users/sample/work/website"))
     check("waiting keys: ↑ ↓ Return Space Esc, the keypad's Enter too, nothing else",
           waitingKey(forKeyCode: 126) == .up && waitingKey(forKeyCode: 125) == .down && waitingKey(forKeyCode: 36) == .open && waitingKey(forKeyCode: 76) == .open
-          && waitingKey(forKeyCode: 49) == .toggle && waitingKey(forKeyCode: 53) == .escape && waitingKey(forKeyCode: 0) == nil && waitingKey(forKeyCode: 51) == nil)
+          && waitingKey(forKeyCode: 49) == .toggle && waitingKey(forKeyCode: 53) == .escape && waitingKey(forKeyCode: 0) == nil
+          && waitingKey(forKeyCode: 1) == .showAll && waitingKey(forKeyCode: 51) == .clear)
 
     // ── the list's state: paging, the keyboard, the click guard ──────────────────────────────────────────────────────
     var st = WaitingListState(open: true)
@@ -183,6 +184,158 @@ import quick_ui
     check("waiting allow: whatever needsFullView says, a closed row's Allow is off (its line is cut at about 45 characters): the row must be opened and shown whole",
           !WaitingListState(open: true).allowEnabled(npm) && WaitingListState(open: true, expanded: "w1").allowEnabled(npm))
     check("waiting list: opening another row lets go of the first one's full box", { var c = WaitingListState(open: true, expanded: "w3", fullShown: ["w3"]); c.toggleExpanded("w1"); return c.expanded == "w1" && c.fullShown.isEmpty }())
+
+    // ── the answer keys (⌘↩ Allow, ⌘⌫ Deny, S, ⌫), as plain values and the checks' own clock: no key event, no window ────────
+    do {
+        func dperm(_ id: String, _ digest: String?, detail: WaitingDetailValue? = shortDetail, warning: String? = nil, actions: Row.ActionState = .ready, note: String? = nil) -> Row {
+            Row(id: id, folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "1 min", summary: "npm test", detail: detail, actions: actions,
+                warning: warning, digest: digest, note: note)
+        }
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)          // (the checks' own clock: a small epoch keeps the sums exact)
+        let cmd: NSEvent.ModifierFlags = .command
+        // the key table: exactly ⌘ for the chords; no bare key and no letter allows or denies
+        check("waiting answer keys: ⌘↩ (and the keypad's ⌘Enter) is Allow, ⌘⌫ is Deny, by key code",
+              waitingKey(forKeyCode: 36, flags: cmd) == .allow && waitingKey(forKeyCode: 76, flags: cmd) == .allow && waitingKey(forKeyCode: 51, flags: cmd) == .deny)
+        check("waiting answer keys: ⌥⌘↩, ⇧⌘↩, ⌃⌘↩, ⌥⌘⌫ and ⇧⌘⌫ are not the chords; ⌘ and another key (S, A, D, space) is no key of the list",
+              [NSEvent.ModifierFlags]([[.command, .option], [.command, .shift], [.command, .control]]).allSatisfy { waitingKey(forKeyCode: 36, flags: $0) == nil && waitingKey(forKeyCode: 51, flags: $0) == nil }
+              && waitingKey(forKeyCode: 1, flags: cmd) == nil && waitingKey(forKeyCode: 0, flags: cmd) == nil && waitingKey(forKeyCode: 2, flags: cmd) == nil && waitingKey(forKeyCode: 49, flags: cmd) == nil)
+        let bare: [NSEvent.ModifierFlags] = [[], .shift]
+        check("waiting answer keys: with no ⌘, no key code from 0 to 127 is Allow or Deny (Return is Open, a letter is nothing: A and D included)",
+              (0..<128).allSatisfy { c in bare.allSatisfy { f in let k = waitingKey(forKeyCode: UInt16(c), flags: f); return k != .allow && k != .deny } }
+              && waitingKey(forKeyCode: 36) == .open && waitingKey(forKeyCode: 0) == nil && waitingKey(forKeyCode: 2) == nil)
+        check("waiting answer keys: S and ⌫ take no modifier", waitingKey(forKeyCode: 1, flags: .shift) == nil && waitingKey(forKeyCode: 51, flags: .shift) == nil && waitingKey(forKeyCode: 1, flags: .option) == nil)
+        check("waiting answer keys: a held key does not repeat (only ↑ ↓ do): Return, Space, S, ⌫, Allow, Deny, Esc act once",
+              WaitingKey.allCases.allSatisfy { waitingKeyActs($0, isRepeat: false) } && waitingKeyActs(.up, isRepeat: true) && waitingKeyActs(.down, isRepeat: true)
+              && [WaitingKey.open, .toggle, .escape, .allow, .deny, .showAll, .clear].allSatisfy { !waitingKeyActs($0, isRepeat: true) })
+
+        // a request of 34 lines, shown 6: the chord does nothing but say why
+        let big = dperm("w3", "dig-big", detail: scriptDetail)
+        var closed = WaitingListState(open: true, selected: "w3")
+        check("waiting answer keys: on a closed row ⌘↩ and ⌘⌫ do nothing (no answer, no click mark, no line)",
+              closed.handle(.allow, [big], now: t0) == nil && closed.handle(.deny, [big], now: t0) == nil && closed.clicked.isEmpty && closed.quiet == nil && closed.hold == nil)
+        var capped = WaitingListState(open: true, selected: "w3", expanded: "w3")
+        check("waiting answer keys: on an opened row with lines still hidden ⌘↩ does nothing but set the quiet line (\"Read it all first…\")",
+              capped.handle(.allow, [big], now: t0) == nil && capped.clicked.isEmpty && capped.hold == nil && capped.quiet == WaitingMetrics.readFirst
+              && WaitingMetrics.readFirst == "Read it all first. Allow and Deny work once every line is shown.", capped.quiet ?? "nil")
+        check("waiting answer keys: …⌘⌫ the same, and any other key clears the line",
+              capped.handle(.deny, [big], now: t0) == nil && capped.clicked.isEmpty && capped.quiet == WaitingMetrics.readFirst
+              && { _ = capped.handle(.up, [big], now: t0); return capped.quiet == nil }())
+        check("waiting answer keys: …a warned 34-line request starts no hold before every line is shown", { var c = WaitingListState(open: true, selected: "w3", expanded: "w3"); let w = dperm("w3", "d", detail: scriptDetail, warning: "Force push"); return c.handle(.allow, [w], now: t0) == nil && c.hold == nil && c.quiet != nil }())
+        check("waiting answer keys: S shows all the lines of the opened row, and then the line is gone and the chord answers",
+              { _ = capped.handle(.allow, [big], now: t0); let a = capped.handle(.showAll, [big], now: t0); return a == nil && capped.fullShown.contains("w3") && capped.quiet == nil && capped.fullVisible(big) }()
+              && capped.handle(.allow, [big], now: t0) == .allow("w3", "dig-big") && capped.clicked == ["w3"])
+        check("waiting answer keys: S on a closed row, or on a request that is whole already, does nothing",
+              { var c = WaitingListState(open: true, selected: "w3"); _ = c.handle(.showAll, [big], now: t0); var d = WaitingListState(open: true, selected: "w1", expanded: "w1"); _ = d.handle(.showAll, [dperm("w1", "d")], now: t0); return c.fullShown.isEmpty && d.fullShown.isEmpty }())
+
+        // a whole request: Allow and Deny are one chord each; Return is Open
+        let one = dperm("w1", "dig-one"), two = dperm("w2", "dig-two")
+        var open1 = WaitingListState(open: true, selected: "w1", expanded: "w1")
+        check("waiting answer keys: Return is Open for the chosen row, never Allow, even on an opened row with its whole request on screen",
+              open1.handle(.open, [one, two], now: t0) == .open("w1") && open1.clicked.isEmpty && open1.hold == nil)
+        check("waiting answer keys: ⌘↩ on the opened row with the whole request on screen is Allow for that row with the digest it was drawn with; the row says Sending… and the ring moves to the next row",
+              open1.handle(.allow, [one, two], now: t0) == .allow("w1", "dig-one") && open1.clicked == ["w1"] && open1.effectiveActions(one) == .sending && open1.selected == "w2")
+        check("waiting answer keys: a second ⌘↩ answers nothing (one answer per row: the ring is elsewhere, and the row has been clicked)",
+              open1.handle(.allow, [one, two], now: t0) == nil && { var c = WaitingListState(open: true, selected: "w1", expanded: "w1", clicked: ["w1"]); return c.handle(.allow, [one, two], now: t0) == nil && c.handle(.deny, [one, two], now: t0) == nil }())
+        var den = WaitingListState(open: true, selected: "w1", expanded: "w1")
+        check("waiting answer keys: ⌘⌫ is Deny for that row with its digest, one chord, and the ring moves on", den.handle(.deny, [one, two], now: t0) == .deny("w1", "dig-one") && den.selected == "w2" && den.clicked == ["w1"])
+        check("waiting answer keys: ⌘⌫ on a warned request is one chord too (no hold for Deny)", { var c = WaitingListState(open: true, selected: "w1", expanded: "w1"); return c.handle(.deny, [dperm("w1", "dig-w", warning: "Force push")], now: t0) == .deny("w1", "dig-w") }())
+        // the ring on another row than the opened one: the key is for the chosen row, and that one is not opened
+        check("waiting answer keys: the chord is for the chosen row only, and only if it is the opened one (an opened row elsewhere takes nothing)",
+              { var c = WaitingListState(open: true, selected: "w2", expanded: "w1"); return c.handle(.allow, [one, two], now: t0) == nil && c.handle(.deny, [one, two], now: t0) == nil && c.clicked.isEmpty }())
+        check("waiting answer keys: a question, a finished row, an ask answered elsewhere, a row with a note and a row without a digest take no chord",
+              { () -> Bool in
+                  let q = Row(id: "q1", folder: "d", place: .claudeApp, kind: .question, waitingFor: "1", summary: "?", detail: shortDetail, actions: .none, digest: "dq")
+                  let f = Row(id: "f1", folder: "d", place: .terminal, kind: .finished, waitingFor: "1", summary: "done", detail: shortDetail, actions: .none, digest: "df")
+                  let el = Row(id: "e1", folder: "d", place: .elsewhere, kind: .permission, waitingFor: "1", summary: "x", detail: shortDetail, actions: .ready, digest: "de")
+                  let nt = dperm("n1", "dn", note: "Couldn't open that window"), nd = dperm("n2", nil), sent = dperm("n3", "d3", actions: .sent)
+                  return [q, f, el, nt, nd, sent].allSatisfy { r in var c = WaitingListState(open: true, selected: r.id, expanded: r.id); return c.handle(.allow, [r], now: t0) == nil && c.handle(.deny, [r], now: t0) == nil && c.clicked.isEmpty && c.hold == nil }
+              }())
+        check("waiting answer keys: a closed list takes no chord", { var c = WaitingListState(selected: "w1", expanded: "w1"); return c.handle(.allow, [one], now: t0) == nil && c.handle(.deny, [one], now: t0) == nil && c.clicked.isEmpty }())
+
+        // the digest: a request that changed under the row is never answered by a key meant for the old one
+        let warned = dperm("w9", "dig-a", warning: "Force push")
+        var hold = WaitingListState(open: true, selected: "w9", expanded: "w9")
+        check("waiting hold: ⌘↩ on a warned request does not allow at once: it starts a hold on the digest drawn", hold.handle(.allow, [warned], now: t0) == nil && hold.hold == WaitingHold(id: "w9", digest: "dig-a", since: t0) && hold.clicked.isEmpty)
+        check("waiting hold: the fill runs with the clock: 0 at the press, half at 0.3 s, full at 0.6 s", hold.holdFill(now: t0) == 0 && abs((hold.holdFill(now: t0.addingTimeInterval(0.3)) ?? -1) - 0.5) < 1e-6 && hold.holdFill(now: t0.addingTimeInterval(0.6)) == 1 && hold.holdFill(now: t0.addingTimeInterval(5)) == 1)
+        check("waiting hold: held for less than 0.6 s it allows nothing (0, 0.3 and 0.599 s)", [0.0, 0.3, 0.599].allSatisfy { hold.tick([warned], now: t0.addingTimeInterval($0), held: true) == nil } && hold.hold != nil && hold.clicked.isEmpty)
+        check("waiting hold: a second press (a repeat the catcher let through, say) neither restarts nor allows it", hold.handle(.allow, [warned], now: t0.addingTimeInterval(0.4)) == nil && hold.hold?.since == t0)
+        check("waiting hold: held to 0.6 s on the same request it allows, with the digest it started on; the ring moves on, the row says Sending…",
+              hold.tick([warned], now: t0.addingTimeInterval(0.6), held: true) == .allow("w9", "dig-a") && hold.hold == nil && hold.clicked == ["w9"] && hold.effectiveActions(warned) == .sending)
+        check("waiting hold: after it allowed, a late tick allows nothing again", hold.tick([warned], now: t0.addingTimeInterval(0.7), held: true) == nil)
+        var early = WaitingListState(open: true, selected: "w9", expanded: "w9")
+        _ = early.handle(.allow, [warned], now: t0)
+        check("waiting hold: letting go early cancels it, and a later tick, even past 0.6 s, allows nothing", early.tick([warned], now: t0.addingTimeInterval(0.3), held: false) == nil && early.hold == nil
+              && early.tick([warned], now: t0.addingTimeInterval(1), held: true) == nil && early.clicked.isEmpty)
+        var changedMid = WaitingListState(open: true, selected: "w9", expanded: "w9")
+        _ = changedMid.handle(.allow, [warned], now: t0)
+        let swapped = dperm("w9", "dig-b", warning: "Force push")
+        check("waiting hold: a request that changed while ⌘↩ was held (another digest) is refused and the row says so; nothing is answered",
+              changedMid.tick([swapped], now: t0.addingTimeInterval(0.7), held: true) == nil && changedMid.hold == nil && changedMid.clicked.isEmpty && changedMid.quiet == WaitingMetrics.changed)
+        var changedRec = WaitingListState(open: true, selected: "w9", expanded: "w9")
+        _ = changedRec.handle(.allow, [warned], now: t0)
+        changedRec.reconcile([swapped])
+        check("waiting hold: the list's own look at changed rows lets go of the hold too, and a row that left does as well", changedRec.hold == nil && { var c = WaitingListState(open: true, selected: "w9", expanded: "w9"); _ = c.handle(.allow, [warned], now: t0); c.reconcile([one]); return c.hold == nil }())
+        for (name, move) in [("another row chosen", { (c: inout WaitingListState) in c.selected = "w2" }), ("the row closed", { (c: inout WaitingListState) in c.expanded = nil }),
+                             ("↓", { (c: inout WaitingListState) in _ = c.handle(.down, [warned, two], now: t0.addingTimeInterval(0.1)) }), ("Esc", { (c: inout WaitingListState) in _ = c.handle(.escape, [warned, two], now: t0.addingTimeInterval(0.1)) })] {
+            var c = WaitingListState(open: true, selected: "w9", expanded: "w9")
+            _ = c.handle(.allow, [warned, two], now: t0); move(&c)
+            check("waiting hold: \(name) cancels the hold, and 0.6 s later nothing is allowed", c.hold == nil && c.tick([warned, two], now: t0.addingTimeInterval(0.7), held: true) == nil && c.clicked.isEmpty)
+        }
+        // a new request in the same row (the same id, another digest) is a request nobody has read: the row closes and its lines hide again
+        var fresh = WaitingListState(open: true, selected: "w3", expanded: "w3", fullShown: ["w3"])
+        fresh.reconcile([dperm("w3", "dig-old", detail: scriptDetail)])
+        fresh.reconcile([dperm("w3", "dig-new", detail: scriptDetail)])
+        check("waiting answer keys: a request replaced in an opened row (the same id, another digest) is closed and its lines hidden again, so no chord takes it unread",
+              fresh.expanded == nil && !fresh.fullShown.contains("w3") && fresh.handle(.allow, [dperm("w3", "dig-new", detail: scriptDetail)], now: t0) == nil)
+        var same = WaitingListState(open: true, selected: "w3", expanded: "w3", fullShown: ["w3"])
+        same.reconcile([dperm("w3", "dig-old", detail: scriptDetail)]); same.reconcile([dperm("w3", "dig-old", detail: scriptDetail)])
+        check("waiting answer keys: …a look at the same request again leaves the row opened", same.expanded == "w3" && same.fullShown.contains("w3"))
+
+        // ⌫ clears a finished or failed row, never a permission or a question
+        let fin = Row(id: "f1", folder: "docs", place: .terminal, kind: .finished, waitingFor: "5 min", summary: "Done.", detail: shortDetail, actions: .none)
+        let fail = Row(id: "x1", folder: "api", place: .terminal, kind: .failed, waitingFor: "6 min", summary: "Stopped.", actions: .none)
+        let ques = Row(id: "d1", folder: "dashboard", place: .claudeApp, kind: .question, waitingFor: "3 min", summary: "Which?", detail: shortDetail, actions: .none)
+        let every = WaitingGroup.every
+        check("waiting clear key: ⌫ clears the chosen finished or failed row (and a paused one) and the ring moves to the next row",
+              { var c = WaitingListState(open: true, selected: "f1", chosen: every); let a = c.handle(.clear, [fin, fail, one], now: t0); return a == .clear("f1") && c.selected == "x1" }()
+              && { var c = WaitingListState(open: true, selected: "x1", chosen: every); return c.handle(.clear, [fin, fail], now: t0) == .clear("x1") && c.selected == "f1" }())
+        check("waiting clear key: ⌫ never clears a permission row or a question, closed or opened",
+              { var c = WaitingListState(open: true, selected: "w1", chosen: every); var d = WaitingListState(open: true, selected: "w1", expanded: "w1", chosen: every); var e = WaitingListState(open: true, selected: "d1", expanded: "d1", chosen: every)
+                return c.handle(.clear, [one, ques], now: t0) == nil && d.handle(.clear, [one, ques], now: t0) == nil && e.handle(.clear, [one, ques], now: t0) == nil && c.selected == "w1" }())
+        check("waiting clear key: with no row chosen, ⌫ does nothing", { var c = WaitingListState(open: true, chosen: every); return c.handle(.clear, [fin], now: t0) == nil }())
+
+        // the hints: the chosen row only, only for keys that work now
+        let hs = WaitingListState(open: true, selected: "w1", expanded: "w1")
+        check("waiting hints: the chosen opened row with its whole request shows ⌘↩ and ⌘⌫ and ↩ on Open; another row shows nothing",
+              hs.hints(for: one) == { var h = WaitingKeyHints(); h.open = true; h.allow = .chord; h.deny = true; return h }() && hs.hints(for: two) == .none)
+        check("waiting hints: a request with lines still hidden shows ↩ only (Allow and Deny have no hint); a closed chosen row too",
+              WaitingListState(open: true, selected: "w3", expanded: "w3").hints(for: big) == { var h = WaitingKeyHints(); h.open = true; return h }()
+              && WaitingListState(open: true, selected: "w1").hints(for: one) == { var h = WaitingKeyHints(); h.open = true; return h }())
+        check("waiting hints: a warned request says hold ⌘↩, and shows its fill while held",
+              { var c = WaitingListState(open: true, selected: "w9", expanded: "w9"); let a = c.hints(for: warned).allow; _ = c.handle(.allow, [warned], now: t0); return a == .hold && abs((c.hints(for: warned, now: t0.addingTimeInterval(0.3)).fill ?? -1) - 0.5) < 1e-6 }())
+        check("waiting hints: a row clicked (Sending…) or a question shows no Allow or Deny hint; a closed list shows none at all",
+              { let c = WaitingListState(open: true, selected: "w1", expanded: "w1", clicked: ["w1"]); return c.hints(for: one).allow == .none && !c.hints(for: one).deny }()
+              && WaitingListState(open: true, selected: "d1", expanded: "d1").hints(for: ques).allow == .none && WaitingListState(selected: "w1", expanded: "w1").hints(for: one) == .none)
+        func line(_ c: WaitingListState, _ rows: [Row], clear: Bool = true) -> String { c.hintLine(rows, canClear: clear).map { "\($0.key) \($0.words)" }.joined(separator: " | ") }
+        check("waiting hint line 1A: a closed chosen row: ↑↓ choose, Space read the request, ↩ Open session, Esc close list",
+              line(WaitingListState(open: true, selected: "w1"), [one]) == "↑↓ choose | Space read the request | ↩ Open session | Esc close list", line(WaitingListState(open: true, selected: "w1"), [one]))
+        check("waiting hint line 1B: opened, all on screen: ⌘↩ Allow, ⌘⌫ Deny, ↩ Open session, Space close request, Esc close list",
+              line(hs, [one]) == "⌘↩ Allow | ⌘⌫ Deny | ↩ Open session | Space close request | Esc close list", line(hs, [one]))
+        check("waiting hint line 1C: opened, lines hidden: S Show all 34 lines first, no Allow or Deny",
+              line(WaitingListState(open: true, selected: "w3", expanded: "w3"), [big]) == "S Show all 34 lines | ↩ Open session | Space close request | Esc close list", line(WaitingListState(open: true, selected: "w3", expanded: "w3"), [big]))
+        check("waiting hint line 1D: a warned request: hold ⌘↩ Allow, ⌘⌫ Deny",
+              line(WaitingListState(open: true, selected: "w9", expanded: "w9"), [warned]).hasPrefix("hold ⌘↩ Allow | ⌘⌫ Deny | ↩ Open session"))
+        check("waiting hint line: a finished row adds ⌫ Clear only where the host has Clear; a permission row never",
+              line(WaitingListState(open: true, selected: "f1", chosen: every), [fin]) == "↑↓ choose | Space open the row | ↩ Open session | ⌫ Clear | Esc close list"
+              && !line(WaitingListState(open: true, selected: "f1", chosen: every), [fin], clear: false).contains("Clear") && !line(hs, [one]).contains("Clear"))
+        check("waiting hint line: nothing chosen: ↑↓ choose and Esc only; a closed list or an empty one: no line",
+              line(WaitingListState(open: true), [one]) == "↑↓ choose | Esc close list" && line(WaitingListState(), [one]).isEmpty && line(WaitingListState(open: true), []).isEmpty)
+        // while the field has the keyboard the list has none: the chord never reaches the state (the catcher is not first responder);
+        // and no ⌘↩ or ⌘⌫ is bound anywhere else in the chat (the panel's own key tables take neither)
+        check("waiting answer keys: no chat key table binds ⌘↩ or ⌘⌫ (the digit keys and the function-arrow keys have no such code)",
+              [UInt16(36), 76, 51].allSatisfy { QCDigitKeys.digit(keyCode: $0) == nil }
+              && [36, 76, 51].allSatisfy { QuickChatPanel.chatKey(keyCode: $0, flags: .command) == nil && QuickChatPanel.chatKey(keyCode: $0, flags: []) == nil })
+    }
 
     // ── drawn offscreen at the chat's 520 pt ─────────────────────────────────────────────────────────────────────────
     let width: CGFloat = 520, scale: CGFloat = 2
@@ -289,7 +442,7 @@ import quick_ui
             guard let k = px(rep, Int((rightEdge - 3) * scale), ym), let bgk = px(rep, Int((rightEdge + 5) * scale), ym) else { continue }
             var x = Int((rightEdge - 1) * scale)
             while x > 0, let c = px(rep, x, ym), dist(c, bgk) > 4 { x -= 1 }
-            guard CGFloat(Int((rightEdge - 1) * scale) - x) / scale < 90 else { continue }
+            guard CGFloat(Int((rightEdge - 1) * scale) - x) / scale < 130 else { continue }          // (Allow with "hold ⌘↩" on it is about 100 pt; the box runs across the row)
             answers.append((s.0, s.1, k.r - k.b))
         }
         check("waiting \(name): \(answerRows) opened row\(answerRows == 1 ? "" : "s") show Allow (and Deny) at the end, Open's height, at Open's right edge", answers.count == answerRows, "\(answers)")
@@ -336,6 +489,12 @@ import quick_ui
     if let wo = look("4b-warned-open", [force], WaitingListState(open: true, selected: "w2", expanded: "w2"), openRows: 1, reviewRows: 0, answerRows: 1), wo.answers.count == 1 {
         check("waiting warned: opened, Allow is quiet (no accent tint)", wo.answers[0].tint < 15, "\(wo.answers[0].tint)")
     }
+    // the keys of the sketch's 1B–1D, drawn: the chosen row's Open ↩, ⌘⌫ and ⌘↩ on its keys, the hint line, the quiet line, the held fill
+    look("10a-keys-opened", [npm, edit], WaitingListState(open: true, selected: "w1", expanded: "w1"), openRows: 2, reviewRows: 1, answerRows: 1)
+    var quietState = WaitingListState(open: true, selected: "w3", expanded: "w3"); quietState.quiet = WaitingMetrics.readFirst
+    look("10b-keys-capped-quiet", [long, edit], quietState, openRows: 2, reviewRows: 1, answerRows: 1)
+    var heldState = WaitingListState(open: true, selected: "w2", expanded: "w2"); heldState.hold = WaitingHold(id: "w2", digest: "d-w2", since: Date().addingTimeInterval(-0.3))
+    look("10c-keys-warned-held", [force], heldState, openRows: 1, reviewRows: 0, answerRows: 1)
     // sending, then sent: the keys are replaced, Open stays where it was
     let sending = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sending)
     let sent = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sent)
