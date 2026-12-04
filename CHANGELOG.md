@@ -4,8 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
-- **Waiting on you: no time limit on an ask.** An ask in Waiting on you now stays answerable for as long as Claude Code's own
-  dialog is open; sessions started before the update keep their old limit until restarted.
+- **Waiting on you: an ask lasts as long as its dialog.** An ask in Waiting on you now stays answerable for as long as Claude
+  Code's own dialog is open (up to an hour); sessions started before the update keep their old limit until restarted.
 - **Internal: the look comes from cl_ui.** cl_quick now builds the shared look (the faces, keys, wells, switches, settings rows and
   cards, and the level colours) from [cl_ui](https://github.com/n-uf/cl_ui) v26.12.0, vendored by tag like cl_kit, instead of its
   own copies; nothing is meant to look or work differently (the recessed tracks and wells of the Std face take cl_ui's lip fix: a
