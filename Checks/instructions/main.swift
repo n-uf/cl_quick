@@ -530,15 +530,19 @@ if #available(macOS 14, *) {
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("ins-renders")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var heights: [String: CGFloat] = [:]
-    for page in ["general", "profile", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "chat-voice-off", "chat-voice-ru", "chat-voice-mic", "chat-voice-none"] {
+    let pages = ["general", "profile", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "chat-voice-off", "chat-voice-ru", "chat-voice-mic", "chat-voice-none",
+                 "chat-voice-uk", "chat-voice-gb", "chat-voice-uk-narrow", "chat-voice-gb-narrow"]
+    for page in pages {
         let path = dir.appendingPathComponent(page + ".png").path
         MainActor.assumeIsolated { SettingsRender.write(to: path, page: page) }
         if let rep = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) { heights[page] = CGFloat(rep.pixelsHigh) / 2 }
     }
     // (a profile's page too: the track's row, which every page keeps, is paid for by that page's tighter spacing)
-    let subPages = ["general", "profile", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "chat-voice-off", "chat-voice-ru", "chat-voice-mic", "chat-voice-none"].compactMap { heights[$0] }
-    check("height: APP, CHAT (scrolled to Custom or to Built in, at the limit, Links and search off, the Voice input row with its second line or two) and a profile's page are each no taller than General's 666 pt",
-          heights.count == 10 && subPages.count == 10 && subPages.allSatisfy { $0 <= oldGeneralHeight }, "\(heights)")
+    let subPages = pages.compactMap { heights[$0] }
+    check("height: APP, CHAT (scrolled to Custom or to Built in, at the limit, Links and search off, the Voice input row with its second line or two, a fixed voice language with its pop-up and note) and a profile's page are each no taller than General's 666 pt",
+          heights.count == pages.count && subPages.count == pages.count && subPages.allSatisfy { $0 <= oldGeneralHeight }, "\(heights)")
+    // (the pop-up sits on the engine line, so the page is as tall as it was: the numbers, for the record)
+    print("NOTE heights (pt): \(heights.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
     check("height: what is typed never changes it: CHAT is as tall with no text, with some and at the limit, and with the other built-in text",
           Set(["chat-custom", "chat-builtin", "chat-limit", "chat-noweb"].compactMap { heights[$0] }).count == 1, "\(heights)")
     try? FileManager.default.removeItem(at: dir)

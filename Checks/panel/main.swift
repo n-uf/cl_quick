@@ -5773,6 +5773,8 @@ waitingLogicChecks()
 
 // ── voice input: the engine choice, the words in the field, stopping, the fallback, the mic's mark (Checks/panel/voicechecks.swift) ──
 MainActor.assumeIsolated { voiceChecks() }
+// the fixed voice language: the table of languages and engine keys, the menu's groups, the words, what is saved, the mic's code (Checks/panel/langchecks.swift)
+MainActor.assumeIsolated { voiceLanguageChecks() }
 
 // The camera key (Sources/Screenshot.swift): the picker is a stand-in, so `screencapture` never starts and nothing shows
 func screenshotChecks() {

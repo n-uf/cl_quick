@@ -12,6 +12,16 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   go early cancels it. Return still opens the session and never allows; no letter allows or denies; a held key does not repeat;
   and a key is for the request drawn when it was pressed (a request that changed, or a row that moved, never takes it). The chosen
   row shows the keys that work right now on its own keys, and a hint line under the list names only those.
+- **A fixed language for voice input.** Settings ▸ General ▸ Chat ▸ Voice input has a pop-up beside the three keys (the page
+  is no taller): **Follow keyboard**, as before, or a language picked from "On this Mac" (the languages Apple's recognizer
+  supports on the Mac; one that isn't installed yet says "downloads first", and a language with several regions opens a short
+  menu of them) or from "macOS Dictation" (the languages On this Mac lacks; picking one makes cl_quick use Dictation for it).
+  The keys still decide the engine: with On this Mac chosen the Dictation list is dimmed; Automatic uses Dictation for a
+  language that isn't installed yet this time and asks Apple to download it; On this Mac installs it first and waits. Dictation
+  speaks the language it is set to in System Settings, which cl_quick can't change: when that is another language than the one
+  chosen, the line under the keys says so ("Dictation is set to English (UK), not Ukrainian."), with a link to that setting. With a
+  fixed language the mic carries its two-letter code (a small dot after it when that language goes to Dictation), its tooltip
+  says it in full, and while it listens the line under the field names the language and the engine.
 - **Waiting on you: an ask lasts as long as its dialog.** An ask in Waiting on you now stays answerable for as long as Claude
   Code's own dialog is open (up to an hour); sessions started before the update keep their old limit until restarted.
 - **Internal: the look comes from cl_ui.** cl_quick now builds the shared look (the faces, keys, wells, switches, settings rows and

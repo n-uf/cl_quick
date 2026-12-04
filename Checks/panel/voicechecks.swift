@@ -23,6 +23,9 @@ final class FakeMac {
     var supportedIDs: Set<String> = ["en-US", "en-GB", "de-DE"]
     var installedIDs: Set<String> = ["en-US", "en-GB", "de-DE"]
     var asked: [Locale] = [], installs: [Locale] = []
+    /// The languages macOS Dictation lists on this Mac, and the one(s) it is set to speak (nil: not readable).
+    var dictationLangs: [String] = []
+    var dictationOwn: [String]?
     var supportedCalls = 0
     /// Seconds the Mac takes to say which locales are supported (a slow engine choice).
     var slow = 0.0
@@ -37,7 +40,10 @@ final class FakeMac {
                 return self.resolve(want)
             },
             installed: { self.installedIDs.contains($0.identifier(.bcp47)) },
-            mic: { self.mic }, install: { self.installs.append($0) }, dictation: { self.dictation })
+            mic: { self.mic }, install: { self.installs.append($0) }, dictation: { self.dictation },
+            supportedLocales: { self.supportedIDs.sorted().map { Locale(identifier: $0) } },
+            installedLocales: { self.installedIDs.sorted().map { Locale(identifier: $0) } },
+            dictationLanguages: { self.dictationLangs }, dictationOwn: { self.dictationOwn })
     }
     /// The supported locale equivalent to a wanted one: the same id, else one of the same language.
     func resolve(_ want: Locale) -> Locale? {
@@ -93,6 +99,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     case .dictation(let r)?:
         switch r {
         case .chosen: return "dictation(chosen)"
+        case .fixedLanguage(let c): return "dictation(fixed language \(c))"
         case .oldMacOS: return "dictation(oldMacOS)"
         case .unavailable: return "dictation(unavailable)"
         case .unsupportedLanguage(let c): return "dictation(unsupported \(c))"
@@ -104,8 +111,8 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
 }
 
 /// The mic button drawn headless (no window, no microphone): its pixels at a scale of 4.
-@MainActor func micPixels(_ engine: QCMicEngine, _ state: QCMicState = .off) -> NSBitmapImageRep? {
-    let view = QCMicButton(state: state, engine: engine) {}
+@MainActor func micPixels(_ engine: QCMicEngine, _ state: QCMicState = .off, language: QCVoiceLanguageShown? = nil) -> NSBitmapImageRep? {
+    let view = QCMicButton(state: state, engine: engine, language: language) {}
         .environment(\.qcRendering, true)
         .frame(width: 28, height: 28)
         .background(QCColor.window)
