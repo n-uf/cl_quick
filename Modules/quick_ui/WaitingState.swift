@@ -369,14 +369,20 @@ public struct WaitingListState: Equatable {
         var items: [WaitingHintItem] = []
         if expanded == row.id, row.kind == .question, canSend(row), let qs = row.questions {
             // a question the app can answer: the picks, the next question, Send once it is whole (a key that doesn't work now isn't named)
-            let q = qs[min(form(row.id).current, qs.count - 1)]
+            let at = min(form(row.id).current, qs.count - 1), q = qs[at]
             let n = min(4, q.options.count)
-            if n > 0 { items.append(WaitingHintItem(n == 1 ? "1" : "1–\(n)", q.multiple ? "tick" : "pick")) }
-            items.append(WaitingHintItem("Tab", qs.count > 1 ? "next question" : "type your own"))
+            if form(row.id).focus != nil {
+                // the typed field has the keyboard: its own keys (Return is a new line, Esc leaves the field before it closes the list)
+                if sendEnabled(row) { items.append(WaitingHintItem("⌘↩", "Send")) }
+                return items + [WaitingHintItem("↩", "new line"), WaitingHintItem("Esc", "leave the field")]
+            }
             if sendEnabled(row) {
                 let one = qs.count == 1 ? answerWords(row, question: 0) : nil
                 items.append(WaitingHintItem("⌘↩", one.map { $0.count <= 18 ? "Send “\($0)”" : "Send" } ?? "Send"))
             }
+            if n > 0 { items.append(WaitingHintItem(n == 1 ? "1" : "1–\(n)", q.multiple ? "tick" : (answer(row, question: at) != nil ? "change" : "pick"))) }
+            // Tab: the next question; with one question and no choices, the way into the typed field
+            if qs.count > 1 { items.append(WaitingHintItem("Tab", "next question")) } else if q.options.isEmpty { items.append(WaitingHintItem("Tab", "type your answer")) }
             items.append(WaitingHintItem("↩", "Open session"))
         } else if expanded == row.id, row.detail != nil {
             if canAnswer(row) {

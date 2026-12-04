@@ -6,7 +6,9 @@
 // One row per request, and one per session that has none: a permission with an Ask request is one row with Allow and Deny
 // (its board row, which Claude Code tells the hooks about some 6 s after the ask, is the same wait and is not a second row);
 // a permission the Ask channel doesn't carry (a session that isn't a terminal one, the helper not asked) is a board row with
-// Open only; a question, a finished turn, a paused one and a failed one are board rows. The longest waiting comes first.
+// Open only; a finished turn, a paused one and a failed one are board rows; a question is one row with its request (the form, Send)
+// or, when no request carries it, a board row (Open, Copy question). A question that just ended shows "Answered" for a few seconds.
+// The longest waiting comes first.
 
 import ClaudeAuth
 import Foundation
@@ -109,7 +111,7 @@ enum WaitingMerge {
                              actions: WaitingRowValue.ActionState?, note: String?, detail wanted: Bool = true, digest: String? = nil) -> WaitingRowValue {
                 let values = WaitingQuestionText.values(r)
                 let reason = WaitingQuestionText.readOnlyNote(place: place, answerable: WaitingQuestionText.answerable(r))
-                let live = note == nil && reason == nil
+                let live = note == nil && reason == nil && actions == nil          // (a row of an ended question is never live)
                 let text = WaitingQuestionText.plain(values)
                 var line = WaitingQuestionText.summary(r)
                 if let w = answerWords[id] { line += " · " + w }

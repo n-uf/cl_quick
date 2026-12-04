@@ -111,6 +111,9 @@ struct WaitingRowView: View {
                                   onAsk: onAsk, onShowFull: onShowFull, onAllow: onAllow, onDeny: onDeny, hints: hints, quiet: quiet,
                                   form: form, formAnswers: formAnswers, formLine: formLine, sendEnabled: sendEnabled, formActions: formActions)
                     .padding(.leading, 16)
+                    // a click on the form (its text, its gaps) must not close the row under the person's hand: the row closes by its own
+                    // header, Space or Esc (a button or the field inside takes its own click first)
+                    .onTapGesture { if !(row.kind == .question && actions == .ready && row.questions?.isEmpty == false) { onToggle(row.id) } }
             }
         }
         .padding(.horizontal, WaitingMetrics.rowInset).padding(.top, 6).padding(.bottom, 7)

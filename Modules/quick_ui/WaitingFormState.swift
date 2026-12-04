@@ -64,6 +64,9 @@ public enum WaitingFormWords {
 extension WaitingListState {
     public func form(_ id: String) -> WaitingForm { forms[id] ?? WaitingForm() }
 
+    /// The typed field of the chosen, opened row has the keyboard (the hint line then names the field's own keys).
+    public var fieldHasKeys: Bool { selected.map { $0 == expanded && form($0).focus != nil } ?? false }
+
     /// A question row the app can answer (the keys and Send's click): terminal session, its request with a digest, not answered
     /// already, no note on it, and not clicked already.
     public func canSend(_ row: WaitingRowValue) -> Bool {

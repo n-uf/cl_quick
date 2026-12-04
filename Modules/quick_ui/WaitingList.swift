@@ -175,7 +175,7 @@ public struct WaitingSectionView: View {
             }
             if state.filtered(rows).count > WaitingMetrics.pageSize { footer }
             // the keys that work now, for the chosen row (a picture shows them once a row is chosen)
-            if rendering ? state.selected != nil : hasKeys {
+            if rendering ? state.selected != nil : (hasKeys || state.fieldHasKeys) {
                 let items = state.hintLine(rows, canClear: onClear != nil)
                 if !items.isEmpty { WaitingHintLine(items: items) }
             }

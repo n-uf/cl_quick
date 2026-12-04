@@ -33,7 +33,14 @@ public final class WaitingAnswerTextView: NSTextView {
         if !event.isARepeat { onSend() }
         return true
     }
-    /// Esc leaves the field (not while an input method is composing: its Esc is its own).
+    /// Esc leaves the field (not while an input method is composing: its Esc is its own), by the key itself and by the command it makes.
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !hasMarkedText() {
+            if !event.isARepeat { onLeave() }
+            return
+        }
+        super.keyDown(with: event)
+    }
     public override func cancelOperation(_ sender: Any?) { if hasMarkedText() { super.cancelOperation(sender) } else { onLeave() } }
     /// Tab is not text here: it moves on.
     public override func insertTab(_ sender: Any?) { onTab() }
