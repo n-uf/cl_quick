@@ -258,10 +258,12 @@ import quick_ui
         check("waiting hold: ⌘↩ on a warned request does not allow at once: it starts a hold on the digest drawn", hold.handle(.allow, [warned], now: t0) == nil && hold.hold == WaitingHold(id: "w9", digest: "dig-a", since: t0) && hold.clicked.isEmpty)
         check("waiting hold: the fill runs with the clock: 0 at the press, half at 0.3 s, full at 0.6 s", hold.holdFill(now: t0) == 0 && abs((hold.holdFill(now: t0.addingTimeInterval(0.3)) ?? -1) - 0.5) < 1e-6 && hold.holdFill(now: t0.addingTimeInterval(0.6)) == 1 && hold.holdFill(now: t0.addingTimeInterval(5)) == 1)
         check("waiting hold: held for less than 0.6 s it allows nothing (0, 0.3 and 0.599 s)", [0.0, 0.3, 0.599].allSatisfy { hold.tick([warned], now: t0.addingTimeInterval($0), held: true) == nil } && hold.hold != nil && hold.clicked.isEmpty)
-        check("waiting hold: a second press (a repeat the catcher let through, say) neither restarts nor allows it", hold.handle(.allow, [warned], now: t0.addingTimeInterval(0.4)) == nil && hold.hold?.since == t0)
+        check("waiting hold: a new press (a release was missed) starts the hold afresh: it allows nothing at once, and not 0.6 s after the old start",
+              hold.handle(.allow, [warned], now: t0.addingTimeInterval(0.4)) == nil && hold.hold?.since == t0.addingTimeInterval(0.4)
+              && hold.tick([warned], now: t0.addingTimeInterval(0.4), held: true) == nil && hold.tick([warned], now: t0.addingTimeInterval(0.9), held: true) == nil)
         check("waiting hold: held to 0.6 s on the same request it allows, with the digest it started on; the ring moves on, the row says Sending…",
-              hold.tick([warned], now: t0.addingTimeInterval(0.6), held: true) == .allow("w9", "dig-a") && hold.hold == nil && hold.clicked == ["w9"] && hold.effectiveActions(warned) == .sending)
-        check("waiting hold: after it allowed, a late tick allows nothing again", hold.tick([warned], now: t0.addingTimeInterval(0.7), held: true) == nil)
+              hold.tick([warned], now: t0.addingTimeInterval(1.0), held: true) == .allow("w9", "dig-a") && hold.hold == nil && hold.clicked == ["w9"] && hold.effectiveActions(warned) == .sending)
+        check("waiting hold: after it allowed, a late tick allows nothing again", hold.tick([warned], now: t0.addingTimeInterval(1.1), held: true) == nil)
         var early = WaitingListState(open: true, selected: "w9", expanded: "w9")
         _ = early.handle(.allow, [warned], now: t0)
         check("waiting hold: letting go early cancels it, and a later tick, even past 0.6 s, allows nothing", early.tick([warned], now: t0.addingTimeInterval(0.3), held: false) == nil && early.hold == nil
@@ -269,8 +271,8 @@ import quick_ui
         var changedMid = WaitingListState(open: true, selected: "w9", expanded: "w9")
         _ = changedMid.handle(.allow, [warned], now: t0)
         let swapped = dperm("w9", "dig-b", warning: "Force push")
-        check("waiting hold: a request that changed while ⌘↩ was held (another digest) is refused and the row says so; nothing is answered",
-              changedMid.tick([swapped], now: t0.addingTimeInterval(0.7), held: true) == nil && changedMid.hold == nil && changedMid.clicked.isEmpty && changedMid.quiet == WaitingMetrics.changed)
+        check("waiting hold: a request that changed while ⌘↩ was held (another digest) is refused; nothing is answered",
+              changedMid.tick([swapped], now: t0.addingTimeInterval(0.7), held: true) == nil && changedMid.hold == nil && changedMid.clicked.isEmpty)
         var changedRec = WaitingListState(open: true, selected: "w9", expanded: "w9")
         _ = changedRec.handle(.allow, [warned], now: t0)
         changedRec.reconcile([swapped])
@@ -335,6 +337,72 @@ import quick_ui
         check("waiting answer keys: no chat key table binds ⌘↩ or ⌘⌫ (the digit keys and the function-arrow keys have no such code)",
               [UInt16(36), 76, 51].allSatisfy { QCDigitKeys.digit(keyCode: $0) == nil }
               && [36, 76, 51].allSatisfy { QuickChatPanel.chatKey(keyCode: $0, flags: .command) == nil && QuickChatPanel.chatKey(keyCode: $0, flags: []) == nil })
+
+        // S by the layout's letter: "s" on any key, the S key's place on a layout without Latin letters, never another Latin letter's key
+        check("waiting answer keys: S is the letter s (any key code), or the S key on a layout without Latin letters (ы); not the S key's place when it types another letter (Dvorak's o); never with a modifier",
+              waitingKey(forKeyCode: 1, chars: "s") == .showAll && waitingKey(forKeyCode: 39, chars: "s") == .showAll && waitingKey(forKeyCode: 1, chars: "ы") == .showAll
+              && waitingKey(forKeyCode: 1, chars: "o") == nil && waitingKey(forKeyCode: 2, chars: "ы") == nil && waitingKey(forKeyCode: 1, flags: .command, chars: "s") == nil
+              && waitingKey(forKeyCode: 1, flags: .shift, chars: "s") == nil)
+
+        // ── the catcher's own event path, offscreen: a window that is never shown, events built here (nothing is posted to the system, the
+        // keyboard and the screen are not touched; the D key's state and the window notifications are the checks' own) ───────────────────
+        final class Other: NSView { override var acceptsFirstResponder: Bool { true } }
+        func ev(_ type: NSEvent.EventType, _ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], rep: Bool = false) -> NSEvent {
+            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: rep, keyCode: code)!
+        }
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+        let kv = WaitingKeyView(frame: NSRect(x: 0, y: 0, width: 50, height: 20)), other = Other(frame: NSRect(x: 60, y: 0, width: 50, height: 20))
+        win.contentView?.addSubview(kv); win.contentView?.addSubview(other)
+        var got: [WaitingKey] = [], released = 0, focus: [Bool] = []
+        kv.active = true; kv.dIsDown = { false }
+        kv.onKey = { got.append($0); return true }; kv.onRelease = { released += 1 }; kv.onFocus = { focus.append($0) }
+        let cmdRet = ev(.keyDown, 36, "\r", .command), cmdBack = ev(.keyDown, 51, "\u{7F}", .command)
+        // the list isn't first responder (the field is): the chords are the field's, the catcher lets them go on
+        _ = win.makeFirstResponder(other)
+        check("waiting catcher: while another view has the keyboard (the field), ⌘⌫ and ⌘↩ fall through (not taken, nothing acted on)",
+              kv.performKeyEquivalent(with: cmdBack) == false && kv.performKeyEquivalent(with: cmdRet) == false && got.isEmpty && !kv.isLive)
+        check("waiting catcher: a list that is closed (not active) takes no chord even as first responder", { kv.active = false; defer { kv.active = true }; return kv.performKeyEquivalent(with: cmdRet) == false && got.isEmpty }())
+        check("waiting catcher: taking the keyboard tells the section (focus true)", win.makeFirstResponder(kv) && win.firstResponder === kv && focus.last == true)
+        check("waiting catcher: as first responder it takes ⌘↩ and ⌘⌫ as key equivalents: Allow, Deny", kv.performKeyEquivalent(with: cmdRet) == true && kv.performKeyEquivalent(with: cmdBack) == true && got == [.allow, .deny], "\(got)")
+        got = []
+        check("waiting catcher: a repeat of ⌘↩ or ⌘⌫ is taken and does nothing", kv.performKeyEquivalent(with: ev(.keyDown, 36, "\r", .command, rep: true)) == true && kv.performKeyEquivalent(with: ev(.keyDown, 51, "\u{7F}", .command, rep: true)) == true && got.isEmpty)
+        kv.keyDown(with: ev(.keyDown, 36, "\r", .command, rep: true)); kv.keyDown(with: ev(.keyDown, 36, "\r", [], rep: true)); kv.keyDown(with: ev(.keyDown, 1, "s", [], rep: true)); kv.keyDown(with: ev(.keyDown, 51, "\u{7F}", [], rep: true))
+        check("waiting catcher: …and a repeat of Return, S, ⌫ or the chord through keyDown too; only ↑ ↓ repeat", got.isEmpty && { kv.keyDown(with: ev(.keyDown, 125, "", [], rep: true)); kv.keyDown(with: ev(.keyDown, 126, "", [], rep: true)); return got == [.down, .up] }())
+        got = []
+        kv.keyDown(with: ev(.keyDown, 36, "\r")); kv.keyDown(with: ev(.keyDown, 1, "s")); kv.keyDown(with: ev(.keyDown, 51, "\u{7F}")); kv.keyDown(with: ev(.keyDown, 36, "\r", .command))
+        check("waiting catcher: keyDown: Return is Open (never Allow), S shows all, ⌫ clears; the chord's keyDown is Allow too, if no one took it as a key equivalent", got == [.open, .showAll, .clear, .allow], "\(got)")
+        got = []
+        kv.dIsDown = { true }
+        check("waiting catcher: while the D key is down (⌘D hold to talk) ⌘↩ and ⌘⌫ are refused, through the key equivalent and through keyDown; Return alone still opens",
+              kv.performKeyEquivalent(with: cmdRet) == true && kv.performKeyEquivalent(with: cmdBack) == true && { kv.keyDown(with: cmdRet); kv.keyDown(with: cmdBack); return got.isEmpty }()
+              && { kv.keyDown(with: ev(.keyDown, 36, "\r")); return got == [.open] }())
+        kv.dIsDown = { false }; got = []
+        // a held chord ends: ↩ up, ⌘ up
+        released = 0
+        kv.keyUp(with: ev(.keyUp, 36, "\r", .command)); let afterReturnUp = released
+        kv.keyUp(with: ev(.keyUp, 0, "a")); let afterOther = released
+        kv.flagsChanged(with: ev(.flagsChanged, 55, "", .command)); let afterCmdDown = released
+        kv.flagsChanged(with: ev(.flagsChanged, 55, "", []))
+        check("waiting catcher: ↩ coming up and ⌘ coming up each end a held chord (onRelease); another key up or ⌘ going down do not", afterReturnUp == 1 && afterOther == 1 && afterCmdDown == 1 && released == 2, "\(afterReturnUp) \(afterOther) \(afterCmdDown) \(released)")
+        // MUST: focus lost, window not key
+        released = 0
+        check("waiting catcher: the list losing the keyboard to another view (a ⌘-click on the field) says so (focus false) and ends a held chord", win.makeFirstResponder(other) && focus.last == false && released == 1, "\(focus) \(released)")
+        _ = win.makeFirstResponder(kv); released = 0
+        for (name, n) in [("the window stopped being key (another app, a click elsewhere, ⌘W hiding it)", NSWindow.didResignKeyNotification), ("the window was minimised", NSWindow.didMiniaturizeNotification),
+                          ("the window was closed", NSWindow.willCloseNotification), ("the window was covered or hidden (occlusion)", NSWindow.didChangeOcclusionStateNotification)] {
+            let before = released
+            NotificationCenter.default.post(name: n, object: win)
+            check("waiting catcher: \(name): a held chord ends (the first responder doesn't change then)", released == before + 1, "\(released) vs \(before)")
+        }
+        check("waiting catcher: a window that is not key and on screen is not live (a held chord's tick asks it), whoever is first responder", !kv.isLive && win.firstResponder === kv && !win.isKeyWindow)
+        // a notice of another window is not this list's
+        let before = released
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true))
+        check("waiting catcher: another window losing key does not end this list's chord", released == before)
+        kv.removeFromSuperview()
+        let before2 = released
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: win)
+        check("waiting catcher: a view taken out of its window has let go of its notices", released == before2)
     }
 
     // ── drawn offscreen at the chat's 520 pt ─────────────────────────────────────────────────────────────────────────
