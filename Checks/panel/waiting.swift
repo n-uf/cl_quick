@@ -534,9 +534,10 @@ import quick_ui
     if let none = draw([], WaitingListState(open: true), stripValue: WaitingStripValue(needYou: 0, waiting: 0)) {
         check("waiting strip: nothing waiting draws nothing (no strip, no room)", none.pixelsHigh <= Int(2 * 8 * scale) + 1, "\(none.pixelsHigh)")
     } else { check("waiting strip: nothing waiting draws nothing (no strip, no room)", true) }
-    // the mixed list: two permissions, a question, a finished one
-    if let m = look("2-mixed", mixed, WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 2), m.reviews.count == 2 {
-        check("waiting mixed: a closed permission row has one quiet key, Review (under Open's own lift), and no Deny or a dead Allow", m.reviews[0].lift < m.openLift && m.reviews[1].lift < m.openLift, "\(m.reviews) open \(m.openLift)")
+    // the mixed list: two permissions, a question (read here only: Copy question is its one quiet key, as quiet as Review), a finished one
+    if let m = look("2-mixed", mixed, WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 3), m.reviews.count == 3 {
+        check("waiting mixed: a closed permission row has one quiet key, Review (under Open's own lift), and no Deny or a dead Allow; the question that can only be read has Copy question the same way",
+              m.reviews.allSatisfy { $0.lift < m.openLift }, "\(m.reviews) open \(m.openLift)")
         check("waiting mixed: closed rows have one height whatever they carry (name, facts, preview: 80 pt apart)",
               zip(m.opens, m.opens.dropFirst()).allSatisfy { abs(($1.0 - $0.0) - 80) <= 1 }, "\(m.opens)")
     }
@@ -566,8 +567,8 @@ import quick_ui
     // sending, then sent: the keys are replaced, Open stays where it was
     let sending = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sending)
     let sent = Row(id: "w1", folder: "website", profile: "Main", place: .terminal, kind: .permission, waitingFor: "12 min", summary: "npm test", detail: shortDetail, actions: .sent)
-    look("5a-sending", [sending, edit, question, finished], WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 1)
-    look("5b-sent", [sent, edit, question, finished], WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 1, stripValue: WaitingStripValue(needYou: 3, waiting: 4))
+    look("5a-sending", [sending, edit, question, finished], WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 2)          // (the edit's Review and the question's Copy question)
+    look("5b-sent", [sent, edit, question, finished], WaitingListState(open: true, chosen: everyKind), openRows: 4, reviewRows: 2, stripValue: WaitingStripValue(needYou: 3, waiting: 4))
     look("5c-click-guard", [npm, edit], WaitingListState(open: true, clicked: ["w1"]), openRows: 2, reviewRows: 1)
     // the same, opened: the text stands where the keys were, the row keeps its height
     if let a = look("5d-ready-open", [npm], WaitingListState(open: true, expanded: "w1"), openRows: 1, reviewRows: 0, answerRows: 1),
@@ -583,7 +584,7 @@ import quick_ui
     // the worst case for the first line: a long folder, a warning, two profiles, the longest wait
     let worst = perm("x1", "dashboard-frontend-service", "docker run --rm -e API_TOKEN= •••••••• -v \"$PWD\":/app -w /app node:20 sh -c \"npm ci && npm run build\"", "12 min",
                      profile: "Work", place: .claudeApp, warning: "Deletes files")
-    look("8-worst-line", [worst, question], WaitingListState(open: true), openRows: 2, reviewRows: 1)
+    look("8-worst-line", [worst, question], WaitingListState(open: true), openRows: 2, reviewRows: 2)          // (the permission's Review and the question's Copy question)
     // a note on a permission row (Open failed, the time to answer ran out): Open only, the note under the facts
     var noted = npm; noted.note = "Couldn't open that window"
     look("8b-note", [noted, edit], WaitingListState(open: true), openRows: 2, reviewRows: 1)
@@ -598,6 +599,6 @@ import quick_ui
     // a question and a finished row opened
     let qopen = Row(id: "d1", folder: "dashboard", profile: "Work", place: .claudeApp, kind: .question, waitingFor: "3 min", summary: "Which database should the API use?",
                     detail: WaitingDetailValue(claudeSaid: "I need one choice before I wire the data layer.", fullText: "Which database should the API use?\nPostgres, SQLite or MySQL", lineCount: 2, folderPath: "/Users/sample/work/dashboard", mode: "asks before changes"), actions: .none)
-    look("9-question-open", [qopen, finished], WaitingListState(open: true, selected: "d1", expanded: "d1", chosen: everyKind), openRows: 2, reviewRows: 0)
+    look("9-question-open", [qopen, finished], WaitingListState(open: true, selected: "d1", expanded: "d1", chosen: everyKind), openRows: 2, reviewRows: 1)          // (a question that can only be read keeps Open and has Copy question)
     print("waiting checks: pictures \(dir ?? "(QC_WAITING_PNG_DIR not set)")")
 }

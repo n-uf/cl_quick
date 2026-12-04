@@ -5559,6 +5559,10 @@ MainActor.assumeIsolated { attachRowChecks() }
 // ── "Waiting on you": the strip and the list at the chat's 520 pt (Checks/panel/waiting.swift) ──
 MainActor.assumeIsolated { waitingChecks() }
 
+// ── "Waiting on you": answering a session's question from the list (Checks/panel/waitingask.swift) ──
+waitingAskStateChecks()
+MainActor.assumeIsolated { waitingAskViewChecks() }
+
 // ── the picture anchors: a chip in the text for each picture, the pairing with its card, the removals, the copy, the order sent (Checks/panel/anchorchips.swift) ──
 MainActor.assumeIsolated { anchorChecks() }
 
@@ -5770,6 +5774,7 @@ quickActionChecks()
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
 waitingLogicChecks()
+waitingAskLogicChecks()
 
 // ── voice input: the engine choice, the words in the field, stopping, the fallback, the mic's mark (Checks/panel/voicechecks.swift) ──
 MainActor.assumeIsolated { voiceChecks() }
