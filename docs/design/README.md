@@ -7,6 +7,13 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [waiting-empty-list-sketch.html](waiting-empty-list-sketch.html): "Waiting on you" opens and looks empty (4 finished
+  sessions, the list says only "Nothing needs you", the Finished chip is an outline and Clear all does nothing). Three
+  fixes at real size in the 520 pt chat window, strip and opened list: A (recommended: with nothing that needs you the
+  list shows the finished rows, the Finished chip is lit, Clear all clears them; with an ask present it stays as today),
+  B (keep the filter, the empty line gets a "Show 4 finished" key), C (one list in two parts, a Finished section that
+  folds open, the chips only counts). A note on making an off chip read as a toggle (a check when on). Ends with the
+  exact reply words. Proposed 2026-12-04, not approved yet.
 - [next-features-sketch.html](next-features-sketch.html): four features the operator picked, one page with four sections,
   at real size in the 520 pt chat window and the 600 pt Settings card. (1) Allow and Deny from the keyboard in "Waiting
   on you": keys A (recommended, ⌘↩ Allow and ⌘⌫ Deny on an opened, fully visible request, a held ⌘↩ for warned

@@ -1,0 +1,227 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>cl_quick: waiting on you, empty list</title><style>
+:root{color-scheme:dark;--bg:#121211;--text:#faf9f5;--soft:#c2c0b6;--muted:#a9a79f;--line:rgba(255,255,255,.12);--panel:rgba(255,255,255,.045);--acc:#ff9a66;--ok:#7ee2a0;--tagbg:#3a2a23;--tagink:#f0b49c;--chip:rgba(255,255,255,.09);--warn:#f5a623;
+ --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+.pagetag.a{background:rgba(255,159,10,.2);color:#ffb84d}
+body{background:var(--bg)}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 var(--font)}
+.sk{max-width:1320px;margin:0 auto;padding:24px 16px 72px;overflow-x:clip}
+.sk h1{font-size:22px;margin:0 0 6px}
+.sk h2{font-size:17px;margin:0 0 6px;line-height:1.3}
+.sk h3{font-size:14px;margin:0 0 4px}
+.sk p{margin:0 0 10px}
+.sk code{font:11.5px var(--mono);background:var(--chip);padding:0 4px;border-radius:3px}
+.lede{color:var(--muted);max-width:104ch}
+.box{max-width:116ch;padding:12px 14px 10px;border-radius:8px;background:var(--panel);margin:0 0 12px;box-shadow:inset 0 0 0 1px var(--line)}
+.box h2{margin:0 0 6px;font:700 11px var(--mono);letter-spacing:.1em;color:var(--ok)}
+.box ul,.box ol{margin:0;padding:0 0 0 18px;font-size:13px;color:var(--soft)}
+.box li{margin:4px 0}.box b{color:var(--text)}
+.step{padding:28px 0 8px;border-top:1px solid var(--line);margin-top:26px}
+.step .k{font:700 11px var(--mono);letter-spacing:.1em;color:var(--acc)}
+.step .sum{font-size:13px;color:var(--soft);max-width:112ch;margin:0 0 14px}
+.rec{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;font:700 10.5px var(--mono);letter-spacing:.08em;color:#101012;background:#30d158;vertical-align:2px}
+.alt{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;font:700 10.5px var(--mono);letter-spacing:.08em;color:#101012;background:#9a9aa2;vertical-align:2px}
+.grid{display:flex;flex-wrap:wrap;gap:30px 30px;align-items:flex-start}
+.fig{margin:0;max-width:100%;min-width:0}
+.fig .t{font:700 11px var(--mono);letter-spacing:.08em;color:var(--acc);margin:0 0 8px}
+.fig .t span{color:var(--muted);font-weight:600;margin-left:6px}
+.fig .cp{font-size:12.5px;color:var(--soft);margin:10px 0 0;line-height:1.45;max-width:56ch}
+.fig .cp b{color:var(--text)}
+.fig.wide .cp{max-width:90ch}
+.sw{width:calc(100% + 56px);max-width:none;overflow-x:auto;padding:8px 28px 34px;margin:-8px -28px -34px}
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:12px 0}
+.verdict>div{padding:12px 14px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);font-size:13px;color:var(--soft)}
+.verdict b{color:var(--text)}.verdict .h{font:700 11px var(--mono);letter-spacing:.08em;color:var(--acc);display:block;margin-bottom:4px}
+.verdict .h.g{color:var(--ok)}
+table.w{border-collapse:collapse;font-size:12.5px;max-width:100%}
+table.w td,table.w th{padding:5px 12px 5px 0;text-align:left;vertical-align:top;border-top:1px solid var(--line);color:var(--soft)}
+table.w th{color:var(--muted);font-weight:600;font-size:11.5px}
+.pagetag{display:inline-block;padding:0 7px;border-radius:5px;font-size:11.5px;line-height:18px}
+.pagetag.a{background:rgba(255,159,10,.2);color:var(--warn)}.pagetag.g{background:var(--chip);color:var(--soft)}.pagetag.r{background:rgba(235,68,91,.16);color:#c42a43}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .pagetag.a{color:#ffb84d}:root:not([data-theme="light"]) .pagetag.r{color:#ff8a9b}}
+.foot{font-size:12.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;margin-top:30px;max-width:112ch}
+.foot li{margin:4px 0}
+
+.cw{--bg:#262624;--surface:#30302e;--code:#1f1e1d;--line:rgba(222,220,209,.15);--line2:rgba(222,220,209,.10);--text:#faf9f5;--soft:#c2c0b6;--muted:#9c9a92;--accent:#d97757;--amber:#f59e0b;--green:#30d158;--hover:rgba(250,249,245,.08);--cap:#1c1c1b;--meter:rgba(250,249,245,.13);--bubble:#141413;--pop:#3b3b38;--pop-line:rgba(250,249,245,.14);--send-bg:rgba(250,249,245,.1);--send-fg:rgba(250,249,245,.45);--bar:rgba(250,249,245,.14);--bar-on:rgba(250,249,245,.85);--tint:rgba(250,249,245,.06);
+ position:relative;width:520px;max-width:100%;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);border-radius:20px;box-shadow:0 0 0 1px rgba(222,220,209,.18),0 18px 48px rgba(0,0,0,.35)}
+.cw *{box-sizing:border-box}.cw svg{display:block}
+.cw.win2{height:580px;overflow:hidden}
+.cw.barc{background:var(--surface);box-shadow:inset 0 0 0 1px var(--line),0 18px 48px rgba(0,0,0,.35);padding:12px 12px 10px;gap:8px}
+.cw.barc.s{width:420px}
+.c-hd{position:relative;z-index:3;flex:none;height:46px;display:flex;align-items:center;justify-content:space-between;padding:0 9px 0 10px}
+.c-lv{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap}
+.c-lv b{font-weight:600;color:var(--amber)}
+.c-m{display:inline-block;width:24px;height:4px;border-radius:2px;background:var(--meter);overflow:hidden}.c-m i{display:block;height:100%;border-radius:2px;background:var(--amber)}
+.c-cap{display:inline-flex;height:28px;border-radius:11px;background:var(--cap)}
+.c-ib{display:inline-grid;place-items:center;flex:none;width:24px;height:24px;border-radius:6px;color:var(--muted)}.c-ib svg{width:14px;height:14px}
+.c-cap .c-ib{width:28px;height:28px;color:var(--soft)}
+.c-bd{position:relative;flex:1;min-height:0;overflow:hidden}
+.c-col{position:absolute;left:18px;right:18px;bottom:12px;display:flex;flex-direction:column}
+.c-u{align-self:flex-end;max-width:82%;padding:8px 12px;border-radius:16px;background:var(--bubble);font-size:14px;line-height:20px}
+.c-a{margin-top:10px;font:14px/21px var(--font)}.c-a p{margin:0 0 10px}.c-a p:last-child{margin:0}
+.c-ic{font:12.5px var(--mono);color:#eba48b;background:rgba(250,249,245,.06);padding:0 4px;border-radius:4px}
+.c-meta{height:24px;margin:4px 0 0 -5px;display:flex;align-items:center;font-size:12px;color:var(--muted);white-space:nowrap}.c-meta>span:last-child{margin-left:4px}
+.c-ft{flex:none;margin:0 10px 10px;padding:10px 12px 8px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+.c-fx{font-size:15px;line-height:22px;color:var(--muted)}
+.c-cr{margin-top:8px;height:28px;display:flex;align-items:center;gap:2px}
+.cw.barc .c-cr{margin-top:0}
+.c-ch{flex:none;height:28px;margin-left:-8px;padding:0 8px;border-radius:7px;display:inline-flex;align-items:center;gap:5px;font:500 13px var(--font);color:var(--soft);white-space:nowrap}
+.c-ch i{width:7px;height:7px;border-radius:50%;background:var(--green)}.c-ch svg{width:9px;height:9px;opacity:.7}
+.c-trk{flex:none;height:28px;margin-left:6px;display:inline-flex;align-items:center;padding:0 6px 0 9px;border-radius:9px;box-shadow:inset 0 0 0 1px var(--line);font:500 13px var(--font);color:var(--soft);white-space:nowrap}
+.c-trk .bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;margin:0 9px 0 8px}.c-trk .bars i{width:3px;border-radius:1px;background:var(--bar)}.c-trk .bars i.on{background:var(--bar-on)}
+.c-trk .vs{width:1px;height:16px;background:var(--line);margin:0 9px 0 0}
+.c-trk .c-ib{width:22px;height:22px;margin-left:-2px}
+.c-sp{flex:1}
+.c-send{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--send-bg);color:var(--send-fg)}.c-send svg{width:14px;height:14px}
+.c-cr .c-ib{width:28px;height:28px}.c-cr .c-ib svg{width:15px;height:15px}
+/* a note row: the slot the bar already has for a note (a 7 pt dot, 12.5 pt words, a small x) */
+.nr{display:flex;align-items:center;gap:7px;min-height:26px;font-size:12.5px;color:var(--muted);padding:0 2px}
+.nr .d{width:7px;height:7px;border-radius:50%;flex:none;background:#ff9f0a}
+.nr .d.g{background:var(--green)}
+.nr b{font-weight:600;color:var(--soft)}
+.nr .sp{flex:1}
+.nr .cv{width:10px;height:10px;color:var(--muted);flex:none}
+.nr .cv.open{transform:rotate(180deg)}
+.nr .c-ib{width:20px;height:20px}.nr .c-ib svg{width:10px;height:10px}
+.nr .key{height:22px;padding:0 9px;border-radius:6px;background:rgba(250,249,245,.12);color:var(--text);font:600 12px/22px var(--font)}
+.nr.btn{border-radius:8px;cursor:default}
+.strip2{flex:none;margin:0 10px 6px;padding:0 10px;height:30px;border-radius:9px;background:var(--tint)}
+
+/* ---------- the list in the chat: strip, rows, opened rows ---------- */
+.lst{flex:none;margin:0 10px 6px;border-radius:9px;background:var(--tint);overflow:hidden}
+.lst.x{margin:0;width:500px;max-width:100%}
+.lst .sh{display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;font-size:12.5px;color:var(--muted)}
+.lst .sh .d{width:7px;height:7px;border-radius:50%;flex:none;background:#ff9f0a}
+.lst .sh b{font-weight:600;color:var(--soft)}
+.lst .sh .sp{flex:1}
+.lst .sh .cv{width:10px;height:10px;color:var(--muted);flex:none}.lst .sh .cv.open{transform:rotate(180deg)}
+.lst .sc{overflow:hidden;position:relative}
+.scr{position:absolute;right:3px;top:4px;width:3px;border-radius:2px;background:rgba(250,249,245,.28)}
+.lf{display:flex;align-items:center;justify-content:space-between;height:28px;padding:0 10px;border-top:1px solid var(--line2);font-size:11.5px;color:var(--muted)}
+.lf .rt{display:inline-flex;align-items:center;gap:8px}
+.lf .c-ib{width:20px;height:20px}.lf .c-ib svg{width:11px;height:11px}.lf .c-ib.dim{opacity:.35}
+.lf .sa{color:var(--soft)}
+/* a row */
+.rw{border-top:1px solid var(--line2)}
+.rw.hov{background:rgba(250,249,245,.08)}
+.rw.sel{background:rgba(250,249,245,.08);box-shadow:inset 0 0 0 1px rgba(250,249,245,.24)}
+.rw.go{opacity:.82}
+.ro2{display:grid;grid-template-columns:7px minmax(0,1fr);column-gap:9px;padding:6px 10px 7px}
+.ro2>.d{width:7px;height:7px;border-radius:50%;background:#ff9f0a;margin-top:10px}
+.ro2>.d.o{background:none;box-shadow:inset 0 0 0 1.3px var(--muted)}
+.ro2>.d.g{background:var(--green)}
+.rm{min-width:0}
+.rl1{display:flex;align-items:center;gap:8px;height:26px;font-size:13px;white-space:nowrap}
+.rl1 .nm{color:var(--text);font-weight:500}
+.rl2{display:flex;align-items:center;gap:10px;height:18px;font-size:12px;color:var(--muted);white-space:nowrap}
+.rsm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--soft)}
+.rsm.mono{font:12px/18px var(--mono)}
+.rsm.tx{color:var(--muted)}
+.rmt{flex:none;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rl2 .cv{flex:none;width:10px;height:10px;color:var(--muted)}.rl2 .cv.open{transform:rotate(180deg)}
+.rsp{flex:1}
+.rks{display:flex;align-items:center;gap:6px;flex:none}
+.kgap{width:4px}
+.kdiv{width:1px;height:16px;background:var(--line);margin:0 4px}
+.rw .tg{font-size:11.5px;line-height:17px;padding:0 7px;border-radius:5px;background:rgba(255,159,10,.2);color:#ffb84d;flex:none}
+.rw .tg.g{background:rgba(250,249,245,.1);color:var(--soft)}
+.rw .tg.ok{background:rgba(48,209,88,.18);color:#7ee2a0}
+.rw .tg.fl{background:none;color:#ffb84d;box-shadow:inset 0 0 0 1px rgba(255,184,77,.65)}
+.bt{display:inline-block;height:24px;padding:0 11px;border-radius:6px;background:rgba(250,249,245,.12);color:var(--text);font:600 12px/24px var(--font);white-space:nowrap}
+.bt.pri{background:rgba(250,249,245,.88);color:#1c1c1b}
+.bt.q{background:rgba(250,249,245,.07);color:var(--soft);font-weight:500}
+.bt.opt{height:22px;line-height:22px;padding:0 9px;font-weight:500;font-size:12px;background:rgba(250,249,245,.1)}
+.bt.sm{height:22px;line-height:22px;padding:0 9px}
+.st{font-size:12px;color:var(--muted);white-space:nowrap}
+.rmk{white-space:nowrap;display:inline-block;background:rgba(250,249,245,.16);border-radius:3px;padding:0 2px;color:var(--muted);letter-spacing:1px}
+/* an opened row */
+.rdt{padding:0 10px 10px 26px}
+.rlb{font:600 11px/16px var(--font);color:var(--muted);margin:8px 0 3px}
+.rlb span{font-weight:400}
+.rqt{background:rgba(250,249,245,.06);border-radius:6px;padding:5px 9px;font:12.5px/18px var(--font);color:var(--soft)}
+.rcbx{background:var(--code);border-radius:6px;overflow:hidden}
+.rcb{padding:6px 9px;font:12px/17px var(--mono);color:var(--soft);overflow:hidden;white-space:pre-wrap;word-break:break-all}
+.rcb.p{font-family:var(--font);word-break:normal;font-size:12.5px;line-height:18px}
+.rcb .cl{min-height:17px}
+.rcb .dl{margin:0 -9px;padding:0 9px}
+.rcb .dl.m{background:rgba(235,68,91,.16)}.rcb .dl.a{background:rgba(48,209,88,.14)}
+.rcb .dl i{font-style:normal;display:inline-block;width:12px;color:var(--muted)}
+.rcb .kv{display:grid;grid-template-columns:62px minmax(0,1fr);gap:0 8px;font:12px/17px var(--mono)}
+.rcb .kv b{font-weight:400;color:var(--muted)}
+.rcb .hs{color:var(--text)}
+.rmore{padding:3px 9px 5px;border-top:1px solid var(--line2);font:11.5px/16px var(--font);color:var(--soft)}
+.rfc{margin-top:8px;font-size:11.5px;line-height:16px;color:var(--muted)}
+.rft{display:flex;align-items:center;gap:10px;margin-top:8px}
+.rft .rht{flex:1;font-size:11.5px;line-height:15px;color:var(--muted)}
+.rnote{margin-top:6px;font-size:11.5px;line-height:16px;color:var(--soft)}
+.rsub{display:flex;align-items:center;gap:8px;padding:5px 9px;border-top:1px solid var(--line2)}
+.rsub:first-child{border-top:0}
+.qb{margin:6px 0 0;border-radius:6px;background:rgba(250,249,245,.04);padding:5px 9px 6px}
+.qb .qh{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:20px;color:var(--text)}
+.qb .qh .ch{font:600 11px/17px var(--font);padding:0 6px;border-radius:5px;background:rgba(250,249,245,.1);color:var(--soft);flex:none}
+.qb .qh .mu{margin-left:auto;font-size:11.5px;color:var(--muted);flex:none}
+.qb .op{display:flex;align-items:baseline;gap:7px;font-size:12px;line-height:18px;color:var(--muted);padding-left:2px}
+.qb .op b{font-weight:600;color:var(--soft);flex:none}
+.qb .op span.t2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qb .op i{flex:none;width:9px;height:9px;box-shadow:inset 0 0 0 1.3px var(--muted);border-radius:50%;align-self:center}
+.qb .op i.sq{border-radius:2.5px}
+.qb.cl2 .qh{font-size:12px;color:var(--muted)}
+.nb{max-width:104ch}
+.tbl{border-collapse:collapse;font-size:12.5px;max-width:100%}
+.tbl td,.tbl th{padding:5px 14px 5px 0;text-align:left;vertical-align:top;border-top:1px solid var(--line);color:var(--soft)}
+.tbl th{color:var(--muted);font-weight:600;font-size:11.5px}
+.tbl kbd,.kb{font:11px var(--mono);background:rgba(250,249,245,.1);border-radius:4px;padding:0 4px;color:var(--soft)}
+.step .alt2{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;font:700 10.5px var(--mono);letter-spacing:.08em;color:#101012;background:#e7b84a;vertical-align:2px}
+.c-u.big{max-width:96%;text-align:left}
+.c-u .xl{font-size:11.5px;line-height:16px;color:var(--muted);margin-bottom:5px}
+.c-u .xq{margin:6px 0 8px;font-size:12.5px;line-height:18px;color:var(--soft);background:rgba(250,249,245,.06);border-radius:6px;padding:5px 9px}
+.c-u .rcbx{margin:0}
+.verdict.two{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.cwrap{padding:22px 18px;border-radius:12px;background:radial-gradient(110% 80% at 25% 0%,#33405e 0%,#1c2236 48%,#0d0f17 100%);box-shadow:0 0 0 1px #000;display:flex;justify-content:center}
+.cwrap.top{align-items:flex-start}
+@media (max-width:620px){.cw,.cw.barc.s{width:100%}.win2{height:auto;min-height:580px}}
+
+/* ---------- this page ---------- */
+.chs{display:inline-flex;align-items:center;gap:5px}
+.chp{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;font-size:11.5px;color:var(--muted);box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);white-space:nowrap}
+.chp .n{font-variant-numeric:tabular-nums}
+.chp.on{background:rgba(255,255,255,.12);color:var(--text);font-weight:600;box-shadow:none}
+.chp.on .n{font-weight:400}
+.chp svg{width:10px;height:10px}
+.cnt{font-size:12px;color:var(--muted);white-space:nowrap}
+.cnt b{font-weight:600;color:var(--soft)}
+.lst .sh .d.g{background:var(--muted)}
+.lst .sh .d{margin-right:2px}
+.ca{flex:none;height:22px;padding:0 8px;border-radius:6px;font:500 12px/22px var(--font);color:var(--soft);white-space:nowrap}
+.lst .sh .cv{margin-left:6px}
+.nl{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line2);font-size:12px;line-height:18px;color:var(--muted);padding:0 10px;white-space:nowrap}
+.nl.h28{height:28px}.nl.h34{height:34px}
+.nl .sp{flex:1}
+.sec{display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-top:1px solid var(--line2);font-size:12px;color:var(--soft);background:rgba(250,249,245,.03)}
+.sec b{font-weight:600;color:var(--text)}
+.sec .cv{width:10px;height:10px;color:var(--muted)}.sec .cv.open{transform:rotate(180deg)}
+.sec .sp{flex:1}
+.r3{border-top:1px solid var(--line2);display:grid;grid-template-columns:7px minmax(0,1fr);column-gap:9px;padding:6px 10px 7px}
+.r3>.d{width:7px;height:7px;border-radius:50%;margin-top:9.5px;background:var(--green)}
+.r3>.d.am{background:#ff9f0a}
+.r3 .m{min-width:0}
+.r3 .l1{display:flex;align-items:center;gap:8px;height:26px;white-space:nowrap}
+.r3 .nm{font-size:13px;font-weight:500;color:var(--text);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r3 .fo{font-size:11.5px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;flex:1 1 0}
+.r3 .l2{display:flex;align-items:center;gap:10px;height:22px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.r3 .l2 .mt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r3 .l3{height:18px;font-size:12px;line-height:18px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r3 .l3.mono{font:12px/18px var(--mono);color:var(--soft)}
+.r3 .l1 .bt.open{flex:none;width:54px;height:22px;line-height:22px;padding:0;text-align:center}
+.r3 .rv{flex:none;height:20px;line-height:20px;padding:0 9px;border-radius:6px;background:rgba(250,249,245,.07);color:var(--soft);font:500 12px/20px var(--font)}
+.cw.fit .c-bd{flex:none;height:128px}
+.keyb{flex:none;height:22px;line-height:22px;padding:0 9px;border-radius:6px;background:rgba(250,249,245,.12);color:var(--text);font:600 12px/22px var(--font);white-space:nowrap}
+.tw{display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 14px;border-radius:8px;background:var(--tint,rgba(250,249,245,.06));background:#262624}
+.tw .lb{font-size:11.5px;color:var(--muted)}
+.w{display:inline-block;font:700 12px var(--mono);padding:2px 9px;border-radius:6px;background:var(--chip);color:var(--text)}
+.grid.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),520px));gap:30px}
+.fig .cp{max-width:64ch}
+.today{--tint:rgba(250,249,245,.06);--line2:rgba(222,220,209,.10);width:500px;max-width:100%}
+@media (max-width:620px){.today{width:100%}}
+</style></head><body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></symbol><symbol id="i-x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4"/></symbol><symbol id="i-up" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10l4.5-4.5 4.5 4.5"/></symbol><symbol id="i-dn" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6l4.5 4.5L12.5 6"/></symbol><symbol id="i-mic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8V14"/></symbol><symbol id="i-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.8 7.2L8 3l4.2 4.2"/></symbol><symbol id="i-kbd" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8"/><path d="M4 6.4h.1M6.4 6.4h.1M8.8 6.4h.1M11.2 6.4h.1M4 9.6h8"/></symbol><symbol id="i-cv" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></symbol><symbol id="i-ck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.6l3.3 3.2 6.3-7"/></symbol></defs></svg><main class="sk"><h1>cl_quick: &ldquo;Waiting on you&rdquo; opens and looks empty</h1><p class="lede">Four sessions have finished, but the opened list says &ldquo;Nothing needs you&rdquo; and shows no rows. Three ways to fix it, each at real size in the 520 pt chat window with the strip and the opened list. Sample sessions only. Proposed 2026-12-04, not approved yet.</p><div class="box"><h2>WHAT THE OPERATOR SAW</h2><ul><li>The strip said <b>Finished 4</b> as an outlined chip, with <b>Clear all</b> and a chevron. The list under it said only <b>Nothing needs you</b>.</li><li>The list opens showing only what needs the person (an OK or a question). A chip is a toggle and an outline means off, so the four finished rows were hidden, and nothing said how to see them.</li><li><b>Clear all</b> clears only the rows that are listed. Here none are, so it does nothing.</li></ul></div><div class="grid"><figure class="fig"><div class="t">TODAY<span>strip and list, as drawn by the app now</span></div><div class="lst x today"><div class="sh"><i class="d g"></i><span class="chp">Finished <span class="n">4</span></span><span class="sp"></span><span class="ca">Clear all</span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="nl h34">Nothing needs you</div></div><figcaption class="cp">Grey dot (nothing needs you), a chip that looks like a label, a Clear all with nothing to clear, and an empty line.</figcaption></figure></div><section class="step"><div class="k">A</div><h2>Show the finished rows when nothing needs you <span class="rec">RECOMMENDED</span></h2><p class="sum">The list never opens empty while sessions wait. With no ask and no question, the open list shows the finished (and failed) rows. The Finished chip is lit, so it says what is on screen, and Clear all clears those rows. Needs-you kinds still come first and the default filter is unchanged when something needs you.</p><div class="grid two"><figure class="fig"><div class="t">A1 &middot; NOTHING NEEDS YOU, 4 FINISHED<span>list open</span></div><div class="cw fit"><div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:34%;background:#30d158"></i></span> <b style="color:#30d158">34%</b> <span>&middot; resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span class="c-ib"><svg><use href="#i-x"/></svg></span></span></div><div class="lst"><div class="sh"><i class="d g"></i><span class="chp on">Finished <span class="n">4</span></span><span class="sp"></span><span class="ca">Clear all</span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="nl h28">Nothing needs you</div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Fix login redirect</span><span class="fo">~/code/shop-web</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 2 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Update changelog</span><span class="fo">~/code/notes-app</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 9 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Refactor parser</span><span class="fo">~/code/tiny-lang</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 25 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Add dark mode</span><span class="fo">~/code/site</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 1 h</span></div><div class="l3">Finished its turn</div></div></div></div><div class="c-bd"><div class="c-col"><div class="c-u">What does du -sh do?</div><div class="c-a"><p><span class="c-ic">du -sh *</span> prints one total per item in the current folder, in units a person can read, like 1.2G.</p></div><div class="c-meta"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span>Haiku 5.5 &middot; 1.6 s</span></div></div></div><div class="c-ft"><div class="c-fx">Reply&hellip;</div><div class="c-cr"><span class="c-ch"><i></i>Main <svg><use href="#i-cv"/></svg></span><span class="c-sp"></span><span class="c-ib"><svg><use href="#i-mic"/></svg></span><span class="c-send"><svg><use href="#i-send"/></svg></span></div></div></div><figcaption class="cp">One quiet line, <b>Nothing needs you</b>, then the four rows. The chip is lit and Clear all clears these four. Nothing to learn: the list shows what the strip counts.</figcaption></figure><figure class="fig"><div class="t">A2 &middot; 1 NEEDS YOUR OK, 4 FINISHED<span>list open</span></div><div class="cw fit"><div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:34%;background:#30d158"></i></span> <b style="color:#30d158">34%</b> <span>&middot; resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span class="c-ib"><svg><use href="#i-x"/></svg></span></span></div><div class="lst"><div class="sh"><i class="d"></i><span class="chp on">Needs your OK <span class="n">1</span></span><span class="chp">Finished <span class="n">4</span></span><span class="sp"></span><span class="ca">Clear all</span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="r3"><i class="d am"></i><div class="m"><div class="l1"><span class="nm">Migrate users table</span><span class="fo">~/code/shop-api</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Needs permission &middot; Terminal &middot; 7 min</span><span class="rv">Review</span></div><div class="l3 mono">npm run migrate</div></div></div></div><div class="c-bd"><div class="c-col"><div class="c-u">What does du -sh do?</div><div class="c-a"><p><span class="c-ic">du -sh *</span> prints one total per item in the current folder, in units a person can read, like 1.2G.</p></div><div class="c-meta"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span>Haiku 5.5 &middot; 1.6 s</span></div></div></div><div class="c-ft"><div class="c-fx">Reply&hellip;</div><div class="c-cr"><span class="c-ch"><i></i>Main <svg><use href="#i-cv"/></svg></span><span class="c-sp"></span><span class="c-ib"><svg><use href="#i-mic"/></svg></span><span class="c-send"><svg><use href="#i-send"/></svg></span></div></div></div><figcaption class="cp">The default filter, exactly as today: only the ask shows, and the finished rows stay behind their chip (outline = off). A click on <b>Finished 4</b> turns them on under the ask.</figcaption></figure><figure class="fig" style="grid-column:1/-1"><div class="cp" style="max-width:110ch;margin:0"><b>When an ask arrives while the finished rows show:</b> it goes on top, the finished rows stay where they are and nothing jumps away under the pointer. The list goes back to the default (only what needs you) when it is closed and opened again.</div></figure></div></section><section class="step"><div class="k">B</div><h2>Keep the filter, give the empty line a key <span class="alt">ALTERNATIVE</span></h2><p class="sum">Nothing about what opens changes. The empty line gets a compact key that does what the Finished chip does, so the way to the rows is written right where the person looks. Clear all is not drawn while it would clear nothing.</p><div class="grid two"><figure class="fig"><div class="t">B1 &middot; BEFORE THE CLICK<span>list open</span></div><div class="cw fit"><div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:34%;background:#30d158"></i></span> <b style="color:#30d158">34%</b> <span>&middot; resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span class="c-ib"><svg><use href="#i-x"/></svg></span></span></div><div class="lst"><div class="sh"><i class="d g"></i><span class="chp">Finished <span class="n">4</span></span><span class="sp"></span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="nl h34">Nothing needs you<span class="sp"></span><span class="keyb">Show 4 finished</span></div></div><div class="c-bd"><div class="c-col"><div class="c-u">What does du -sh do?</div><div class="c-a"><p><span class="c-ic">du -sh *</span> prints one total per item in the current folder, in units a person can read, like 1.2G.</p></div><div class="c-meta"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span>Haiku 5.5 &middot; 1.6 s</span></div></div></div><div class="c-ft"><div class="c-fx">Reply&hellip;</div><div class="c-cr"><span class="c-ch"><i></i>Main <svg><use href="#i-cv"/></svg></span><span class="c-sp"></span><span class="c-ib"><svg><use href="#i-mic"/></svg></span><span class="c-send"><svg><use href="#i-send"/></svg></span></div></div></div><figcaption class="cp"><b>Nothing needs you</b> with <b>Show 4 finished</b> at its right. The chip stays an outline (off). No Clear all: it would clear nothing.</figcaption></figure><figure class="fig"><div class="t">B2 &middot; AFTER THE CLICK<span>chip on</span></div><div class="cw fit"><div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:34%;background:#30d158"></i></span> <b style="color:#30d158">34%</b> <span>&middot; resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span class="c-ib"><svg><use href="#i-x"/></svg></span></span></div><div class="lst"><div class="sh"><i class="d g"></i><span class="chp on">Finished <span class="n">4</span></span><span class="sp"></span><span class="ca">Clear all</span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Fix login redirect</span><span class="fo">~/code/shop-web</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 2 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Update changelog</span><span class="fo">~/code/notes-app</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 9 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Refactor parser</span><span class="fo">~/code/tiny-lang</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 25 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Add dark mode</span><span class="fo">~/code/site</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 1 h</span></div><div class="l3">Finished its turn</div></div></div></div><div class="c-bd"><div class="c-col"><div class="c-u">What does du -sh do?</div><div class="c-a"><p><span class="c-ic">du -sh *</span> prints one total per item in the current folder, in units a person can read, like 1.2G.</p></div><div class="c-meta"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span>Haiku 5.5 &middot; 1.6 s</span></div></div></div><div class="c-ft"><div class="c-fx">Reply&hellip;</div><div class="c-cr"><span class="c-ch"><i></i>Main <svg><use href="#i-cv"/></svg></span><span class="c-sp"></span><span class="c-ib"><svg><use href="#i-mic"/></svg></span><span class="c-send"><svg><use href="#i-send"/></svg></span></div></div></div><figcaption class="cp">The key turned the Finished chip on: rows show, Clear all appears. Clicking the chip again hides them and the empty line comes back. With an ask present the list looks as it does today (A2).</figcaption></figure></div></section><section class="step"><div class="k">C</div><h2>One list in two parts, no filter <span class="alt">ALTERNATIVE</span></h2><p class="sum">The chips stop being toggles and become counts in the strip line. The list has a needs-you part and a Finished section that folds open. Nothing is hidden by a mode: the cost is one more click to see finished rows, and a bigger change to the code (the filter state goes away).</p><div class="grid two"><figure class="fig"><div class="t">C1 &middot; NOTHING NEEDS YOU, SECTION FOLDED<span>list open</span></div><div class="cw fit"><div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:34%;background:#30d158"></i></span> <b style="color:#30d158">34%</b> <span>&middot; resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span class="c-ib"><svg><use href="#i-x"/></svg></span></span></div><div class="lst"><div class="sh"><i class="d g"></i><span class="cnt"><b>4</b> finished</span><span class="sp"></span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="nl h28">Nothing needs you</div><div class="sec"><svg class="cv"><use href="#i-cv"/></svg><b>Finished &middot; 4</b></div></div><div class="c-bd"><div class="c-col"><div class="c-u">What does du -sh do?</div><div class="c-a"><p><span class="c-ic">du -sh *</span> prints one total per item in the current folder, in units a person can read, like 1.2G.</p></div><div class="c-meta"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span>Haiku 5.5 &middot; 1.6 s</span></div></div></div><div class="c-ft"><div class="c-fx">Reply&hellip;</div><div class="c-cr"><span class="c-ch"><i></i>Main <svg><use href="#i-cv"/></svg></span><span class="c-sp"></span><span class="c-ib"><svg><use href="#i-mic"/></svg></span><span class="c-send"><svg><use href="#i-send"/></svg></span></div></div></div><figcaption class="cp">The section line says <b>Finished &middot; 4</b> and folds open. Clear all is not drawn while only a folded section is left: it clears what is listed, so the person opens the section first.</figcaption></figure><figure class="fig"><div class="t">C2 &middot; 1 NEEDS YOUR OK, SECTION OPEN<span>list open</span></div><div class="cw fit"><div class="c-hd"><span class="c-lv">wk <span class="c-m"><i style="width:34%;background:#30d158"></i></span> <b style="color:#30d158">34%</b> <span>&middot; resets Tue 13:33</span></span><span class="c-cap"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span class="c-ib"><svg><use href="#i-x"/></svg></span></span></div><div class="lst"><div class="sh"><i class="d"></i><span class="cnt">Needs your OK <b>1</b> &middot; Finished <b>4</b></span><span class="sp"></span><span class="ca">Clear all</span><svg class="cv open"><use href="#i-cv"/></svg></div><div class="r3"><i class="d am"></i><div class="m"><div class="l1"><span class="nm">Migrate users table</span><span class="fo">~/code/shop-api</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Needs permission &middot; Terminal &middot; 7 min</span><span class="rv">Review</span></div><div class="l3 mono">npm run migrate</div></div></div><div class="sec"><svg class="cv open"><use href="#i-cv"/></svg><b>Finished &middot; 4</b></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Fix login redirect</span><span class="fo">~/code/shop-web</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 2 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Update changelog</span><span class="fo">~/code/notes-app</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 9 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Refactor parser</span><span class="fo">~/code/tiny-lang</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 25 min</span></div><div class="l3">Finished its turn</div></div></div><div class="r3"><i class="d"></i><div class="m"><div class="l1"><span class="nm">Add dark mode</span><span class="fo">~/code/site</span><span class="bt open">Open</span></div><div class="l2"><span class="mt">Finished &middot; Terminal &middot; 1 h</span></div><div class="l3">Finished its turn</div></div></div></div><div class="c-bd"><div class="c-col"><div class="c-u">What does du -sh do?</div><div class="c-a"><p><span class="c-ic">du -sh *</span> prints one total per item in the current folder, in units a person can read, like 1.2G.</p></div><div class="c-meta"><span class="c-ib"><svg><use href="#i-plus"/></svg></span><span>Haiku 5.5 &middot; 1.6 s</span></div></div></div><div class="c-ft"><div class="c-fx">Reply&hellip;</div><div class="c-cr"><span class="c-ch"><i></i>Main <svg><use href="#i-cv"/></svg></span><span class="c-sp"></span><span class="c-ib"><svg><use href="#i-mic"/></svg></span><span class="c-send"><svg><use href="#i-send"/></svg></span></div></div></div><figcaption class="cp">The ask on top, then the section with its four rows. The strip words are plain counts, not buttons. Clear all clears all five rows listed.</figcaption></figure></div></section><div class="step"><div class="k">ALSO</div><h2>An off chip should read as a toggle</h2><p class="sum">Secondary, and it fits any option. Today an off chip is an outline and a lit one is a lighter fill: easy to read as a label. A tiny check inside a lit chip says &ldquo;on&rdquo; without a word.</p><div class="tw lst x"><span class="lb">off</span><span class="chs"><span class="chp">Finished <span class="n">4</span></span></span><span class="lb">on, today</span><span class="chs"><span class="chp on">Finished <span class="n">4</span></span></span><span class="lb">on, with a check</span><span class="chs"><span class="chp on"><svg><use href="#i-ck"/></svg>Finished <span class="n">4</span></span></span></div></div><section class="step"><div class="k">VERDICT</div><h2>A: show finished when nothing needs you</h2><div class="verdict"><div><span class="h g">A &middot; RECOMMENDED</span>Fixes the confusion at its source: the list is never empty while the strip counts sessions. A small change (a fallback of the default filter plus Clear all following what is listed), and it keeps the filter and chips people already know. <b>Cost:</b> the list shows different things depending on whether an ask exists.</div><div><span class="h">B</span>Safest and tiny, but the first thing people see is still an empty list and one more click. Good if showing finished rows by default feels noisy.</div><div><span class="h">C</span>The cleanest model to explain (two parts, no modes), but it drops the filter chips people already use and is the biggest rebuild.</div></div><p class="sum" style="margin-top:14px">Reply with <span class="w">Empty list A</span> <span class="w">Empty list B</span> or <span class="w">Empty list C</span>. The check on the chips (&ldquo;Also&rdquo; above) can go with any of them.</p></section></main></body></html>
