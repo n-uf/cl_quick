@@ -2176,6 +2176,7 @@ final class QuickChat {
             return
         }
         model.returnHeld = false
+        holdLateEnd()          // Hold to talk's guard against Dictation's late words must not undo a Dictation started now
         guard let p = panel, p.isVisible else { return }
         endVoice()
         voiceAsked = false
