@@ -9,11 +9,18 @@
 // {"behavior":"allow"}}}` stands in for the dialog and the tool runs; `"deny"` with a `message` denies it. A person who
 // answers in the terminal first: a No or Esc sends the hook SIGTERM; a Yes sends it nothing, so left alone the hook goes on
 // until its timeout or until claude exits (the helper's `moved()` is what notices that answer: see below).
+// A question (the AskUserQuestion tool) is answered the same way with one more field: allow, and `updatedInput` = the tool's
+// input plus `answers` (each question's text -> the chosen option's label, several labels joined with ", ", a typed answer
+// as its own text). Tried live on 2.1.335 with a hook that waited 8 s: the question dialog was drawn in the terminal first,
+// closed by itself when the answer came, and Claude went on with it. Not tried live: a typed answer, several choices,
+// several questions in one call, and a person answering in the terminal first (the status-file look below is the one for
+// permissions: it is not known to see a question dialog the same way). A plan (ExitPlanMode) is still never asked.
 //
 // So the helper answers only when somebody is there to ask, and leaves the moment its answer would be useless:
 //   - nobody listening (no fresh heartbeat of a live app in the app's ask folder): no output, at once;
 //   - otherwise it writes the request into the ask folder and waits for an answer file with its id: `allow` and `deny`
-//     are the two decisions, anything else (or a malformed answer) prints nothing;
+//     are the two decisions for a permission, the answer form (`answerForm`) the only one for a question, anything else (or
+//     a malformed answer) prints nothing;
 //   - it stops and prints nothing when the app stops beating, claude exits, the person answered elsewhere (the transcript
 //     grew a user line past the request, or the session's own status file says busy or idle since), or its cap runs out
 //     (a cap of 0, `noDeadline`, has no deadline of the app's: the other signals and SIGTERM end it, so the buttons stay as
@@ -67,6 +74,46 @@ extension Waiting {
         /// A heartbeat younger than this (seconds) counts as an app listening; `Listener` beats every `Listener.beat`.
         public static let fresh = 10
 
+        // MARK: answering a question
+
+        /// The word that starts the answer form of a question: `answer <digest>`, then one line for each question.
+        public static let answerWord = "answer"
+        /// The most questions one AskUserQuestion holds (Claude Code's own limit, 1 to 4).
+        public static let maxQuestions = 4
+        /// The most one answer holds, in UTF-8 bytes (a typed answer, or the chosen labels joined).
+        public static let maxAnswerBytes = 2000
+        /// The most an answer file holds, in bytes: the first line (`answer` and the 64-character digest) and, for each of
+        /// `maxQuestions` questions, an answer of `maxAnswerBytes` in base64, with room to spare. The 80-byte limit of
+        /// `allow` and `deny` is a limit of those forms, not of this one.
+        public static let maxAnswerFile = 16384
+        /// How long the helper waits for the tool that builds the JSON, in seconds, before it gives that answer up (nothing is
+        /// printed, `ignored`).
+        public static let buildLimit = 15
+        /// What the build leaves unused before Claude Code's own timeout for the entry (counted from the helper's start), in
+        /// seconds: room for the looks after the build and for the print.
+        public static let buildSlack = 3
+
+        /// The text of an answer file for a question: `answer <digest>` and then, in the order of the request's questions
+        /// (`Request.questions`), one line each with the answer as UTF-8 in base64 (standard alphabet, padded, no line
+        /// breaks); every line ends with a line break. nil when it can't be one: no digest of 64 lowercase hex characters,
+        /// no answer or more than `maxQuestions`, an answer that is empty or only white space, longer than `maxAnswerBytes`
+        /// or holding a control character (an answer is one line: a typed one with a line break is refused, not changed).
+        public static func answerForm(digest: String, answers: [String]) -> String? {
+            guard digest.utf8.count == 64, digest.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }),
+                  (1...maxQuestions).contains(answers.count), answers.allSatisfy(validAnswer) else { return nil }
+            return ([answerWord + " " + digest] + answers.map { Data($0.utf8).base64EncodedString() }).joined(separator: "\n") + "\n"
+        }
+
+        /// One answer the helper would take: at most `maxAnswerBytes` bytes; not empty, and not only white space and format
+        /// characters (zero-width and bidi marks: they show nothing); no control character (the C0 and C1 ones and DEL) and
+        /// no U+FEFF (a byte order mark, which a text decoder drops without a word).
+        public static func validAnswer(_ a: String) -> Bool {
+            let s = a.unicodeScalars
+            return a.utf8.count <= maxAnswerBytes
+                && !s.contains { $0.properties.generalCategory == .control || $0.value == 0xFEFF }
+                && s.contains { !$0.properties.isWhitespace && $0.properties.generalCategory != .format }
+        }
+
         /// Claude Code's `timeout` for an entry with this cap: always set, never the 600 s default.
         /// For `noDeadline` it is `noDeadlineTimeout` (3600), for any other cap the cap, clamped, plus `margin`.
         public static func timeout(cap: Int) -> Int {
@@ -89,13 +136,21 @@ extension Waiting {
         /// is CLAUDE_PID, else the first ancestor that isn't a shell. Asked only for a session of the terminal CLI: its entrypoint (CLAUDE_CODE_ENTRYPOINT,
         /// else `entrypoint` in `<claude folder>/sessions/<pid>.json`) must be `cli` and claude must have a tty; the
         /// desktop app's Code tab, `claude -p` (told by claude's own arguments: `-p` or `--print` as a separate word) and
-        /// SDK runs were never tried live and are deliberately out. A tool called
-        /// AskUserQuestion or ExitPlanMode (a question, a plan: not plain permissions, not tried live), a tool name with a
-        /// control character or over 200 bytes, and input over 256 KB are never asked.
-        /// The answer is `ans/<id>`: `allow <digest>` or `deny <digest>`, the digest the SHA-256 (hex) of the request file
-        /// the helper published; anything else (no digest, another one, any other word) prints nothing. Prints a decision
-        /// or nothing; exits 0 always; kept nowhere: not logged, the tool's input only in the request file until the
-        /// helper ends.
+        /// SDK runs were never tried live and are deliberately out. A tool called ExitPlanMode (a plan: not tried live), a
+        /// tool name with a control character or over 200 bytes, and input over 256 KB are never asked. AskUserQuestion is
+        /// asked, as a question (see `answerForm`).
+        /// The answer is `ans/<id>`, one of three forms, the digest the SHA-256 (hex) of the request file the helper
+        /// published; anything else (no digest, another one, any other word) prints nothing:
+        ///   - `allow <digest>` or `deny <digest>`, for a permission; for a question both are ignored (`ignored`);
+        ///   - `answer <digest>` and then one base64 line (the answer as UTF-8) for each of the question's questions, in the
+        ///     order of `tool_input.questions`, for AskUserQuestion only; for any other tool it is ignored. The file may be
+        ///     `maxAnswerFile` bytes (the other forms stay as small as ever); each answer at most `maxAnswerBytes`.
+        /// For a question the helper prints `allow` with `updatedInput`: the tool's input as it came, plus `answers`
+        /// {question text: answer}. The keys come from the request's own questions, never from the app; every question must
+        /// have an answer (not empty, no control character), and two questions with one text are refused. Anything
+        /// malformed prints nothing and the dialog stays usable in the terminal.
+        /// Prints a decision or nothing; exits 0 always; kept nowhere: not logged, the tool's input only in the request
+        /// file (and, for a question's answer, a copy of it next to it) until the helper ends.
         public static let helperScript = #"""
             #!/bin/zsh -f
             # Ask: answers one Claude Code permission request from an app's buttons, or leaves it to the normal dialog. It
@@ -109,6 +164,9 @@ extension Waiting {
             zmodload -F zsh/stat b:zstat 2>/dev/null
             zmodload -F zsh/files b:zf_rm b:zf_mv 2>/dev/null || { zf_rm() { /bin/rm "$@" }; zf_mv() { /bin/mv "$@" } }
             (( $+builtins[zstat] && $+builtins[zselect] && $+EPOCHREALTIME )) || bail
+            # the moment this started: Claude Code's timeout for the entry runs from its spawn, so every "before the timeout"
+            # bound counts from here, not from `ms` (taken after the startup's forks, which a loaded machine slows)
+            typeset -F t0=$EPOCHREALTIME
             trap '' PIPE
             typeset -i ms published=0
             typeset -A s
@@ -119,12 +177,17 @@ extension Waiting {
             dir_ok() { local -A d; zstat -L -H d -- $1 && (( (d[mode] & 8#170000) == 8#040000 && d[uid] == EUID && (d[mode] & 8#077) == 0 )) }
             file_ok() { zstat -L -H s -- $1 && (( (s[mode] & 8#170000) == 8#100000 && s[uid] == EUID && s[size] <= $2 )) }
             # somebody listening: a heartbeat of this user's, fresh, naming a live process
-            beating() {
+            stamp() {
               local pid
-              file_ok $ask/heartbeat 16 || return 1
+              file_ok $1 16 || return 1
               (( EPOCHSECONDS - s[mtime] <= \#(fresh) && s[mtime] - EPOCHSECONDS <= \#(fresh) )) || return 1
-              pid=$(<$ask/heartbeat); [[ $pid == <1-> ]] && kill -0 $pid
+              pid=$(<$1); [[ $pid == <1-> ]] && kill -0 $pid
             }
+            beating() { stamp $ask/heartbeat }
+            # the app takes questions: its `questions` file is a stamp like the heartbeat (fresh, a live pid) and names the
+            # heartbeat's own pid. An app that doesn't opt in (or that stopped, or quit, or hung) has none that passes, and a
+            # question is then left to Claude Code's dialog, as before this form existed.
+            asking() { local q; stamp $ask/questions && q=$(<$ask/questions) && stamp $ask/heartbeat && [[ $q == $(<$ask/heartbeat) ]] }
             dir_ok $ask && dir_ok $ask/req && dir_ok $ask/ans && dir_ok $ask/end && beating || bail
             # the terminal CLI only (the entrypoint Claude Code names; another one named: nothing, at once)
             ep=${CLAUDE_CODE_ENTRYPOINT-}
@@ -134,7 +197,9 @@ extension Waiting {
             field() { print -rn -- $payload | /usr/bin/plutil -extract $1 raw -o - - }
             [[ $(field hook_event_name) == PermissionRequest ]] || exit 0
             tool=$(field tool_name)
-            [[ -n $tool && ${#tool} -le 200 && $tool != *[[:cntrl:]]* && $tool != (AskUserQuestion|ExitPlanMode) ]] || exit 0
+            [[ -n $tool && ${#tool} -le 200 && $tool != *[[:cntrl:]]* && $tool != ExitPlanMode ]] || exit 0
+            # a question only for an app that said it takes them: nothing at once otherwise
+            [[ $tool == AskUserQuestion ]] && { asking || exit 0 }
             # the transcript's size now: what is written past it is the session going on
             tp=$(field transcript_path); tsize=0
             if [[ $tp == /* && $tp != *$'\n'* ]] && file_ok $tp 1099511627776; then tsize=$s[size]; else tp=; fi
@@ -162,15 +227,30 @@ extension Waiting {
             (( ms = EPOCHREALTIME * 1000 ))
             self=$$ id=$ms-$self-$RANDOM
             req=$ask/req/$id ans=$ask/ans/$id mark=$ask/end/$id end=gone out=
-            typeset -i cleaned=0
+            # an answer to a question is built from a copy of the request (jsin) and left in jsout, both removed at the end
+            jsin=$ask/ans/.p-$id jsout=$ask/ans/.o-$id jp=
+            typeset -i cleaned=0 building=0
+            # a process that is this shell's own child and the osascript of a build: the only kind that is ever killed
+            ours() {
+              local l
+              l=$(/bin/ps -o ppid=,args= -p $1)
+              l=${l#"${l%%[! ]*}"}
+              [[ $l == "$$ /usr/bin/osascript "* ]]
+            }
             cleanup() {
               (( cleaned++ )) && return
               trap '' TERM HUP INT
               trap - EXIT
+              # a build of an answer still running (a signal came in the middle of it, even between its start and `jp`):
+              # stopped, by its pid
+              if (( building )); then
+                p=${jp:-$!}
+                [[ $p == <1-> ]] && ours $p && kill -9 $p
+              fi
               zf_rm -f -- $ask/req/.t$id
               if (( published )); then
                 print -r -- $end >| $ask/end/.t$id && zf_mv -f $ask/end/.t$id $mark
-                zf_rm -f -- $req $ans $ask/end/.t$id
+                zf_rm -f -- $req $ans $ask/end/.t$id $jsin $jsout
               fi
             }
             trap cleanup EXIT
@@ -242,26 +322,119 @@ extension Waiting {
               fi
               return 1
             }
+            # the answer to a question (AskUserQuestion): `answer <digest>`, then one base64 line (the answer as UTF-8) for each
+            # question, in the order of tool_input.questions. The decision is Claude Code's own form for these tools: allow,
+            # with updatedInput = the tool's input as it came plus `answers`, question text -> answer. JSON is built from the
+            # request's own questions by JavaScript for Automation (a system tool; a plutil key path breaks on a dot in a
+            # key), never from text of the app's, so a key can only be a question the session asked. It prints nothing for
+            # anything off: not the digest, a line count that isn't the question count (1 to the limit), a line that isn't
+            # plain base64 or isn't UTF-8, an answer that is empty, over the limit or holds a control character, two
+            # questions with the same text, a tool input that isn't the shape. Output is plain ASCII (non-ASCII as \u escapes),
+            # so the locale can't spoil it. A build that hangs is stopped after the limit.
+            js='ObjC.import("Foundation");
+            function run(argv) {
+              try {
+                var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+                var str = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, 4));
+                if (typeof str !== "string") return "";
+                var p = JSON.parse(str);
+                if (p.hook_event_name !== "PermissionRequest" || p.tool_name !== "AskUserQuestion") return "";
+                var input = p.tool_input;
+                if (input === null || typeof input !== "object" || Array.isArray(input)) return "";
+                var qs = input.questions;
+                if (!Array.isArray(qs) || qs.length < 1 || qs.length > \#(maxQuestions) || qs.length !== argv.length) return "";
+                var answers = {}, seen = [];
+                for (var i = 0; i < qs.length; i++) {
+                  var q = qs[i];
+                  if (q === null || typeof q !== "object" || typeof q.question !== "string" || q.question.length === 0 || seen.indexOf(q.question) >= 0) return "";
+                  seen.push(q.question);
+                  var nd = $.NSData.alloc.initWithBase64EncodedStringOptions(argv[i], 0);
+                  if (nd.isNil() || nd.length > \#(maxAnswerBytes)) return "";
+                  if (argv[i].indexOf("77u/") === 0) return "";   // a leading BOM, which NSString would drop without a word
+                  var a = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(nd, 4));
+                  if (typeof a !== "string" || /^[\s\p{Cf}]*$/u.test(a) || a.indexOf(String.fromCharCode(65279)) >= 0 || /[\u0000-\u001f\u007f-\u009f]/.test(a)) return "";
+                  Object.defineProperty(answers, q.question, {value: a, enumerable: true, writable: true, configurable: true});
+                }
+                Object.defineProperty(input, "answers", {value: answers, enumerable: true, writable: true, configurable: true});
+                var o = {hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow", updatedInput: input}}};
+                return JSON.stringify(o).replace(new RegExp("[\\x7f-" + String.fromCharCode(65535) + "]", "g"), function (c) { return "\\u" + ("0000" + c.charCodeAt(0).toString(16)).slice(-4); });
+              } catch (e) { return ""; }
+            }'
+            # the answer for a question, in `out` (empty: nothing to print); 0 when there is one
+            answer_out() {
+              local -a lines
+              local l r
+              typeset -i rc
+              out=
+              lines=("${(@f)a}")
+              (( ${#lines} >= 2 && ${#lines} <= \#(maxQuestions + 1) )) || return 1
+              [[ $lines[1] == "answer $digest" ]] || return 1
+              shift lines
+              for l in "${lines[@]}"; do [[ $l =~ '^[A-Za-z0-9+/=]+$' ]] || return 1; done
+              # the build waits at most `buildLimit` s, and never past Claude Code's own timeout for the entry counted from this
+              # helper's start (`t0`: the cap plus the margin, or `noDeadlineTimeout` with no deadline), less `buildSlack` s
+              # for the looks after it (`moved()` may fork plutil twice and tail) and the print
+              # (times are epoch seconds as floats; no math function is used, none is loaded)
+              typeset -F tend=$(( EPOCHREALTIME + \#(buildLimit) )) tlast=$(( t0 + (cap > 0 ? cap + \#(margin) : \#(noDeadlineTimeout)) - \#(buildSlack) ))
+              (( tend > tlast )) && tend=$tlast
+              (( tend - EPOCHREALTIME >= 1 )) || return 1
+              print -rn -- $payload >| $jsin || return 1
+              building=1
+              /usr/bin/osascript -l JavaScript -e "$js" -- "${lines[@]}" <$jsin >| $jsout 2>/dev/null &
+              jp=$!
+              # watched here, by the clock: a `wait` can't time out. Every twentieth of a second the loop is back between
+              # commands (a SIGTERM ends the request at once, its trap killing the build), and past the limit the build is
+              # killed, only while that pid is still our own osascript. A build that can't be killed is never waited for and
+              # never used: `jp` stays set and the cleanup tries once more.
+              while kill -0 $jp; do
+                if (( EPOCHREALTIME >= tend )); then
+                  ours $jp && kill -9 $jp && { wait $jp; jp=; building=0 }
+                  return 1
+                fi
+                zselect -t 5
+              done
+              wait $jp; rc=$?
+              jp= building=0
+              (( rc == 0 )) && file_ok $jsout 400000 || return 1
+              r=$(<$jsout)
+              [[ $r == '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{'*'}}}}' ]] || return 1
+              out=$r
+            }
             # a cap of 0 has no deadline of the app's, only the last-resort limit, which ends it before Claude Code's own timeout
-            deadline=$(( ms + (cap > 0 ? cap : \#(noDeadlineHelperLimit)) * 1000 ))
+            # (a cap's deadline counts from the request's own time, `ms`, which the app shows; with no deadline the last-resort
+            # limit counts from the helper's start, `t0`, so it ends before Claude Code's timeout whatever the startup took)
+            deadline=$(( cap > 0 ? ms + cap * 1000 : t0 * 1000 + \#(noDeadlineHelperLimit) * 1000 ))
             while :; do
               # the session is gone, or the app: nothing to answer
               kill -0 $claude || { end=gone; break }
               beating || { end=gone; break }
+              # a question the app stopped taking (it stopped opting in, quit or hung) is left to Claude Code's dialog
+              [[ $tool == AskUserQuestion ]] && ! asking && { end=gone; break }
               moved && { end=elsewhere; break }
               if [[ -e $ans || -L $ans ]]; then
-                # from here the end and the output agree: no signal changes one without the other
-                trap '' TERM HUP INT
-                a=; file_ok $ans 80 && a=$(<$ans)
-                case $a in
-                  "allow $digest") end=answered; out='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ;;
-                  "deny $digest") end=answered; out='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"\#(denyMessage)"}}}' ;;
-                  *) end=ignored ;;
-                esac
+                a=
+                if [[ $tool == AskUserQuestion ]]; then
+                  # a question takes the answer form only (allow and deny are ignored). The answer is built first, with the
+                  # signals still live (a No or Esc in the terminal in the middle of it ends the request as before)
+                  file_ok $ans \#(maxAnswerFile) && a=$(<$ans)
+                  answer_out
+                  trap '' TERM HUP INT
+                  [[ -n $out ]] && end=answered || end=ignored
+                else
+                  # from here the end and the output agree: no signal changes one without the other
+                  trap '' TERM HUP INT
+                  file_ok $ans 80 && a=$(<$ans)
+                  case $a in
+                    "allow $digest") end=answered; out='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ;;
+                    "deny $digest") end=answered; out='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"\#(denyMessage)"}}}' ;;
+                    *) end=ignored ;;
+                  esac
+                fi
                 # a decision goes to a session still waiting: once more before it is printed, the session and the app
                 if [[ -n $out ]]; then
                   if ! kill -0 $claude; then end=gone out=
                   elif ! beating; then end=gone out=
+                  elif [[ $tool == AskUserQuestion ]] && ! asking; then end=gone out=
                   elif moved; then end=elsewhere out=
                   fi
                 fi
