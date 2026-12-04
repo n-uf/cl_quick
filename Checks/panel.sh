@@ -8,6 +8,13 @@ repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
 "$repo/scripts/ui-guard.sh"           # new UI goes in Modules/quick_ui/, not Sources/ (the baseline is scripts/ui-legacy.txt)
+# ⌘↩ (Allow) and ⌘⌫ (Deny) belong to the Waiting list while it has the keyboard (Modules/quick_ui/WaitingKeys.swift): nothing in
+# Sources/ binds the Return or Delete key (the only hit allowed is the shortcut recorder's name table, Shortcut.swift), so the chat
+# can't answer the same chord (comments cut off).
+if for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = Shortcut.swift ] || sed -e 's://.*$::' "$f" | grep -nE 'kVK_Return|kVK_Delete|kVK_ANSI_KeypadEnter|keyCode == (36|51|76)\b|case (36|51|76)[,:]' | sed "s|^|$(basename "$f"):|"; done | grep .; then
+  echo "FAIL waiting keys lint: Sources/ binds the Return or Delete key (the lines above); ⌘↩ and ⌘⌫ are the Waiting list's"
+  exit 1
+fi
 # Voice input keeps audio and text in memory only (Incognito): Sources/Voice.swift names no file, no audio file or writer, no
 # temporary folder (comments cut off).
 if sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -nE 'AVAudioFile|AVAssetWriter|AVAssetExportSession|FileHandle|FileManager|NSTemporaryDirectory|createFile|\.write\(|writeToFile|URL\(fileURLWithPath|outputFileURL|SFSpeechURLRecognitionRequest'; then

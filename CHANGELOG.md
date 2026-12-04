@@ -4,6 +4,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Waiting on you: Allow and Deny from the keyboard.** While the list has the keyboard, **⌘↩** allows and **⌘⌫** denies the
+  chosen request, only once its row is opened and every line of it is on screen (the rule a click on Allow already has); before
+  that the key does nothing but say in one quiet line under the box: "Read it all first. Allow and Deny work once every line is
+  shown." **S** shows all the lines of the opened request; **⌫** clears a finished or failed row (never a request or a question).
+  A request with a warning tag (force push, deleting files) needs ⌘↩ **held** for 0.6 s, with a fill running across Allow; letting
+  go early cancels it. Return still opens the session and never allows; no letter allows or denies; a held key does not repeat;
+  and a key is for the request drawn when it was pressed (a request that changed, or a row that moved, never takes it). The chosen
+  row shows the keys that work right now on its own keys, and a hint line under the list names only those.
 - **Waiting on you: an ask lasts as long as its dialog.** An ask in Waiting on you now stays answerable for as long as Claude
   Code's own dialog is open (up to an hour); sessions started before the update keep their old limit until restarted.
 - **Internal: the look comes from cl_ui.** cl_quick now builds the shared look (the faces, keys, wells, switches, settings rows and
