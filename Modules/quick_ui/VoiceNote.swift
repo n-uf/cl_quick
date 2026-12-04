@@ -3,6 +3,7 @@
 // key is held "Listening · let go to send · Esc cancels", then for a moment "Sent", "Cancelled. Nothing was sent." or "Heard nothing.
 // Nothing was sent.". Values only.
 
+import cl_ui
 import SwiftUI
 
 /// One run of a voice note's words.
@@ -42,7 +43,7 @@ public struct QCVoiceNote: View {
     private var dot: Color {
         switch tone {
         case .listening, .notice: return QCColor.accent
-        case .sent: return QCColor.hex(0x4CC764)
+        case .sent: return Color(nsColor: LevelInk.green)          // cl_ui's green, as every other note's dot
         case .quiet: return QCColor.muted
         }
     }
