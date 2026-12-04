@@ -1,0 +1,232 @@
+// The UI module (Modules/quick_ui): "Waiting on you", the answer form of a session's question: what the person has picked or typed, which
+// question is open, and what goes when Send is pressed. Plain values and pure functions, so the keys, the picks and the line under the
+// choices are checked without a window. Sketch: docs/design/next-features-sketch.html, section 2 (answer A, 2A to 2E).
+//
+// Nothing is sent by picking: a pick or a typed word only changes the form. Send (the key, ⌘↩ or a click) hands the app the row's id, the
+// digest of the request as the row was drawn and one answer for each question (the picked options by their place, or the typed text);
+// the app turns them into the session's own words from the request it holds, and checks them again.
+
+import Foundation
+
+/// One question's answer as the form holds it: the options picked (by their place in the question, ascending), or the text typed.
+public enum WaitingAnswer: Equatable {
+    case chose([Int])
+    case typed(String)
+}
+
+/// What the person has done in one row's form.
+public struct WaitingForm: Equatable {
+    /// Question → the options picked (ascending places).
+    public var chosen: [Int: [Int]] = [:]
+    /// Question → the text in its field (as typed, line breaks and all).
+    public var typed: [Int: String] = [:]
+    /// The questions whose answer is the typed text (typing in a field says so; a pick takes it back).
+    public var typedOn: Set<Int> = []
+    /// The question that is open (the others are one line each).
+    public var current = 0
+    /// The question whose typed field has the keyboard (nil: the list has it).
+    public var focus: Int?
+    /// Counts up each time the keyboard is asked to go to the field of `focus`.
+    public var focusTick = 0
+    public init() {}
+}
+
+/// The most an answer may be, in bytes: the session's helper takes no more (cl_kit's `Waiting.Ask.maxAnswerBytes`, which the panel's
+/// checks hold this to).
+public let waitingMaxAnswerBytes = 2000
+
+/// A typed text as it would go to the session, or nil when it can't go: line breaks and tabs become spaces (an answer is one line) and
+/// the spaces at its ends are dropped; what is left must not be empty, only white space or only invisible format characters, must hold
+/// no other control character and no byte order mark, and must be at most `waitingMaxAnswerBytes` bytes. The same rule as the kit's
+/// `Waiting.Ask.validAnswer`, which the app applies again before anything is written.
+public func waitingTypedAnswer(_ text: String) -> String? {
+    var one = ""
+    for u in text.unicodeScalars {
+        switch u.value { case 0x09, 0x0A, 0x0D: one.unicodeScalars.append(" "); default: one.unicodeScalars.append(u) }
+    }
+    let t = one.trimmingCharacters(in: .whitespacesAndNewlines)
+    let s = t.unicodeScalars
+    guard !t.isEmpty, t.utf8.count <= waitingMaxAnswerBytes,
+          !s.contains(where: { $0.properties.generalCategory == .control || $0.value == 0xFEFF }),
+          s.contains(where: { !$0.properties.isWhitespace && $0.properties.generalCategory != .format }) else { return nil }
+    return t
+}
+
+/// A typed text that a line break or a tab was folded in.
+public func waitingTypedFolds(_ text: String) -> Bool { text.unicodeScalars.contains { [0x09, 0x0A, 0x0D].contains($0.value) } }
+
+/// What goes under the choices once every question has an answer.
+public enum WaitingFormWords {
+    public static let final = "it cannot be taken back."
+    public static let readFirst = "Answer every question first. Send works once each one has an answer."
+}
+
+extension WaitingListState {
+    public func form(_ id: String) -> WaitingForm { forms[id] ?? WaitingForm() }
+
+    /// A question row the app can answer (the keys and Send's click): terminal session, its request with a digest, not answered
+    /// already, no note on it, and not clicked already.
+    public func canSend(_ row: WaitingRowValue) -> Bool {
+        row.kind == .question && !(row.questions ?? []).isEmpty && row.place == .terminal && row.note?.isEmpty != false
+            && row.digest != nil && effectiveActions(row) == .ready
+    }
+
+    /// A question row that is only read here: its words (the form's, or the transcript's) can be copied. Not a row that was just answered.
+    public func canCopy(_ row: WaitingRowValue) -> Bool {
+        row.kind == .question && !canSend(row) && row.actions != .answered && row.actions != .answeredInSession
+            && row.actions != .sending && row.actions != .sent && waitingQuestionCopyText(row) != nil
+    }
+
+    /// The answer to question `q` as the form holds it, or nil when it has none yet (nothing picked, or a typed text that can't go).
+    public func answer(_ row: WaitingRowValue, question q: Int) -> WaitingAnswer? {
+        Self.answer(row, question: q, in: form(row.id))
+    }
+
+    static func answer(_ row: WaitingRowValue, question q: Int, in f: WaitingForm) -> WaitingAnswer? {
+        guard let qs = row.questions, qs.indices.contains(q) else { return nil }
+        if f.typedOn.contains(q) { return waitingTypedAnswer(f.typed[q] ?? "").map(WaitingAnswer.typed) }
+        let picked = (f.chosen[q] ?? []).filter { qs[q].options.indices.contains($0) }
+        return picked.isEmpty ? nil : .chose(picked)
+    }
+
+    /// The answers of every question, or nil while one has none.
+    public func answers(_ row: WaitingRowValue) -> [WaitingAnswer]? {
+        guard let qs = row.questions, !qs.isEmpty else { return nil }
+        let all = qs.indices.map { answer(row, question: $0) }
+        return all.contains { $0 == nil } ? nil : all.compactMap { $0 }
+    }
+
+    public func answeredCount(_ row: WaitingRowValue) -> Int {
+        (row.questions ?? []).indices.filter { answer(row, question: $0) != nil }.count
+    }
+
+    /// An answer in the words the person reads: the picked labels joined with ", " in the order of the options, or the typed text.
+    public func answerWords(_ row: WaitingRowValue, question q: Int) -> String? {
+        guard let qs = row.questions, qs.indices.contains(q), let a = answer(row, question: q) else { return nil }
+        switch a {
+        case .chose(let at): return at.sorted().map { qs[q].options[$0].label }.joined(separator: ", ")
+        case .typed(let t): return t
+        }
+    }
+
+    /// Send is lit: the row can be answered, is the opened one and every question has an answer.
+    public func sendEnabled(_ row: WaitingRowValue) -> Bool { expanded == row.id && canSend(row) && answers(row) != nil }
+
+    /// The line under the choices. Every question answered: exactly what goes and that it is final. Otherwise how far the form is, or (one
+    /// question, nothing answered) nil: the row's own line about the folder shows instead.
+    public func formLine(_ row: WaitingRowValue) -> String? {
+        guard canSend(row), let qs = row.questions else { return nil }
+        let n = qs.count, k = answeredCount(row)
+        if k < n { return n > 1 ? "\(k) of \(n) answered. Send waits for \(k == n - 1 ? "the last one" : "the rest")." : nil }
+        let words = qs.indices.compactMap { answerWords(row, question: $0) }
+        let folded = qs.indices.contains { (form(row.id).typedOn.contains($0)) && waitingTypedFolds(form(row.id).typed[$0] ?? "") }
+        let quoted = words.map { "“\($0)”" }
+        let list: String
+        if n == 1 { list = quoted[0] }
+        else if n == 2 { list = quoted[0] + " and " + quoted[1] }
+        else { list = quoted.dropLast().joined(separator: ", ") + " and " + quoted[n - 1] }
+        let what = list.count <= 160 ? list : (n == 1 ? "your typed answer (\(words[0].count) characters, shown above)" : "your \(n) answers (shown above)")
+        return "Sends \(what) to the session." + (folded ? " Line breaks go as spaces." : "")
+            + " Claude continues with \(n == 1 ? "it" : "them"); \(WaitingFormWords.final)"
+    }
+
+    // MARK: the form's changes
+
+    /// A pick (a click on an option, or its digit): a single question takes it as its answer, a several-answer question ticks or unticks it.
+    /// It is the question's answer, not the typed text. After an answer to a single question the next one that has none opens.
+    public mutating func pick(_ row: WaitingRowValue, question q: Int, option o: Int) {
+        guard canSend(row), let qs = row.questions, qs.indices.contains(q), qs[q].options.indices.contains(o) else { return }
+        var f = form(row.id)
+        if qs[q].multiple {
+            var at = Set(f.chosen[q] ?? [])
+            if at.contains(o) { at.remove(o) } else { at.insert(o) }
+            f.chosen[q] = at.sorted()
+        } else {
+            f.chosen[q] = [o]
+        }
+        f.typedOn.remove(q)
+        f.current = q
+        f.focus = nil
+        if !qs[q].multiple, qs.count > 1, !(f.chosen[q] ?? []).isEmpty {
+            let order = Array((q + 1)..<qs.count) + Array(0..<q)
+            if let next = order.first(where: { Self.answer(row, question: $0, in: f) == nil }) { f.current = next }
+        }
+        forms[row.id] = f
+    }
+
+    /// The text in a question's field changed. Words in it make it the question's answer (an empty or blank field gives the choice back).
+    public mutating func setTyped(_ row: WaitingRowValue, question q: Int, text: String) {
+        guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
+        var f = form(row.id)
+        f.typed[q] = text
+        if text.unicodeScalars.contains(where: { !$0.properties.isWhitespace }) { f.typedOn.insert(q) } else { f.typedOn.remove(q) }
+        f.current = q
+        forms[row.id] = f
+    }
+
+    /// A question's field took the keyboard, or lost it.
+    public mutating func fieldFocus(_ row: WaitingRowValue, question q: Int, has: Bool) {
+        guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
+        var f = form(row.id)
+        if has { f.focus = q; f.current = q } else if f.focus == q { f.focus = nil } else { return }
+        forms[row.id] = f
+    }
+
+    /// The question to open (a click on its line).
+    public mutating func openQuestion(_ row: WaitingRowValue, question q: Int) {
+        guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
+        var f = form(row.id)
+        f.current = q
+        f.focus = nil
+        forms[row.id] = f
+    }
+
+    /// Tab: the next question opens (the last one goes to the first); with one question it takes the keyboard to the typed field.
+    mutating func nextQuestion(_ row: WaitingRowValue) {
+        guard canSend(row), let qs = row.questions else { return }
+        var f = form(row.id)
+        if qs.count > 1 { f.current = (min(f.current, qs.count - 1) + 1) % qs.count; f.focus = nil }
+        else { f.focus = 0; f.focusTick += 1 }
+        forms[row.id] = f
+    }
+
+    /// The keyboard goes back from the field to the list (Esc in the field).
+    public mutating func leaveField(_ row: WaitingRowValue) {
+        var f = form(row.id)
+        guard f.focus != nil else { return }
+        f.focus = nil
+        forms[row.id] = f
+    }
+
+    /// Send, by key or click: the row says Sending… at once (a second press is for nothing) and the effect carries the row's id, the digest
+    /// it was drawn with and the answers. Nothing goes unless the row is the opened one, can be answered and every question has an answer.
+    /// By key the ring moves on to the next row on screen, as it does after an Allow.
+    public mutating func sendAnswer(_ id: String, _ all: [WaitingRowValue], moveRing: Bool) -> WaitingEffect? {
+        see(all)
+        guard open, expanded == id, let row = filtered(all).first(where: { $0.id == id }), canSend(row), let digest = row.digest,
+              let given = answers(row) else { return nil }
+        clicked.insert(id)
+        hold = nil; quiet = nil
+        if moveRing {
+            let shown = visible(all)
+            if let at = shown.firstIndex(where: { $0.id == id }), at + 1 < shown.count { selected = shown[at + 1].id }
+        }
+        return .send(id, digest, given)
+    }
+}
+
+/// A question as plain text, for Copy question: each question, then its choices numbered the way the session numbers them, with their
+/// descriptions. Falls back to the words the row already has (a question read from the transcript). nil when there are none.
+public func waitingQuestionCopyText(_ row: WaitingRowValue) -> String? {
+    if let qs = row.questions, !qs.isEmpty {
+        let blocks = qs.map { q -> String in
+            var lines = [q.text]
+            if !q.options.isEmpty { lines.append(q.multiple ? "(pick any of these)" : "(pick one)") }
+            for (i, o) in q.options.enumerated() { lines.append("\(i + 1). " + o.label + (o.detail.isEmpty ? "" : " — " + o.detail)) }
+            return lines.joined(separator: "\n")
+        }
+        return blocks.joined(separator: "\n\n")
+    }
+    guard let t = row.detail?.fullText, !t.isEmpty else { return nil }
+    return t
+}

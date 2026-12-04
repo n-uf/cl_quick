@@ -9,9 +9,11 @@ public struct WaitingRowValue: Identifiable, Equatable {
     /// Where the session runs: what Open can bring forward (the Terminal window, the Claude app), or `elsewhere` (SSH, the cloud),
     /// where the request is answered there and cl_quick only says so.
     public enum Place: Equatable { case terminal, claudeApp, elsewhere }
-    /// Allow and Deny: `.ready` only for a permission row the app can answer; `.sending` right after a click, `.sent` once the
-    /// answer has gone to the helper (the row says "Sent", never the outcome: a terminal answer can win a race).
-    public enum ActionState: Equatable { case none, ready, sending, sent }
+    /// Allow and Deny (or Send, on a question): `.ready` only for a row the app can answer; `.sending` right after a click, `.sent` once
+    /// the answer has gone to the helper (a permission row says "Sent", never the outcome: a terminal answer can win a race; a question
+    /// row keeps saying "Sending…" until the session has taken it). `.answered` and `.answeredInSession` belong to a question that has
+    /// just ended: the row shows "Answered" (cl_quick's answer was taken) or "Answered in the session" for a few seconds, then goes.
+    public enum ActionState: Equatable { case none, ready, sending, sent, answered, answeredInSession }
 
     public var id: String
     /// The session's folder, e.g. "website".
@@ -42,17 +44,41 @@ public struct WaitingRowValue: Identifiable, Equatable {
     /// One short plain line about the row, under its facts ("Couldn't open that window"). Set on a permission row, the row shows Open
     /// only: no Review, Deny or Allow.
     public var note: String?
+    /// A session's question as the form draws it (the logic has made every text safe to draw): the questions with their choices. Set on a
+    /// question row that has its request; the form is live (Send) only when `actions` is `.ready`, else it is read-only and the row has
+    /// Open and Copy question. nil: a question known only by its words (`detail`).
+    public var questions: [WaitingQuestionValue]?
 
     public init(id: String, folder: String, profile: String? = nil, place: Place, kind: Kind, waitingFor: String, summary: String,
                 detail: WaitingDetailValue? = nil, actions: ActionState = .none, needsFullView: Bool = false, warning: String? = nil,
-                digest: String? = nil, title: String? = nil, hint: String? = nil, note: String? = nil) {
+                digest: String? = nil, title: String? = nil, hint: String? = nil, note: String? = nil, questions: [WaitingQuestionValue]? = nil) {
         self.id = id; self.folder = folder; self.profile = profile; self.place = place; self.kind = kind; self.waitingFor = waitingFor
         self.summary = summary; self.detail = detail; self.actions = actions; self.needsFullView = needsFullView; self.warning = warning
-        self.digest = digest; self.title = title; self.hint = hint; self.note = note
+        self.digest = digest; self.title = title; self.hint = hint; self.note = note; self.questions = questions
     }
 
     /// What the row is called: the session's title, else its folder.
     public var name: String { (title?.isEmpty == false ? title : nil) ?? folder }
+}
+
+/// One question of a session's question (the AskUserQuestion tool), as the form draws it. Every text is already safe to draw (the logic
+/// made it so: control, bidi and invisible characters shown as their codes) and whole (never cut; a line break is shown as " ⏎ " in a
+/// label or a description).
+public struct WaitingQuestionValue: Equatable {
+    public struct Option: Equatable {
+        public var label: String
+        public var detail: String
+        public init(label: String, detail: String = "") { self.label = label; self.detail = detail }
+    }
+    /// The short tag over the question ("Database"); may be empty.
+    public var header: String
+    public var text: String
+    public var options: [Option]
+    /// Several options may be ticked (the session takes them as one answer).
+    public var multiple: Bool
+    public init(header: String = "", text: String, options: [Option] = [], multiple: Bool = false) {
+        self.header = header; self.text = text; self.options = options; self.multiple = multiple
+    }
 }
 
 /// What an opened row shows besides the row itself.

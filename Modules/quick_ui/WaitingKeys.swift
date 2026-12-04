@@ -162,10 +162,18 @@ public final class WaitingKeyView: NSView {
 
     /// Whether a key is S (Show all lines), by the layout's own letter, as the chat's shortcuts are: the character "s" on whatever key
     /// has it; on a layout without Latin letters (Cyrillic, say) the S key's place, code 1. With no character given, code 1.
-    static func isShowAll(_ code: UInt16, _ chars: String?) -> Bool {
-        guard let c = chars?.lowercased(), c.unicodeScalars.count == 1, let u = c.unicodeScalars.first else { return code == 1 }
-        if c == "s" { return true }
-        return !u.isASCII && u.properties.isAlphabetic && code == 1
+    static func isShowAll(_ code: UInt16, _ chars: String?) -> Bool { isLetter("s", at: 1, code, chars) }
+    /// Whether a key is C (Copy question), the same way: the letter c on any key, or the C key's place (code 8) on a layout without Latin letters.
+    static func isCopy(_ code: UInt16, _ chars: String?) -> Bool { isLetter("c", at: 8, code, chars) }
+    private static func isLetter(_ letter: String, at place: UInt16, _ code: UInt16, _ chars: String?) -> Bool {
+        guard let c = chars?.lowercased(), c.unicodeScalars.count == 1, let u = c.unicodeScalars.first else { return code == place }
+        if c == letter { return true }
+        return !u.isASCII && u.properties.isAlphabetic && code == place
+    }
+    /// The digit 1 to 4 a key code is: the number row (18 19 20 21) and the keypad (83 84 85 86), by key code on every layout. The chat's own
+    /// digits are ⌘ and ⌃ digits (Sources/DigitKeys.swift); a bare digit is nothing of the chat's, and with any modifier it is not this.
+    static func digit(_ code: UInt16) -> Int? {
+        switch code { case 18, 83: return 1; case 19, 84: return 2; case 20, 85: return 3; case 21, 86: return 4; default: return nil }
     }
     /// The key codes (kVK_UpArrow 126, kVK_DownArrow 125, kVK_Return 36, the keypad's Enter 76, kVK_Space 49, kVK_Escape 53,
     /// kVK_Delete 51 the backspace key); S by `isShowAll`. Return, Space, the arrows and Esc keep ⇧ allowed as before; S and ⌫ take no
@@ -181,6 +189,12 @@ public final class WaitingKeyView: NSView {
         }
         if !mods.intersection([.command, .option, .control]).isEmpty { return nil }
         if mods.isEmpty && isShowAll(code, chars) { return .showAll }
+        // a session's question: 1 to 4, Tab and C, with no modifier at all (⇧1 is "!", ⌘1 and ⌃1 are the chat's)
+        if mods.isEmpty {
+            if let d = digit(code) { return .pick(d) }
+            if code == 48 { return .nextQuestion }
+            if isCopy(code, chars) { return .copy }
+        }
         switch code {
         case 126: return .up
         case 125: return .down

@@ -75,6 +75,15 @@ struct WaitingRowView: View {
     /// The keys drawn on this row's own keys (the chosen row only, only what works now) and the quiet line about a chord that couldn't.
     var hints = WaitingKeyHints.none
     var quiet: String? = nil
+    /// A session's question: what has been picked or typed, each answer in words, the line under the choices, whether Send is lit, whether
+    /// the question can be copied here, and what the form and the keys tell the list. Nothing is sent by picking.
+    var form = WaitingForm()
+    var formAnswers: [String?] = []
+    var formLine: String? = nil
+    var sendEnabled = false
+    var copyEnabled = false
+    var formActions = WaitingFormActions()
+    var onCopy: (String) -> Void = { _ in }
     @State private var hover = false
 
     private var expandable: Bool { row.detail != nil }
@@ -99,7 +108,9 @@ struct WaitingRowView: View {
             }
             if expanded, let d = row.detail {
                 WaitingDetailView(row: row, detail: d, fullShown: fullShown, actions: keys, allowEnabled: allowEnabled,
-                                  onAsk: onAsk, onShowFull: onShowFull, onAllow: onAllow, onDeny: onDeny, hints: hints, quiet: quiet).padding(.leading, 16)
+                                  onAsk: onAsk, onShowFull: onShowFull, onAllow: onAllow, onDeny: onDeny, hints: hints, quiet: quiet,
+                                  form: form, formAnswers: formAnswers, formLine: formLine, sendEnabled: sendEnabled, formActions: formActions)
+                    .padding(.leading, 16)
             }
         }
         .padding(.horizontal, WaitingMetrics.rowInset).padding(.top, 6).padding(.bottom, 7)
@@ -162,7 +173,9 @@ struct WaitingRowView: View {
         HStack(spacing: 10) {
             Text(WaitingStyle.meta(row)).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if !expanded {
+            if row.kind == .question {
+                questionKey
+            } else if !expanded {
                 switch keys {
                 case .ready:
                     Button { onToggle(row.id) } label: { Text("Review").padding(.horizontal, 9) }
@@ -171,11 +184,36 @@ struct WaitingRowView: View {
                         .accessibilityLabel("Review the request in \(row.name)")
                         .accessibilityHint("Shows the whole request, with Deny and Allow")
                 case .sending, .sent: WaitingAnswerNote(actions: actions)
-                case .none: EmptyView()
+                case .none, .answered, .answeredInSession: EmptyView()
                 }
             }
         }
         .frame(height: WaitingMetrics.line2)
+    }
+
+    /// A question row's one key, under Open: Answer (a closed row the app can answer: it opens the form; the opened row has Send at the
+    /// end of its form), what became of Send ("Sending…", then "Answered", or "Answered in the session"), or Copy question where the
+    /// question can only be read here (a Claude app session, a wait that ran out).
+    @ViewBuilder private var questionKey: some View {
+        switch actions {
+        case .ready:
+            if !expanded && row.questions?.isEmpty == false {
+                Button { onToggle(row.id) } label: { Text("Answer").padding(.horizontal, 9) }
+                    .buttonStyle(WaitingKeyStyle(role: .review))
+                    .help("Show the question and its choices, then answer it")
+                    .accessibilityLabel("Answer the question in \(row.name)")
+                    .accessibilityHint("Shows the choices. Nothing is sent until you press Send.")
+            }
+        case .sending, .sent, .answered, .answeredInSession: WaitingAnswerNote(actions: actions, question: true)
+        case .none:
+            if copyEnabled {
+                Button { onCopy(row.id) } label: { WaitingKeyLabel(title: "Copy question", hint: hints.copy ? "C" : nil).padding(.horizontal, 9) }
+                    .buttonStyle(WaitingKeyStyle(role: .review))
+                    .help("Copy the question and its choices as plain text")
+                    .accessibilityLabel("Copy the question in \(row.name)")
+                    .accessibilityHint("Puts the question and its choices on the clipboard as text")
+            }
+        }
     }
 
     /// Line 3, only while the row is closed: what is asked (the command in mono), or what the logic says of the row.
@@ -193,15 +231,27 @@ struct WaitingRowView: View {
     }
 }
 
-/// What became of a click on Allow or Deny, in the keys' place: "Sending…" until the answer has gone, then "Sent".
+/// What became of a click on Allow or Deny, in the keys' place: "Sending…" until the answer has gone, then "Sent". On a question,
+/// "Sending…" until the session has taken the answer, then a green "Answered" tag (or "Answered in the session" when the person got there
+/// first); the row goes a few seconds later.
 struct WaitingAnswerNote: View {
     let actions: WaitingRowValue.ActionState
+    var question = false
     var body: some View {
-        if actions == .sending {
+        if actions == .sending || (question && actions == .sent) {
             Text("Sending…").font(.system(size: 12)).foregroundColor(QCColor.muted).accessibilityLabel("Sending the answer")
         } else if actions == .sent {
             Text("Sent").font(.system(size: 12)).foregroundColor(QCColor.soft).accessibilityLabel("Answer sent")
+        } else if actions == .answered {
+            tag("Answered", WaitingStyle.green).accessibilityLabel("Answered. Claude continues with your answer.")
+        } else if actions == .answeredInSession {
+            tag("Answered in the session", QCColor.muted).accessibilityLabel("Answered in the session")
         }
+    }
+    private func tag(_ s: String, _ c: Color) -> some View {
+        Text(s).font(.system(size: 11.5)).foregroundColor(c).lineLimit(1).fixedSize()
+            .padding(.horizontal, 6).frame(height: 17)
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(c.opacity(0.65), lineWidth: 1))
     }
 }
 
@@ -220,6 +270,14 @@ struct WaitingDetailView: View {
     let onDeny: (String, String?) -> Void
     var hints = WaitingKeyHints.none
     var quiet: String? = nil
+    var form = WaitingForm()
+    var formAnswers: [String?] = []
+    var formLine: String? = nil
+    var sendEnabled = false
+    var formActions = WaitingFormActions()
+
+    /// The questions the form draws: a question row that has its request (live, or only read here).
+    private var questions: [WaitingQuestionValue]? { row.kind == .question ? row.questions.flatMap { $0.isEmpty ? nil : $0 } : nil }
 
     private var lines: [Substring] { detail.fullText.split(separator: "\n", omittingEmptySubsequences: false) }
     private var capped: Bool { row.kind == .permission && detail.lineCount > WaitingMetrics.boxLines }
@@ -237,8 +295,14 @@ struct WaitingDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(WaitingStyle.tint))
             }
-            label(WaitingStyle.boxLabel(row.kind))
-            box
+            if let questions {
+                WaitingFormView(row: row, questions: questions, form: form, live: actions == .ready, frozen: actions == .sending || actions == .sent,
+                                hints: hints, answers: formAnswers, actions: formActions)
+                    .padding(.top, 8)
+            } else {
+                label(WaitingStyle.boxLabel(row.kind))
+                box
+            }
             if let quiet, !quiet.isEmpty { quietLine(quiet) }
             if detail.hidden && row.kind == .permission {
                 Text("Some of this is hidden (it looks like a password or key). Answer it in the session if you need to see it.")
@@ -248,9 +312,9 @@ struct WaitingDetailView: View {
                 (Text("Claude says it does: ").foregroundColor(QCColor.muted) + Text(does).foregroundColor(QCColor.soft))
                     .font(.system(size: 11.5)).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
             }
-            facts
+            if questions != nil, actions == .ready, let formLine { formNote(formLine) } else { facts }
             if row.kind == .permission && row.place != .elsewhere { ask }
-            if actions != .none { answer }
+            if row.kind == .question { if actions != .none { send } } else if actions != .none { answer }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 2)
@@ -280,6 +344,32 @@ struct WaitingDetailView: View {
             }
         }
         .frame(height: WaitingMetrics.openHeight).padding(.top, 10)
+    }
+
+    /// Send at the end of the opened question, right-aligned under Open like Allow: dimmed until every question has an answer. A click shows
+    /// "Sending…" in its place. Nothing is sent by picking; this is the one key that sends.
+    @ViewBuilder private var send: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            if actions == .ready {
+                Button { formActions.send() } label: { WaitingKeyLabel(title: "Send", hint: hints.send ? "⌘↩" : nil).padding(.horizontal, 9) }
+                    .buttonStyle(WaitingKeyStyle(role: .allow))
+                    .disabled(!sendEnabled)
+                    .help(sendEnabled ? "Send your answer to the session" : "Answer every question first")
+                    .accessibilityLabel("Send the answer to the session")
+                    .accessibilityHint(sendEnabled ? "Claude continues with it. It cannot be taken back." : "Answer every question first")
+            } else {
+                WaitingAnswerNote(actions: actions, question: true)
+            }
+        }
+        .frame(height: WaitingMetrics.openHeight).padding(.top, 10)
+    }
+
+    /// The line under the choices: what is sent and that it is final, or how far the form is.
+    private func formNote(_ text: String) -> some View {
+        Text(text).font(.system(size: 11.5)).foregroundColor(QCColor.soft).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+            .accessibilityLabel(text)
     }
 
     /// One quiet line under the box: why a chord did nothing ("Read it all first. …"); its first sentence in the warning's amber.
@@ -313,9 +403,11 @@ struct WaitingDetailView: View {
     }
 
     @ViewBuilder private var facts: some View {
-        let parts = [detail.folderPath.map { "Folder \(waitingShortPath($0))" }, detail.mode.map { "Mode: \($0)" }].compactMap { $0 }
+        let waits = questions != nil && actions == .ready ? "Claude is waiting for this answer in the session" : nil
+        let parts = [detail.folderPath.map { "Folder \(waitingShortPath($0))" }, detail.mode.map { "Mode: \($0)" }, waits].compactMap { $0 }
         if !parts.isEmpty {
-            Text(parts.joined(separator: " · ")).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.middle).padding(.top, 8)
+            Text(parts.joined(separator: " · ")).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(waits == nil ? 1 : 2)
+                .truncationMode(.middle).padding(.top, 8)
         }
     }
 

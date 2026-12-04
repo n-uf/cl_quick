@@ -31,6 +31,11 @@ public struct WaitingSectionView: View {
     let onClearAll: (([String]) -> Void)?
     /// Whether ⌘ and ↩ are both still down now (a held Allow on a warned request asks it every frame); the system's own state by default.
     let chordHeld: () -> Bool
+    /// A session's question: Send (the row's id, the digest of the request as the row drew it, one answer for each question; the app turns
+    /// them into the session's words from the request it holds and checks them again) and Copy question (the row's text; the app writes the
+    /// clipboard, never this module, and only when asked here).
+    let onSend: (String, String, [WaitingAnswer]) -> Void
+    let onCopy: (String) -> Void
     @State private var state: WaitingListState
     @State private var focusTick = 0
     /// The list has the keyboard (the catcher is first responder): the key hints show only then.
@@ -47,11 +52,12 @@ public struct WaitingSectionView: View {
                 onClose: @escaping () -> Void = {}, notice: String? = nil, listHeight: CGFloat? = nil,
                 onExpandedChange: @escaping (Bool) -> Void = { _ in },
                 onClear: ((String) -> Void)? = nil, onClearAll: (([String]) -> Void)? = nil,
-                chordHeld: @escaping () -> Bool = waitingChordIsDown) {
+                chordHeld: @escaping () -> Bool = waitingChordIsDown,
+                onSend: @escaping (String, String, [WaitingAnswer]) -> Void = { _, _, _ in }, onCopy: @escaping (String) -> Void = { _ in }) {
         self.strip = strip; self.rows = rows; self.onOpen = onOpen; self.onAllow = onAllow; self.onDeny = onDeny; self.onAsk = onAsk
         self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose; self.notice = notice
         self.listHeight = listHeight; self.onExpandedChange = onExpandedChange; self.onClear = onClear; self.onClearAll = onClearAll
-        self.chordHeld = chordHeld
+        self.chordHeld = chordHeld; self.onSend = onSend; self.onCopy = onCopy
         _state = State(initialValue: state)
     }
 
@@ -193,7 +199,11 @@ public struct WaitingSectionView: View {
                     onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } },
                     onClear: onClear,
                     hints: rendering || hasKeys ? state.hints(for: row, now: now) : .none,
-                    quiet: state.selected == row.id && state.expanded == row.id ? state.quiet : nil)
+                    quiet: state.selected == row.id && state.expanded == row.id ? state.quiet : nil,
+                    form: state.form(row.id),
+                    formAnswers: (row.questions ?? []).indices.map { state.answerWords(row, question: $0) },
+                    formLine: state.formLine(row), sendEnabled: state.sendEnabled(row), copyEnabled: state.canCopy(row),
+                    formActions: formActions(row), onCopy: { id in copy(id) })
                 .id(row.id)
             }
         }
@@ -244,9 +254,33 @@ public struct WaitingSectionView: View {
         case .allow(let id, let digest)?: onAllow(id, digest)
         case .deny(let id, let digest)?: onDeny(id, digest)
         case .clear(let id)?: onClear?(id)
+        case .send(let id, let digest, let answers)?: onSend(id, digest, answers)
+        case .copy(let id)?: copy(id)
         case nil: break
         }
         return true
+    }
+
+    /// Copy question: the row's question as plain text goes to the app's closure, on a click or the C key and never otherwise.
+    private func copy(_ id: String) {
+        guard let row = rows.first(where: { $0.id == id }), state.canCopy(row), let text = waitingQuestionCopyText(row) else { return }
+        onCopy(text)
+    }
+
+    /// What one row's form tells the list: a pick or a typed word changes the form only (nothing is sent); Send hands the app the answers
+    /// with the digest the row was drawn with; the field's own keys (Esc, Tab) give the keyboard back to the list.
+    private func formActions(_ row: WaitingRowValue) -> WaitingFormActions {
+        WaitingFormActions(
+            pick: { q, o in state.see(rows); state.pick(row, question: q, option: o) },
+            typed: { q, text in state.setTyped(row, question: q, text: text) },
+            focus: { q, has in DispatchQueue.main.async { state.fieldFocus(row, question: q, has: has) } },
+            open: { q in state.openQuestion(row, question: q) },
+            send: {
+                state.see(rows)
+                if case .send(let id, let digest, let answers)? = state.sendAnswer(row.id, rows, moveRing: false) { onSend(id, digest, answers) }
+            },
+            leave: { state.leaveField(row); focusTick += 1 },
+            tab: { state.leaveField(row); if (row.questions?.count ?? 0) > 1 { state.nextQuestion(row) }; focusTick += 1 })
     }
 
     /// One step of the held ⌘↩ (a warned request's Allow): the fill, the allow at 0.6 s, the cancel on a release or a changed request.

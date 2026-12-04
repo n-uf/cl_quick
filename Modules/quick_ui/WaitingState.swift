@@ -6,8 +6,19 @@ import Foundation
 
 /// The keys the list answers while it is open: ↑ ↓ choose, Return opens the session (never Allow), Space opens or closes the
 /// detail, Esc closes the list; ⌘↩ Allow and ⌘⌫ Deny (an opened permission row whose whole request is on screen), S shows all the
-/// lines of the opened request, ⌫ clears a finished or failed row. No letter and no bare key allows or denies.
-public enum WaitingKey: Equatable, CaseIterable { case up, down, open, toggle, escape, allow, deny, showAll, clear }
+/// lines of the opened request, ⌫ clears a finished or failed row. No letter and no bare key allows or denies. On a session's question:
+/// 1 to 4 pick the open question's option (the session's own numbers), Tab opens the next question (or the typed field), ⌘↩ sends the
+/// answers once every question has one, C copies a question that can't be answered here. A bare digit, Tab and C are the list's only
+/// while it has the keyboard (⌘ and ⌃ digits stay the chat's).
+public enum WaitingKey: Equatable, CaseIterable {
+    case up, down, open, toggle, escape, allow, deny, showAll, clear
+    case pick(Int), nextQuestion, copy
+
+    /// Every key, for the checks (the picks are the digits 1 to 4).
+    public static var allCases: [WaitingKey] {
+        [.up, .down, .open, .toggle, .escape, .allow, .deny, .showAll, .clear, .pick(1), .pick(2), .pick(3), .pick(4), .nextQuestion, .copy]
+    }
+}
 
 /// Whether a key press acts: a held key does not repeat, only ↑ ↓ do (a held Return, Space, S, ⌫, Esc or chord acts once, by its first
 /// press). The catcher asks it for every key it reads.
@@ -15,7 +26,10 @@ public func waitingKeyActs(_ key: WaitingKey, isRepeat: Bool) -> Bool { !isRepea
 
 /// What a key asks the app to do besides changing the state. `allow` and `deny` carry the row's id and the digest of the request as the
 /// row was drawn when the key was pressed (the same pair a click on the key hands back).
-public enum WaitingEffect: Equatable { case open(String), toggled(String), closed, allow(String, String), deny(String, String), clear(String) }
+/// `send` is a question's Send: the row's id, the digest drawn and one answer for each question. `copy` is Copy question on the row (the
+/// app writes the clipboard, never the module).
+public enum WaitingEffect: Equatable { case open(String), toggled(String), closed, allow(String, String), deny(String, String), clear(String),
+                                              send(String, String, [WaitingAnswer]), copy(String) }
 
 /// A warned request's Allow, held: whose request (id and the digest drawn when ⌘↩ went down) and when it went down.
 public struct WaitingHold: Equatable {
@@ -36,6 +50,12 @@ public struct WaitingKeyHints: Equatable {
     public var deny = false
     /// How far the held Allow has filled (0...1), nil when it is not held.
     public var fill: Double?
+    /// ⌘↩ on Send (a question whose every part has an answer).
+    public var send = false
+    /// The digits that pick an option of the open question work for the first `pick` options (0: none); the options draw their numbers.
+    public var pick = 0
+    /// C on Copy question (a question that can only be read here).
+    public var copy = false
     public static let none = WaitingKeyHints()
     public init() {}
 }
@@ -129,6 +149,9 @@ public struct WaitingListState: Equatable {
     public var hold: WaitingHold?
     /// One quiet line under the opened request's box about a chord that couldn't work; the next key or a change of the row clears it.
     public var quiet: String?
+    /// What has been picked or typed in each question row's form (by row id; a request replaced in its row, or a row that leaves, takes
+    /// its form with it). Nothing in it is sent until Send.
+    public var forms: [String: WaitingForm] = [:]
 
     public init(open: Bool = false, selected: String? = nil, expanded: String? = nil, fullShown: Set<String> = [], page: Int = 0,
                 showAll: Bool = false, clicked: Set<String> = [], chosen: Set<WaitingGroup>? = nil) {
@@ -211,6 +234,8 @@ public struct WaitingListState: Equatable {
         if let e = expanded, !ids.contains(e) { expanded = nil }
         fullShown = fullShown.filter(ids.contains)
         clicked = clicked.filter { id in all.first { $0.id == id }?.actions == .ready }
+        // a form belongs to a row that still asks, or is being answered: one that left (or can't be answered here any more) takes it with it
+        forms = forms.filter { id, _ in all.first { $0.id == id }.map { $0.kind == .question && [.ready, .sending, .sent].contains($0.actions) } ?? false }
         // a held ⌘↩ is for the request it went down on: another digest (or no row) lets go of it
         if let h = hold, all.first(where: { $0.id == h.id })?.digest != h.digest { hold = nil }
         page = min(max(page, 0), Self.pageCount(rows.count) - 1)
@@ -223,7 +248,7 @@ public struct WaitingListState: Equatable {
     /// row closes and its lines hide again, so no key (or click) takes it as the one that was read. Every key and every change of rows
     /// calls it first.
     public mutating func see(_ all: [WaitingRowValue]) {
-        for r in all { if let old = digests[r.id], let new = r.digest, old != new { if expanded == r.id { expanded = nil }; fullShown.remove(r.id) } }
+        for r in all { if let old = digests[r.id], let new = r.digest, old != new { if expanded == r.id { expanded = nil }; fullShown.remove(r.id); forms[r.id] = nil } }
         digests = all.reduce(into: [:]) { if let d = $1.digest { $0[$1.id] = d } }
     }
 
@@ -276,6 +301,12 @@ public struct WaitingListState: Equatable {
     /// row has now, the one it was drawn with.
     private mutating func answer(_ key: WaitingKey, _ all: [WaitingRowValue], now: Date) -> WaitingEffect? {
         quiet = nil
+        // a session's question: ⌘↩ is Send once every question has an answer; ⌘⌫ is nothing there
+        if let s = selected, expanded == s, let q = filtered(all).first(where: { $0.id == s }), q.kind == .question {
+            guard key == .allow, canSend(q) else { return nil }
+            guard answers(q) != nil else { quiet = WaitingFormWords.readFirst; return nil }
+            return sendAnswer(s, all, moveRing: true)
+        }
         guard let s = selected, expanded == s, let row = filtered(all).first(where: { $0.id == s }), canAnswer(row), let digest = row.digest else { return nil }
         guard fullVisible(row) else { hold = nil; quiet = WaitingMetrics.readFirst; return nil }
         if key == .allow, row.warning != nil {
@@ -322,6 +353,11 @@ public struct WaitingListState: Equatable {
             h.allow = row.warning == nil ? .chord : .hold
             h.fill = hold?.id == row.id ? holdFill(now: now) : nil
         }
+        h.copy = canCopy(row)
+        if expanded == row.id, canSend(row) {
+            h.send = sendEnabled(row)
+            h.pick = min(4, (row.questions?[min(form(row.id).current, (row.questions?.count ?? 1) - 1)].options.count) ?? 0)
+        }
         return h
     }
 
@@ -331,7 +367,18 @@ public struct WaitingListState: Equatable {
         let rows = filtered(all)
         guard let s = selected, let row = rows.first(where: { $0.id == s }) else { return rows.isEmpty ? [] : [WaitingHintItem("↑↓", "choose"), WaitingHintItem("Esc", "close list")] }
         var items: [WaitingHintItem] = []
-        if expanded == row.id {
+        if expanded == row.id, row.kind == .question, canSend(row), let qs = row.questions {
+            // a question the app can answer: the picks, the next question, Send once it is whole (a key that doesn't work now isn't named)
+            let q = qs[min(form(row.id).current, qs.count - 1)]
+            let n = min(4, q.options.count)
+            if n > 0 { items.append(WaitingHintItem(n == 1 ? "1" : "1–\(n)", q.multiple ? "tick" : "pick")) }
+            items.append(WaitingHintItem("Tab", qs.count > 1 ? "next question" : "type your own"))
+            if sendEnabled(row) {
+                let one = qs.count == 1 ? answerWords(row, question: 0) : nil
+                items.append(WaitingHintItem("⌘↩", one.map { $0.count <= 18 ? "Send “\($0)”" : "Send" } ?? "Send"))
+            }
+            items.append(WaitingHintItem("↩", "Open session"))
+        } else if expanded == row.id, row.detail != nil {
             if canAnswer(row) {
                 if !fullVisible(row) { items.append(WaitingHintItem("S", "Show all \(row.detail?.lineCount ?? 0) lines")) }
                 else {
@@ -341,12 +388,14 @@ public struct WaitingListState: Equatable {
             } else if capped(row), !fullShown.contains(row.id) {
                 items.append(WaitingHintItem("S", "Show all \(row.detail?.lineCount ?? 0) lines"))
             }
+            if canCopy(row) { items.append(WaitingHintItem("C", "Copy question")) }
             items.append(WaitingHintItem("↩", "Open session"))
             // (the sketch's warned line, 1D, has no Space: the line is as wide as the list already)
             if row.warning == nil || !canAnswer(row) { items.append(WaitingHintItem("Space", row.kind == .permission ? "close request" : "close the row")) }
         } else {
             items.append(WaitingHintItem("↑↓", "choose"))
             if row.detail != nil { items.append(WaitingHintItem("Space", row.kind == .permission ? "read the request" : "open the row")) }
+            if canCopy(row) { items.append(WaitingHintItem("C", "Copy question")) }
             items.append(WaitingHintItem("↩", "Open session"))
         }
         if canClear && clearable(row) { items.append(WaitingHintItem("⌫", "Clear")) }
@@ -393,6 +442,20 @@ public struct WaitingListState: Equatable {
                 }
             }
             return nil
+        case .pick(let n):
+            // the digits are the open question's own numbers; only the opened row's form takes them, and nothing is sent by a pick
+            guard let s = selected, expanded == s, let row = rows.first(where: { $0.id == s }), canSend(row), let qs = row.questions else { return nil }
+            let at = min(form(s).current, qs.count - 1)
+            guard n >= 1, n <= min(4, qs[at].options.count) else { return nil }
+            pick(row, question: at, option: n - 1)
+            return nil
+        case .nextQuestion:
+            guard let s = selected, expanded == s, let row = rows.first(where: { $0.id == s }), canSend(row) else { return nil }
+            nextQuestion(row)
+            return nil
+        case .copy:
+            guard let s = selected, let row = rows.first(where: { $0.id == s }), canCopy(row) else { return nil }
+            return .copy(s)
         case .open:
             guard let s = selected, rows.contains(where: { $0.id == s }) else { return nil }
             return .open(s)
