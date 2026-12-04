@@ -133,6 +133,13 @@ func waitingLogicChecks() {
         check("digest: the bytes of a request as the helper writes them are the header line, a newline and the payload with no newline after it", bytes == Data((hdr + "\n" + json).utf8) && helperDigest.count == 64, "\(bytes.count) vs \((hdr + "\n" + json).utf8.count), digest \(helperDigest.count), zsh status \(p.terminationStatus)")
         let req = Waiting.Ask.Request.parse(bytes)
         check("digest: the app's digest of the request file is the helper's `shasum` of its body", req?.digest == helperDigest && req?.cap == 540, "\(String(describing: req?.digest)) \(helperDigest)")
+        // the cap header: 0 is a request with no deadline (parses, has none, never expires); the cap's digits are plain or the file is no request
+        let nodl = Waiting.Ask.Request.parse(Data((hdr.replacingOccurrences(of: "\t540", with: "\t0") + "\n" + json).utf8))
+        check("cap header: 0 parses as a request with no deadline (never expires, stale only past the helper's last-resort limit)",
+              nodl?.cap == 0 && nodl?.hasDeadline == false && nodl?.expires == Date.distantFuture && nodl.map { $0.staleAfter.timeIntervalSince($0.time) } == TimeInterval(Waiting.Ask.noDeadlineTimeout + Waiting.Ask.staleGrace)
+              && req?.hasDeadline == true, "\(String(describing: nodl))")
+        check("cap header: a cap with a sign, a leading zero or no digits is no request",
+              ["+0", "00", "-0", "033", "", " 0"].allSatisfy { Waiting.Ask.Request.parse(Data((hdr.replacingOccurrences(of: "\t540", with: "\t" + $0) + "\n" + json).utf8)) == nil })
         let listener = Waiting.Ask.Listener(folder: dir.path, alive: { _ in true })
         _ = listener.poll()
         check("digest: the answer string is `allow <helper's digest>` and nothing else", listener.answer(id: "dig1", .allow) && text(dir.path + "/ans/dig1") == "allow \(helperDigest)\n", text(dir.path + "/ans/dig1"))
@@ -655,7 +662,8 @@ func waitingLogicChecks() {
                       let groups = (o["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]] else { return nil }
                 return groups.flatMap { ($0["hooks"] as? [[String: Any]]) ?? [] }.first { (($0["command"] as? String) ?? "").contains(Waiting.Ask.mark) }?["timeout"] as? Int
             }
-            check("cap: a new entry is written with the long cap and its hook timeout 15 s more", onOK && WaitingSetup.askCap >= 540 && fresh.contains(" \(WaitingSetup.askCap); exit 0") && askTimeout() == WaitingSetup.askCap + 15
+            check("cap: a new entry is written with no deadline (cap 0) and the kit's last-resort hook timeout (3600 s)", onOK && WaitingSetup.askCap == Waiting.Ask.noDeadline && fresh.contains(" 0; exit 0") && askTimeout() == Waiting.Ask.noDeadlineTimeout
+                  && !WaitingSetup.earlierCaps.contains(WaitingSetup.askCap) && WaitingSetup.earlierCaps.contains(120) && WaitingSetup.earlierCaps.contains(540)
                   && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: WaitingSetup.askCap, folder: capFolder), fresh)
             check("cap: nothing to rewrite on an entry that already has it", WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: version) == .success(false))
             _ = try? Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask("capk"), cap: Waiting.Ask.defaultCap, folder: capFolder, backup: nil, claudeVersion: "2.1.335")
@@ -671,7 +679,28 @@ func waitingLogicChecks() {
             let capBackups = names(paths.backups.path).filter { $0.contains("capk-cap-ask-") }
             check("cap: the older entry is rewritten (one entry, the new cap and timeout), a backup of the file as it was is kept",
                   up == .success(true) && !WaitingSetup.legacyCap(folder: capFolder, paths: paths, profile: "capk") && Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: WaitingSetup.askCap, folder: capFolder)
-                  && askTimeout() == WaitingSetup.askCap + 15 && !after.contains(" 120; exit 0") && capBackups.count == 1 && text(paths.backups.path + "/" + (capBackups.first ?? "")).contains(" 120; exit 0"), "\(up) \(capBackups) \(after)")
+                  && askTimeout() == Waiting.Ask.timeout(cap: WaitingSetup.askCap) && after.contains(" 0; exit 0") && !after.contains(" 120; exit 0") && capBackups.count == 1 && text(paths.backups.path + "/" + (capBackups.first ?? "")).contains(" 120; exit 0"), "\(up) \(capBackups) \(after)")
+            // …once: the entry now holds cap 0, which is strictly the current one (not an older cap, not a different one), so nothing loops
+            let againUp = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: version)
+            check("cap: a second look rewrites nothing (cap 0 is not taken for an older cap; the file and the backups stay)",
+                  againUp == .success(false) && text(capDir + "/settings.json") == after && names(paths.backups.path).filter { $0.contains("capk-cap-ask-") }.count == 1
+                  && WaitingSetup.state(folder: capFolder, paths: paths, profile: "capk", app: nil) == .on
+                  && !Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: 120, folder: capFolder) && !Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: 540, folder: capFolder), "\(againUp)")
+            // the 540 s entry (what cl_quick wrote until now) is upgraded the same way: the old helper (which would read a 0 as garbled and
+            // fall back to 120 s) is replaced first, then the entry, once
+            _ = try? Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask("capk"), cap: 540, folder: capFolder, backup: nil, claudeVersion: "2.1.335")
+            write(paths.askHelper, "#!/bin/zsh\n# an old helper that takes 0 for garbled\n", mode: 0o700)
+            let from540 = text(capDir + "/settings.json")
+            check("cap: an entry with the 540 s cap counts as on, out of date, and is not cap 0",
+                  from540.contains(" 540; exit 0") && WaitingSetup.legacyCap(folder: capFolder, paths: paths, profile: "capk") && WaitingSetup.state(folder: capFolder, paths: paths, profile: "capk", app: nil) == .on
+                  && !Waiting.Ask.installed(helper: paths.askHelper, ask: paths.ask("capk"), cap: WaitingSetup.askCap, folder: capFolder))
+            let up540 = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", now: Date(timeIntervalSince1970: 1_800_000_100), version: version)
+            let after540 = text(capDir + "/settings.json")
+            let backups540 = names(paths.backups.path).filter { $0.contains("capk-cap-ask-") }
+            check("cap: the 540 s entry is rewritten to cap 0 once: the helper first, then the entry (timeout 3600), a backup of the file as it was",
+                  up540 == .success(true) && text(paths.askHelper) == text(currentHelper) && mode(paths.askHelper) == 0o700 && after540.contains(" 0; exit 0") && !after540.contains(" 540; exit 0")
+                  && askTimeout() == Waiting.Ask.noDeadlineTimeout && !WaitingSetup.legacyCap(folder: capFolder, paths: paths, profile: "capk") && backups540.count == 2
+                  && WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: version) == .success(false), "\(up540) \(backups540) \(after540)")
             check("cap: a claude too old or not found rewrites nothing and says why",
                   { _ = try? Waiting.Ask.install(helper: paths.askHelper, ask: paths.ask("capk"), cap: Waiting.Ask.defaultCap, folder: capFolder, backup: nil, claudeVersion: "2.1.335")
                     if case .failure = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: nil, version: version), case .failure = WaitingSetup.upgradeCap(folder: capFolder, paths: paths, profile: "capk", claude: "/bin/claude", version: { _ in "1.0.0" }) { return text(capDir + "/settings.json").contains(" 120; exit 0") }
@@ -738,8 +767,8 @@ func waitingLogicChecks() {
 
         // a request: the helper writes it, the row appears with Allow and Deny
         let ask = paths.ask(k1)
-        func put(_ id: String, session: String = "s1", input: [String: Any] = ["command": "npm test", "description": "Run the tests"], ago: TimeInterval = 30, claude: Int32 = getpid(), helper: Int32 = getpid()) -> String {
-            let body = requestFile(id: id, session: session, input: input, cwd: "/work/website", claude: claude, helper: helper, time: Date().addingTimeInterval(-ago))
+        func put(_ id: String, session: String = "s1", input: [String: Any] = ["command": "npm test", "description": "Run the tests"], ago: TimeInterval = 30, claude: Int32 = getpid(), helper: Int32 = getpid(), cap: Int = 120) -> String {
+            let body = requestFile(id: id, session: session, input: input, cwd: "/work/website", claude: claude, helper: helper, time: Date().addingTimeInterval(-ago), cap: cap)
             write(ask + "/req/" + id, body)
             return body
         }
@@ -785,6 +814,16 @@ func waitingLogicChecks() {
         model.deny(rowFor("req2")?.id ?? "", digest: rowFor("req2")?.digest); _ = model.sync { 0 }
         check("model: Deny writes \"deny <digest>\"", text(ask + "/ans/req2") == "deny \(Waiting.Ask.Request.sha256(Data(body2.utf8)))\n")
         helperEnds("req2", "answered"); model.lookNow()
+
+        // a request with cap 0 (no deadline) is still pending long past any cap (an hour old here, as a dialog left open): no countdown,
+        // no note, Allow and Deny ready; it ends only on the helper's own word
+        _ = put("nodl", session: "nd", ago: 3000, cap: 0)
+        model.lookNow()
+        let noDeadlineRow = rowFor("nodl")
+        check("model: a request with no deadline (cap 0) stays pending long after any cap: Allow and Deny ready, no note",
+              noDeadlineRow?.actions == .ready && noDeadlineRow?.note == nil && noDeadlineRow?.kind == .permission, "\(model.snapshot.rows)")
+        helperEnds("nodl", "answered"); model.lookNow()
+        check("model: …and it leaves with the helper's word like any other", rowFor("nodl") == nil)
 
         // every end word removes its row, answered or not
         for (i, word) in ["elsewhere", "gone", "timeout", "ignored", "answered"].enumerated() {
