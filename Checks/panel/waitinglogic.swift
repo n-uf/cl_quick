@@ -443,7 +443,7 @@ func waitingLogicChecks() {
         // the decision, with a stand-in for the system
         final class Sys {
             var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:], logs: [String] = [], refuseActivate = false, listFails: WaitingOpen.Script?, focusFails: WaitingOpen.Script?
-            var appSessions: [String: AppSessions.Found] = [:], asked: [String] = [], opened: [URL] = [], refuseOpen = false
+            var appSessions: [String: AppSessions.Found] = [:], asked: [String] = [], opened: [URL] = [], unhid: [String] = [], refuseOpen = false
             var system: WaitingOpen.System {
                 WaitingOpen.System(isRunning: { self.running.contains($0) }, permission: { self.permAsked.append($0); return self.perm[$0] ?? .allowed },
                                    run: { s in
@@ -456,7 +456,8 @@ func waitingLogicChecks() {
                                    activate: { self.activated.append($0); return self.running.contains($0) && !self.refuseActivate }, ttyOfProcess: { self.ttys[$0] },
                                    log: { self.logs.append($0) },
                                    appSession: { self.asked.append($0); return self.appSessions[$0] ?? .none },
-                                   openURL: { self.opened.append($0); return !self.refuseOpen })
+                                   openURL: { self.opened.append($0); return !self.refuseOpen },
+                                   unhide: { self.unhid.append($0) })
             }
         }
         func bind(_ place: WaitingRowValue.Place, tty: String? = "ttys007", pid: Int32? = 500) -> WaitingBinding {
@@ -488,23 +489,27 @@ func waitingLogicChecks() {
         let appID = "com.anthropic.claudefordesktop"
         s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_sample-1")
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: a Claude app session found: its link is opened (exact text, for the row's session) and the app brought forward, with no question to macOS and no script",
-              o == .shown && s.asked == ["s1"] && s.opened.map(\.absoluteString) == ["claude://code/continue?session=local_sample-1"] && s.activated == [appID] && s.permAsked.isEmpty && s.scripts.isEmpty, "\(o) \(s.opened)")
+        check("open: a Claude app session found: the app is unhidden, its link opened (exact text, for the row's session) and no second activation, with no question to macOS and no script",
+              o == .shown && s.asked == ["s1"] && s.opened.map(\.absoluteString) == ["claude://code/continue?session=local_sample-1"] && s.unhid == [appID] && s.activated.isEmpty && s.permAsked.isEmpty && s.scripts.isEmpty, "\(o) \(s.opened) \(s.activated)")
         s = Sys(); s.running = [appID]
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: a Claude app session not found: the app comes forward, no link is opened, and the note says so",
               o == .note("The Claude app came forward; this session wasn't found in it.") && s.opened.isEmpty && s.activated == [appID], "\(o)")
         s = Sys(); s.running = [appID]; s.appSessions["s1"] = .archived
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: an archived Claude app session: the same fallback note, no link, logged as archived",
-              o == .note("The Claude app came forward; this session wasn't found in it.") && s.opened.isEmpty && s.activated == [appID] && s.logs == ["open place=claudeApp result=archived"], "\(o) \(s.logs)")
+        check("open: an archived Claude app session: the app comes forward with its own note, no link, no unhide, logged as archived",
+              o == .note("The Claude app came forward; this session is archived there.") && s.opened.isEmpty && s.unhid.isEmpty && s.activated == [appID] && s.logs == ["open place=claudeApp result=archived"], "\(o) \(s.logs)")
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .archived; s.refuseActivate = true
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: a lookup result is kept when the app won't come forward: its own word is added to the log line",
+              { if case .note(let w) = o { return w.contains("didn't come forward") && s.logs == ["open place=claudeApp result=archived activate=refused"] }; return false }(), "\(o) \(s.logs)")
         s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_bad id?x=1")
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: an id that fails the app's shape gives no link: the fallback", { if case .note = o { return s.opened.isEmpty && s.activated == [appID] && s.logs == ["open place=claudeApp result=not-found"] }; return false }(), "\(o) \(s.logs)")
         s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_sample-1"); s.refuseOpen = true
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: the system refusing the link: the app still comes forward, a note says it, logged as refused",
-              o == .note("The Claude app came forward; it didn't open this session.") && s.activated == [appID] && s.logs == ["open place=claudeApp result=refused"], "\(o) \(s.logs)")
+              o == .note("The Claude app came forward; it didn't open this session.") && s.unhid == [appID] && s.activated == [appID] && s.logs == ["open place=claudeApp result=refused"], "\(o) \(s.logs)")
         s = Sys(); s.appSessions["s1"] = .live("local_sample-1")
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: the Claude app not running: a note, it is not started, no lookup and no link", { if case .note = o { return s.activated.isEmpty && s.opened.isEmpty && s.asked.isEmpty && s.logs == ["open place=claudeApp result=not-running"] }; return false }())

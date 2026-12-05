@@ -174,6 +174,8 @@ enum WaitingOpen {
         var appSession: (String) -> AppSessions.Found = { _ in .none }
         /// Opens a `claude://` link in the Claude app, bringing it forward; false when the system refused. The stand-ins open nothing.
         var openURL: (URL) -> Bool = { _ in false }
+        /// Shows a hidden app again (a link's own activation doesn't). Does nothing for an app that isn't hidden.
+        var unhide: (String) -> Void = { _ in }
 
         static let real = System(
             isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty },
@@ -183,7 +185,10 @@ enum WaitingOpen {
             ttyOfProcess: { WaitingOpen.ttyOf(pid: $0) },
             log: { OpenLog.write($0) },
             appSession: { AppSessions.find(cliSession: $0) },
-            openURL: realOpenURL)
+            openURL: realOpenURL,
+            unhide: { id in
+                if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first, app.isHidden { _ = app.unhide() }
+            })
     }
 
     /// The Claude app's bundle id.
@@ -195,8 +200,10 @@ enum WaitingOpen {
         switch b.place {
         case .claudeApp:
             // The app's link takes its own `local_` id, which its private session files map from Claude Code's session id
-            // (AppSessions). A live session: the link opens it and the app comes forward. No such session, an archived one or a
-            // refused link: the app only comes forward, on whatever it showed, and a quiet note says so. Never started for this.
+            // (AppSessions). A live session: the app is unhidden if it was hidden, and the link opens the session and brings the
+            // app forward (no second activation). The link can land on the app's Code home instead when the session belongs to
+            // another account signed in to the app; that fails soft, and cl_quick can't tell. No such session, an archived one or
+            // a refused link: the app only comes forward, on whatever it showed, and a quiet note says so. Never started for this.
             guard s.isRunning(claudeApp) else {
                 s.log("open place=claudeApp result=not-running")
                 return .note("The Claude app isn't open.")
@@ -208,14 +215,19 @@ enum WaitingOpen {
             case .archived: result = "archived"
             case .none: break
             }
-            if let link { result = s.openURL(link) ? "session" : "refused" }
-            let ok = s.activate(claudeApp)
+            if let link {
+                s.unhide(claudeApp)          // the link's own activation doesn't show a hidden app
+                result = s.openURL(link) ? "session" : "refused"
+            }
             if result == "session" { s.log("open place=claudeApp result=session"); return .shown }       // the link opened the session
-            if !ok { result = "refused" }
-            s.log("open place=claudeApp result=\(result)")
+            let ok = s.activate(claudeApp)
+            s.log("open place=claudeApp result=\(result)" + (ok ? "" : " activate=refused"))
             if !ok { return .note("The Claude app didn't come forward. Open it from the Dock.") }
-            return .note(result == "refused" ? "The Claude app came forward; it didn't open this session."
-                                             : "The Claude app came forward; this session wasn't found in it.")
+            switch result {
+            case "refused": return .note("The Claude app came forward; it didn't open this session.")
+            case "archived": return .note("The Claude app came forward; this session is archived there.")
+            default: return .note("The Claude app came forward; this session wasn't found in it.")
+            }
         case .elsewhere:
             s.log("open place=elsewhere result=unsupported")
             return .note("This one can't be brought forward from here.")
