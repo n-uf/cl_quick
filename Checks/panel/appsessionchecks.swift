@@ -71,6 +71,50 @@ func appSessionsChecks() {
     fm.createFile(atPath: root.appendingPathComponent("local_y.json").path, contents: Data(rec("local_y", cli: "cli-12").utf8))
     check("appsessions: a file outside claude-code-sessions is never read", find("cli-12") == .none)
 
+    // the size cap is strict: a file of exactly the cap is read, one byte more is skipped
+    func padded(_ id: String, cli: String, total: Int) -> String {
+        let base = rec(id, cli: cli, extra: "\"pad\":\"\"")
+        return rec(id, cli: cli, extra: "\"pad\":\"" + String(repeating: "x", count: total - base.utf8.count) + "\"")
+    }
+    put("local_cap-20", padded("local_cap-20", cli: "cli-20", total: AppSessions.sizeCap), in: "ff/gg")
+    put("local_cap-21", padded("local_cap-21", cli: "cli-21", total: AppSessions.sizeCap + 1), in: "ff/gg")
+    check("appsessions: a file of exactly the size cap is read, one byte over is skipped", find("cli-20") == .live("local_cap-20") && find("cli-21") == .none, "\(find("cli-20")) \(find("cli-21"))")
+
+    // links are never followed: a file link to a target outside, and a folder link to a folder that holds a matching record
+    let outside = root.appendingPathComponent("outside")
+    try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+    fm.createFile(atPath: outside.appendingPathComponent("local_link-14.json").path, contents: Data(rec("local_link-14", cli: "cli-14").utf8))
+    let linkDir = dir.appendingPathComponent("gg/aa")
+    try? fm.createDirectory(at: linkDir, withIntermediateDirectories: true)
+    try? fm.createSymbolicLink(at: linkDir.appendingPathComponent("local_link-14.json"), withDestinationURL: outside.appendingPathComponent("local_link-14.json"))
+    check("appsessions: a symlinked local_*.json whose target is outside the folder is skipped", find("cli-14") == .none, "\(find("cli-14"))")
+    let real = root.appendingPathComponent("elsewhere")
+    try? fm.createDirectory(at: real, withIntermediateDirectories: true)
+    fm.createFile(atPath: real.appendingPathComponent("local_dirlink-15.json").path, contents: Data(rec("local_dirlink-15", cli: "cli-15").utf8))
+    try? fm.createDirectory(at: dir.appendingPathComponent("gg"), withIntermediateDirectories: true)
+    try? fm.createSymbolicLink(at: dir.appendingPathComponent("gg/bb"), withDestinationURL: real)
+    check("appsessions: a symlinked <b> folder whose target holds a matching record is skipped", find("cli-15") == .none, "\(find("cli-15"))")
+    try? fm.createSymbolicLink(at: dir.appendingPathComponent("hh"), withDestinationURL: real.deletingLastPathComponent())   // a symlinked <a> folder
+    check("appsessions: a symlinked <a> folder is skipped too", find("cli-15") == .none)
+
+    // ties are settled by the id, never by the order the folder lists
+    put("local_tie-b", rec("local_tie-b", cli: "cli-16", at: 5_000), in: "ii/aa")
+    put("local_tie-a", rec("local_tie-a", cli: "cli-16", at: 5_000), in: "ii/bb")
+    put("local_tie-c", rec("local_tie-c", cli: "cli-16", at: 4_000), in: "ii/cc")
+    check("appsessions: equal lastActivityAt: the greater id wins", find("cli-16") == .live("local_tie-b"), "\(find("cli-16"))")
+    put("local_none-b", rec("local_none-b", cli: "cli-17"), in: "ii/aa")
+    put("local_none-a", rec("local_none-a", cli: "cli-17"), in: "ii/bb")
+    check("appsessions: no lastActivityAt on either: the greater id wins", find("cli-17") == .live("local_none-b"), "\(find("cli-17"))")
+    put("local_dated-0", rec("local_dated-0", cli: "cli-17", at: 1), in: "ii/cc")
+    check("appsessions: a file with a lastActivityAt beats ones without, whatever the ids", find("cli-17") == .live("local_dated-0"), "\(find("cli-17"))")
+    put("local_null-22", "{\"sessionId\":\"local_null-22\",\"cliSessionId\":\"cli-22\",\"isArchived\":false,\"lastActivityAt\":null}", in: "jj/aa")
+    check("appsessions: a null lastActivityAt is a live match, counted as oldest", find("cli-22") == .live("local_null-22"))
+    put("local_frac-a", rec("local_frac-a", cli: "cli-23", at: nil, extra: "\"lastActivityAt\":1500.25"), in: "jj/bb")
+    put("local_frac-b", "{\"sessionId\":\"local_frac-b\",\"cliSessionId\":\"cli-23\",\"lastActivityAt\":1500.75}", in: "jj/cc")
+    check("appsessions: a lastActivityAt that isn't a whole number is compared as the number it is", find("cli-23") == .live("local_frac-b"), "\(find("cli-23"))")
+    put("local_nosid-24", "{\"cliSessionId\":\"cli-24\",\"isArchived\":false}", in: "jj/dd")
+    check("appsessions: a record without sessionId matches by its file name", find("cli-24") == .live("local_nosid-24"))
+
     // the id's shape and the link
     check("appsessions: ids of the shape local_<1-64 letters, digits, dashes> pass", ["local_a", "local_A-9", "local_" + String(repeating: "a", count: 64), "local_0b1f6c1e-7a52-4d0c-8f2a-5d9e1c3b7a44"].allSatisfy(AppSessions.isValid))
     check("appsessions: other ids fail", ["", "local_", "local_" + String(repeating: "a", count: 65), "local_a b", "local_a/b", "local_a?x=1", "local_a\n", "local_é", "Local_a", "xlocal_a", "local_a_b", "local_a#"].allSatisfy { !AppSessions.isValid($0) })
