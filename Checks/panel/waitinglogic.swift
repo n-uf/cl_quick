@@ -443,6 +443,7 @@ func waitingLogicChecks() {
         // the decision, with a stand-in for the system
         final class Sys {
             var running: Set<String> = [], perm: [String: WaitingOpen.Permission] = [:], lists: [String: String] = [:], scripts: [String] = [], activated: [String] = [], permAsked: [String] = [], ttys: [Int32: String] = [:], logs: [String] = [], refuseActivate = false, listFails: WaitingOpen.Script?, focusFails: WaitingOpen.Script?
+            var appSessions: [String: AppSessions.Found] = [:], asked: [String] = [], opened: [URL] = [], refuseOpen = false
             var system: WaitingOpen.System {
                 WaitingOpen.System(isRunning: { self.running.contains($0) }, permission: { self.permAsked.append($0); return self.perm[$0] ?? .allowed },
                                    run: { s in
@@ -453,7 +454,9 @@ func waitingLogicChecks() {
                                        return .ok("")
                                    },
                                    activate: { self.activated.append($0); return self.running.contains($0) && !self.refuseActivate }, ttyOfProcess: { self.ttys[$0] },
-                                   log: { self.logs.append($0) })
+                                   log: { self.logs.append($0) },
+                                   appSession: { self.asked.append($0); return self.appSessions[$0] ?? .none },
+                                   openURL: { self.opened.append($0); return !self.refuseOpen })
             }
         }
         func bind(_ place: WaitingRowValue.Place, tty: String? = "ttys007", pid: Int32? = 500) -> WaitingBinding {
@@ -482,12 +485,29 @@ func waitingLogicChecks() {
         s = Sys()
         o = WaitingOpen.open(bind(.terminal), system: s.system)
         check("open: no terminal running: a note, macOS is never asked and nothing is started", { if case .note = o { return s.permAsked.isEmpty && s.scripts.isEmpty && s.activated.isEmpty }; return false }(), "\(o)")
-        s = Sys(); s.running = ["com.anthropic.claudefordesktop"]
+        let appID = "com.anthropic.claudefordesktop"
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_sample-1")
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: the Claude app is brought forward, with no question to macOS and no script", o == .shown && s.activated == ["com.anthropic.claudefordesktop"] && s.permAsked.isEmpty && s.scripts.isEmpty)
-        s = Sys()
+        check("open: a Claude app session found: its link is opened (exact text, for the row's session) and the app brought forward, with no question to macOS and no script",
+              o == .shown && s.asked == ["s1"] && s.opened.map(\.absoluteString) == ["claude://code/continue?session=local_sample-1"] && s.activated == [appID] && s.permAsked.isEmpty && s.scripts.isEmpty, "\(o) \(s.opened)")
+        s = Sys(); s.running = [appID]
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: the Claude app not running: a note, it is not started", { if case .note = o { return s.activated.isEmpty }; return false }())
+        check("open: a Claude app session not found: the app comes forward, no link is opened, and the note says so",
+              o == .note("The Claude app came forward; this session wasn't found in it.") && s.opened.isEmpty && s.activated == [appID], "\(o)")
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .archived
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: an archived Claude app session: the same fallback note, no link, logged as archived",
+              o == .note("The Claude app came forward; this session wasn't found in it.") && s.opened.isEmpty && s.activated == [appID] && s.logs == ["open place=claudeApp result=archived"], "\(o) \(s.logs)")
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_bad id?x=1")
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: an id that fails the app's shape gives no link: the fallback", { if case .note = o { return s.opened.isEmpty && s.activated == [appID] && s.logs == ["open place=claudeApp result=not-found"] }; return false }(), "\(o) \(s.logs)")
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_sample-1"); s.refuseOpen = true
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: the system refusing the link: the app still comes forward, a note says it, logged as refused",
+              o == .note("The Claude app came forward; it didn't open this session.") && s.activated == [appID] && s.logs == ["open place=claudeApp result=refused"], "\(o) \(s.logs)")
+        s = Sys(); s.appSessions["s1"] = .live("local_sample-1")
+        o = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: the Claude app not running: a note, it is not started, no lookup and no link", { if case .note = o { return s.activated.isEmpty && s.opened.isEmpty && s.asked.isEmpty && s.logs == ["open place=claudeApp result=not-running"] }; return false }())
         // AppleScript errors are never swallowed: said in words, logged with the error number
         s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list; s.listFails = .failed(code: -1743, message: "Not authorized to send Apple events to Terminal.")
         o = WaitingOpen.open(bind(.terminal), system: s.system)
@@ -501,12 +521,19 @@ func waitingLogicChecks() {
         s = Sys(); s.running = ["com.apple.Terminal"]; s.lists["com.apple.Terminal"] = list
         o = WaitingOpen.open(bind(.terminal), system: s.system)
         check("open: a found tab is logged with its tty and place, no row text", o == .shown && s.logs.contains { $0.contains("tty=ttys007") && $0.contains("window=11") && $0.contains("focus ok") }, "\(s.logs)")
-        s = Sys(); s.running = ["com.anthropic.claudefordesktop"]; s.refuseActivate = true
+        s = Sys(); s.running = [appID]; s.refuseActivate = true
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
         check("open: LaunchServices refusing the Claude app is said (never a silent nothing) and logged", { if case .note(let w) = o { return !w.isEmpty && s.logs.contains { $0.contains("claudeApp") && $0.contains("refused") } }; return false }(), "\(o) \(s.logs)")
-        s = Sys(); s.running = ["com.anthropic.claudefordesktop"]
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_sample-1")
         o = WaitingOpen.open(bind(.claudeApp), system: s.system)
-        check("open: the Claude app coming forward is logged without any row text", o == .shown && s.logs == ["open place=claudeApp result=activated"], "\(s.logs)")
+        check("open: the Claude app's log line is words only: no id of any kind", o == .shown && s.logs == ["open place=claudeApp result=session"] && !s.logs.joined().contains("local_") && !s.logs.joined().contains("s1"), "\(s.logs)")
+        s = Sys(); s.running = [appID]; s.appSessions["s1"] = .live("local_sample-1")
+        _ = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        s.refuseOpen = true; _ = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        s.appSessions = [:]; _ = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        s.appSessions["s1"] = .archived; _ = WaitingOpen.open(bind(.claudeApp), system: s.system)
+        check("open: every Claude app log line is one of the four words, none holds an id",
+              s.logs == ["open place=claudeApp result=session", "open place=claudeApp result=refused", "open place=claudeApp result=not-found", "open place=claudeApp result=archived"], "\(s.logs)")
         let openLogFile = tmp.appendingPathComponent("open-log/open.log")
         OpenLog.write("one\ntwo", to: openLogFile, at: Date(timeIntervalSince1970: 0))
         OpenLog.write("three", to: openLogFile, at: Date(timeIntervalSince1970: 1))

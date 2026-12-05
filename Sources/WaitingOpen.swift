@@ -1,7 +1,10 @@
 // Waiting on you, Open: bring a waiting session forward. A terminal session: the Terminal (or iTerm) window whose tab's tty is
 // the session's, found by asking the terminal for its tabs' ttys (AppleScript's `tty of tab`) and comparing them here, as a
-// pure function (`pick`), then the one tab selected and its window raised. The Claude app: the app is brought forward (not the
-// exact session). Anything else: nothing, with a quiet note.
+// pure function (`pick`), then the one tab selected and its window raised. The Claude app: the exact session, when the app's own
+// store has it (AppSessions maps Claude Code's session id to the app's `local_` id, and the app's `claude://code/continue` link
+// opens it); the app is also brought forward. A session the app doesn't have (or has archived) or a link the system refuses:
+// the app comes forward on whatever it showed, with a quiet note. The app is never started for this. The link is the app's
+// internal, undocumented behaviour, so every miss falls back that way. Anything else: nothing, with a quiet note.
 //
 // Automation: macOS asks the person once, the first time cl_quick talks to a terminal, in the words of the app's own
 // NSAppleEventsUsageDescription (Info.plist). cl_quick asks only for an Open on a terminal session whose terminal is running;
@@ -167,6 +170,10 @@ enum WaitingOpen {
         var ttyOfProcess: (Int32) -> String?
         /// One line for the Open log (what was tried and what came of it; never a row's text). The checks collect them.
         var log: (String) -> Void = { _ in }
+        /// The Claude app's own session for a Claude Code session id (blocking file reads). The stand-ins answer without files.
+        var appSession: (String) -> AppSessions.Found = { _ in .none }
+        /// Opens a `claude://` link in the Claude app, bringing it forward; false when the system refused. The stand-ins open nothing.
+        var openURL: (URL) -> Bool = { _ in false }
 
         static let real = System(
             isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty },
@@ -174,7 +181,9 @@ enum WaitingOpen {
             run: realRun,
             activate: realActivate,
             ttyOfProcess: { WaitingOpen.ttyOf(pid: $0) },
-            log: { OpenLog.write($0) })
+            log: { OpenLog.write($0) },
+            appSession: { AppSessions.find(cliSession: $0) },
+            openURL: realOpenURL)
     }
 
     /// The Claude app's bundle id.
@@ -185,15 +194,28 @@ enum WaitingOpen {
     static func open(_ b: WaitingBinding, system s: System = .real) -> Outcome {
         switch b.place {
         case .claudeApp:
-            // The session itself can't be named: the app's deep link takes its own `local_` id, which only its private store
-            // maps from Claude Code's session id. So the app comes forward, on whatever it showed.
+            // The app's link takes its own `local_` id, which its private session files map from Claude Code's session id
+            // (AppSessions). A live session: the link opens it and the app comes forward. No such session, an archived one or a
+            // refused link: the app only comes forward, on whatever it showed, and a quiet note says so. Never started for this.
             guard s.isRunning(claudeApp) else {
                 s.log("open place=claudeApp result=not-running")
                 return .note("The Claude app isn't open.")
             }
+            var result = "not-found"
+            var link: URL?
+            switch s.appSession(b.session) {
+            case .live(let id): link = AppSessions.url(for: id)          // nil for an id of a shape the app wouldn't take
+            case .archived: result = "archived"
+            case .none: break
+            }
+            if let link { result = s.openURL(link) ? "session" : "refused" }
             let ok = s.activate(claudeApp)
-            s.log("open place=claudeApp result=\(ok ? "activated" : "refused")")
-            return ok ? .shown : .note("The Claude app didn't come forward. Open it from the Dock.")
+            if result == "session" { s.log("open place=claudeApp result=session"); return .shown }       // the link opened the session
+            if !ok { result = "refused" }
+            s.log("open place=claudeApp result=\(result)")
+            if !ok { return .note("The Claude app didn't come forward. Open it from the Dock.") }
+            return .note(result == "refused" ? "The Claude app came forward; it didn't open this session."
+                                             : "The Claude app came forward; this session wasn't found in it.")
         case .elsewhere:
             s.log("open place=elsewhere result=unsupported")
             return .note("This one can't be brought forward from here.")
@@ -264,6 +286,21 @@ enum WaitingOpen {
         NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in box.error = error; done.signal() }
         guard done.wait(timeout: .now() + 5) == .success else { OpenLog.write("activate \(bundleID) timeout"); return false }
         if let e = box.error { OpenLog.write("activate \(bundleID) error=\((e as NSError).domain)/\((e as NSError).code)"); return false }
+        return true
+    }
+
+    /// Opens a `claude://` link in the running Claude app itself (not whichever app is the scheme's default), activating it.
+    /// Blocks for the answer (off the main thread); false when the app isn't running, the system refused or it didn't answer.
+    private static func realOpenURL(_ link: URL) -> Bool {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: claudeApp).first, let appURL = app.bundleURL else { return false }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        config.addsToRecentItems = false
+        final class Box { var error: Error? }
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.open([link], withApplicationAt: appURL, configuration: config) { _, error in box.error = error; done.signal() }
+        guard done.wait(timeout: .now() + 5) == .success else { OpenLog.write("open-link timeout"); return false }
+        if let e = box.error { OpenLog.write("open-link error=\((e as NSError).domain)/\((e as NSError).code)"); return false }
         return true
     }
 
