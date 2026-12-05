@@ -5774,6 +5774,7 @@ quickActionChecks()
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
 waitingLogicChecks()
+appSessionsChecks()
 waitingAskLogicChecks()
 
 // ── voice input: the engine choice, the words in the field, stopping, the fallback, the mic's mark (Checks/panel/voicechecks.swift) ──
