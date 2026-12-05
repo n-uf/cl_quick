@@ -5,8 +5,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 ## Unreleased
 
 - **Waiting on you: Open on a Claude app session goes to that session in the Claude app.** It used to bring the app forward on
-  whatever it showed. If the app doesn't have the session (or it is archived), the app still comes forward and a short note says
-  the session wasn't found in it.
+  whatever it showed. If the app doesn't have the session, or it is archived there, the app still comes forward and a short note
+  says which.
 
 - **Waiting on you: the open list is never empty while sessions wait.** When nothing needs you, the list shows the finished,
   paused and failed sessions (their chips lit) under the line "Nothing needs you", instead of looking empty. With an ask or a
