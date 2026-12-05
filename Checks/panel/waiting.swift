@@ -55,7 +55,7 @@ import quick_ui
     check("waiting filter: by default only what needs the person shows (asks and questions), whatever else waits",
           defaultView.filtered(mixed).map(\.id) == ["w1", "a1", "d1"] && defaultView.isDefaultFilter,
           "\(defaultView.filtered(mixed).map(\.id))")
-    check("waiting filter: nothing needs the person: the open list is empty and says \"Nothing needs you\"; the strip still has its chips",
+    check("waiting filter: a view that shows only asks and questions, with none left, says \"Nothing needs you\"; the strip still has its chips",
           defaultView.visible(fin2).isEmpty && defaultView.emptyLine == "Nothing needs you" && chips(0, 2) == ["Finished 2"])
     var chip = WaitingListState()
     chip.toggleChip(.finished, fin2)
@@ -66,10 +66,11 @@ import quick_ui
     more.toggleChip(.ok, mixed); more.toggleChip(.question, mixed)
     check("waiting filter: and turns it off again", more.effective == [.finished] && more.visible(mixed).map(\.id) == ["m1"])
     more.toggleChip(.finished, mixed)
-    check("waiting filter: the last kind turned off puts the default back (never a dead end)", more.chosen == nil && more.isDefaultFilter)
+    check("waiting filter: the last kind turned off leaves nothing shown (the click wins; the chips are still there to turn one on)",
+          more.chosen == Set<WaitingGroup>() && more.visible(mixed).isEmpty && more.emptyLine == "Nothing in this view")
     var back = WaitingListState(open: true)
     back.toggleChip(.finished, mixed); back.toggleChip(.finished, mixed)
-    check("waiting filter: the default set chosen by hand is the default (nothing remembered)", back.chosen == nil)
+    check("waiting filter: the default set chosen by hand shows what the default shows", back.effective == WaitingGroup.needYou && back.visible(mixed).count == 3)
     var reset = WaitingListState(open: true, selected: "m1", chosen: [.finished])
     reset.open = false
     check("waiting filter: closing the list puts the filter back to the default (every opening starts on what needs you)", reset.chosen == nil)
@@ -112,6 +113,68 @@ import quick_ui
     swept.toggleChip(.failed, [failedRow, npm])
     swept.reconcile([failedRow, npm]); swept.toggleChip(.finished, [failedRow, npm])
     check("waiting filter: a chip click drops chosen kinds that no row has (no question, no finished row here)", swept.chosen == [.ok, .failed], "\(String(describing: swept.chosen))")
+
+    // ── nothing needs the person: the open list shows what finished instead of looking empty (sketch A) ─────────────
+    func opened(_ rows: [Row]) -> WaitingListState { var s = WaitingListState(); s.open = true; s.opened(rows); return s }
+    let ended = fin2 + [failedRow]
+    let a1 = opened(ended)
+    check("waiting empty list A1: nothing needs you: the finished, paused and failed rows are listed, their chips lit, a quiet line on top, Clear all shown",
+          a1.visible(ended).map(\.id) == ["f1", "f2", "x9"] && a1.isOn(.finished) && a1.isOn(.failed) && a1.topLine(ended) == "Nothing needs you" && a1.canClearAll(ended),
+          "\(a1.visible(ended).map(\.id)) \(a1.effective) \(String(describing: a1.topLine(ended)))")
+    let a2 = opened(fin2 + [npm])
+    check("waiting empty list A2: an ask and finished rows: only the ask, Finished off (as the default has always been), no quiet line, nothing for Clear all to hide",
+          a2.visible(fin2 + [npm]).map(\.id) == ["w1"] && !a2.isOn(.finished) && a2.isOn(.ok) && a2.topLine(fin2 + [npm]) == nil && !a2.canClearAll(fin2 + [npm]))
+    var a2b = a2
+    a2b.toggleChip(.finished, fin2 + [npm])
+    check("waiting empty list A2: the Finished chip turns them on under the ask; Clear all is back", a2b.visible(fin2 + [npm]).count == 3 && a2b.canClearAll(fin2 + [npm]))
+    // an ask or a question arriving while the finished rows show goes on top; nothing is taken away
+    var arr = opened(fin2)
+    arr.selected = "f2"
+    arr.reconcile(fin2 + [npm])
+    check("waiting empty list: an ask arriving while the finished rows show is listed (its chip on) and the finished rows stay; the row under the pointer stays chosen",
+          Set(arr.visible(fin2 + [npm]).map(\.id)) == ["w1", "f1", "f2"] && arr.isOn(.ok) && arr.isOn(.finished) && arr.selected == "f2" && arr.topLine(fin2 + [npm]) == nil,
+          "\(arr.visible(fin2 + [npm]).map(\.id)) \(arr.effective)")
+    arr.reconcile(fin2 + [npm, question])
+    check("waiting empty list: …and a question arriving too", Set(arr.visible(fin2 + [npm, question]).map(\.id)) == ["w1", "d1", "f1", "f2"] && arr.isOn(.question))
+    arr.reconcile(fin2 + [question])
+    check("waiting empty list: …the ask answered while the question waits: the same view, no jump", Set(arr.visible(fin2 + [question]).map(\.id)) == ["d1", "f1", "f2"])
+    // the reverse: the last ask or question goes while the list is on the default
+    var lastAsk = opened(fin2 + [npm])
+    lastAsk.reconcile(fin2 + [npm, question])
+    check("waiting empty list: on the default, a question arriving beside the ask changes nothing: still only what needs you", Set(lastAsk.visible(fin2 + [npm, question]).map(\.id)) == ["w1", "d1"])
+    lastAsk.reconcile(fin2)
+    check("waiting empty list: on the default, the last ask and question gone: the list switches to the finished rows under \"Nothing needs you\" (it never goes empty)",
+          lastAsk.visible(fin2).map(\.id) == ["f1", "f2"] && lastAsk.isOn(.finished) && lastAsk.topLine(fin2) == "Nothing needs you" && lastAsk.open,
+          "\(lastAsk.visible(fin2).map(\.id)) \(lastAsk.effective)")
+    // a chip the person clicks wins until the list closes
+    var off = opened(fin2)
+    off.toggleChip(.finished, fin2)
+    check("waiting empty list: Finished turned off: nothing shows, and the line says \"Nothing in this view\"", off.visible(fin2).isEmpty && !off.isOn(.finished) && off.emptyLine == "Nothing in this view" && off.topLine(fin2) == nil && !off.canClearAll(fin2))
+    off.reconcile(fin2); off.reconcile(fin2 + [failedRow])
+    check("waiting empty list: …and stays off while the rows change (a row of a kind the person turned off arriving shows nothing new)", off.visible(fin2 + [failedRow]).isEmpty && off.chosen == Set<WaitingGroup>())
+    off.reconcile(fin2 + [failedRow, npm])
+    check("waiting empty list: …but an ask arriving is never hidden", off.visible(fin2 + [failedRow, npm]).map(\.id) == ["w1"])
+    var offAsk = opened(fin2 + [npm])
+    offAsk.toggleChip(.finished, fin2 + [npm]); offAsk.toggleChip(.finished, fin2 + [npm])
+    offAsk.reconcile(fin2)
+    check("waiting empty list: Finished turned off beside an ask, the ask gone: it stays off (the default does not come back by itself)", offAsk.visible(fin2).isEmpty && offAsk.chosen == Set<WaitingGroup>() && !offAsk.isOn(.finished), "\(String(describing: offAsk.chosen))")
+    off.open = false
+    check("waiting empty list: closing the list forgets the click", off.chosen == nil && off.effective == WaitingGroup.needYou)
+    off.open = true; off.opened(fin2)
+    check("waiting empty list: …and the next opening starts on the default again (the finished rows, nothing needs you)", off.visible(fin2).map(\.id) == ["f1", "f2"] && off.isOn(.finished))
+    var reopen = opened(fin2 + [npm])
+    reopen.open = false; reopen.open = true; reopen.opened(fin2 + [npm])
+    check("waiting empty list: reopened with an ask waiting: only what needs you", reopen.visible(fin2 + [npm]).map(\.id) == ["w1"])
+    var reopenEsc = opened(fin2)
+    _ = reopenEsc.handle(.escape, fin2); reopenEsc.open = true; reopenEsc.opened(fin2 + [npm])
+    check("waiting empty list: a list closed with Esc while it showed the finished rows opens on the default of the rows then", reopenEsc.visible(fin2 + [npm]).map(\.id) == ["w1"])
+    // Clear all is there only while a listed row is one it clears
+    check("waiting clear all: not with asks and questions alone, not with nothing listed, yes with a finished, paused or failed row listed",
+          !WaitingListState(open: true).canClearAll([npm, edit, question]) && !WaitingListState(open: true).canClearAll([]) && !WaitingListState(open: true).canClearAll(fin2)
+          && WaitingListState(open: true, chosen: everyKind).canClearAll(mixed) && opened(fin2).canClearAll(fin2) && opened([failedRow]).canClearAll([failedRow]))
+    check("waiting empty list: the keys, paging and range work on the rows listed (↑ chooses the last finished row)",
+          { var c = opened(ended); _ = c.handle(.up, ended); return c.selected == "x9" && c.range(ended) == "All 3" }()
+          && { var c = opened(ended); _ = c.handle(.down, ended); _ = c.handle(.clear, ended); return c.selected == "f2" }())
 
     // ── the strip's words, the path, the key codes ───────────────────────────────────────────────────────────────────
     func words(_ n: Int, _ w: Int, q: Int = 0, f: Int = 0) -> String { waitingStripText(WaitingStripValue(needYou: n, waiting: w, questions: q, failed: f)).map { $0.lead + $0.rest } ?? "nothing" }
@@ -468,7 +531,8 @@ import quick_ui
             guard let k = px(rep, x, y), let bg = px(rep, Int((rightEdge + 5) * scale), y) else { return nil }
             return dist(k, bg)
         }
-        let openStep = lift(Int((openX + 3) * scale), Int(58 * scale)) ?? 0
+        let quietTop: CGFloat = state.topLine(rows) != nil ? 34 : 0          // ("Nothing needs you" on top of the rows: they start 34 pt lower)
+        let openStep = lift(Int((openX + 3) * scale), Int((58 + quietTop) * scale)) ?? 0
         func isOpen(_ x: Int, _ y: Int) -> Bool { lift(x, y).map { abs($0 - openStep) <= 5 } ?? false }
         let opens = runs(rep, atX: openX + 3, isOpen).filter { $0.1 - $0.0 >= 18 }
         check("waiting \(name): Open is on \(openRows) row\(openRows == 1 ? "" : "s"), a key \(Int(WaitingMetrics.openHeight)) pt high each", opens.count == openRows && opens.allSatisfy { abs(($0.1 - $0.0) - WaitingMetrics.openHeight) <= 3 }, "\(opens)")   // the run is cut by the key's rounded corners at x + 3
@@ -525,11 +589,15 @@ import quick_ui
         check("waiting strip: closed, it is one 30 pt row (and the 8 pt above and below)", abs(CGFloat(closed.pixelsHigh) / scale - 46) <= 1, "\(closed.pixelsHigh)")
         check("waiting strip: opened, the list sits right under it", open.pixelsHigh > closed.pixelsHigh * 4, "\(open.pixelsHigh)")
     }
-    // nothing needs the person, ended turns wait: the strip's chips, and the open list says so in one line until a chip is chosen
-    if let empty = draw(fin2, WaitingListState(open: true)), let full = draw(fin2, WaitingListState(open: true, chosen: [.finished])), let closedStrip = draw(fin2, WaitingListState()) {
-        png(empty, "0b-nothing-needs-you")
-        check("waiting filter: with nothing needing the person the open list is one quiet line (shorter than the rows), under the strip",
+    // nothing needs the person, ended turns wait: the strip's chips, and the open list shows the ended rows under one quiet line
+    // (a view the person emptied with the chips is the quiet line alone)
+    if let empty = draw(fin2, WaitingListState(open: true, chosen: Set<WaitingGroup>())), let full = draw(fin2, WaitingListState(open: true, chosen: [.finished])),
+       let closedStrip = draw(fin2, WaitingListState()), let shown = draw(fin2, WaitingListState(open: true)) {
+        png(empty, "0b-nothing-in-this-view"); png(shown, "0b-nothing-needs-you")
+        check("waiting filter: a view the person emptied is one quiet line (shorter than the rows), under the strip",
               empty.pixelsHigh > closedStrip.pixelsHigh && empty.pixelsHigh < full.pixelsHigh, "\(closedStrip.pixelsHigh) \(empty.pixelsHigh) \(full.pixelsHigh)")
+        check("waiting empty list: nothing needs the person: the open list is the quiet line on top of the two finished rows (the same as the Finished chip's view)",
+              shown.pixelsHigh == full.pixelsHigh && shown.pixelsHigh > empty.pixelsHigh + Int(2 * 60 * scale), "\(empty.pixelsHigh) \(full.pixelsHigh) \(shown.pixelsHigh)")
     } else { check("waiting filter: the empty list draws offscreen", false) }
     if let none = draw([], WaitingListState(open: true), stripValue: WaitingStripValue(needYou: 0, waiting: 0)) {
         check("waiting strip: nothing waiting draws nothing (no strip, no room)", none.pixelsHigh <= Int(2 * 8 * scale) + 1, "\(none.pixelsHigh)")

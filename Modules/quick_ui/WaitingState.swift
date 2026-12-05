@@ -126,10 +126,19 @@ public func waitingChips(_ v: WaitingStripValue) -> [WaitingChip] {
 }
 
 public struct WaitingListState: Equatable {
-    /// Closing the list puts the filter back to the default (what needs the person), so every opening starts there.
-    public var open: Bool { didSet { if oldValue && !open { chosen = nil; hold = nil; quiet = nil } } }
-    /// The kinds the person chose with the chips; nil: the default, `WaitingGroup.needYou`.
+    /// Closing the list puts the filter back to the default (what needs the person, or every kind when nothing does: `opened`), so
+    /// every opening starts there and a chip the person clicked is forgotten.
+    public var open: Bool { didSet { if oldValue && !open { chosen = nil; auto = WaitingGroup.needYou; hid = false; hold = nil; quiet = nil } } }
+    /// The kinds the person chose with the chips (a click wins until the list closes: nothing puts it back by itself); nil: the default
+    /// (`auto`).
     public var chosen: Set<WaitingGroup>?
+    /// The default view, while no chip was clicked: only what needs the person (`WaitingGroup.needYou`), or every kind when nothing does,
+    /// so an open list is never empty while sessions wait. `opened` sets it as the list opens; `reconcile` moves it to every kind when
+    /// the last ask or question goes (an open list on the default switches to the finished rows), never back: an ask that arrives
+    /// while the finished rows show is added on top and they stay.
+    public private(set) var auto: Set<WaitingGroup> = WaitingGroup.needYou
+    /// The person turned a chip off on this opening: a view emptied that way stays as they left it (no default comes back).
+    private var hid = false
     /// The ids of the rows the list last saw (toggleChip, reconcile): a permission row not among them is a new ask.
     public private(set) var known: Set<String> = []
     /// The digest of each row's request as the list last saw it: a row whose request was replaced (the same id, another digest) shows a
@@ -163,9 +172,28 @@ public struct WaitingListState: Equatable {
 
     // MARK: the filter
 
-    /// The kinds the list shows now.
-    public var effective: Set<WaitingGroup> { chosen ?? WaitingGroup.needYou }
+    /// The kinds the list shows now: what the person chose, else the default view (`auto`).
+    public var effective: Set<WaitingGroup> { chosen ?? auto }
     public var isDefaultFilter: Bool { effective == WaitingGroup.needYou }
+
+    /// Whether any row asks the person (a permission or a question).
+    static func needsYou(_ rows: [WaitingRowValue]) -> Bool { rows.contains { WaitingGroup.needYou.contains(WaitingGroup.of($0.kind)) } }
+
+    /// The list opens (the strip's own click; a chip on a closed list opens it on that kind alone, `toggleChip`): the default view is
+    /// what needs the person, and when nothing does, the finished, paused and failed rows (their chips lit) under a quiet line.
+    public mutating func opened(_ rows: [WaitingRowValue]) {
+        auto = Self.needsYou(rows) ? WaitingGroup.needYou : WaitingGroup.every
+        known = Set(rows.map(\.id))
+        digests = rows.reduce(into: [:]) { if let d = $1.digest { $0[$1.id] = d } }
+    }
+
+    /// The quiet line on top of the rows when nothing needs the person ("Nothing needs you"); nil with an ask or a question waiting, or
+    /// when no row shows (the empty line says it then).
+    public func topLine(_ all: [WaitingRowValue]) -> String? { !Self.needsYou(all) && !filtered(all).isEmpty ? "Nothing needs you" : nil }
+
+    /// Clear all is for rows it clears: the rows listed include a finished, paused or failed one (an ask or a question alone has nothing
+    /// for it to hide).
+    public func canClearAll(_ all: [WaitingRowValue]) -> Bool { filtered(all).contains(where: clearable) }
 
     /// The rows the filter lets through. Paging, the range and the keys all work on these.
     public func filtered(_ rows: [WaitingRowValue]) -> [WaitingRowValue] {
@@ -175,14 +203,15 @@ public struct WaitingListState: Equatable {
     /// Whether a chip is on.
     public func isOn(_ g: WaitingGroup) -> Bool { effective.contains(g) }
 
-    /// A click on a chip. On the open list it turns that kind on or off (the last one off puts the default back); on a closed list it
-    /// opens the list showing that kind alone. The page and the opened row start again: they were on rows that may not show now.
+    /// A click on a chip. On the open list it turns that kind on or off (the click wins until the list closes: turned off, it stays off,
+    /// and a view with every kind off says "Nothing in this view"); on a closed list it opens the list showing that kind alone. The page
+    /// and the opened row start again: they were on rows that may not show now.
     public mutating func toggleChip(_ g: WaitingGroup, _ rows: [WaitingRowValue]) {
         if !open { chosen = [g]; open = true }
         else {
             var s = effective
-            if s.contains(g) { s.remove(g) } else { s.insert(g) }
-            chosen = s.isEmpty || s == WaitingGroup.needYou ? nil : s
+            if s.contains(g) { s.remove(g); hid = true } else { s.insert(g) }
+            chosen = s
         }
         dropEmptyKinds(rows)
         known = Set(rows.map(\.id))          // (what is on the list now: reconcile tells a new ask from these)
@@ -192,11 +221,12 @@ public struct WaitingListState: Equatable {
         if let s = selected, !ids.contains(s) { selected = nil }
     }
 
-    /// A chosen kind that no row has any more has no chip: it is let go of (nothing left chosen: the default).
+    /// A chosen kind that no row has any more has no chip: it is let go of (nothing left chosen: the default, unless the person turned a
+    /// chip off on this opening: then nothing shows, as they left it).
     mutating func dropEmptyKinds(_ all: [WaitingRowValue]) {
-        guard let c = chosen else { return }
+        guard let c = chosen, !c.isEmpty else { return }
         let kept = c.filter { g in all.contains { WaitingGroup.of($0.kind) == g } }
-        chosen = kept.isEmpty ? nil : kept
+        chosen = kept.isEmpty ? (hid ? [] : nil) : kept
     }
 
     /// The words of an open list with nothing in it under the filter.
@@ -225,8 +255,14 @@ public struct WaitingListState: Equatable {
         see(all)
         // a chosen kind that no row has any more has no chip: it is let go of (nothing chosen: the default)
         dropEmptyKinds(all)
-        // a new ask must not arrive hidden: with the filter on other kinds, the OK kind is added when a permission row appears
-        if var c = chosen, !c.contains(.ok), all.contains(where: { $0.kind == .permission && !known.contains($0.id) }) { c.insert(.ok); chosen = c }
+        // a new ask or question must not arrive hidden: with the filter on other kinds, its kind is added when such a row appears
+        if var c = chosen {
+            for r in all where !known.contains(r.id) { if r.kind == .permission { c.insert(.ok) } else if r.kind == .question { c.insert(.question) } }
+            chosen = c
+        }
+        // the default view with nothing asking shows every kind (never an open list that looks empty while sessions wait); an ask that
+        // comes later is added on top by the kinds already shown
+        if chosen == nil && !Self.needsYou(all) { auto = WaitingGroup.every }
         known = Set(all.map(\.id))
         let rows = filtered(all)
         let ids = Set(rows.map(\.id))
