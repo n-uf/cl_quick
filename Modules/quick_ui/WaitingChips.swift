@@ -1,6 +1,7 @@
 // The UI module (Modules/quick_ui): "Waiting on you", the strip's filter chips. The words of the strip ("2 need your OK · 4 finished")
 // are chips, one per kind of wait that is there ("Needs your OK 2", "Question 1", "Finished 4", "Failed 1"); a chip is a toggle on the
-// list under it (WaitingListState.toggleChip). By default only what needs the person shows. Values and closures only.
+// list under it (WaitingListState.toggleChip). By default only what needs the person shows; when nothing does, the list shows the
+// finished, paused and failed rows and their chips are lit (a chip says what is on screen). Values and closures only.
 
 import SwiftUI
 

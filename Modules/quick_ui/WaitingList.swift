@@ -1,7 +1,9 @@
 // The UI module (Modules/quick_ui): "Waiting on you", in the chat and on the bar. The strip ("● 1 needs your OK · 4 finished" and a
 // chevron) sits under the header (on the bar, above the field); a click on it shows the list right under it: the rows as the logic
 // hands them over, five to a page with a footer ("1–5 of 7", ▲ ▼, Show all). Open, the list takes the whole answers' zone (the host
-// hides the conversation meanwhile; on the bar it is `listHeight` tall) and scrolls as one. Nothing waits: nothing is drawn. Values
+// hides the conversation meanwhile; on the bar it is `listHeight` tall) and scrolls as one. It shows what needs the person; when
+// nothing does, the finished, paused and failed rows under the quiet line "Nothing needs you" (never an open list that looks empty
+// while sessions wait), and Clear all only while a listed row is one it clears. Nothing waits: nothing is drawn. Values
 // and closures only; the list remembers its own open state, its page and the opened row (WaitingListState).
 
 import AppKit
@@ -58,7 +60,10 @@ public struct WaitingSectionView: View {
         self.onToggle = onToggle; self.onShowAll = onShowAll; self.onClose = onClose; self.notice = notice
         self.listHeight = listHeight; self.onExpandedChange = onExpandedChange; self.onClear = onClear; self.onClearAll = onClearAll
         self.chordHeld = chordHeld; self.onSend = onSend; self.onCopy = onCopy
-        _state = State(initialValue: state)
+        // (a picture that starts open sees the default view of these rows, as an opening click would give it)
+        var start = state
+        if start.open { start.opened(rows) }
+        _state = State(initialValue: start)
     }
 
     /// The open list fills the room it is given (the chat's whole answers' zone) unless the host fixed its height.
@@ -105,7 +110,7 @@ public struct WaitingSectionView: View {
     private func stripButton(_ text: (lead: String, rest: String)) -> some View {
         func toggle() {
             state.open.toggle()
-            if state.open { focusTick += 1 } else { state.expanded = nil; state.fullShown = []; onClose() }
+            if state.open { state.opened(rows); focusTick += 1 } else { state.expanded = nil; state.fullShown = []; onClose() }
         }
         // the label and the chevron toggle the list; "Clear all" (open only) stands between them, in the line, so it never covers the label
         return HStack(spacing: 0) {
@@ -134,7 +139,8 @@ public struct WaitingSectionView: View {
                 .buttonStyle(.plain)
                 .qcControl()
                 .accessibilityHidden(true)
-            if state.open, let onClearAll {
+            // (only while it would hide something: a list of asks and questions alone has nothing for it to clear)
+            if state.open, let onClearAll, state.canClearAll(rows) {
                 Button { onClearAll(state.filtered(rows).map(\.id)) } label: { Text("Clear all").padding(.horizontal, 8) }
                     .buttonStyle(WaitingKeyStyle(role: .text))
                     .fixedSize()
@@ -158,11 +164,11 @@ public struct WaitingSectionView: View {
     private var list: some View {
         let shown = state.visible(rows)
         return VStack(spacing: 0) {
+            // nothing needs the person, the finished rows show: one quiet line on top says so
+            if !shown.isEmpty, let top = state.topLine(rows) { quietLine(top) }
             if shown.isEmpty {
-                // rows wait, but none under the filter (by default: nothing needs the person); a chip brings the others
-                Rectangle().fill(WaitingStyle.rule).frame(height: 1)
-                Text(state.emptyLine).font(.system(size: 12)).foregroundColor(QCColor.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, WaitingMetrics.rowInset).frame(height: 34)
+                // rows wait, but none under the filter (a view the person emptied with the chips); a chip brings the others
+                quietLine(state.emptyLine)
             } else if rendering {
                 rowStack(shown)           // a picture can't draw a scroll view
             } else {
@@ -182,6 +188,15 @@ public struct WaitingSectionView: View {
         }
         .frame(height: rendering ? nil : listHeight, alignment: .top)
         .frame(maxHeight: rendering || listHeight != nil ? nil : .infinity, alignment: .top)
+    }
+
+    /// One quiet line of the list ("Nothing needs you", "Nothing in this view"), under a rule.
+    private func quietLine(_ words: String) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+            Text(words).font(.system(size: 12)).foregroundColor(QCColor.muted)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, WaitingMetrics.rowInset).frame(height: 34)
+        }
     }
 
     private func rowStack(_ shown: [WaitingRowValue]) -> some View {
