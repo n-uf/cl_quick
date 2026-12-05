@@ -53,13 +53,13 @@ import quick_ui
     let failedRow = Row(id: "x9", folder: "mobile", place: .terminal, kind: .failed, waitingFor: "7 min", summary: "Stopped.", actions: .none)
     let defaultView = WaitingListState(open: true)
     check("waiting filter: by default only what needs the person shows (asks and questions), whatever else waits",
-          defaultView.filtered(mixed).map(\.id) == ["w1", "a1", "d1"] && defaultView.isDefaultFilter,
+          defaultView.filtered(mixed).map(\.id) == ["w1", "a1", "d1"] && defaultView.showsOnlyNeedYou,
           "\(defaultView.filtered(mixed).map(\.id))")
     check("waiting filter: a view that shows only asks and questions, with none left, says \"Nothing needs you\"; the strip still has its chips",
           defaultView.visible(fin2).isEmpty && defaultView.emptyLine == "Nothing needs you" && chips(0, 2) == ["Finished 2"])
     var chip = WaitingListState()
     chip.toggleChip(.finished, fin2)
-    check("waiting filter: a chip on a closed list opens it on that kind alone (a paused turn is a finished one)", chip.open && chip.effective == [.finished] && chip.visible(fin2).count == 2 && !chip.isDefaultFilter)
+    check("waiting filter: a chip on a closed list opens it on that kind alone (a paused turn is a finished one)", chip.open && chip.effective == [.finished] && chip.visible(fin2).count == 2 && !chip.showsOnlyNeedYou)
     var more = WaitingListState(open: true)
     more.toggleChip(.finished, mixed)
     check("waiting filter: on the open list a chip adds its kind to what shows", more.effective == [.ok, .question, .finished] && more.visible(mixed).count == 4)
@@ -175,6 +175,37 @@ import quick_ui
     check("waiting empty list: the keys, paging and range work on the rows listed (↑ chooses the last finished row)",
           { var c = opened(ended); _ = c.handle(.up, ended); return c.selected == "x9" && c.range(ended) == "All 3" }()
           && { var c = opened(ended); _ = c.handle(.down, ended); _ = c.handle(.clear, ended); return c.selected == "f2" }())
+    // what the person turned off still depends on what is shown, not on the clicks' history: OK off and on again is the default view
+    let fin4 = fin2 + [Row(id: "f3", folder: "web", place: .terminal, kind: .finished, waitingFor: "8 min", summary: "Done.", actions: .none),
+                       Row(id: "f4", folder: "cli", place: .terminal, kind: .finished, waitingFor: "9 min", summary: "Done.", actions: .none)]
+    var flip = opened(fin4 + [npm])
+    flip.toggleChip(.ok, fin4 + [npm])
+    check("waiting empty list: OK turned off beside finished rows: nothing shows (the click wins)", flip.visible(fin4 + [npm]).isEmpty && flip.emptyLine == "Nothing in this view")
+    flip.toggleChip(.ok, fin4 + [npm])
+    flip.reconcile(fin4)
+    check("waiting empty list: OK off and on again, then the ask answered: the finished rows and \"Nothing needs you\" (the same view as without the clicks)",
+          flip.visible(fin4).map(\.id) == ["f1", "f2", "f3", "f4"] && flip.topLine(fin4) == "Nothing needs you" && flip.isOn(.finished),
+          "\(flip.visible(fin4).map(\.id)) \(String(describing: flip.chosen))")
+    // an opening starts fresh: the first page, not "Show all", the chosen row only if it is still listed
+    let fin7 = (0..<7).map { Row(id: "g\($0)", folder: "f\($0)", place: .terminal, kind: .finished, waitingFor: "\($0 + 1) min", summary: "Done.", actions: .none) }
+    var fresh = opened(fin7)
+    fresh.showPage(1, fin7); fresh.selected = "g6"; fresh.showAll = true
+    fresh.open = false
+    fresh.reconcile(seven + fin7)
+    fresh.open = true; fresh.opened(seven + fin7)
+    check("waiting empty list: closed on page 2 of the finished rows, then seven asks arrive: the next opening is on the first page (\"1–5 of 7\"), not \"Show all\", the chosen row let go of",
+          fresh.page == 0 && !fresh.showAll && fresh.range(seven + fin7) == "1–5 of 7" && fresh.selected == nil, "\(fresh.page) \(fresh.range(seven + fin7)) \(String(describing: fresh.selected))")
+    var keep = opened(seven + fin7)
+    keep.selected = "p1"; keep.opened(seven + fin7)
+    check("waiting empty list: an opening keeps the chosen row while it is still listed", keep.selected == "p1")
+    // Clear all hides only the finished, paused and failed rows listed, never an ask that is listed with them
+    var withAsk = opened(fin2)
+    withAsk.reconcile(fin2 + [npm])
+    check("waiting clear all: an ask that landed on top of the finished rows is listed but never in Clear all's rows",
+          withAsk.visible(fin2 + [npm]).map(\.id).contains("w1") && withAsk.clearAllIDs(fin2 + [npm]) == ["f1", "f2"] && withAsk.canClearAll(fin2 + [npm]),
+          "\(withAsk.clearAllIDs(fin2 + [npm]))")
+    check("waiting clear all: with only asks listed it has nothing to clear; the failed row is cleared too",
+          opened(fin2 + [npm]).clearAllIDs(fin2 + [npm]).isEmpty && opened(ended).clearAllIDs(ended) == ["f1", "f2", "x9"])
 
     // ── the strip's words, the path, the key codes ───────────────────────────────────────────────────────────────────
     func words(_ n: Int, _ w: Int, q: Int = 0, f: Int = 0) -> String { waitingStripText(WaitingStripValue(needYou: n, waiting: w, questions: q, failed: f)).map { $0.lead + $0.rest } ?? "nothing" }

@@ -8,7 +8,7 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   paused and failed sessions (their chips lit) under the line "Nothing needs you", instead of looking empty. With an ask or a
   question waiting it is as before: only those, the finished ones behind their chip. An ask that arrives while the finished
   rows show is added on top and nothing moves; a chip you click stays as you set it until the list closes. **Clear all** shows
-  only when there is something to clear.
+  only while a finished, paused or failed session is listed, and clears only those (never an ask or a question).
 
 - **Waiting on you: answer a session's question from the list (Terminal sessions only).** With Waiting on you on, a question
   Claude asks in a Terminal session opens in its row as a form: the choices with their descriptions (round marks for one answer,

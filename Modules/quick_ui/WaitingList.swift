@@ -3,7 +3,7 @@
 // hands them over, five to a page with a footer ("1–5 of 7", ▲ ▼, Show all). Open, the list takes the whole answers' zone (the host
 // hides the conversation meanwhile; on the bar it is `listHeight` tall) and scrolls as one. It shows what needs the person; when
 // nothing does, the finished, paused and failed rows under the quiet line "Nothing needs you" (never an open list that looks empty
-// while sessions wait), and Clear all only while a listed row is one it clears. Nothing waits: nothing is drawn. Values
+// while sessions wait), and Clear all only while a finished, paused or failed row is listed (it clears only those). Nothing waits: nothing is drawn. Values
 // and closures only; the list remembers its own open state, its page and the opened row (WaitingListState).
 
 import AppKit
@@ -27,9 +27,11 @@ public struct WaitingSectionView: View {
     let listHeight: CGFloat?
     /// The list opened or closed: the chat hides the conversation while it is open.
     let onExpandedChange: (Bool) -> Void
-    /// Hide one row, or every row listed, until its session does something new (never answers an ask); nil: no such key.
+    /// Hide one row, or every finished, paused or failed row listed, until its session does something new (never answers an ask); nil: no
+    /// such key.
     let onClear: ((String) -> Void)?
-    /// Hide the rows the list shows now (their ids: what the filter hides stays), until their sessions do something new.
+    /// Hide the finished, paused and failed rows the list shows now (their ids: what the filter hides, and every ask and question, stays),
+    /// until their sessions do something new.
     let onClearAll: (([String]) -> Void)?
     /// Whether ⌘ and ↩ are both still down now (a held Allow on a warned request asks it every frame); the system's own state by default.
     let chordHeld: () -> Bool
@@ -62,7 +64,7 @@ public struct WaitingSectionView: View {
         self.chordHeld = chordHeld; self.onSend = onSend; self.onCopy = onCopy
         // (a picture that starts open sees the default view of these rows, as an opening click would give it)
         var start = state
-        if start.open { start.opened(rows) }
+        if start.open { start.seeDefault(rows) }
         _state = State(initialValue: start)
     }
 
@@ -139,14 +141,15 @@ public struct WaitingSectionView: View {
                 .buttonStyle(.plain)
                 .qcControl()
                 .accessibilityHidden(true)
-            // (only while it would hide something: a list of asks and questions alone has nothing for it to clear)
+            // (only while a finished, paused or failed row is listed, and it clears only those: an ask or a question, even one that
+            // landed on top of the finished rows, stays)
             if state.open, let onClearAll, state.canClearAll(rows) {
-                Button { onClearAll(state.filtered(rows).map(\.id)) } label: { Text("Clear all").padding(.horizontal, 8) }
+                Button { onClearAll(state.clearAllIDs(rows)) } label: { Text("Clear all").padding(.horizontal, 8) }
                     .buttonStyle(WaitingKeyStyle(role: .text))
                     .fixedSize()
-                    .help("Hide everything listed. Permission asks stay open in Terminal.")
+                    .help("Hide the finished, paused and failed sessions listed. Asks and questions stay.")
                     .accessibilityLabel("Clear all")
-                    .accessibilityHint("Hides everything listed. Permission asks stay open in Terminal.")
+                    .accessibilityHint("Hides the finished, paused and failed sessions listed. Asks and questions stay.")
             }
             Button(action: toggle) {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(QCColor.muted)
