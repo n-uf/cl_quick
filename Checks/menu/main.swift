@@ -8,6 +8,7 @@ import Combine
 import MenuRows
 import ProfileCore
 import cl_ui
+import quick_ui
 
 Files.readOnly = true
 _ = NSApplication.shared
@@ -45,7 +46,7 @@ func make(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInP
 // ── the words of a block ───────────────────────────────────────────────────────────────────────────
 let rich = make(level(five: 13, week: 88))
 check("lines: header, account in use (masked), the two bars' words, how old", rich.lines == [
-    "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour 13% in 1h 5m", "Week 88% in 1d 5h", "Updated just now"], "\(rich.lines)")
+    "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour 13% in 1h 5m room to spare", "Week 88% in 1d 5h on pace", "Updated just now"], "\(rich.lines)")
 check("rows: 13% and 88% with the time to each reset", rich.rows.map(\.share) == ["13%", "88%"] && rich.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"])
 check("colours: 13% green, 88% red (cl_audit's scale)", rich.rows[0].colour == LevelInk.green && rich.rows[1].colour == LevelInk.red)
 check("colours: amber from 50%, red from 80%, crimson from 95%",
@@ -251,6 +252,105 @@ let wideNote = QCMenuProfile(id: "main", title: "Claude Main", dotP: nil, fullNo
 narrow.reload(wideNote)
 check("live: a header note wider than the block was given is not taken in place (it would be cut)", narrow.model.fullNote == nil)
 
+// ── pace: how much of a limit's window has gone (QCPace, cl_audit's StatusFace.elapsed), the badge and the time bar ─────────────
+func near(_ a: Double?, _ b: Double, _ eps: Double = 1e-6) -> Bool { a.map { abs($0 - b) < eps } ?? false }
+let fiveW = QCPace.fiveHourWindow, weekW = QCPace.weeklyWindow
+check("pace windows: 5 hours and 7 days, as cl_audit's", fiveW == 5 * 3600 && weekW == 7 * 86400 && QCPace.window(row: "5h") == fiveW && QCPace.window(row: "wk") == weekW)
+check("elapsed: a reset a whole window away is 0% gone, one half a window away 50%, one at `now` 100%",
+      near(QCPace.elapsed(now.addingTimeInterval(fiveW), fiveW, now: now), 0) && near(QCPace.elapsed(now.addingTimeInterval(weekW / 2), weekW, now: now), 50)
+      && near(QCPace.elapsed(now, fiveW, now: now), 100))
+check("elapsed: the share of the window, 35% with 3 h 15 m left of 5 h; 41.97% with 4 d 1 h left of the week",
+      near(QCPace.elapsed(now.addingTimeInterval(3.25 * 3600), fiveW, now: now), 35) && near(QCPace.elapsed(now.addingTimeInterval(4 * 86400 + 3600), weekW, now: now), 100 * (1 - (4 * 86400 + 3600) / weekW)))
+check("elapsed: clamped, a reset already past is 100% and one farther away than the window 0%",
+      near(QCPace.elapsed(now.addingTimeInterval(-600), fiveW, now: now), 100) && near(QCPace.elapsed(now.addingTimeInterval(2 * weekW), weekW, now: now), 0))
+check("elapsed: no reset time known (or no window) is nil", QCPace.elapsed(nil, fiveW, now: now) == nil && QCPace.elapsed(now, 0, now: now) == nil)
+check("elapsed: the time comes from `now`, nothing else (the same reset a minute later has gone a minute further)",
+      near(QCPace.elapsed(now.addingTimeInterval(3600), fiveW, now: now.addingTimeInterval(60)), 100 * (1 - 3540 / fiveW)))
+// the thresholds: used minus gone, more than +10 is ahead, less than −10 room to spare, exactly ±10 and between on pace
+check("verdict: exactly +10 points is on pace, just over is ahead of pace", QCPace.verdict(used: 50, elapsed: 40) == .onPace && QCPace.verdict(used: 50.001, elapsed: 40) == .ahead
+      && QCPace.verdict(used: 72, elapsed: 35) == .ahead)
+check("verdict: exactly −10 points is on pace, just under is room to spare", QCPace.verdict(used: 30, elapsed: 40) == .onPace && QCPace.verdict(used: 29.999, elapsed: 40) == .roomToSpare
+      && QCPace.verdict(used: 12, elapsed: 60) == .roomToSpare)
+check("verdict: level and near are on pace", QCPace.verdict(used: 38, elapsed: 41) == .onPace && QCPace.verdict(used: 0, elapsed: 0) == .onPace && QCPace.verdict(used: 100, elapsed: 100) == .onPace)
+check("verdict: cl_audit's three words", [QCPace.Verdict.ahead, .onPace, .roomToSpare].map(\.words) == ["ahead of pace", "on pace", "room to spare"])
+// when a pace is shown: 1% of the window gone at least, never at 100% used, never for an old number, never with nothing known
+check("shown: at 1% gone it shows, just under 1% it does not", QCPace.shown(used: 20, elapsed: 1, stale: false) == .ahead && QCPace.shown(used: 20, elapsed: 0.99, stale: false) == nil
+      && QCPace.shown(used: 0, elapsed: 1, stale: false) == .onPace && QCPace.shown(used: 50, elapsed: 100, stale: false) == .roomToSpare)
+check("shown: at 0% gone (just reset) there is none", QCPace.shown(used: 2, elapsed: 0, stale: false) == nil)
+check("shown: at 100% used there is none (99.4% rounds to 99 and shows, 99.5% rounds to 100 and does not)",
+      QCPace.shown(used: 100, elapsed: 40, stale: false) == nil && QCPace.shown(used: 99.5, elapsed: 40, stale: false) == nil && QCPace.shown(used: 99.4, elapsed: 40, stale: false) == .ahead)
+check("shown: a stale reading, no reset time or no number shows none", QCPace.shown(used: 72, elapsed: 35, stale: true) == nil && QCPace.shown(used: 72, elapsed: nil, stale: false) == nil
+      && QCPace.shown(used: nil, elapsed: 35, stale: false) == nil)
+check("spoken: the share of the window gone and the pace, in cl_audit's words",
+      QCPace.spoken(used: 38, elapsed: 41, stale: false) == "41% of the window gone, on pace" && QCPace.spoken(used: 72, elapsed: 35, stale: false) == "35% of the window gone, ahead of pace"
+      && QCPace.spoken(used: 12, elapsed: 60, stale: false) == "60% of the window gone, room to spare")
+check("spoken: a window just begun says how much has gone and no pace; an old number or no reset time says nothing",
+      QCPace.spoken(used: 2, elapsed: 0, stale: false) == "0% of the window gone" && QCPace.spoken(used: 72, elapsed: 35, stale: true) == nil && QCPace.spoken(used: 72, elapsed: nil, stale: false) == nil)
+
+// the rows of a block: the three sample states of the sketch (usage-pace-sketch.html), by the time left to each reset
+let aheadBlock = make(level(five: 72, fiveIn: 3.25 * 3600, week: 40, weekIn: 4 * 86400 + 3600))
+check("a row: 72% used with 35% gone is ahead of pace, its words end with the badge's and it speaks both",
+      near(aheadBlock.rows[0].elapsed, 35) && aheadBlock.rows[0].pace == .ahead && aheadBlock.rows[0].text == "5-hour 72% in 3h 15m ahead of pace"
+      && aheadBlock.rows[0].spoken == "5-hour 72% in 3h 15m, 35% of the window gone, ahead of pace", "\(aheadBlock.rows[0])")
+check("a row: the week at 40% with 42% gone is on pace and the badge says so",
+      aheadBlock.rows[1].pace == .onPace && aheadBlock.rows[1].text.hasSuffix(" on pace") && aheadBlock.rows[1].spoken.hasSuffix("% of the window gone, on pace"), "\(aheadBlock.rows[1])")
+let spareBlock = make(level(five: 8, fiveIn: 2.75 * 3600, week: 12, weekIn: 2 * 86400 + 19 * 3600))
+check("a row: the week at 12% with 60% gone has room to spare", spareBlock.rows[1].pace == .roomToSpare && spareBlock.rows[1].text.hasSuffix(" room to spare") && near(spareBlock.rows[1].elapsed, 100 * (1 - (2 * 86400 + 19 * 3600) / weekW)))
+check("the block's spoken text has each row's window and pace; the shown lines are the visible words only",
+      aheadBlock.spoken.contains("35% of the window gone, ahead of pace") && aheadBlock.spoken.contains("of the window gone, on pace")
+      && !aheadBlock.lines.joined().contains("of the window gone") && aheadBlock.lines.contains("5-hour 72% in 3h 15m ahead of pace"), aheadBlock.spoken)
+// the hard cases
+let justReset = make(level(five: 1, fiveIn: fiveW, week: 2, weekIn: weekW))
+check("hard case: just reset (0% gone): the time bar is empty (0), no badge, nothing but the share of the window said",
+      justReset.rows.allSatisfy { near($0.elapsed, 0) && $0.pace == nil } && justReset.rows[0].text == "5-hour 1% in 5h 0m" && justReset.rows[0].spoken.hasSuffix(", 0% of the window gone"), "\(justReset.rows)")
+var noReset = level(five: 21, week: 38)
+noReset.fiveHourResets = nil; noReset.weekResets = nil
+let noResetBlock = make(noReset)
+check("hard case: no reset time known: no time bar, no badge, no word of the window",
+      noResetBlock.rows.allSatisfy { $0.elapsed == nil && $0.pace == nil && !$0.spoken.contains("window gone") } && noResetBlock.rows.map(\.text) == ["5-hour 21%", "Week 38%"], "\(noResetBlock.rows)")
+check("hard case: no 5-hour limit: the week's row alone, with its pace", no5h.rows.map(\.id) == ["wk"] && no5h.rows[0].elapsed != nil)
+let staleBlock = make(level(five: 72, fiveIn: 3.25 * 3600, week: 38, weekIn: 4 * 86400, ago: 3 * 3600))
+check("hard case: a stale reading (last known): no time bar, no badge, nothing of the window spoken",
+      staleBlock.rows.allSatisfy { $0.elapsed == nil && $0.pace == nil && !$0.spoken.contains("window gone") && !$0.spoken.contains("pace") }, "\(staleBlock.rows)")
+let fullWeek = make(level(five: 64, fiveIn: 1.5 * 3600, week: 100, weekIn: 2 * 86400 + 3 * 3600))
+check("hard case: 100% used: the time bar stays (how far through the wait), no badge",
+      fullWeek.rows[1].share == "100%" && fullWeek.rows[1].elapsed != nil && fullWeek.rows[1].pace == nil && fullWeek.rows[1].text.hasPrefix("Week 100% back "), "\(fullWeek.rows[1])")
+check("hard case: a window that has reset since shows no time bar for its dash", weekOnly.rows[0].p == nil && weekOnly.rows[0].elapsed == nil && weekOnly.rows[0].pace == nil)
+// the menu builds its rows with the time it is given, so opening it again later moves the bar on
+let laterBlock = QCMenuProfile.make(profile: main, level: level(five: 72, fiveIn: 3.25 * 3600, week: 40, weekIn: 4 * 86400 + 3600, ago: -3580), address: mainAddress, problem: nil,
+                                    now: now.addingTimeInterval(3600))
+check("the rows follow the `now` the menu is built with (an hour later the 5-hour window has gone 55%)", near(laterBlock.rows[0].elapsed, 55) && laterBlock.rows[0].pace == .ahead, "\(laterBlock.rows[0])")
+// the picture: the row is as tall as before and the used bar does not move; the badge widens the block only while it shows
+check("height: with or without a time bar and a badge, a block is as tall as ever (rows 16 pt, the same rows)",
+      QCMenuUsageBlock.height(aheadBlock) == QCMenuUsageBlock.height(rich) && QCMenuUsageBlock.height(noResetBlock) == QCMenuUsageBlock.height(rich)
+      && QCMenuUsageBlock.height(staleBlock) == QCMenuUsageBlock.height(rich) && QCMenuUsageBlock.height(justReset) == QCMenuUsageBlock.height(rich)
+      && aheadBlock.shape == rich.shape && QCMenuUsageBlock(aheadBlock, pick: {}).frame.height == QCMenuUsageBlock(rich, pick: {}).frame.height)
+let usedBar = NSRect(x: 68, y: 5.5, width: 110, height: 5)
+let timeBar = QCPaceBar.rect(above: usedBar)
+check("time bar: 2 pt thick, 1 pt above the used bar, the same width and start, inside the 16 pt row",
+      timeBar.height == 2 && timeBar.maxY + 1 == usedBar.minY && timeBar.minX == usedBar.minX && timeBar.width == usedBar.width && timeBar.minY >= 0)
+check("badge: it fits the 16 pt row (14 pt high)", QCPaceBadge.height <= QCMenuUsageBlock.rowH && QCPaceBadge.width("ahead of pace") > QCPaceBadge.width("on pace"))
+check("badge: three tones, red on a red tint, green on a green tint, grey on a grey tint",
+      QCPaceBadge.colours(.ahead).text == LevelInk.red && QCPaceBadge.colours(.spare).text == LevelInk.green && QCPaceBadge.colours(.even).tint != QCPaceBadge.colours(.ahead).tint
+      && aheadBlock.rows[0].pace?.tone == .ahead && spareBlock.rows[1].pace?.tone == .spare && aheadBlock.rows[1].pace?.tone == .even)
+check("width: a block with bars is as wide as its row needs with the widest badge after the time to the reset, more than one with no bars",
+      QCMenuUsageBlock.width(aheadBlock) > QCMenuUsageBlock.width(none) && QCMenuUsageBlock.width(aheadBlock) >=
+      14 + 46 + 8 + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(aheadBlock) + QCPaceBadge.gap + QCPaceBadge.width("ahead of pace") + 14,
+      "\(QCMenuUsageBlock.width(aheadBlock)) \(QCMenuUsageBlock.width(none))")
+check("width: the same in every state, so a fresh answer is taken in place and the menu does not change width with the numbers (badge shown or not)",
+      Set([aheadBlock, spareBlock, rich, justReset, noResetBlock, staleBlock].map { QCMenuUsageBlock.width($0) }).count == 1
+      && QCMenuUsageBlock.width(staleBlock) == QCMenuUsageBlock.width(aheadBlock),
+      "\([aheadBlock, spareBlock, rich, justReset, noResetBlock, staleBlock].map { QCMenuUsageBlock.width($0) })")
+check("width: the badges line up in one column after the longest time to a reset, as wide as the widest of the three",
+      QCMenuUsageBlock.badgeColumn(aheadBlock) == QCPaceBadge.gap + max(QCPaceBadge.width("ahead of pace"), QCPaceBadge.width("on pace"), QCPaceBadge.width("room to spare"))
+      && QCMenuUsageBlock.badgeColumn(none) == 0)
+// drawn once into a bitmap: nothing is shown or heard
+for m in [aheadBlock, spareBlock, justReset, noResetBlock, staleBlock, fullWeek] {
+    let v = QCMenuUsageBlock(m, pick: {})
+    if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: rep) }
+}
+check("the picture: every pace state draws without a window", true)
+
 // ── the menu's items ────────────────────────────────────────────────────────────────────────────────
 let work2 = Profile(id: "work", name: "Work", folder: "~/.claude-sample-work")
 let infos: [QCStatusMenu.Info] = [
@@ -261,7 +361,7 @@ var chosen: [String] = []
 let items = QCStatusMenu.items(infos, now: now) { chosen.append($0) }
 let blocks = items.compactMap { $0.view as? QCMenuUsageBlock }
 check("the menu: a block per profile and a line between them", blocks.count == 2 && items.count == 3 && items[1].isSeparatorItem)
-check("the menu: the first has its bars, the second 'No usage yet'", blocks.first?.model.lines.contains("Week 88% in 1d 5h") == true && blocks.last?.model.lines.contains("No usage yet") == true)
+check("the menu: the first has its bars, the second 'No usage yet'", blocks.first?.model.lines.contains("Week 88% in 1d 5h on pace") == true && blocks.last?.model.lines.contains("No usage yet") == true)
 let menuText = blocks.flatMap { $0.model.lines }.joined(separator: "\n")
 check("the menu: no standby account's address in it (the words are 'hidden address', the same for every address)", !menuText.contains("zed") && menuText.contains(AddressText.hidden))
 check("the menu: no address in full in it (masked only)", !menuText.contains("ultra-"))
@@ -337,7 +437,8 @@ let wide = standbyMenu([mainOne, .init(profile: work2, level: nil, address: "ult
 let wideViews = wide.compactMap { $0.view }
 check("widths: every block and row is as wide as the widest", Set(wideViews.map(\.frame.width)).count == 1 && wideViews.count == 4, "\(wideViews.map(\.frame.width))")
 check("widths: a long address widens nothing (the room is the stand-in's alone: a longer address is cut while it is revealed, never in a neighbour's place)",
-      standbyView(longAddress).naturalWidth == standbyView(zedAddress).naturalWidth && wideViews[0].frame.width == standbyView(longAddress).naturalWidth,
+      standbyView(longAddress).naturalWidth == standbyView(zedAddress).naturalWidth
+      && wideViews[0].frame.width == max(standbyView(longAddress).naturalWidth, QCMenuUsageBlock.width(rich)),
       "\(wideViews.map(\.frame.width)) \(standbyView(longAddress).naturalWidth)")
 check("widths: the rows are as wide as the blocks in a plain menu too", Set(twoProfiles.compactMap { $0.view?.frame.width }).count == 1)
 check("widths: a short, a usual and a very long address are all given the same room (the stand-in's): the room says nothing of an address",
@@ -614,7 +715,7 @@ do {
     let first = make(level(five: 13, week: 88), address: "aaa-one@example.com")
     let second = make(level(five: 13, week: 88), address: "bbb-two@example.com")
     let open = QCMenuUsageBlock(first) {}, fresh = QCMenuUsageBlock(second) {}
-    for v in [open, fresh] { v.setFrameSize(NSSize(width: 340, height: v.frame.height)) }
+    for v in [open, fresh] { v.setFrameSize(NSSize(width: 420, height: v.frame.height)) }
     func picture(_ v: NSView) -> Data? {
         guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
         v.cacheDisplay(in: v.bounds, to: rep)
