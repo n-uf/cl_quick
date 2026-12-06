@@ -7,6 +7,14 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [usage-pace-sketch.html](usage-pace-sketch.html): pace in the usage menu. Each limit (5-hour, Week) shows the share used
+  but not whether you use it faster than time passes. Three looks at real size in the profile block, on three states
+  (on pace, ahead of pace, room to spare): A (recommended: a thin 2 pt time bar above the thick used bar, A1 bars only,
+  A2 plus "ahead of pace" at the end of the line only when ahead), B (one bar with a marker and a chip, cl_audit's Pace
+  look), C (the double bar plus a projection tick). Five hard cases (just reset, no reset time, 100%, no 5-hour limit,
+  stale reading). Same words and the same plus or minus 10 point thresholds as cl_audit; the shared elapsed share would
+  move into cl_kit's ProfileCore later. Ends with the exact reply words (Pace A1, A2, B, C). Proposed 2026-12-05, not
+  approved yet.
 - [waiting-empty-list-sketch.html](waiting-empty-list-sketch.html): "Waiting on you" opens and looks empty (4 finished
   sessions, the list says only "Nothing needs you", the Finished chip is an outline and Clear all does nothing). Three
   fixes at real size in the 520 pt chat window, strip and opened list: A (recommended: with nothing that needs you the
