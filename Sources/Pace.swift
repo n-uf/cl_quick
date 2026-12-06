@@ -59,12 +59,13 @@ enum QCPace {
         return verdict(used: used, elapsed: elapsed)
     }
 
-    /// What VoiceOver adds to a row: "41% of the window gone, on pace" (all three words); just "0% of the window gone" while the
-    /// window has not run 1% yet; nothing without a reset time or for an old number.
+    /// What VoiceOver adds to a row: "41% of the window gone, on pace" (all three words, the pace only where the badge shows it:
+    /// not under 1% gone, not at 100% used); the share of the window alone ("0% of the window gone", rounded down, or "70% of the
+    /// window gone" at 100% used) otherwise; nothing without a reset time or for an old number.
     static func spoken(used: Double?, elapsed: Double?, stale: Bool) -> String? {
         guard !stale, let elapsed else { return nil }
-        let gone = "\(Int(elapsed.rounded()))% of the window gone"
-        guard says(used: used, elapsed: elapsed, stale: stale), let used else { return gone }
-        return gone + ", " + verdict(used: used, elapsed: elapsed).words
+        let gone = "\(Int((elapsed + 1e-9).rounded(.down)))% of the window gone"
+        guard let pace = shown(used: used, elapsed: elapsed, stale: stale) else { return gone }
+        return gone + ", " + pace.words
     }
 }
