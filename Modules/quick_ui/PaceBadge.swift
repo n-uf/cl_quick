@@ -1,6 +1,7 @@
 // The UI module (Modules/quick_ui): the pace badge the usage menu draws after a limit's time to the reset. A capsule with semibold
-// words in a tint, the colours of cl_audit's PaceChip (red on a dark red tint, light grey on a grey tint, green on a dark green
-// tint). Values in, pixels out: the menu says where it goes, which pace it is and the words.
+// words in a tint, in the sketch's colours (docs/design/usage-pace-sketch.html): red #ef4444 and green #22c55e (LevelInk's red and
+// green) on a 20% tint of themselves, light grey on a grey tint. The words and thresholds are cl_audit's PaceChip's, but not its
+// colours: that chip uses the system's. Values in, pixels out: the menu says where it goes, which pace it is and the words.
 
 import AppKit
 

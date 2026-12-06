@@ -1,7 +1,8 @@
 // MenuUsage: the menu bar item's menu, with each profile's usage drawn as cl_audit's menu draws it: the profile's name
 // and a dot in the colour of its fuller limit, the account in use with a green lamp (its address blurred until the
 // pointer is on it, as in the profile menu: MenuRow.swift), two bars ("5-hour", "Week") with their share and the time
-// to the reset, and how old the numbers are. Only the account in use shows usage; a standby account shows none.
+// to the reset, a thin time bar right above each used bar (how much of the limit's window has gone) and after the time to the
+// reset a pace badge (ahead of pace, on pace, room to spare: QCPace, QCPaceBar and QCPaceBadge), and how old the numbers are. Only the account in use shows usage; a standby account shows none.
 //
 // The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`); the menu shows them at
 // once when it opens: fresh ones in their colours (a full limit as a crimson note), older ones grey however old, as
@@ -65,7 +66,7 @@ struct QCMenuProfile: Equatable {
         var pace: QCPace.Verdict? { QCPace.shown(used: p, elapsed: elapsed, stale: stale) }
         private var base: String { [label, share, resets].filter { !$0.isEmpty }.joined(separator: " ") }
         var text: String { [base, pace?.words ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
-        /// What VoiceOver reads: the words, and how much of the window has gone with the pace ("Week 38%, in 4d 3h, 41% of the
+        /// What VoiceOver reads: the words, and how much of the window has gone with the pace ("Week 38% in 4d 3h, 41% of the
         /// window gone, on pace").
         var spoken: String {
             [base, QCPace.spoken(used: p, elapsed: elapsed, stale: stale)].compactMap { $0 }.joined(separator: ", ")
@@ -278,6 +279,11 @@ final class QCMenuUsageBlock: NSView {
     static let widestBadge = [QCPace.Verdict.ahead, .onPace, .roomToSpare].map { QCPaceBadge.width($0.words) }.max() ?? 0
     static func badgeColumn(_ m: QCMenuProfile) -> CGFloat { m.rows.isEmpty ? 0 : QCPaceBadge.gap + widestBadge }
 
+    /// Where the pace badges start: after the longest time to a reset, one column for every row.
+    static func badgeX(_ m: QCMenuProfile) -> CGFloat {
+        padX + labelW + colGap + barW + colGap + shareW + colGap + resetColumn(m) + QCPaceBadge.gap
+    }
+
     /// The least width that shows it all (nothing is cut): the widest of the header, the account line, the rows, the note.
     static func width(_ m: QCMenuProfile) -> CGFloat {
         let head = padX + textGap + w(m.title, titleFont) + (m.fullNote.map { 16 + w($0, noteFont) } ?? 0) + padX
@@ -430,7 +436,7 @@ final class QCMenuUsageBlock: NSView {
         if m.noUsage {
             text(m.noUsageText, Self.accountFont, .tertiaryLabelColor, x: x0, midY: accountY + Self.accountH + Self.rowGap + Self.rowH / 2)
         }
-        // the two bars: name, bar, share (in its level's colour), time to the reset
+        // the two bars: name, bar (with the thin time bar above it), share (in its level's colour), time to the reset and the pace badge
         for (i, r) in m.rows.enumerated() {
             let y = rowY(i), mid = y + Self.rowH / 2
             text(r.label, Self.rowFont, .labelColor, x: x0, midY: mid)
@@ -445,7 +451,7 @@ final class QCMenuUsageBlock: NSView {
             text(r.resets, Self.resetFont, .secondaryLabelColor, x: rx, midY: mid)
             // the pace badge, left-aligned after the longest time to a reset so the badges line up
             if let pace = r.pace {
-                QCPaceBadge.draw(pace.words, tone: pace.tone, x: rx + Self.resetColumn(m) + QCPaceBadge.gap, midY: mid)
+                QCPaceBadge.draw(pace.words, tone: pace.tone, x: Self.badgeX(m), midY: mid)
             }
         }
         if let updated = m.updated {
