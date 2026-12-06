@@ -315,12 +315,16 @@ check("hard case: a stale reading (last known): no time bar, no badge, nothing o
 let fullWeek = make(level(five: 64, fiveIn: 1.5 * 3600, week: 100, weekIn: 2 * 86400 + 3 * 3600))
 check("hard case: 100% used: the time bar stays (how far through the wait), no badge",
       fullWeek.rows[1].share == "100%" && fullWeek.rows[1].elapsed != nil && fullWeek.rows[1].pace == nil && fullWeek.rows[1].text.hasPrefix("Week 100% back "), "\(fullWeek.rows[1])")
+check("hard case: 100% used: the spoken text keeps the share of the window gone and says no pace (the badge is hidden)",
+      fullWeek.rows[1].spoken.contains("% of the window gone") && !fullWeek.rows[1].spoken.contains("pace") && !fullWeek.rows[1].spoken.contains("room to spare")
+      && QCPace.spoken(used: 100, elapsed: 20, stale: false) == "20% of the window gone" && QCPace.spoken(used: 2, elapsed: 0.7, stale: false) == "0% of the window gone",
+      fullWeek.rows[1].spoken)
 check("hard case: a window that has reset since shows no time bar for its dash", weekOnly.rows[0].p == nil && weekOnly.rows[0].elapsed == nil && weekOnly.rows[0].pace == nil)
 // the menu builds its rows with the time it is given, so opening it again later moves the bar on
 let laterBlock = QCMenuProfile.make(profile: main, level: level(five: 72, fiveIn: 3.25 * 3600, week: 40, weekIn: 4 * 86400 + 3600, ago: -3580), address: mainAddress, problem: nil,
                                     now: now.addingTimeInterval(3600))
 check("the rows follow the `now` the menu is built with (an hour later the 5-hour window has gone 55%)", near(laterBlock.rows[0].elapsed, 55) && laterBlock.rows[0].pace == .ahead, "\(laterBlock.rows[0])")
-// the picture: the row is as tall as before and the used bar does not move; the badge widens the block only while it shows
+// the picture: the row is as tall as before and the used bar does not move; the badge's width is always reserved (shown or not), so the block is as wide in every state
 check("height: with or without a time bar and a badge, a block is as tall as ever (rows 16 pt, the same rows)",
       QCMenuUsageBlock.height(aheadBlock) == QCMenuUsageBlock.height(rich) && QCMenuUsageBlock.height(noResetBlock) == QCMenuUsageBlock.height(rich)
       && QCMenuUsageBlock.height(staleBlock) == QCMenuUsageBlock.height(rich) && QCMenuUsageBlock.height(justReset) == QCMenuUsageBlock.height(rich)
@@ -349,7 +353,21 @@ for m in [aheadBlock, spareBlock, justReset, noResetBlock, staleBlock, fullWeek]
     let v = QCMenuUsageBlock(m, pick: {})
     if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: rep) }
 }
-check("the picture: every pace state draws without a window", true)
+check("the picture: a badge starts after the reset column, the same x on every row, and ends inside the block (padX to spare)",
+      [aheadBlock, spareBlock].allSatisfy { m in
+          m.rows.allSatisfy { r in
+              guard let pace = r.pace else { return true }
+              return QCMenuUsageBlock.badgeX(m) == 14 + 46 + 8 + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(m) + QCPaceBadge.gap
+                  && QCMenuUsageBlock.badgeX(m) + QCPaceBadge.width(pace.words) + 14 <= QCMenuUsageBlock.width(m)
+          }
+      } && aheadBlock.rows.compactMap(\.pace).count == 2)
+// a stale block (last known) in an open menu takes a fresh model of the same shape in place: the width it was given holds the
+// badges (their room is always reserved)
+let staleOpen = QCMenuUsageBlock(staleBlock, pick: {})
+check("live: a last-known block is taken over in place by a fresh answer with badges (same shape, same width)",
+      staleOpen.model.rows.allSatisfy { $0.pace == nil } && staleBlock.shape == aheadBlock.shape && QCMenuUsageBlock.width(aheadBlock) <= staleOpen.frame.width)
+staleOpen.reload(aheadBlock)
+check("live: after the reload the block holds the fresh model, badges and bars in", staleOpen.model == aheadBlock && staleOpen.model.rows[0].pace == .ahead && staleOpen.model.rows.allSatisfy { $0.elapsed != nil })
 
 // ── the menu's items ────────────────────────────────────────────────────────────────────────────────
 let work2 = Profile(id: "work", name: "Work", folder: "~/.claude-sample-work")
