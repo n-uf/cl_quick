@@ -351,6 +351,10 @@ struct LimitBars: View {
     var now = Date()
     @Environment(\.face) private var face
 
+    /// Drawn without its colours: the numbers are old, more than 30 minutes (the menu's rule, QuickChatLevel.ages' greyAfter).
+    /// Up to then they show as they were read, in colour; the caption says when.
+    static func greyed(_ level: QuickChatLevel, now: Date = Date()) -> Bool { level.display(now).tier == .stale }
+
     var body: some View {
         // numbers older than a few minutes are shown as reported (the caption says when), never as a full limit now
         let d = level.display(now)
@@ -466,8 +470,9 @@ struct InUseBox: View {
                 }
             }
             if let level = entry.level, level.at != nil {
-                // older than a few minutes: what Claude Code said last (the caption says when), drawn without its colours
-                LimitBars(level: level).saturation(broken || level.age() != .fresh ? 0 : 1).opacity(broken ? 0.6 : 1)
+                // what Claude Code said last (the caption says when): in colour until the numbers are old (30 minutes, as in the menu),
+                // then without its colours
+                LimitBars(level: level).saturation(broken || LimitBars.greyed(level) ? 0 : 1).opacity(broken ? 0.6 : 1)
             } else {
                 Text("No limits yet: Claude Code reports them with the first answer.").font(.system(size: 11)).foregroundStyle(face.muted)
             }

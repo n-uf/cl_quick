@@ -254,6 +254,15 @@ check("icon: plain ones are template images (the menu bar's own colour); amber a
       QCStatusIconImage.image(icon(level(five: 13, week: 46))).isTemplate && QCStatusIconImage.image(icon(nil)).isTemplate
       && !QCStatusIconImage.image(icon(level(five: 88, week: 10))).isTemplate && !QCStatusIconImage.image(iconFull).isTemplate)
 
+// ── Settings' limit bars follow the menu's 30 minutes ────────────────────────────────────────────────
+let settings12: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 12 * 60), now: now)
+let settings30: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 30 * 60), now: now)
+let settings43: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 43 * 60), now: now)
+let menu12: Bool = make(level(five: 40, week: 20, ago: 12 * 60)).old
+let menu43: Bool = make(level(five: 40, week: 20, ago: 43 * 60)).old
+check("settings: the limit bars keep their colours at 12 min (and 30), lose them at 43 min, as the menu does (old at 43 min only)",
+      !settings12 && !settings30 && settings43 && !menu12 && menu43, "\(settings12) \(settings30) \(settings43) \(menu12) \(menu43)")
+
 // ── the view: the address is blurred until the pointer is on it ─────────────────────────────────────
 var picked: [String] = []
 let block = QCMenuUsageBlock(rich) { picked.append("main") }
