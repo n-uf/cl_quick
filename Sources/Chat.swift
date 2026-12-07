@@ -2798,11 +2798,19 @@ final class QuickChat {
     /// What the lightbox is sized in, what a live resize of it is held to, and what the bar's open Waiting list is made to fit.
     var lightboxVisible: NSRect? { panel.flatMap { visibleFrame(of: $0) } }
 
-    /// The panel is on another screen now (the panel's delegate): an open Waiting list on the bar is made again for the room it has
-    /// there (cut by fit() if the bar would not fit, as tall as it is made to be when it does).
+    /// The panel is on another screen now (the panel's delegate): the cut of an open Waiting list on the bar is worked out again for
+    /// the room that screen has. It is let go only where the bar with the whole list fits there (never blindly: a cut that is still
+    /// needed stays, so a bar that straddles two displays does not grow back and be cut again), and it is never touched while the
+    /// user moves or sizes the panel (a move never changes the size; the drag's end fits: DragSurface).
     func screenChanged() {
-        guard panel != nil else { return }
-        if model.waitingListCap != nil { model.waitingListCap = nil }
+        guard let p = panel, p.isIdle, let host, !model.isWindow, model.waitingListOpen, let vis = visibleFrame(of: p) else { return }
+        host.layoutSubtreeIfNeeded()
+        let used = min(QCBar.waitingListHeight, model.waitingListCap ?? .infinity)
+        // the bar's height with the list as tall as it is made to be
+        let full = host.intrinsicContentSize.height + barExtra + (QCBar.waitingListHeight - used)
+        let over = full - vis.height
+        let cap: CGFloat? = over > 0.5 ? max(QCBar.leastListHeight, QCBar.waitingListHeight - over) : nil
+        if model.waitingListCap != cap { model.waitingListCap = cap }
         fit()
     }
 
@@ -2887,7 +2895,6 @@ final class QuickChat {
 
     /// On opening: the size held to the screen it's on (a smaller display than last time).
     private func clampToScreen(_ p: NSPanel) {
-        defer { lastFitHeight = p.frame.height }
         guard let vis = visibleFrame(of: p) else { return }
         var f = p.frame
         let w = min(f.width, vis.width), h = min(f.height, vis.height)
@@ -2896,6 +2903,7 @@ final class QuickChat {
         f.size = NSSize(width: w, height: h)
         f.origin.y = top - h
         p.setFrame(f, display: false)
+        lastFitHeight = p.frame.height          // a size the screen gave: what fit() compares growth with
     }
 
     /// The visible frame of the screen the panel is on (the main one when it's on none); QCQuiet's stand-in in checks.

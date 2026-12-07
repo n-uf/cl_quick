@@ -124,8 +124,28 @@ func listFitChecks() {
     QCQuiet.screen = shortWide
     // (on the other display the panel's top is on it, as the window server leaves a panel that went there; its bottom is below the screen)
     p.setFrameOrigin(NSPoint(x: p.frame.minX, y: shortWide.maxY - 50 - p.frame.height))
+    // while the user moves the panel (a drag across the displays) nothing changes: not the list, not the size (a move never changes the size)
+    let dragging = p.frame
+    p.isMoving = true
+    chat.screenChanged(); spin(0.2)
+    check("list fit: the panel changed screen during a move: the list and the frame are left alone", m.waitingListCap == nil && p.frame == dragging, "\(p.frame) vs \(dragging) cap \(String(describing: m.waitingListCap))")
+    p.isMoving = false
     chat.screenChanged(); spin(0.3); spinQuiet(p)
     check("list fit: the panel on a 360 pt screen now: the list is cut and the bar is inside it", m.waitingListCap != nil && inside(p.frame, shortWide), "\(p.frame) in \(shortWide) cap \(String(describing: m.waitingListCap))")
+    // the same screen reported again (a bar across two displays, the cut moving it from one to the other): the cut that is still needed
+    // is not let go, so the list does not grow back at once and the bar is not cut again
+    let cut = m.waitingListCap, settled = p.frame
+    chat.screenChanged()
+    check("list fit: …reported again, the cut still needed stays (nothing grows back)", m.waitingListCap == cut && p.frame == settled, "\(String(describing: m.waitingListCap)) vs \(String(describing: cut)) \(p.frame) vs \(settled)")
+    spin(0.3); spinQuiet(p)
+    check("list fit: …and after it settles the bar is the same and inside the screen", m.waitingListCap == cut && inside(p.frame, shortWide), "\(p.frame) cap \(String(describing: m.waitingListCap))")
+    // a screen with more room: the cut is worked out for it (less than before), not let go while the whole list would not fit there
+    let roomier = NSRect(x: vis0.minX, y: vis0.minY, width: vis0.width, height: 440)
+    QCQuiet.screen = roomier
+    p.setFrameOrigin(NSPoint(x: p.frame.minX, y: roomier.maxY - 50 - p.frame.height))
+    chat.screenChanged(); spin(0.3); spinQuiet(p)
+    check("list fit: a 440 pt screen: the list is cut less (still cut: the whole list does not fit there) and the bar is inside it",
+          m.waitingListCap.map { c in c > (cut ?? 0) + 20 && c < QCBar.waitingListHeight } == true && inside(p.frame, roomier), "\(p.frame) cap \(String(describing: m.waitingListCap)) (was \(String(describing: cut)))")
     QCQuiet.screen = vis0
     chat.screenChanged(); spin(0.3); spinQuiet(p)
     check("list fit: …and back on the tall one the list has its height again", m.waitingListCap == nil && inside(p.frame, vis0), "\(p.frame) cap \(String(describing: m.waitingListCap))")
