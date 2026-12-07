@@ -403,6 +403,12 @@ check("chip: on pace #8e8e931f behind #ececeecc, room to spare #22c55e33 behind 
       && QCPaceBadge.colours(.spare).tint == NSColor(srgbRed: 0x22 / 255, green: 0xc5 / 255, blue: 0x5e / 255, alpha: 0x33 / 255)
       && QCPaceBadge.colours(.ahead).text == NSColor(srgbRed: 0xef / 255, green: 0x44 / 255, blue: 0x44 / 255, alpha: 1)
       && QCPaceBadge.colours(.ahead).tint == NSColor(srgbRed: 0xef / 255, green: 0x44 / 255, blue: 0x44 / 255, alpha: 0x33 / 255))
+check("chip: on a light menu, as cl_audit draws it: the system red and green, each on its colour at 20%; on pace the label colour (80%) on the same grey",
+      QCPaceBadge.colours(.ahead, dark: false).text == NSColor.systemRed && QCPaceBadge.colours(.ahead, dark: false).tint == NSColor.systemRed.withAlphaComponent(0x33 / 255)
+      && QCPaceBadge.colours(.spare, dark: false).text == NSColor.systemGreen && QCPaceBadge.colours(.spare, dark: false).tint == NSColor.systemGreen.withAlphaComponent(0x33 / 255)
+      && QCPaceBadge.colours(.even, dark: false).text == NSColor.labelColor.withAlphaComponent(0.8)
+      && QCPaceBadge.colours(.even, dark: false).tint == QCPaceBadge.colours(.even, dark: true).tint
+      && QCPaceBadge.colours(.ahead, dark: false).text != QCPaceBadge.colours(.ahead, dark: true).text)
 check("chip: three tones, red on a red tint, green on a green tint, grey on a grey tint; the words' tones",
       QCPaceBadge.colours(.ahead).text == LevelInk.red && QCPaceBadge.colours(.spare).text == LevelInk.green && QCPaceBadge.colours(.even).tint != QCPaceBadge.colours(.ahead).tint
       && aheadBlock.rows[0].pace?.tone == .ahead && spareBlock.rows[1].pace?.tone == .spare && aheadBlock.rows[1].pace?.tone == .even)
