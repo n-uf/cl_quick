@@ -47,7 +47,8 @@
 //                                       so the other built-in text; chat-near: 962 characters; chat-limit: 1,000)
 //   --render-menu OUT.png STATE [dark]  the menu bar menu's profile blocks in a drawn menu, light or dark (STATE: menu,
 //                                       address (the pointer on the first profile's address), full, one, signedout,
-//                                       reading, lastknown (3 h old numbers, grey, while read again / after);
+//                                       reading, lastknown (3 h old numbers, hatched, while read again / after), recent
+//                                       (12 min old), old43 (43 min old), oldday (a day old), oldfull (a full week 2 h old);
 //                                       with standby rows: standby, standby-lit, standby-waiting, standby2; with Add an
 //                                       account… after them: add, add-lit, add-waiting, add2; reset: the week at 88% with
 //                                       Use a week reset… under the bars)
@@ -188,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // (a profile's standby accounts are rows under its block: a click asks the same question and sign-in as Settings' Switch…;
         // after them Add an account…, which opens Settings on the profile with that form open)
         QCStatusMenu.items(QCStatusMenu.infos(store), live: { QCStatusMenu.info($0, store) }, reading: { refresher.reading($0.id) },
+                           failed: { refresher.lastFailure($0.id) },
                            switching: { AccountSwitcher.shared.waiting[$0.id] != nil },
                            switchTo: { p, a in AccountSwitcher.shared.confirmAndSwitch(p, key: a.key, email: a.email, origin: .settings) },
                            addAccount: { p in SettingsWindow.shared.show(profile: p.id, addAccount: true) },

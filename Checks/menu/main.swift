@@ -39,14 +39,23 @@ func level(five: Double?, fiveIn: TimeInterval = 65 * 60, week: Double?, weekIn:
     l.at = now.addingTimeInterval(-ago)
     return l
 }
-func make(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil, profile: Profile = main, reading: Bool = false) -> QCMenuProfile {
-    QCMenuProfile.make(profile: profile, level: l, address: address, problem: problem, reading: reading, now: now)
+func make(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil, profile: Profile = main, reading: Bool = false,
+          failedAt: Date? = nil) -> QCMenuProfile {
+    QCMenuProfile.make(profile: profile, level: l, address: address, problem: problem, reading: reading, failedAt: failedAt, now: now)
 }
+/// The muted line for numbers read `ago` seconds ago, and the amber one (the clock's words are QCOldNumbers', checked on their own).
+func upd(_ ago: TimeInterval) -> String { QCOldNumbers.updatedAgo(now.addingTimeInterval(-ago), now: now) }
+func from(_ ago: TimeInterval, failed: Bool = false, reading: Bool = false) -> String {
+    QCOldNumbers.line(from: now.addingTimeInterval(-ago), failed: failed, reading: reading, now: now)
+}
+func ageWords(_ ago: TimeInterval) -> String { QCOldNumbers.age(now.addingTimeInterval(-ago), now: now) }
+/// A failed try a moment ago (after the numbers were read).
+let justFailed = now.addingTimeInterval(-5)
 
 // ── the words of a block ───────────────────────────────────────────────────────────────────────────
 let rich = make(level(five: 13, week: 88))
 check("lines: header, account in use (masked), the two bars' words, how old", rich.lines == [
-    "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour room to spare 13% in 1h 5m", "Week on pace 88% in 1d 5h", "Updated just now"], "\(rich.lines)")
+    "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour room to spare 13% in 1h 5m", "Week on pace 88% in 1d 5h", upd(20)], "\(rich.lines)")
 check("rows: 13% and 88% with the time to each reset", rich.rows.map(\.share) == ["13%", "88%"] && rich.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"])
 check("colours: 13% green, 88% red (cl_audit's scale)", rich.rows[0].colour == LevelInk.green && rich.rows[1].colour == LevelInk.red)
 check("colours: amber from 50%, red from 80%, crimson from 95%",
@@ -60,104 +69,113 @@ check("countdown: minutes, hours, days", [TimeWords.countdown(now.addingTimeInte
       == ["19m", "1h 42m", "2d 19h", "16 days"])
 
 // ── relative time of the numbers' age ──────────────────────────────────────────────────────────────
-check("updated: just now", make(level(five: 13, week: 88, ago: 20)).updated == "Updated just now")
-check("updated: 3 min ago, still fresh, in colour", make(level(five: 13, week: 88, ago: 3 * 60)).updated == "Updated 3 min ago"
+check("updated: just now, with the time it was read", make(level(five: 13, week: 88, ago: 20)).updated == upd(20) && upd(20).hasSuffix(" · just now") && upd(20).hasPrefix("Updated "), upd(20))
+check("updated: 3 min ago, still fresh, in colour", make(level(five: 13, week: 88, ago: 3 * 60)).updated == upd(3 * 60) && upd(3 * 60).hasSuffix(" · 3 min ago")
       && make(level(five: 13, week: 88, ago: 3 * 60)).rows[1].colour == LevelInk.red)
-// numbers over a few minutes old are what Claude Code said last, not the account now
+// numbers over 5 minutes old are what Claude Code said last, not the account now (they don't act), but until they are old (30 minutes)
+// they are drawn as fresh ones: their colours, the dot, the time bar and the chip, with the muted line under them
 let lastKnown = make(level(five: 13, week: 88, ago: 12 * 60))
-check("stale: 12 min old numbers are 'Last known', grey, with no dot colour",
-      lastKnown.updated == "Last known 12 min ago" && lastKnown.rows.allSatisfy { $0.colour == LevelInk.grey } && lastKnown.dotP == nil,
+check("recent: 12 min old numbers (over 5, under 30) look as fresh ones: their colours, the dot, the time bar and the chip, 'Updated … · 12 min ago', nothing amber",
+      lastKnown.updated == upd(12 * 60) && upd(12 * 60).hasSuffix(" · 12 min ago") && !lastKnown.old && lastKnown.oldAge == nil && lastKnown.headNote == nil
+      && lastKnown.rows.map(\.colour) == [LevelInk.green, LevelInk.red] && lastKnown.dotP == 88 && lastKnown.failedLine == nil
+      && lastKnown.rows.allSatisfy { !$0.stale && $0.elapsed != nil } && lastKnown.rows.allSatisfy { $0.pace != nil },
       "\(lastKnown.lines)")
 // a 5-hour account whose window has reset since (no number now): its row stays, "–"
 let staleFull = make(level(five: 30, fiveIn: -60, week: 100, ago: 12 * 60))
-check("stale: a full week 12 min old stays visible, grey: 'Week full · last known', both rows grey, no dot, 'Last known 12 min ago' under the bars",
-      staleFull.fullNote == "Week full · last known" && staleFull.fullNoteStale && staleFull.dotP == nil && staleFull.updated == "Last known 12 min ago"
-      && staleFull.rows.map(\.share) == ["–", "100%"] && staleFull.rows.allSatisfy { $0.colour == LevelInk.grey } && staleFull.rows[1].resets.hasPrefix("back"), "\(staleFull.lines)")
-// a saved full limit whose reset is still ahead stays, grey, however old
+check("recent: a full week 12 min old shows as a fresh full one: 'Week full · in 1d 5h' in crimson, the dash row, the 100% row back at …, 'Updated … · 12 min ago'",
+      staleFull.fullNote == "Week full · in 1d 5h" && !staleFull.old && staleFull.headNote == staleFull.fullNote && staleFull.dotP == 100 && staleFull.updated == upd(12 * 60)
+      && staleFull.rows.map(\.share) == ["–", "100%"] && staleFull.rows[1].colour == LevelInk.crimson && staleFull.rows[1].resets.hasPrefix("back"), "\(staleFull.lines)")
+// a saved full limit whose reset is still ahead stays, however old; once old it is hatched and dimmed, with its age in amber
 let savedWeek = make(level(five: 40, week: 100, ago: 2 * 3600))
-check("saved full: a 2 h old full week with its reset ahead: grey 'Week full · last known', no dot colour, 'Last known 2 h ago' under the bars",
-      savedWeek.fullNote == "Week full · last known" && savedWeek.fullNoteStale && savedWeek.dotP == nil && !savedWeek.noUsage && savedWeek.updated == "Last known 2 h ago",
-      "\(savedWeek.lines)")
-check("saved full: the full window's row grey at 100% with when it is back; the other one's 40% (2 h old) grey as last known, with its countdown",
-      savedWeek.rows.map(\.id) == ["5h", "wk"] && savedWeek.rows.map(\.share) == ["40%", "100%"] && savedWeek.rows.allSatisfy { $0.colour == LevelInk.grey }
+check("saved full: a 2 h old full week with its reset ahead: 'Week full' with its age in amber ('Week full · 2 h 0 min old'), no dot colour, the amber line under the bars",
+      savedWeek.fullNote == "Week full" && savedWeek.old && savedWeek.oldAge == "2 h 0 min old" && savedWeek.headNote == "Week full · 2 h 0 min old" && savedWeek.dotP == nil
+      && !savedWeek.noUsage && savedWeek.updated == from(2 * 3600), "\(savedWeek.lines)")
+check("saved full: the full window's row hatched at 100% with when it is back; the other one's 40% (2 h old) too, with its countdown",
+      savedWeek.rows.map(\.id) == ["5h", "wk"] && savedWeek.rows.map(\.share) == ["40%", "100%"] && savedWeek.rows.allSatisfy { $0.stale && $0.colour == LevelInk.grey }
       && savedWeek.rows[1].resets == TimeWords.back(now.addingTimeInterval(29 * 3600), now: now) && savedWeek.rows[0].resets == "in 1h 5m",
       "\(savedWeek.lines)")
-check("saved full: the words never read as now ('last known', no 'Updated')", !savedWeek.lines.joined().contains("Updated") && savedWeek.spoken.contains("last known"))
+check("saved full: the words never read as now ('Numbers from …', no 'Updated'), the age is spoken", !savedWeek.lines.joined().contains("Updated") && savedWeek.updated?.hasPrefix("Numbers from ") == true
+      && savedWeek.spoken.contains("2 h 0 min old"))
 let savedFive = make(level(five: 100, week: 20, ago: 3 * 3600))
-check("saved full: a 3 h old full 5-hour window the same way: '5-hour full · last known', its row 100% back …, the week's 20% grey",
-      savedFive.fullNote == "5-hour full · last known" && savedFive.fullNoteStale && savedFive.rows.map(\.share) == ["100%", "20%"] && savedFive.rows[0].resets.hasPrefix("back")
-      && savedFive.updated == "Last known 3 h ago" && savedFive.dotP == nil, "\(savedFive.lines)")
+check("saved full: a 3 h old full 5-hour window the same way: '5-hour full · 3 h 0 min old', its row 100% back …, the week's 20% hatched",
+      savedFive.fullNote == "5-hour full" && savedFive.old && savedFive.headNote == "5-hour full · 3 h 0 min old" && savedFive.rows.map(\.share) == ["100%", "20%"] && savedFive.rows[0].resets.hasPrefix("back")
+      && savedFive.updated == from(3 * 3600) && savedFive.dotP == nil, "\(savedFive.lines)")
 let savedDay = make(level(five: 30, fiveIn: -60, week: 100, ago: 28 * 3600))
-check("saved full: a day-old full week with its reset still ahead: 'Week full · last known', 'Last known yesterday'",
-      savedDay.fullNote == "Week full · last known" && savedDay.updated == "Last known yesterday" && savedDay.rows.map(\.share) == ["–", "100%"] && savedDay.dotP == nil, "\(savedDay.lines)")
+check("saved full: a day-old full week with its reset still ahead: 'Week full · 1 d old', 'Numbers from <the day and time>'",
+      savedDay.fullNote == "Week full" && savedDay.headNote == "Week full · 1 d old" && savedDay.updated == from(28 * 3600) && savedDay.rows.map(\.share) == ["–", "100%"] && savedDay.dotP == nil, "\(savedDay.lines)")
 check("saved full: the block is as tall as a fresh one (so a fresh answer can replace it live)", QCMenuUsageBlock.height(savedDay) == QCMenuUsageBlock.height(rich)
       && savedDay.shape == rich.shape && savedWeek.shape == rich.shape && staleFull.shape == rich.shape)
 var savedRefusal = QuickChatLevel()
 savedRefusal.refusedUntil = now.addingTimeInterval(2 * 3600); savedRefusal.refusedAt = now.addingTimeInterval(-3 * 3600); savedRefusal.at = now.addingTimeInterval(-3 * 3600)
 let refusalBlock = make(savedRefusal)
-check("saved full: a refusal that names no window, 3 h old: 'Limit full · back at … · last known' (its end in the note), two '–' rows, 'Last known 3 h ago'",
-      refusalBlock.fullNote == "Limit full · " + TimeWords.back(now.addingTimeInterval(2 * 3600), now: now) + " · last known" && refusalBlock.rows.map(\.share) == ["–", "–"]
-      && !refusalBlock.noUsage && refusalBlock.updated == "Last known 3 h ago" && refusalBlock.dotP == nil && refusalBlock.shape == rich.shape, "\(refusalBlock.lines)")
+check("saved full: a refusal that names no window, 3 h old: 'Limit full · back at … · 3 h 0 min old' (its end in the note), two '–' rows, 'Numbers from …'",
+      refusalBlock.fullNote == "Limit full · " + TimeWords.back(now.addingTimeInterval(2 * 3600), now: now) && refusalBlock.headNote == refusalBlock.fullNote! + " · 3 h 0 min old"
+      && refusalBlock.rows.map(\.share) == ["–", "–"]
+      && !refusalBlock.noUsage && refusalBlock.updated == from(3 * 3600) && refusalBlock.dotP == nil && refusalBlock.shape == rich.shape, "\(refusalBlock.lines)")
 var oldRefusal = level(five: 30, week: 40, ago: 3 * 3600)
 oldRefusal.refusedUntil = now.addingTimeInterval(2 * 3600); oldRefusal.refusedAt = now.addingTimeInterval(-3 * 3600)
 let oldRefusalBlock = make(oldRefusal)
-check("saved full: the same refusal 3 h old with 5-hour 30% and week 40%: those numbers grey as last known, same note",
-      oldRefusalBlock.fullNote == refusalBlock.fullNote && oldRefusalBlock.rows.map(\.share) == ["30%", "40%"] && oldRefusalBlock.rows.allSatisfy { $0.colour == LevelInk.grey }
+check("saved full: the same refusal 3 h old with 5-hour 30% and week 40%: those numbers hatched as old, same note",
+      oldRefusalBlock.fullNote == refusalBlock.fullNote && oldRefusalBlock.rows.map(\.share) == ["30%", "40%"] && oldRefusalBlock.rows.allSatisfy { $0.stale && $0.colour == LevelInk.grey }
       && oldRefusalBlock.shape == rich.shape, "\(oldRefusalBlock.lines)")
-// a dateless 100% (no reset given) read 20 minutes ago: last known, grey, at 100% with no reset words; it never acts, so
-// no full note, and the chat isn't held back by it (ProfileStore.shownLevel takes only fresh numbers, and its display
-// holds nothing back)
+// a dateless 100% (no reset given) read 20 minutes ago: not old yet, so drawn as a fresh one, at 100% with no reset words; it
+// never acts, so no full note, and the chat isn't held back by it (ProfileStore.shownLevel takes only fresh numbers, and its
+// display holds nothing back)
 var undatedFull = QuickChatLevel()
 undatedFull.fiveHour = 30; undatedFull.fiveHourResets = now.addingTimeInterval(65 * 60); undatedFull.week = 100; undatedFull.at = now.addingTimeInterval(-20 * 60)
 let undatedBlock = make(undatedFull)
-check("dateless full: a 100% with no reset, 20 min old, shows grey at 100% with no reset words and no full note",
-      undatedBlock.rows.map(\.share) == ["30%", "100%"] && undatedBlock.rows[1].resets == "" && undatedBlock.rows.allSatisfy { $0.colour == LevelInk.grey }
-      && undatedBlock.fullNote == nil && !undatedBlock.fullNoteStale && undatedBlock.dotP == nil && undatedBlock.updated == "Last known 20 min ago",
+check("dateless full: a 100% with no reset, 20 min old, shows at 100% in its colour with no reset words and no full note, as fresh numbers do",
+      undatedBlock.rows.map(\.share) == ["30%", "100%"] && undatedBlock.rows[1].resets == "" && !undatedBlock.old && undatedBlock.rows.map(\.colour) == [LevelInk.green, LevelInk.crimson]
+      && undatedBlock.fullNote == nil && undatedBlock.updated == upd(20 * 60),
       "\(undatedBlock.lines)")
 check("dateless full: the chat isn't held back by it (not fresh for shownLevel, nothing held back)",
       undatedFull.age(now) != .fresh && undatedFull.display(now).heldBack == nil && undatedFull.display(now).full == nil)
 var recentRefusal = level(five: 30, week: 40, ago: 12 * 60)
 recentRefusal.refusedUntil = now.addingTimeInterval(2 * 3600); recentRefusal.refusedAt = now.addingTimeInterval(-12 * 60)
 let recentRefusalBlock = make(recentRefusal)
-check("saved full: the same refusal 12 min old (rows shown): its end is in the note too, on both sides of the hour",
-      recentRefusalBlock.fullNote == refusalBlock.fullNote && recentRefusalBlock.rows.map(\.share) == ["30%", "40%"] && recentRefusalBlock.updated == "Last known 12 min ago",
+check("recent full: the same refusal 12 min old (rows shown) looks like a fresh one: 'Limit full · in 2h 0m' in crimson, the numbers in their colours, 'Updated … · 12 min ago'",
+      recentRefusalBlock.fullNote == "Limit full · in " + TimeWords.countdown(now.addingTimeInterval(2 * 3600), now: now) && !recentRefusalBlock.old && recentRefusalBlock.headNote == recentRefusalBlock.fullNote
+      && recentRefusalBlock.rows.map(\.share) == ["30%", "40%"] && recentRefusalBlock.updated == upd(12 * 60),
       "\(recentRefusalBlock.lines)")
 var savedNoReset = level(five: nil, week: 100, ago: 2 * 3600); savedNoReset.weekResets = nil
-check("saved full: a 100% with no reset date is no full limit (nothing says it still stands): grey 100% as last known, no note",
+check("saved full: a 100% with no reset date is no full limit (nothing says it still stands): hatched 100% as old numbers, no full note, just the age",
       make(savedNoReset).rows.map(\.share) == ["100%"] && make(savedNoReset).rows[0].resets == "" && make(savedNoReset).fullNote == nil
-      && make(savedNoReset).updated == "Last known 2 h ago", "\(make(savedNoReset).lines)")
+      && make(savedNoReset).headNote == "2 h 0 min old" && make(savedNoReset).updated == from(2 * 3600), "\(make(savedNoReset).lines)")
 var dateless = level(five: 100, week: 100, ago: 2 * 3600); dateless.weekResets = nil
 let datelessBlock = make(dateless)
-check("saved full: a week 100% with no date doesn't hide a 5-hour 100% that has one: '5-hour full · last known', its row 100% back …",
-      datelessBlock.fullNote == "5-hour full · last known" && datelessBlock.rows.map(\.share) == ["100%", "100%"] && datelessBlock.rows[0].resets.hasPrefix("back")
+check("saved full: a week 100% with no date doesn't hide a 5-hour 100% that has one: '5-hour full · 2 h 0 min old', its row 100% back …",
+      datelessBlock.fullNote == "5-hour full" && datelessBlock.headNote == "5-hour full · 2 h 0 min old" && datelessBlock.rows.map(\.share) == ["100%", "100%"] && datelessBlock.rows[0].resets.hasPrefix("back")
       && datelessBlock.rows[1].resets == "", "\(datelessBlock.lines)")
 var datelessRefused = level(five: nil, week: 100, ago: 2 * 3600); datelessRefused.weekResets = nil
 datelessRefused.refusedUntil = now.addingTimeInterval(3600); datelessRefused.refusedAt = now.addingTimeInterval(-2 * 3600)
-check("saved full: nor does it hide a refusal that is still ahead", make(datelessRefused).fullNote?.hasSuffix("last known") == true && make(datelessRefused).fullNote?.contains("full") == true,
+check("saved full: nor does it hide a refusal that is still ahead", make(datelessRefused).fullNote?.contains("full") == true && make(datelessRefused).headNote?.hasSuffix(" · 2 h 0 min old") == true,
       "\(make(datelessRefused).lines)")
 let afterReset = make(level(five: nil, week: 100, weekIn: -60, ago: 2 * 3600))
 check("saved full: once its reset is past, no number says anything: 'No usage yet', no note",
-      afterReset.lines == ["Claude Main", AddressText.mask(mainAddress) + " · in use", "No usage yet"] && afterReset.fullNote == nil && !afterReset.fullNoteStale
+      afterReset.lines == ["Claude Main", AddressText.mask(mainAddress) + " · in use", "No usage yet"] && afterReset.fullNote == nil && !afterReset.old && afterReset.headNote == nil
       && afterReset.rows.isEmpty && afterReset.dotP == nil, "\(afterReset.lines)")
 let afterResetFive = make(level(five: 100, fiveIn: -60, week: 30, weekIn: -60, ago: 90 * 60))
 check("saved full: both windows reset since: 'No usage yet'", afterResetFive.noUsage && afterResetFive.noUsageText == "No usage yet" && afterResetFive.fullNote == nil)
-// numbers however old show, grey, as last known (the menu reads fresh ones as it opens)
+// numbers however old show, as old numbers: hatched, dimmed, their age in amber (the menu reads fresh ones as it opens)
 let twoHours = make(level(five: 40, week: 88, ago: 2 * 3600))
-check("last known: 2 h old 40% and 88% show grey with their countdowns, 'Last known 2 h ago', no dot colour, no note",
-      twoHours.rows.map(\.share) == ["40%", "88%"] && twoHours.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"] && twoHours.rows.allSatisfy { $0.colour == LevelInk.grey }
-      && twoHours.updated == "Last known 2 h ago" && twoHours.dotP == nil && twoHours.fullNote == nil && twoHours.shape == rich.shape, "\(twoHours.lines)")
+check("old: 2 h old 40% and 88% show hatched with their countdowns, '2 h 0 min old' in the header, no dot colour, no full note",
+      twoHours.rows.map(\.share) == ["40%", "88%"] && twoHours.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"] && twoHours.rows.allSatisfy { $0.stale && $0.colour == LevelInk.grey }
+      && twoHours.old && twoHours.headNote == "2 h 0 min old" && twoHours.dotP == nil && twoHours.fullNote == nil && twoHours.updated == from(2 * 3600) && twoHours.shape == rich.shape, "\(twoHours.lines)")
 let dayOld = make(level(five: nil, week: 100, weekIn: -3600, ago: 28 * 3600))
-check("last known: a day-old week whose reset is past says nothing now: 'No usage yet', no bars, no note, no age",
-      dayOld.lines == ["Claude Main", AddressText.mask(mainAddress) + " · in use", "No usage yet"] && dayOld.rows.isEmpty && dayOld.fullNote == nil
+check("old: a day-old week whose reset is past says nothing now: 'No usage yet', no bars, no note, no age",
+      dayOld.lines == ["Claude Main", AddressText.mask(mainAddress) + " · in use", "No usage yet"] && dayOld.rows.isEmpty && dayOld.fullNote == nil && !dayOld.old && dayOld.headNote == nil
       && dayOld.dotP == nil && dayOld.updated == nil, "\(dayOld.lines)")
-check("last known: no number left sizes the block like no numbers at all", QCMenuUsageBlock.height(dayOld) == QCMenuUsageBlock.height(make(nil)))
+check("old: no number left sizes the block like no numbers at all", QCMenuUsageBlock.height(dayOld) == QCMenuUsageBlock.height(make(nil)))
 // while the refresher asks for fresh numbers
 let readingOld = make(level(five: 40, week: 88, ago: 3 * 3600), reading: true)
-check("reading: 'Reading now… · last known 3 h ago' under the grey bars, the shape of 'Last known' (the answer replaces it live)",
-      readingOld.updated == "Reading now… · last known 3 h ago" && readingOld.rows.map(\.share) == ["40%", "88%"] && readingOld.shape == twoHours.shape, "\(readingOld.lines)")
+check("reading: 'Numbers from … · reading now…' under the hatched bars, the shape of the old block (the answer replaces it live)",
+      readingOld.updated == from(3 * 3600, reading: true) && readingOld.updated?.hasSuffix(" · reading now…") == true && readingOld.reading && readingOld.isReading
+      && readingOld.rows.map(\.share) == ["40%", "88%"] && readingOld.shape == twoHours.shape, "\(readingOld.lines)")
 check("reading: no numbers yet says 'Reading now…' in place of 'No usage yet'",
       make(nil, reading: true).lines.last == "Reading now…" && make(nil, reading: true).shape == make(nil).shape)
-check("reading: fresh numbers still say 'Updated'", make(level(five: 13, week: 88), reading: true).updated == "Updated just now")
+check("reading: fresh numbers still say 'Updated', and a read changes nothing in a block that is not old",
+      make(level(five: 13, week: 88), reading: true).updated == upd(20) && !make(level(five: 13, week: 88), reading: true).reading
+      && { let m = make(level(five: 13, week: 88, ago: 12 * 60), reading: true); return m.updated == lastKnown.updated && m.rows == lastKnown.rows && m.headNote == nil && !m.reading }())
 // an answer that changes the block's height waits for the next opening, but the block stops saying it is reading
 let readingNone = QCMenuUsageBlock(make(nil, reading: true)) {}
 readingNone.reload(make(level(five: 13, week: 88)))
@@ -165,18 +183,19 @@ check("reading: an answer that brings the bars to a block with none: 'No usage y
       readingNone.model.lines.last == "No usage yet" && readingNone.model.rows.isEmpty, "\(readingNone.model.lines)")
 let readingOldBlock = QCMenuUsageBlock(readingOld) {}
 readingOldBlock.reload(make(level(five: 40, week: 88, ago: 3 * 3600)))
-check("reading: a read that ends with no answer: 'Last known 3 h ago' again", readingOldBlock.model.updated == "Last known 3 h ago", "\(readingOldBlock.model.lines)")
+check("reading: a read that ends with no answer: 'Numbers from …' again", readingOldBlock.model.updated == from(3 * 3600) && !readingOldBlock.model.reading, "\(readingOldBlock.model.lines)")
 readingOldBlock.reload(make(level(five: 50, week: 90), reading: false))
-check("reading: and an answer of the same shape replaces the numbers live", readingOldBlock.model.updated == "Updated just now" && readingOldBlock.model.rows.map(\.share) == ["50%", "90%"])
+check("reading: and an answer of the same shape replaces the numbers live", readingOldBlock.model.updated == upd(20) && !readingOldBlock.model.old && readingOldBlock.model.rows.map(\.share) == ["50%", "90%"])
 var undated = level(five: 40, week: 88); undated.at = nil
-check("last known: numbers kept before their report time was: grey, 'Last known' with no age",
-      make(undated).updated == "Last known" && make(undated, reading: true).updated == "Reading now… · last known" && make(undated).rows.map(\.share) == ["40%", "88%"],
+check("old: numbers kept before their report time was: hatched, 'Last known numbers' with no age and no time",
+      make(undated).updated == "Last known numbers" && make(undated, reading: true).updated == "Last known numbers · reading now…" && make(undated).rows.map(\.share) == ["40%", "88%"]
+      && make(undated).old && make(undated).oldAge == nil && make(undated).headNote == nil && make(undated).updatedTime == nil && make(undated, failedAt: justFailed).updated == "Last known numbers · the last read failed",
       "\(make(undated).lines)")
 check("fresh full: a full week 2 min old is still the crimson note ('Week full · in 1d 5h'), the 5-hour row as it is, the dot crimson",
-      make(level(five: 40, week: 100, ago: 2 * 60)).fullNote == "Week full · in 1d 5h" && !make(level(five: 40, week: 100, ago: 2 * 60)).fullNoteStale
+      make(level(five: 40, week: 100, ago: 2 * 60)).fullNote == "Week full · in 1d 5h" && !make(level(five: 40, week: 100, ago: 2 * 60)).old
       && make(level(five: 40, week: 100, ago: 2 * 60)).dotP == 100 && make(level(five: 40, week: 100, ago: 2 * 60)).rows.map(\.share) == ["40%", "100%"])
 check("fresh full: a fresh answer replaces the saved one at once (12%, no note)",
-      { let b = make(level(five: 5, week: 12, ago: 10)); return b.fullNote == nil && !b.fullNoteStale && b.rows.map(\.share) == ["5%", "12%"] && b.updated == "Updated just now" }())
+      { let b = make(level(five: 5, week: 12, ago: 10)); return b.fullNote == nil && !b.old && b.rows.map(\.share) == ["5%", "12%"] && b.updated == upd(10) }())
 
 // ── no numbers, a window not known, a full limit, signed out ───────────────────────────────────────
 let none = make(nil)
@@ -192,7 +211,7 @@ check("no 5-hour window on the account: the week's row alone, no \"5-hour\" row"
       "\(no5h.rows)")
 let full = make(level(five: 100, week: 64))
 check("a full 5-hour limit: 100% in crimson, the header says so, the bar's reset is when it is back",
-      full.rows[0].share == "100%" && full.rows[0].colour == LevelInk.crimson && full.fullNote == "5-hour full · in 1h 5m" && !full.fullNoteStale && full.rows[0].resets.hasPrefix("back"),
+      full.rows[0].share == "100%" && full.rows[0].colour == LevelInk.crimson && full.fullNote == "5-hour full · in 1h 5m" && !full.old && full.rows[0].resets.hasPrefix("back"),
       "\(full.rows[0]) \(String(describing: full.fullNote))")
 check("signed out: one line, no bars, no usage", make(level(five: 13, week: 88), address: nil).lines == ["Claude Main", "Signed out."])
 check("a sign-in that stopped: its words, no bars, no usage", make(level(five: 13, week: 88), problem: .stopped).lines == ["Claude Main", "The sign-in stopped working."])
@@ -243,7 +262,7 @@ for (name, saved) in [("week, 12 min old", staleFull), ("week, 2 h old", savedWe
     let open = QCMenuUsageBlock(saved) {}
     open.reload(make(level(five: 5, week: 12)))
     check("live: a saved full (\(name)) is replaced by a fresh answer in the open menu",
-          open.model.fullNote == nil && !open.model.fullNoteStale && open.model.rows.map(\.share) == ["5%", "12%"] && open.model.updated == "Updated just now",
+          open.model.fullNote == nil && !open.model.old && open.model.rows.map(\.share) == ["5%", "12%"] && open.model.updated == upd(20),
           "\(open.model.lines)")
 }
 let narrow = QCMenuUsageBlock(make(level(five: 13, week: 88))) {}
@@ -447,6 +466,110 @@ check("the amber line: the time, then 'the last read failed' or 'reading now…'
       && QCOldNumbers.line(from: minsAgo(1440 + 58), failed: true, reading: false, now: oldNoon, calendar: oldUTC) == "Numbers from Fri 14:02 · the last read failed"
       && !["busy", "internet", "next try", "sign-in"].contains { QCOldNumbers.line(from: minsAgo(58), failed: true, reading: false, now: oldNoon, calendar: oldUTC).contains($0) })
 check("the failed line: 'Last refresh failed', no reason and no next try", QCOldNumbers.failedLine == "Last refresh failed")
+
+// ── S: old numbers the cl_audit way: the 30 minutes, the failed-try line, the amber age and line, the full limit, the height ─────
+check("30 minutes: the kit's greyAfter is 30 min and the 5 minutes for acting stay", QuickChatLevel.ages.greyAfter == 30 * 60 && QuickChatLevel.ages.freshFor == 5 * 60)
+check("30 minutes: up to 5 min the numbers act; from 5 to 30 they don't but are not old; past 30 they are old",
+      level(five: 40, week: 88, ago: 5 * 60).display(now).tier == .fresh && level(five: 40, week: 88, ago: 5 * 60 + 1).display(now).tier == .lastKnown
+      && level(five: 40, week: 88, ago: 30 * 60).display(now).tier == .lastKnown && level(five: 40, week: 88, ago: 30 * 60 + 1).display(now).tier == .stale
+      && level(five: 40, week: 88, ago: 6 * 60).age(now) != .fresh && level(five: 40, week: 88, ago: 29 * 60).age(now) != .fresh)
+let atEdge = make(level(five: 40, week: 88, ago: 30 * 60)), pastEdge = make(level(five: 40, week: 88, ago: 30 * 60 + 1))
+check("30 minutes: at 30 min the block looks fresh (colours, time bars, chips, the muted line); a second past it is old: hatched, no time bar, no chip, '30 min old'",
+      !atEdge.old && atEdge.headNote == nil && atEdge.updated == upd(30 * 60) && atEdge.rows.allSatisfy { !$0.stale && $0.elapsed != nil && $0.pace != nil } && atEdge.dotP == 88
+      && pastEdge.old && pastEdge.headNote == "30 min old" && pastEdge.dotP == nil && pastEdge.rows.allSatisfy { $0.stale && $0.elapsed == nil && $0.pace == nil }
+      && pastEdge.updated == from(30 * 60 + 1), "\(atEdge.lines) \(pastEdge.lines)")
+// the failed-try line, while the numbers are still recent
+let recentFailed = make(level(five: 13, week: 88, ago: 12 * 60), failedAt: justFailed)
+check("failed try, recent numbers: 'Updated … · 12 min ago' and under it 'Last refresh failed', nothing amber, the numbers as fresh ones",
+      recentFailed.updated == upd(12 * 60) && recentFailed.failedLine == "Last refresh failed" && !recentFailed.old && recentFailed.headNote == nil
+      && Array(recentFailed.lines.suffix(2)) == [upd(12 * 60), "Last refresh failed"] && recentFailed.rows.allSatisfy { !$0.stale && $0.elapsed != nil }, "\(recentFailed.lines)")
+check("failed try: only the numbers it concerns: one before they were read is history, none known (after a restart) says nothing, a fresh answer has none",
+      make(level(five: 13, week: 88, ago: 12 * 60), failedAt: now.addingTimeInterval(-20 * 60)).failedLine == nil && make(level(five: 13, week: 88, ago: 12 * 60), failedAt: nil).failedLine == nil
+      && make(level(five: 13, week: 88, ago: 20)).failedLine == nil && none.failedLine == nil)
+check("failed try: the line takes 15 pt of its own (the muted 'Updated' line is always there, so only this one is new)",
+      recentFailed.shape == [2, 0, 1, 1] && rich.shape == [2, 0, 1, 0] && QCMenuUsageBlock.height(recentFailed) == QCMenuUsageBlock.height(rich) + QCMenuUsageBlock.noteH && QCMenuUsageBlock.noteH == 15)
+// old numbers, the last read failed (S2), no failure known, one before the numbers, and a read under way (S4)
+let old43 = level(five: 31, fiveIn: 3 * 3600 + 53 * 60, week: 20, weekIn: 5 * 86400 + 21 * 3600, ago: 43 * 60)
+let o43 = make(old43, failedAt: justFailed)
+check("old, 43 min, the last read failed: '43 min old' in the header, hatched rows with dimmed shares and their reset times, no time bar, no chip, and one amber line",
+      o43.old && o43.oldAge == "43 min old" && o43.headNote == "43 min old" && o43.fullNote == nil && o43.dotP == nil && o43.failedLine == nil
+      && o43.rows.map(\.share) == ["31%", "20%"] && o43.rows.map(\.resets) == ["in 3h 53m", "in 5d 21h"] && o43.rows.allSatisfy { $0.stale && $0.elapsed == nil && $0.pace == nil }
+      && o43.updated == from(43 * 60, failed: true) && o43.updated?.hasSuffix(" · the last read failed") == true && o43.updatedTime == QCOldNumbers.time(now.addingTimeInterval(-43 * 60), now: now)
+      && o43.lines.last == o43.updated && o43.spoken.contains("43 min old"), "\(o43.lines)")
+check("old, 43 min: no failure known: the time alone ('Numbers from 14:02'); a failure from before the numbers is not said; neither names a reason or a next try",
+      make(old43).updated == from(43 * 60) && make(old43, failedAt: now.addingTimeInterval(-3600)).updated == from(43 * 60)
+      && !o43.lines.joined().lowercased().contains("busy") && !o43.lines.joined().lowercased().contains("internet") && !o43.lines.joined().contains("next try"))
+let o43Reading = make(old43, reading: true, failedAt: justFailed)
+check("old, 43 min, a read is under way (S4): 'Numbers from … · reading now…' in place of the failure (the line is there either way)",
+      o43Reading.updated == from(43 * 60, failed: true, reading: true) && o43Reading.updated?.hasSuffix(" · reading now…") == true && o43Reading.isReading && o43Reading.reading
+      && o43Reading.idleUpdated == o43.updated && o43Reading.notReading == o43 && o43Reading.shape == o43.shape, "\(o43Reading.lines)")
+// the age's words in the header at each boundary, and the day in the line for numbers from before today (S3)
+for (mins, words) in [(30, "30 min old"), (59, "59 min old"), (60, "1 h 0 min old"), (130, "2 h 10 min old"), (599, "9 h 59 min old"), (600, "10 h old"),
+                      (839, "13 h old"), (840, "14 h old"), (1439, "23 h old"), (1440, "1 d old"), (2879, "1 d old"), (2880, "2 d old")] {
+    let b = make(level(five: 10, week: 20, ago: Double(mins) * 60 + 1))
+    check("header age at \(mins) min: '\(words)'", b.old && b.headNote == words && b.oldAge == words, "\(String(describing: b.headNote))")
+}
+let o26 = make(level(five: 30, fiveIn: -60, week: 38, weekIn: 4 * 86400 + 3600, ago: 26 * 3600), failedAt: justFailed)
+check("old, a day old (S3): '1 d old', the 5-hour window reset since says a dash, the line has the day it is from ('Numbers from Sat 14:02 · the last read failed')",
+      o26.headNote == "1 d old" && o26.rows.map(\.share) == ["–", "38%"] && o26.rows[0].stale && o26.rows[1].resets == "in 4d 1h"
+      && (o26.updatedTime ?? "").range(of: #"^[A-Z][a-z]{2} \d\d:\d\d$"#, options: .regularExpression) != nil && o26.updated == from(26 * 3600, failed: true)
+      && o26.updated?.hasPrefix("Numbers from " + (o26.updatedTime ?? "?") + " · the last read failed") == true, "\(o26.lines)")
+// a full limit that is old (S5): the age joins the full note in the header
+let s5 = make(level(five: 64, fiveIn: 90 * 60, week: 100, weekIn: 2 * 86400 + 3 * 3600, ago: 130 * 60), failedAt: justFailed)
+check("old, a full week 2 h 10 min old (S5): 'Week full · 2 h 10 min old' in amber at the header's right, the row hatched at 100% with when it is back, no chip, the amber line",
+      s5.fullNote == "Week full" && s5.headNote == "Week full · 2 h 10 min old" && s5.old && s5.dotP == nil && s5.rows.map(\.share) == ["64%", "100%"] && s5.rows[1].resets.hasPrefix("back")
+      && s5.rows.allSatisfy { $0.stale && $0.pace == nil && $0.elapsed == nil } && s5.updated == from(130 * 60, failed: true) && s5.lines[0] == "Claude Main  Week full · 2 h 10 min old"
+      && s5.spoken.contains("Week full · 2 h 10 min old"), "\(s5.lines)")
+// the menu doesn't change height when an answer arrives live: the line under the bars is always there
+check("height: fresh, recent, old and reading blocks are all as tall as each other (one line under the bars), only the failed-try line adds its own",
+      [recentFailed.shape, o43.shape, o43Reading.shape, s5.shape, o26.shape, pastEdge.shape, atEdge.shape].allSatisfy { $0 == rich.shape || $0 == [2, 0, 1, 1] }
+      && [o43, o43Reading, s5, o26, pastEdge, atEdge, lastKnown].allSatisfy { QCMenuUsageBlock.height($0) == QCMenuUsageBlock.height(rich) },
+      "\([o43, o43Reading, s5, o26].map { QCMenuUsageBlock.height($0) }) \(QCMenuUsageBlock.height(rich))")
+let liveOld = QCMenuUsageBlock(o43Reading) {}
+let liveOldHeight = liveOld.frame.height
+liveOld.reload(make(level(five: 50, week: 90)))
+check("live: a fresh answer replaces old numbers being read, in place: the same height, the bars and chips back, the muted line",
+      liveOld.frame.height == liveOldHeight && liveOld.frame.height == QCMenuUsageBlock.height(rich) && !liveOld.model.old && liveOld.model.updated == upd(20)
+      && liveOld.model.rows.allSatisfy { !$0.stale && $0.elapsed != nil } && liveOld.model.headNote == nil, "\(liveOld.model.lines)")
+let liveFailed = QCMenuUsageBlock(recentFailed) {}
+let liveFailedHeight = liveFailed.frame.height
+liveFailed.reload(make(level(five: 50, week: 90)))
+check("live: a fresh answer takes the failed-try line away in place: the block keeps its height with the line's room blank",
+      liveFailed.model.failedLine == nil && liveFailed.model.updated == upd(20) && liveFailed.frame.height == liveFailedHeight
+      && liveFailedHeight == QCMenuUsageBlock.height(rich) + QCMenuUsageBlock.noteH, "\(liveFailed.model.lines)")
+let liveGrow = QCMenuUsageBlock(make(level(five: 13, week: 88, ago: 12 * 60))) {}
+liveGrow.reload(recentFailed)
+check("live: a try that fails in an open menu adds a line the open menu has no room for: it waits for the next open",
+      liveGrow.model.failedLine == nil && liveGrow.model == lastKnown)
+let liveOldFail = QCMenuUsageBlock(o43Reading) {}
+liveOldFail.reload(o43)
+check("live: a read that ends with no answer on old numbers: 'Numbers from … · the last read failed' in place of 'reading now…', the same height",
+      liveOldFail.model.updated == o43.updated && !liveOldFail.model.reading && liveOldFail.frame.height == QCMenuUsageBlock.height(rich))
+// the picture (drawn into a bitmap: nothing is shown or heard); the look's constants
+for m in [o43, o43Reading, o26, s5, recentFailed, atEdge, pastEdge] {
+    let v = QCMenuUsageBlock(m, pick: {})
+    if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: rep) }
+}
+check("look: the amber is #ffb24a on a dark menu and #a85f00 on a light one; the percentages dim to 45%; the hatch's stripes are 3 pt (a period of 6)",
+      QCOldLook.amber(dark: true) == NSColor(srgbRed: 0xff / 255, green: 0xb2 / 255, blue: 0x4a / 255, alpha: 1)
+      && QCOldLook.amber(dark: false) == NSColor(srgbRed: 0xa8 / 255, green: 0x5f / 255, blue: 0, alpha: 1)
+      && QCOldLook.dim(dark: true) == NSColor(white: 1, alpha: 0x73 / 255) && QCOldLook.period == 6)
+check("look: the line's words #f5c97a, their time #ffd28a and the dot #f5b54a on a dark menu",
+      QCOldLook.line(dark: true).text == NSColor(srgbRed: 0xf5 / 255, green: 0xc9 / 255, blue: 0x7a / 255, alpha: 1)
+      && QCOldLook.line(dark: true).time == NSColor(srgbRed: 0xff / 255, green: 0xd2 / 255, blue: 0x8a / 255, alpha: 1)
+      && QCOldLook.line(dark: true).dot == NSColor(srgbRed: 0xf5 / 255, green: 0xb5 / 255, blue: 0x4a / 255, alpha: 1))
+do {
+    // the hatch is stripes of two greys across a 5 pt bar: drawn into a bitmap, both are there
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 120, pixelsHigh: 10, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    QCOldLook.hatch(NSBezierPath(roundedRect: NSRect(x: 0, y: 2.5, width: 120, height: 5), xRadius: 2.5, yRadius: 2.5), dark: true)
+    NSGraphicsContext.restoreGraphicsState()
+    var tones = Set<Int>()
+    for x in 0..<120 { if let c = rep.colorAt(x: x, y: 5)?.usingColorSpace(.deviceRGB), c.alphaComponent > 0.5 { tones.insert(Int((c.redComponent * 10).rounded())) } }
+    check("look: the hatched bar has a light and a dark stripe (cl_audit's greys)", tones.count >= 2, "\(tones)")
+}
 
 // ── the menu's items ────────────────────────────────────────────────────────────────────────────────
 let work2 = Profile(id: "work", name: "Work", folder: "~/.claude-sample-work")

@@ -6,13 +6,17 @@
 // numbers are. Only the account in use shows usage; a standby account shows none.
 //
 // The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`); the menu shows them at
-// once when it opens: fresh ones in their colours (a full limit as a crimson note), older ones grey however old, as
-// "Last known 3 h ago", or "Reading now… · last known 3 h ago" while QCMenuUsageRefresher asks for fresh ones (it starts
-// as the menu opens). A window whose reset has passed since shows "–" (its old number says nothing now). A saved full
-// limit (Week or 5-hour at 100%, or a refusal) whose reset is still ahead stays until that reset: "Week full · last
-// known" in the header, grey, its row at 100% with "back …". A refusal that names no window puts its end in the note.
-// No dot colour; the block has the shape of a fresh one, so a fresh answer replaces it live while the menu is open. It
-// is only the menu's: the chat, "Ask on …" and the switch offers never act on a number that isn't fresh
+// once when it opens, as cl_audit's menu says how old they are (QCOldNumbers): numbers up to 30 minutes old look fresh (their
+// colours, the time bar, the chip), under them the muted "Updated 14:02 · 12 min ago" and, when the last try ended with no
+// answer (QCMenuUsageRefresher.lastFailure), "Last refresh failed". Older ones are old: the bars hatched, the shares dimmed,
+// no time bar and no chip, the age in amber at the header's right ("43 min old"; "Week full · 2 h 10 min old" for a full limit)
+// and one amber line under the bars, "Numbers from 14:02 · the last read failed", or "· reading now…" while
+// QCMenuUsageRefresher asks for fresh ones (it starts as the menu opens). cl_quick does not know why a read failed, so it names
+// no reason and no next try. A window whose reset has passed since shows "–" (its old number says nothing now). A saved full
+// limit (Week or 5-hour at 100%, or a refusal) whose reset is still ahead stays until that reset, its row at 100% with
+// "back …". A refusal that names no window puts its end in the note. The block has the shape of a fresh one (the line under
+// the bars is always there), so a fresh answer replaces it live while the menu is open. It
+// is only the menu's: the chat, "Ask on …" and the switch offers never act on a number older than 5 minutes
 // (ProfileStore.shownLevel), and a fresh answer replaces it at once. When they are older than a few minutes, QCMenuUsageRefresher asks Claude Code again in the
 // background: cl_kit's short ask (ClaudeAsk) per profile, one at a time, sent `initialize` and `get_usage` and nothing
 // else (no message to a model), and stopped as soon as it has answered. Nothing is read from the Keychain; no token is
@@ -56,12 +60,13 @@ struct QCMenuProfile: Equatable {
         let share: String
         /// "in 1h 5m", "back at 15:28", or "".
         let resets: String
-        /// Last known, not now (no longer fresh by QuickChatLevel.ages): drawn grey.
+        /// Old numbers (more than 30 minutes: QuickChatLevel.ages' greyAfter): the bar is hatched and the share dimmed, with no time
+        /// bar and no chip.
         var stale = false
         /// How much of the limit's window has gone (0–100, QCPace.elapsed) when the menu was built; nil: no reset time known,
-        /// last known numbers, or no number now. The time bar is drawn from it and the pace said from it.
+        /// old numbers, or no number now. The time bar is drawn from it and the pace said from it.
         var elapsed: Double? = nil
-        /// The level's colour (cl_audit's: green, amber from 50%, red from 80%, crimson from 95%); grey when stale.
+        /// The level's colour (cl_audit's: green, amber from 50%, red from 80%, crimson from 95%); grey when stale (drawn dimmed).
         var colour: NSColor { LevelInk.color(p, stale: stale) }
         /// The pace the chip after the limit's name shows (QCPace.shown); nil: no chip.
         var pace: QCPace.Verdict? { QCPace.shown(used: p, elapsed: elapsed, stale: stale) }
@@ -80,21 +85,32 @@ struct QCMenuProfile: Equatable {
     let title: String
     /// The share the profile's dot shows (the fuller window); nil: grey, no numbers.
     let dotP: Double?
-    /// "5-hour full · in 1h 5m", in crimson at the header's right, while a limit holds the account back; for numbers
-    /// no longer fresh "Week full · last known 3 h ago", grey (`fullNoteStale`).
+    /// "5-hour full · in 1h 5m", in crimson at the header's right, while a limit holds the account back (numbers that are not old
+    /// look the same); for old numbers just "Week full" (`headNote` adds their age in amber).
     let fullNote: String?
     let account: Account
     /// The two windows; empty with no numbers.
     let rows: [Row]
     /// The account in use has no numbers yet (or none that still say anything): one muted line instead of the bars.
     let noUsage: Bool
-    /// "Updated just now", "Updated 3 min ago"; "Last known 3 h ago" for numbers no longer fresh, "Reading now… · last
-    /// known 3 h ago" while fresh ones are being asked for.
+    /// The line under the bars, always there with numbers: the muted "Updated 14:02 · 12 min ago"; for old numbers the amber
+    /// "Numbers from 14:02 · the last read failed", "· reading now…" while a read runs, or the time alone when it isn't known
+    /// whether the last try failed (QCOldNumbers).
     var updated: String?
     /// The muted line when `noUsage`: "No usage yet", or "Reading now…" while numbers are being asked for.
     var noUsageText = Self.noUsageWords
-    /// `fullNote` is a saved full limit, last known and not now: drawn grey, not crimson.
-    var fullNoteStale = false
+    /// The numbers are old (more than 30 minutes): hatched bars, dimmed shares, the age in amber at the header's right, the
+    /// amber line under the bars; no time bar and no chip.
+    var old = false
+    /// "43 min old": at the header's right in amber while the numbers are old (nil: not old, or no read time was kept).
+    var oldAge: String? = nil
+    /// The time inside `updated`'s amber line ("14:02"), drawn a little brighter.
+    var updatedTime: String? = nil
+    /// "Last refresh failed": under `updated` while the numbers are still recent and the last try ended with no answer.
+    var failedLine: String? = nil
+    /// `updated` says a read is under way ("· reading now…"); `idleUpdated` is what it says otherwise.
+    var reading = false
+    var idleUpdated: String? = nil
     /// The menu gives this profile "Use a week reset…" under its bars: the account in use is signed in and the numbers
     /// shown (last known ones too) say what the kit's WeekReset.wanted says: the week at 95% or more (as shown, rounded), or
     /// a limit on the week (or one that names no window) holds the account back; a 5-hour limit alone doesn't count (a weekly
@@ -117,14 +133,23 @@ struct QCMenuProfile: Equatable {
         }
     }
 
+    /// What the header says at its right: a limit's words ("Week full · in 2d 3h", crimson); for old numbers their age in amber after
+    /// it ("Week full · 2 h 10 min old", or "43 min old" alone).
+    var headNote: String? {
+        guard old else { return fullNote }
+        let parts = [fullNote, oldAge].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     /// Every line the block shows, top to bottom, with the address masked.
     var lines: [String] { words(rows.map(\.text)) }
 
     private func words(_ rowWords: [String]) -> [String] {
-        var l = [title + (fullNote.map { "  " + $0 } ?? ""), accountWords]
+        var l = [title + (headNote.map { "  " + $0 } ?? ""), accountWords]
         if noUsage { l.append(noUsageText) }
         l += rowWords
         if let updated { l.append(updated) }
+        if let failedLine { l.append(failedLine) }
         return l
     }
 
@@ -132,29 +157,35 @@ struct QCMenuProfile: Equatable {
     var spoken: String { words(rows.map(\.spoken)).joined(separator: ". ") }
 
     /// What sets the block's height (see QCMenuUsageBlock.height): a live update that changes it waits for the next time
-    /// the menu opens (but for the reading words: `notReading`). The header note doesn't (but its width does:
-    /// QCMenuUsageBlock.reload).
-    var shape: [Int] { [rows.count, noUsage ? 1 : 0, updated == nil ? 0 : 1] }
+    /// the menu opens (but for the reading words: `notReading`; and a failed-try line that goes: `fits`). The header note doesn't
+    /// (but its width does: QCMenuUsageBlock.reload).
+    var shape: [Int] { [rows.count, noUsage ? 1 : 0, updated == nil ? 0 : 1, failedLine == nil ? 0 : 1] }
 
-    private static let readingLead = readingWords + " · last known"
+    /// Whether this block can take the place of `current` in an open menu, which can't change a row's height: the same shape, or
+    /// the same but for the failed-try line, which went (a fresh answer): the block then keeps its height, with the line's room
+    /// left blank.
+    func fits(in current: QCMenuProfile) -> Bool {
+        shape == current.shape || (shape.dropLast() == current.shape.dropLast() && failedLine == nil && current.failedLine != nil)
+    }
 
     /// Whether it says fresh numbers are being read.
-    var isReading: Bool { noUsageText == Self.readingWords || updated?.hasPrefix(Self.readingLead) == true }
+    var isReading: Bool { noUsageText == Self.readingWords || reading }
 
-    /// The same block, no longer saying a read is under way: "Reading now…" back to "No usage yet", "Reading now… · last
-    /// known 3 h ago" to "Last known 3 h ago". What an open menu shows when the read ended with an answer that changes
-    /// the block's height (the numbers then wait for the next time it opens; the words mustn't say it is still reading).
+    /// The same block, no longer saying a read is under way: "Reading now…" back to "No usage yet", "Numbers from 14:02 · reading
+    /// now…" back to what it says otherwise. What an open menu shows when the read ended with an answer that changes the block's
+    /// height (the numbers then wait for the next time it opens; the words mustn't say it is still reading).
     var notReading: QCMenuProfile {
         var m = self
         if m.noUsageText == Self.readingWords { m.noUsageText = Self.noUsageWords }
-        if let u = m.updated, u.hasPrefix(Self.readingLead) { m.updated = "Last known" + u.dropFirst(Self.readingLead.count) }
+        if m.reading { m.reading = false; m.updated = m.idleUpdated }
         return m
     }
 
     /// The block for a profile: `address` is the account in use (nil: signed out), `problem` what is wrong with its sign-in,
-    /// `level` its numbers as last reported (nil: none yet), `reading` whether fresh ones are being asked for now.
+    /// `level` its numbers as last reported (nil: none yet), `reading` whether fresh ones are being asked for now, `failedAt`
+    /// when the last try to read them ended with no answer (QCMenuUsageRefresher.lastFailure; nil: none known).
     static func make(profile p: Profile, level: QuickChatLevel?, address: String?, problem: SignInProblem?, reading: Bool = false,
-                     now: Date = Date()) -> QCMenuProfile {
+                     failedAt: Date? = nil, now: Date = Date()) -> QCMenuProfile {
         guard let address, problem != .signedOut else {
             return QCMenuProfile(id: p.id, title: title(p.name), dotP: nil, fullNote: nil, account: .problem(words: SignInProblem.signedOut.words),
                                  rows: [], noUsage: false, updated: nil)
@@ -163,15 +194,16 @@ struct QCMenuProfile: Equatable {
             return QCMenuProfile(id: p.id, title: title(p.name), dotP: nil, fullNote: nil, account: .problem(words: problem.words),
                                  rows: [], noUsage: false, updated: nil)
         }
-        // how old the numbers are: fresh ones are the account now; older ones are what Claude Code said last, drawn grey
-        // however old (the refresh asks again as the menu opens), a window whose reset has passed since as "–"; a saved
-        // full limit whose reset is still ahead stays, grey and worded "last known", until the reset (ProfileCore's
-        // display value by cl_quick's ages, QuickChatLevel.ages: fresh numbers act; older ones are only drawn)
+        // how old the numbers are (ProfileCore's display value by cl_quick's ages, QuickChatLevel.ages): fresh ones act (5
+        // minutes); older ones are what Claude Code said last, and drawn as they are, as fresh ones, until they are old (more than
+        // 30 minutes), when they are hatched and dimmed with their age in amber (the refresh asks again as the menu opens); a
+        // window whose reset has passed since shows "–"; a full limit whose reset is still ahead stays until the reset
         let d = level?.display(now)
-        let fresh = d?.tier == .fresh
+        let acts = d?.tier == .fresh
+        let old = d?.tier == .stale
         // what holds the account back: while fresh, any; else a saved full limit (or refusal) whose end is still ahead
         let full = d?.heldBack
-        let savedFull = fresh ? nil : full
+        let savedFull = acts ? nil : full
         func row(_ id: String, _ label: String) -> Row {
             let isFull = full?.window.id == id
             let p = isFull ? 100 : d?.number(id)
@@ -180,8 +212,8 @@ struct QCMenuProfile: Equatable {
             if let p, let at { words = p.rounded() >= 100 ? TimeWords.back(at, now: now) : "in " + TimeWords.countdown(at, now: now) }
             // how much of the window has gone, from the reset time and `now` (the menu is built as it opens); none for an old
             // number or one that says nothing now (QCPace.says)
-            let gone = fresh && p != nil ? QCPace.elapsed(at, QCPace.window(row: id), now: now) : nil
-            return Row(id: id, label: label, p: p, share: QuickChatLevel.pct(p), resets: words, stale: !fresh, elapsed: gone)
+            let gone = !old && p != nil ? QCPace.elapsed(at, QCPace.window(row: id), now: now) : nil
+            return Row(id: id, label: label, p: p, share: QuickChatLevel.pct(p), resets: words, stale: old, elapsed: gone)
         }
         var rows: [Row] = []
         if let d {
@@ -191,28 +223,36 @@ struct QCMenuProfile: Equatable {
             // full one, rows that all say nothing (every window reset since) are no numbers
             if savedFull == nil, rows.allSatisfy({ $0.p == nil }) { rows = [] }
         }
-        let agoWords = level?.at.map { AccountBook.ago($0, now: now) }
+        let readAt = level?.at
         let name = full.map { $0.window == .fiveHour ? "5-hour" : $0.window == .week ? "Week" : "Limit" }
-        // fresh: "Week full · in 2d 3h", crimson. Saved: "Week full · last known", grey, with the age on the line under
-        // the bars as for any last known number; a refusal that names no window has no row to carry its end, so its
-        // note does: "Limit full · back at 15:28 · last known"
+        // not old: "Week full · in 2d 3h", crimson. Old: "Week full" (the age follows it in amber: headNote); a refusal that
+        // names no window has no row to carry its end, so its note does: "Limit full · back at 15:28"
         let note: String? = full.flatMap { f in
-            fresh ? name.map { $0 + " full" + (f.resets.map { " · in " + TimeWords.countdown($0, now: now) } ?? "") }
-                  : name.map { $0 + " full" + (f.window == .any ? f.resets.map { " · " + TimeWords.back($0, now: now) } ?? "" : "") + " · last known" }
+            !old ? name.map { $0 + " full" + (f.resets.map { " · in " + TimeWords.countdown($0, now: now) } ?? "") }
+                 : name.map { $0 + " full" + (f.window == .any ? f.resets.map { " · " + TimeWords.back($0, now: now) } ?? "" : "") }
         }
-        // last known: "Last known 3 h ago", or "Reading now… · last known 3 h ago" while fresh ones are asked for (the line
-        // is there either way, so the answer replaces it live)
-        // (numbers kept before their report time was: "Last known" with no age)
-        let ago = agoWords.map { " " + $0 } ?? ""
-        let updated: String? = rows.isEmpty ? nil : fresh ? agoWords.map { "Updated " + $0 } : (reading ? readingLead : "Last known") + ago
+        let shown = !rows.isEmpty
+        // the line under the bars is always there with numbers, so a fresh answer replaces it live (the block keeps its height):
+        // not old: the muted "Updated 14:02 · 12 min ago", and under it "Last refresh failed" when the last try ended with no
+        // answer after these numbers were read; old: one amber line, "Numbers from 14:02 · the last read failed", "· reading
+        // now…" while a read runs, the time alone when it isn't known (numbers kept before their report time was: no time)
+        let failed = failedAt.map { f in readAt.map { $0 < f } ?? true } ?? false
+        var idle: String? = nil
+        if shown { idle = old ? QCOldNumbers.line(from: readAt, failed: failed, reading: false, now: now) : readAt.map { QCOldNumbers.updatedAgo($0, now: now) } }
+        let updated: String? = shown && old && reading ? QCOldNumbers.line(from: readAt, failed: failed, reading: true, now: now) : idle
         let noUsageText = reading ? readingWords : noUsageWords
         // the reset item: the kit's rule (WeekReset.wanted) on the week's shown share (the Week row, a full limit's 100
         // included) and what holds the account back; fresh or last known alike, never with nothing to show (the sign-in
         // problems returned above)
         let offersReset = !rows.isEmpty && WeekReset.wanted(week: rows.first { $0.id == "wk" }?.p, heldBack: full)
-        return QCMenuProfile(id: p.id, title: title(p.name), dotP: fresh ? d?.binding?.p : nil, fullNote: note,
+        let isOld = old && shown
+        return QCMenuProfile(id: p.id, title: title(p.name), dotP: old ? nil : d?.binding?.p, fullNote: note,
                              account: .inUse(address: address), rows: rows, noUsage: rows.isEmpty, updated: updated,
-                             noUsageText: noUsageText, fullNoteStale: !fresh && note != nil, offersReset: offersReset)
+                             noUsageText: noUsageText, old: isOld,
+                             oldAge: isOld ? readAt.map { QCOldNumbers.age($0, now: now) } : nil,
+                             updatedTime: isOld ? readAt.map { QCOldNumbers.time($0, now: now) } : nil,
+                             failedLine: shown && !old && failed && updated != nil ? QCOldNumbers.failedLine : nil,
+                             reading: isOld && reading, idleUpdated: idle, offersReset: offersReset)
     }
 }
 
@@ -291,14 +331,17 @@ final class QCMenuUsageBlock: NSView {
 
     /// The least width that shows it all (nothing is cut): the widest of the header, the account line, the rows, the note.
     static func width(_ m: QCMenuProfile) -> CGFloat {
-        let head = padX + textGap + w(m.title, titleFont) + (m.fullNote.map { 16 + w($0, noteFont) } ?? 0) + padX
+        let head = padX + textGap + w(m.title, titleFont) + (m.headNote.map { 16 + w($0, noteFont) } ?? 0) + padX
         let account: CGFloat
         switch m.account {
         case .inUse(let a): account = padX + textGap + sizer.room(for: a, blur: AddressPrivacy.shared.blur) + w(" · in use", accountFont) + padX
         case .problem(let words): account = padX + textGap + w(words, accountFont) + padX
         }
         let rows = m.rows.isEmpty ? 0 : barX + barW + colGap + shareW + colGap + resetColumn(m) + padX
-        let note = max(m.updated.map { padX + w($0, resetFont) + padX } ?? 0, m.noUsage ? padX + w(m.noUsageText, accountFont) + padX : 0)
+        // (the amber line has a dot before it, as the account line has its lamp, and the account line's size of type)
+        let note = max(m.updated.map { m.old ? padX + textGap + w($0, accountFont) + padX : padX + w($0, resetFont) + padX } ?? 0,
+                       m.failedLine.map { padX + w($0, resetFont) + padX } ?? 0,
+                       m.noUsage ? padX + w(m.noUsageText, accountFont) + padX : 0)
         return max(minWidth, head, account, rows, note)
     }
 
@@ -308,6 +351,7 @@ final class QCMenuUsageBlock: NSView {
         if m.noUsage { h += rowGap + rowH }
         if !m.rows.isEmpty { h += 4 + CGFloat(m.rows.count) * rowH + CGFloat(m.rows.count - 1) * rowGap }
         if m.updated != nil { h += 3 + noteH }
+        if m.failedLine != nil { h += noteH }
         return h + (joined ? joinedBottom : bottom)
     }
 
@@ -370,11 +414,12 @@ final class QCMenuUsageBlock: NSView {
     }
 
     /// New numbers for the block, in place: only when its height stays (a menu doesn't take a row that changes size)
-    /// and it still fits the width the menu gave it (a header note that grew would be cut).
+    /// and it still fits the width the menu gave it (a header note that grew would be cut). A fresh answer that takes a
+    /// "Last refresh failed" line away is taken too: the block keeps its height, the line's room blank (QCMenuProfile.fits).
     /// An answer that changes the height waits for the next time the menu opens, but once the read is over the block
     /// stops saying "Reading now…" (QCMenuProfile.notReading).
     func reload(_ m: QCMenuProfile) {
-        let next = m.shape == model.shape ? m : m.isReading ? model : model.notReading
+        let next = m.fits(in: model) ? m : m.isReading ? model : model.notReading
         guard next != model, Self.width(next) <= frame.width else { return }
         model = next
         needsDisplay = true
@@ -407,15 +452,37 @@ final class QCMenuUsageBlock: NSView {
     }
     private func lamp(_ color: NSColor, glow: Bool, midY: CGFloat) { Self.drawLamp(color, glow: glow, midY: midY) }
 
-    /// A limit's bar: a faint track and the share in its level's colour, fading in from 70% at its left end (crimson whole).
+    /// A limit's bar: a faint track and the share in its level's colour, fading in from 70% at its left end (crimson whole); for old
+    /// numbers (`stale`) the share hatched, as cl_audit's old bars are (QCOldLook).
     private func bar(_ r: NSRect, p: Double?, stale: Bool) {
         NSColor.labelColor.withAlphaComponent(0.12).setFill()
         NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
         guard let p, p > 0 else { return }
-        let c = LevelInk.color(p, stale: stale)
         let w = max(r.height, r.width * CGFloat(min(100, p)) / 100)
         let fill = NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY, width: w, height: r.height), xRadius: r.height / 2, yRadius: r.height / 2)
+        if stale { QCOldLook.hatch(fill, dark: QCMenuLook.dark); return }
+        let c = LevelInk.color(p, stale: false)
         NSGradient(starting: c.withAlphaComponent(c == LevelInk.crimson ? 1 : 0.7), ending: c)?.draw(in: fill, angle: 0)
+    }
+
+    /// The amber line under old numbers: a dot, then the words in amber with the time a little brighter.
+    private func oldLine(_ m: QCMenuProfile, midY: CGFloat) {
+        let c = QCOldLook.line(dark: QCMenuLook.dark)
+        lamp(c.dot, glow: true, midY: midY)
+        guard let updated = m.updated else { return }
+        var x = Self.padX + Self.textGap
+        func put(_ s: String, _ font: NSFont, _ color: NSColor) {
+            guard !s.isEmpty else { return }
+            Self.drawText(s, font, color, x: x, midY: midY)
+            x += (s as NSString).size(withAttributes: [.font: font]).width
+        }
+        if let t = m.updatedTime, let r = updated.range(of: t) {
+            put(String(updated[..<r.lowerBound]), Self.accountFont, c.text)
+            put(t, NSFont.systemFont(ofSize: 11, weight: .semibold), c.time)
+            put(String(updated[r.upperBound...]), Self.accountFont, c.text)
+        } else {
+            put(updated, Self.accountFont, c.text)
+        }
     }
 
     override func draw(_ dirty: NSRect) {
@@ -425,7 +492,9 @@ final class QCMenuUsageBlock: NSView {
         let headMid = Self.top + Self.headH / 2
         lamp(LevelInk.color(m.dotP, stale: false), glow: false, midY: headMid)
         text(m.title, Self.titleFont, .labelColor, x: x0 + Self.textGap, midY: headMid)
-        if let note = m.fullNote { textRight(note, Self.noteFont, m.fullNoteStale ? LevelInk.grey : LevelInk.crimson, right: bounds.width - Self.padX, midY: headMid) }
+        if let note = m.headNote {
+            textRight(note, Self.noteFont, m.old ? QCOldLook.amber(dark: QCMenuLook.dark) : LevelInk.crimson, right: bounds.width - Self.padX, midY: headMid)
+        }
         // the account in use: a green lamp, the address (blurred until the pointer is on it), "· in use"
         let accMid = accountY + Self.accountH / 2
         switch m.account {
@@ -455,13 +524,20 @@ final class QCMenuUsageBlock: NSView {
             if let e = r.elapsed { QCPaceBar.draw(in: QCPaceBar.rect(above: used), elapsed: e) }
             bar(used, p: r.p, stale: r.stale)
             let sx = Self.barX + Self.barW + Self.colGap
-            textRight(r.share, Self.shareFont, r.p == nil ? .secondaryLabelColor : r.colour, right: sx + Self.shareW, midY: mid)
+            // (old numbers' share is dimmed, whatever its level)
+            let shareColour = r.stale ? QCOldLook.dim(dark: QCMenuLook.dark) : r.p == nil ? NSColor.secondaryLabelColor : r.colour
+            textRight(r.share, Self.shareFont, shareColour, right: sx + Self.shareW, midY: mid)
             let rx = sx + Self.shareW + Self.colGap
             text(r.resets, Self.resetFont, .secondaryLabelColor, x: rx, midY: mid)
         }
+        // under the bars: the muted "Updated 14:02 · 12 min ago" (and "Last refresh failed" under it), or for old numbers the one
+        // amber line; always there with numbers, so the block's height does not change when an answer arrives
         if let updated = m.updated {
             let y = rowY(max(0, m.rows.count - 1)) + Self.rowH + 3
-            text(updated, Self.resetFont, .tertiaryLabelColor, x: x0, midY: y + Self.noteH / 2)
+            let mid = y + Self.noteH / 2
+            if m.old { oldLine(m, midY: mid) }
+            else { text(updated, Self.resetFont, NSColor.labelColor.withAlphaComponent(0.4), x: x0, midY: mid) }
+            if let failed = m.failedLine { text(failed, Self.resetFont, NSColor.labelColor.withAlphaComponent(0.62), x: x0, midY: mid + Self.noteH) }
         }
     }
 
@@ -591,6 +667,7 @@ enum QCStatusMenu {
     /// the menu opened (it is built again on every open).
     static func items(_ infos: [Info], now: Date = Date(), live: ((Profile) -> Info)? = nil,
                       reading: @escaping (Profile) -> Bool = { _ in false },
+                      failed: @escaping (Profile) -> Date? = { _ in nil },
                       switching: (Profile) -> Bool = { _ in false }, switchTo: ((Profile, KnownAccount) -> Void)? = nil,
                       addAccount: ((Profile) -> Void)? = nil, useReset: ((Profile) -> Void)? = nil,
                       pick: @escaping (String) -> Void) -> [NSMenuItem] {
@@ -600,14 +677,16 @@ enum QCStatusMenu {
         for (n, i) in infos.enumerated() {
             if n > 0 { items.append(.separator()) }
             let p = i.profile
-            let model = QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem, reading: reading(p), now: now)
+            let model = QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem, reading: reading(p),
+                                          failedAt: failed(p), now: now)
             // (the numbers are asked first: the profile's config file is looked at only when the numbers say it is time)
             let resets = useReset != nil && model.offersReset && QCResetGate.isOn(p)
             let block = QCMenuUsageBlock(model, joined: resets || (switchTo != nil && !i.standby.isEmpty) || addAccount != nil) { pick(p.id) }
             if let live {
                 block.provider = {
                     let j = live(p)
-                    return QCMenuProfile.make(profile: j.profile, level: j.level, address: j.address, problem: j.problem, reading: reading(j.profile))
+                    return QCMenuProfile.make(profile: j.profile, level: j.level, address: j.address, problem: j.problem, reading: reading(j.profile),
+                                              failedAt: failed(j.profile))
                 }
             }
             blocks.append(block)
@@ -778,7 +857,8 @@ final class QCMenuUsageRefresher {
 /// `--render-menu OUT.png STATE [light|dark]`: the menu's profile blocks in a drawn menu, with sample names and example.com
 /// addresses. STATE: menu (three profiles: plenty left, fuller, no numbers yet), address (the pointer on the first
 /// profile's address), full (a full 5-hour limit), one (a single profile in use), signedout, reading (3 h old numbers,
-/// grey, "Reading now… · last known 3 h ago"), lastknown (the same after a read with no answer). With standby accounts:
+/// hatched, "Numbers from … · reading now…"), lastknown (the same after a read with no answer), recent (12 min old, the last
+/// refresh failed), old43 (43 min old), oldday (a day old), oldfull (a full week, 2 h 10 min old). With standby accounts:
 /// standby (one profile and one standby row, at rest), standby-lit (the same, the row highlighted: sharp address and
 /// "Switch…"), standby-waiting (a sign-in waited for: the row dimmed further), standby2 (two profiles: Main with two
 /// standby rows, the first highlighted, and Work with none and no numbers). With Add an account… after the
@@ -797,9 +877,10 @@ enum QCMenuRender {
             return l
         }
         func block(_ id: String, _ name: String, _ level: QuickChatLevel?, _ address: String?, problem: SignInProblem? = nil, joined: Bool = false,
-                   reading: Bool = false) -> QCMenuUsageBlock {
+                   reading: Bool = false, failed: Bool = false) -> QCMenuUsageBlock {
             let p = Profile(id: id, name: name, folder: "~/.claude-\(id)")
-            return QCMenuUsageBlock(QCMenuProfile.make(profile: p, level: level, address: address, problem: problem, reading: reading, now: now),
+            return QCMenuUsageBlock(QCMenuProfile.make(profile: p, level: level, address: address, problem: problem, reading: reading,
+                                                       failedAt: failed ? now.addingTimeInterval(-10) : nil, now: now),
                                     joined: joined) {}
         }
         func standby(_ address: String, waiting: Bool = false, lit: Bool = false) -> MenuAccountRowView {
@@ -842,8 +923,21 @@ enum QCMenuRender {
             standbyRows = [[standby("alex.studio@example.com", lit: true), standby("alex.old@example.org")], []]
         case "one": blocks = [block("main", "Main", level(13, 88), "ultra-1@example.com")]
         case "reading", "lastknown":
-            // 3 h old numbers, grey: while fresh ones are read (reading), and after a read that got no answer (lastknown)
-            blocks = [block("main", "Main", level(41, 24, ago: 3 * 3600), "alex@example.com", reading: state == "reading")]
+            // 3 h old numbers, hatched with their age in amber: while fresh ones are read (reading), and after a read that got no
+            // answer (lastknown)
+            blocks = [block("main", "Main", level(41, 24, ago: 3 * 3600), "alex@example.com", reading: state == "reading", failed: state == "lastknown")]
+        case "recent":
+            // 12 min old numbers (under 30: drawn as fresh ones), the last refresh failed
+            blocks = [block("main", "Main", level(41, 24, ago: 12 * 60), "alex@example.com", failed: true)]
+        case "old43":
+            // 43 min old numbers, the last read failed: the amber age, hatched bars, no time bar, no chips
+            blocks = [block("main", "Main", level(31, 20, ago: 43 * 60), "alex@example.com", failed: true)]
+        case "oldday":
+            // a day old (the 5-hour window has reset since: a dash), the last read failed
+            blocks = [block("main", "Main", level(nil, 38, ago: 26 * 3600), "alex@example.com", failed: true)]
+        case "oldfull":
+            // a full week, 2 h 10 min old, with its reset still ahead
+            blocks = [block("main", "Main", level(64, 100, ago: 130 * 60), "alex@example.com", failed: true)]
         case "full": blocks = [block("main", "Main", level(100, 64), "ultra-1@example.com"), block("work", "Work", level(31, 52, ago: 7 * 60), "ultra-2@example.com")]
         case "signedout": blocks = [block("main", "Main", level(13, 88), "ultra-1@example.com"), block("spare", "Spare", nil, nil)]
         default:
