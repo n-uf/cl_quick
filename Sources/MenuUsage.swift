@@ -746,7 +746,11 @@ final class QCMenuUsageRefresher {
     /// When a profile's last try ended with no answer (kept in memory only: after a restart it is not known). The menu says "Last
     /// refresh failed" (numbers still recent) or "· the last read failed" (old ones) from it; why it failed is not known here (an
     /// error answer, none, no `claude` found), so nothing but the fact is kept. A try that ends with an answer clears it.
+    /// (stamped with when the try started, not when it ended: numbers that a chat answer brought while it ran are newer than the
+    /// failure and don't read "Last refresh failed".)
     private var failures: [String: Date] = [:]
+    /// When the try now running began.
+    private var startedAt: [String: Date] = [:]
     /// Profiles to read at every menu open for a while whatever their numbers' age, by the time Use a week reset… was clicked.
     private var again: [String: Date] = [:]
     /// How long after the click every menu open reads the profile again (Claude Code's Yes / No may stay open that long).
@@ -773,7 +777,7 @@ final class QCMenuUsageRefresher {
     /// Whether a profile's numbers are being asked for now, or waiting their turn.
     func reading(_ id: String) -> Bool { running == id || queue.contains(id) }
 
-    /// When the profile's last try ended with no answer; nil: it ended with one, or none has ended since cl_quick started.
+    /// When the profile's last try (that began then) ended with no answer; nil: it ended with one, or none has ended since cl_quick started.
     func lastFailure(_ id: String) -> Date? { failures[id] }
 
     /// Whether a profile's numbers are worth asking for now.
@@ -801,6 +805,7 @@ final class QCMenuUsageRefresher {
         queue.removeFirst()
         guard let p = store.profile(id), ClaudeFolder.account(p.path) != nil else { pump(store); return }
         running = id
+        startedAt[id] = Date()
         let start = { [weak self] (path: String?) in
             guard let self else { return }
             guard let path else { self.finish(id, store, answered: false); return }
@@ -844,7 +849,8 @@ final class QCMenuUsageRefresher {
     /// `answered`: numbers came back and were kept; otherwise the try failed, whatever the cause.
     private func finish(_ id: String, _ store: ProfileStore, answered: Bool) {
         guard running == id else { return }
-        failures[id] = answered ? nil : Date()
+        failures[id] = answered ? nil : startedAt[id] ?? Date()
+        startedAt[id] = nil
         running = nil
         onEnd(id)
         pump(store)

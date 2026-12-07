@@ -1276,6 +1276,10 @@ do {
     QCMenuUsageRefresher.giveUp = saved
     check("refresh: a claude that never answers is let go after the wait, also while a menu is open", waitEnded == ["alpha"], "\(waitEnded) after \(Date().timeIntervalSince(t0)) s")
     check("refresh: …and that try is on record as one that ended with no answer", waiting.lastFailure("alpha") != nil)
+    // stamped with when the try began (about 1 s before it ended), so numbers a chat answer brought meanwhile are newer than it
+    let waitedFailure = waiting.lastFailure("alpha")
+    check("refresh: …stamped with the try's start, not its end (a chat answer during it is newer than the failure)",
+          waitedFailure.map { $0 >= t0 && Date().timeIntervalSince($0) >= 0.9 } == true, "\(String(describing: waitedFailure.map { $0.timeIntervalSince(t0) }))")
     try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
 }
 
