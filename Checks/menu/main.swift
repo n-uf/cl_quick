@@ -1013,6 +1013,8 @@ check("refresh: claude was looked for once", lookedFor == 1, "\(lookedFor)")
 let got = store.level(of: pa)
 check("refresh: the account in use's numbers are kept (5-hour 44%, week 12%)", got?.fiveHour == 44 && got?.week == 12 && got?.at != nil, "\(String(describing: got))")
 check("refresh: the standby account's numbers are left as they were", store.levels[lk("alpha", "ua2")]?.week == 97)
+check("refresh: tries that ended with an answer leave no failure on record; a refresher that has not tried knows none (after a restart)",
+      refresher.lastFailure("alpha") == nil && refresher.lastFailure("beta") == nil && QCMenuUsageRefresher().lastFailure("alpha") == nil)
 let ctl = (try? String(contentsOfFile: argsFile + ".ctl", encoding: .utf8)) ?? ""
 check("refresh: Claude Code was asked for the usage, and no message went to a model", ctl.contains("CTRL get_usage") && !ctl.contains("USER "), ctl)
 check("refresh: the numbers are fresh, so the profile needs nothing more", !refresher.needs(pa, store: store))
@@ -1077,6 +1079,7 @@ lost.onStart = { _ in lostStarted += 1 }
 lost.refresh(store: store)
 spin(0.3)
 check("refresh: no claude found, nothing started", lostStarted == 0)
+check("refresh: …and that try ended with no answer: on record as a failure, with the time", lost.lastFailure("alpha").map { abs($0.timeIntervalSinceNow) < 30 } == true, "\(String(describing: lost.lastFailure("alpha")))")
 
 // an error answer to get_usage ends the refresh at once, not after the 25 s wait
 do {
@@ -1091,7 +1094,16 @@ do {
     spin(until: { !refusedEnded.isEmpty })
     let took = Date().timeIntervalSince(t0)
     check("refresh: an error answer to get_usage ends the refresh at once", refusedEnded == ["alpha"] && took < 5, "\(refusedEnded) after \(took) s")
+    check("refresh: an error answer is a try that ended with no answer: on record, only for that profile",
+          refused.lastFailure("alpha").map { abs($0.timeIntervalSinceNow) < 30 } == true && refused.lastFailure("beta") == nil, "\(String(describing: refused.lastFailure("alpha")))")
+    // the next try answers: the failure is gone
     try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    refusedEnded = []
+    refused.readAgain("alpha")
+    refused.refresh(store: store)
+    spin(until: { !refusedEnded.isEmpty })
+    check("refresh: a later try that is answered clears it", refusedEnded == ["alpha"] && refused.lastFailure("alpha") == nil, "\(refusedEnded) \(String(describing: refused.lastFailure("alpha")))")
+    store.record("alpha", account: owner("ua1", "alpha-1@example.com"), old)         // old again, for the checks that follow
 }
 
 // the give-up timer runs while a menu is open (the run loop is then in the event-tracking mode, not the default one):
@@ -1111,6 +1123,7 @@ do {
     while waitEnded.isEmpty, Date().timeIntervalSince(t0) < 6 { RunLoop.current.run(mode: .eventTracking, before: Date().addingTimeInterval(0.05)) }
     QCMenuUsageRefresher.giveUp = saved
     check("refresh: a claude that never answers is let go after the wait, also while a menu is open", waitEnded == ["alpha"], "\(waitEnded) after \(Date().timeIntervalSince(t0)) s")
+    check("refresh: …and that try is on record as one that ended with no answer", waiting.lastFailure("alpha") != nil)
     try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
 }
 
