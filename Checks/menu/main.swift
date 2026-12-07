@@ -225,8 +225,28 @@ check("icon: amber from 80% (79.6 reads as 80), not below", icon(level(five: 79.
 let iconFull = icon(level(five: 100, week: 52))
 check("icon: a full 5-hour limit: full, crimson, with the time to its reset beside it",
       iconFull.full && iconFull.p == 100 && iconFull.countdown == "1h 5m" && iconFull.spoken == "cl_quick, Main: 5-hour limit full, back in 1h 5m", "\(iconFull)")
-check("icon: 2 h old numbers still fill it, said as last known", icon(level(five: 40, week: 88, ago: 2 * 3600)).p == 88
-      && icon(level(five: 40, week: 88, ago: 2 * 3600)).spoken.hasSuffix("last known"))
+let iconOld2h = icon(level(five: 40, week: 88, ago: 2 * 3600))
+check("icon: 2 h old numbers still count (88), old, aged \"2h\", said as \"2 h 0 min old\" (cl_audit's words)",
+      iconOld2h.p == 88 && iconOld2h.old && iconOld2h.age == "2h" && iconOld2h.spoken == "cl_quick, Main: 88% of the week used, 2 h 0 min old", "\(iconOld2h)")
+let iconOld43 = icon(level(five: 40, week: 20, ago: 43 * 60))
+check("icon: 43 min old: old, aged \"43m\", said as \"43 min old\"; the age is three characters at most",
+      iconOld43.old && iconOld43.age == "43m" && iconOld43.spoken.hasSuffix("43 min old"), "\(iconOld43)")
+let icon30 = icon(level(five: 40, week: 20, ago: 30 * 60))
+let icon12 = icon(level(five: 40, week: 20, ago: 12 * 60))
+let icon31 = icon(level(five: 40, week: 20, ago: 31 * 60))
+check("icon: 30 min on the dot, and 12 min, are still the fresh look (no triangle, no age); 31 min is old",
+      !icon30.old && !icon12.old && icon12.age == nil && icon31.old)
+let iconAges: [TimeInterval] = [40 * 60, 59 * 60, 3 * 3600, 23 * 3600, 5 * 86400, 40 * 86400]
+let iconAgeWords: [String] = iconAges.map { (a: TimeInterval) -> String in icon(level(five: 40, week: 20, ago: a)).age ?? "" }
+let iconAge3h: String? = icon(level(five: 40, week: 20, ago: 3 * 3600)).age
+let iconAge2d: String? = icon(level(five: 40, week: 20, ago: 50 * 3600)).age
+check("icon: the age steps 43m, 3h, 2d and never passes three characters",
+      iconAge3h == "3h" && iconAge2d == "2d" && iconAgeWords.allSatisfy { !$0.isEmpty && $0.count <= 3 }, "\(iconAgeWords)")
+let iconOldFull = icon(level(five: 40, week: 100, ago: 2 * 3600))
+check("icon: old and full: still full with its countdown, said as old", iconOldFull.old && iconOldFull.full && iconOldFull.spoken.hasSuffix(", 2 h 0 min old"), "\(iconOldFull)")
+check("icon: old numbers are an amber triangle, not a template; the age title pads to three characters",
+      !QCStatusIconImage.image(iconOld43).isTemplate && QCStatusIconImage.image(iconOld43).accessibilityDescription == iconOld43.spoken
+      && QCOldIcon.ageTitle("3h").count == 4 && QCOldIcon.ageTitle("43m").count == 4)
 check("icon: a window that reset since doesn't count (the week's 70% from before its reset)", icon(level(five: 20, week: 70, weekIn: -60)).p == 20)
 check("icon: every window reset since: the dashed outline", icon(level(five: 30, fiveIn: -60, week: 70, weekIn: -60, ago: 2 * 3600)).p == nil)
 check("icon: a saved full week whose reset is ahead stays full, however old", icon(level(five: 40, week: 100, ago: 2 * 3600)).full)

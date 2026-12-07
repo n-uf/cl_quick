@@ -12,6 +12,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   window that has just reset (its bar is empty); neither bar nor chip for a limit with no known reset time, or numbers that are
   no longer fresh (and no chip at 100%, where the bar stays). VoiceOver reads the share of the window gone and the pace for each row.
 
+- **Usage menu and menu bar icon: numbers more than 30 minutes old say so, as in cl_audit.** Up to 30 minutes the menu looks
+  as before and a muted line says when it was read ("Updated 14:02 · 12 min ago"), plus "Last refresh failed" when the last
+  try got no answer. Past 30 minutes the header shows the age in amber ("43 min old", "14 h old", "1 d old"), the bars are
+  hatched with dimmed percentages, the pace bar and chip go, and one amber line says "Numbers from 14:02 · the last read
+  failed" (or "reading now…"). A full limit reads "Week full · 2 h 10 min old". The menu does not change height when an
+  answer arrives. In the menu bar an amber warning triangle replaces the chat bubble with the age beside it ("43m", "3h",
+  "2d"), and VoiceOver says "43 min old". Acting on a session still waits only 5 minutes.
+
 - **Waiting on you: Open on a Claude app session goes to that session in the Claude app.** It used to bring the app forward on
   whatever it showed. If the app doesn't have the session, or it is archived there, the app still comes forward and a short note
   says which.

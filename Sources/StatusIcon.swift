@@ -3,8 +3,11 @@
 // 5-hour window or the week, whichever is closer to full: ProfileDisplay.binding), in the menu bar's own colour, so the
 // amount reads from the height in any look and for colour-blind eyes. Colour comes in only when it matters: amber from
 // 80%, crimson when a limit holds the account back, with the time to its reset beside the bubble ("1h 42m"). No numbers
-// (none yet, signed out, a broken sign-in, or every window reset since): a dashed outline. Nothing else in the menu bar
-// changes width, but for that countdown.
+// (none yet, signed out, a broken sign-in, or every window reset since): a dashed outline. Old numbers (more than 30
+// minutes, the menu's rule: QuickChatLevel.ages) say so as cl_audit's icon does (option D): the bubble gives way to an amber
+// warning triangle with how old they are beside it ("43m", "3h", "2d", three characters wide so the menu bar doesn't shift as
+// it steps), and a limit that holds the account back keeps its countdown in that place. Nothing else in the menu bar changes
+// width, but for that countdown and that age.
 //
 // The numbers are the ones the menu shows (levels.json, Claude Code's `get_usage`, the same ProfileCore rules): last
 // known ones too, however old, as long as their window hasn't reset since; the menu reads fresh ones as it opens.
@@ -15,6 +18,7 @@ import AppKit
 import Combine
 import ProfileCore
 import cl_ui
+import quick_ui
 
 /// What the icon shows, as numbers and words (the image is drawn from it; the checks read it).
 struct QCStatusIconState: Equatable {
@@ -26,7 +30,12 @@ struct QCStatusIconState: Equatable {
     var full = false
     /// "1h 42m" to the reset while full; nil when it isn't known.
     var countdown: String?
-    /// For VoiceOver: "cl_quick, Main: 46% of the 5-hour limit used".
+    /// The numbers are old (more than 30 minutes: QuickChatLevel.ages' greyAfter): an amber warning triangle in place of the
+    /// bubble, with `age` beside it (a full limit's `countdown` takes that place).
+    var old = false
+    /// "43m", "3h", "2d": how old the numbers are, at most three characters (QCOldNumbers.tiny); nil: not old, or no read time was kept.
+    var age: String?
+    /// For VoiceOver: "cl_quick, Main: 46% of the 5-hour limit used"; for old numbers it ends with "43 min old".
     var spoken = "cl_quick"
 
     static let warnFrom: Double = 80
@@ -36,17 +45,23 @@ struct QCStatusIconState: Equatable {
     static func make(name: String?, level: QuickChatLevel?, signedIn: Bool, now: Date = Date()) -> QCStatusIconState {
         let who = name.map { "cl_quick, \($0)" } ?? "cl_quick"
         guard signedIn, let d = level?.display(now) else { return QCStatusIconState(spoken: who + ": no usage numbers") }
+        // old numbers (the same 30 minutes as the menu): the age, for the eyes ("43m") and for VoiceOver ("43 min old"); until then
+        // they look as fresh ones
+        let old = d.tier == .stale
+        let at = level?.at
+        let age = old ? at.map { QCOldNumbers.tiny($0, now: now) } : nil
+        let oldWords = old ? ", " + (at.map { QCOldNumbers.age($0, now: now) } ?? "last known") : ""
         // what holds the account back: while fresh any, else a saved full limit whose end is still ahead
         if let h = d.heldBack {
             let left = h.resets.map { TimeWords.countdown($0, now: now) }
-            return QCStatusIconState(p: 100, full: true, countdown: left,
-                                     spoken: who + ": \(h.name) full" + (left.map { ", back in \($0)" } ?? ""))
+            return QCStatusIconState(p: 100, full: true, countdown: left, old: old, age: age,
+                                     spoken: who + ": \(h.name) full" + (left.map { ", back in \($0)" } ?? "") + oldWords)
         }
         guard let b = d.binding else { return QCStatusIconState(spoken: who + ": no usage numbers") }
         let p = min(max(b.p, 0), 100)
         let window = b.id == "5h" ? "5-hour limit" : "week"
-        return QCStatusIconState(p: p, warn: p.rounded() >= warnFrom,
-                                 spoken: who + ": \(QuickChatLevel.pct(p)) of the \(window) used" + (d.tier == .fresh ? "" : ", last known"))
+        return QCStatusIconState(p: p, warn: p.rounded() >= warnFrom, old: old, age: age,
+                                 spoken: who + ": \(QuickChatLevel.pct(p)) of the \(window) used" + oldWords)
     }
 }
 
@@ -76,8 +91,10 @@ enum QCStatusIconImage {
     }
 
     /// The icon for a state. Plain (no colour) it is a template image, so macOS draws it in the menu bar's colour; amber
-    /// and crimson ones aren't, and draw the outline in the label colour of the menu bar they are drawn on.
+    /// and crimson ones aren't, and draw the outline in the label colour of the menu bar they are drawn on. Old numbers: the
+    /// amber warning triangle (quick_ui's QCOldIcon).
     static func image(_ s: QCStatusIconState) -> NSImage {
+        if s.old { return QCOldIcon.image(amber: amber, description: s.spoken) }
         let colour: NSColor? = s.full ? LevelInk.crimson : s.warn ? amber : nil
         let img = NSImage(size: size, flipped: true) { _ in
             let ink = colour == nil ? NSColor.black : NSColor.labelColor
@@ -148,24 +165,30 @@ final class QCStatusIcon {
         guard force || s != state else { return }
         state = s
         button?.image = QCStatusIconImage.image(s)
-        button?.title = s.countdown.map { " " + $0 } ?? ""
+        // beside it: a full limit's countdown, else for old numbers their age in amber (fixed width), else nothing
+        if s.countdown == nil, s.old, let age = s.age {
+            button?.attributedTitle = NSAttributedString(string: QCOldIcon.ageTitle(age),
+                                                         attributes: [.font: QCOldIcon.ageFont, .foregroundColor: QCStatusIconImage.amber])
+        } else {
+            button?.title = s.countdown.map { " " + $0 } ?? ""
+        }
         button?.setAccessibilityLabel(s.spoken)
     }
 }
 
 // MARK: - A picture
 
-/// `--render-icon OUT.png`: the icon at each state (no numbers, 12%, 46%, 68%, 88%, full with its countdown) on a dark
-/// and a light menu bar, at twice the size.
+/// `--render-icon OUT.png`: the icon at each state (no numbers, 12%, 46%, 68%, 88%, full with its countdown, old numbers 43 min
+/// and 3 h old with their age) on a dark and a light menu bar, at twice the size.
 enum QCStatusIconRender {
     static func write(to path: String) {
         _ = NSApplication.shared
         let now = Date()
-        func level(_ five: Double?, _ week: Double?) -> QuickChatLevel {
+        func level(_ five: Double?, _ week: Double?, ago: TimeInterval = 20) -> QuickChatLevel {
             var l = QuickChatLevel()
             l.fiveHour = five; l.fiveHourResets = five == nil ? nil : now.addingTimeInterval(102 * 60)
             l.week = week; l.weekResets = week == nil ? nil : now.addingTimeInterval(29 * 3600)
-            l.at = now.addingTimeInterval(-20)
+            l.at = now.addingTimeInterval(-ago)
             return l
         }
         let states: [QCStatusIconState] = [
@@ -175,6 +198,8 @@ enum QCStatusIconRender {
             .make(name: "Main", level: level(31, 68), signedIn: true, now: now),
             .make(name: "Main", level: level(88, 40), signedIn: true, now: now),
             .make(name: "Main", level: level(100, 52), signedIn: true, now: now),
+            .make(name: "Main", level: level(46, 24, ago: 43 * 60), signedIn: true, now: now),
+            .make(name: "Main", level: level(46, 24, ago: 3 * 3600), signedIn: true, now: now),
         ]
         let scale: CGFloat = 2, cell: CGFloat = 70, barH: CGFloat = 24
         let width = cell * CGFloat(states.count) + 40          // room for the full one's countdown
@@ -207,6 +232,9 @@ enum QCStatusIconRender {
                     if let c = s.countdown {
                         (" " + c as NSString).draw(at: NSPoint(x: r.maxX + 1, y: y + 5),
                                                    withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular), .foregroundColor: fg])
+                    } else if s.old, let age = s.age {
+                        (QCOldIcon.ageTitle(age) as NSString).draw(at: NSPoint(x: r.maxX + 1, y: y + 5),
+                                                                   withAttributes: [.font: QCOldIcon.ageFont, .foregroundColor: QCStatusIconImage.amber])
                     }
                 }
             }
