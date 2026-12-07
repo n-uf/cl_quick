@@ -404,6 +404,50 @@ check("live: a last-known block is taken over in place by a fresh answer with ba
 staleOpen.reload(aheadBlock)
 check("live: after the reload the block holds the fresh model, badges and bars in", staleOpen.model == aheadBlock && staleOpen.model.rows[0].pace == .ahead && staleOpen.model.rows.allSatisfy { $0.elapsed != nil })
 
+// ── old numbers' words (QCOldNumbers: cl_audit's StatusRecord.swift OldNumbers, the same boundaries) ───────────────────
+let oldNoon: Date = {
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+    return cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 15, minute: 0))!         // a Saturday
+}()
+let oldUTC: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+func minsAgo(_ m: Double) -> Date { oldNoon.addingTimeInterval(-m * 60) }
+check("age words: minutes up to 59 min, then hours and minutes ('1 h 0 min', '2 h 10 min', '9 h 59 min')",
+      [0, 1, 43, 59].map(QCOldNumbers.span) == ["0 min", "1 min", "43 min", "59 min"]
+      && [60, 61, 130, 599].map(QCOldNumbers.span) == ["1 h 0 min", "1 h 1 min", "2 h 10 min", "9 h 59 min"], "\([0, 59, 60, 130, 599].map(QCOldNumbers.span))")
+check("age words: from 10 h the hours alone ('10 h', '14 h', '23 h'), from a day the days ('1 d', '2 d')",
+      [600, 614, 839, 1439].map(QCOldNumbers.span) == ["10 h", "10 h", "13 h", "23 h"] && [840].map(QCOldNumbers.span) == ["14 h"]
+      && [1440, 1500, 2879, 2880, 3000].map(QCOldNumbers.span) == ["1 d", "1 d", "1 d", "2 d", "2 d"], "\([600, 840, 1439, 1440, 2880].map(QCOldNumbers.span))")
+check("age words: a span below nothing reads 0 min", QCOldNumbers.span(-5) == "0 min")
+check("age words: the header's tag is the span and 'old' ('43 min old', '2 h 10 min old', '14 h old', '1 d old')",
+      QCOldNumbers.age(minsAgo(43), now: oldNoon) == "43 min old" && QCOldNumbers.age(minsAgo(130), now: oldNoon) == "2 h 10 min old"
+      && QCOldNumbers.age(minsAgo(14 * 60), now: oldNoon) == "14 h old" && QCOldNumbers.age(minsAgo(24 * 60), now: oldNoon) == "1 d old"
+      && QCOldNumbers.age(minsAgo(50 * 60), now: oldNoon) == "2 d old")
+check("age words: the muted line's 'ago' (under a minute 'just now')",
+      QCOldNumbers.ago(oldNoon.addingTimeInterval(-30), now: oldNoon) == "just now" && QCOldNumbers.ago(minsAgo(1), now: oldNoon) == "1 min ago"
+      && QCOldNumbers.ago(minsAgo(12), now: oldNoon) == "12 min ago" && QCOldNumbers.ago(minsAgo(130), now: oldNoon) == "2 h 10 min ago")
+check("icon age: at most three characters; minutes '43m', from an hour '3h', from a day '2d', never past '99d'",
+      QCOldNumbers.tiny(minsAgo(43), now: oldNoon) == "43m" && QCOldNumbers.tiny(minsAgo(59), now: oldNoon) == "59m" && QCOldNumbers.tiny(minsAgo(60), now: oldNoon) == "1h"
+      && QCOldNumbers.tiny(minsAgo(3 * 60 + 40), now: oldNoon) == "3h" && QCOldNumbers.tiny(minsAgo(23 * 60 + 59), now: oldNoon) == "23h"
+      && QCOldNumbers.tiny(minsAgo(24 * 60), now: oldNoon) == "1d" && QCOldNumbers.tiny(minsAgo(2 * 1440 + 5), now: oldNoon) == "2d"
+      && QCOldNumbers.tiny(minsAgo(400 * 1440), now: oldNoon) == "99d")
+check("when: today it is the time ('14:02'), within 6 days the day and time ('Fri 14:02'), before that the date ('28 Nov 14:02')",
+      QCOldNumbers.time(minsAgo(58), now: oldNoon, calendar: oldUTC) == "14:02"
+      && QCOldNumbers.time(minsAgo(1440 + 58), now: oldNoon, calendar: oldUTC) == "Fri 14:02"
+      && QCOldNumbers.time(minsAgo(7 * 1440 + 58), now: oldNoon, calendar: oldUTC) == "28 Nov 14:02",
+      "\(QCOldNumbers.time(minsAgo(58), now: oldNoon, calendar: oldUTC)) \(QCOldNumbers.time(minsAgo(1440 + 58), now: oldNoon, calendar: oldUTC)) \(QCOldNumbers.time(minsAgo(7 * 1440 + 58), now: oldNoon, calendar: oldUTC))")
+check("the muted line: 'Updated 14:02 · 12 min ago' and 'Updated 14:02 · just now'",
+      QCOldNumbers.updatedAgo(minsAgo(12), now: oldNoon, calendar: oldUTC) == "Updated 14:48 · 12 min ago"
+      && QCOldNumbers.updatedAgo(oldNoon, now: oldNoon, calendar: oldUTC) == "Updated 15:00 · just now", QCOldNumbers.updatedAgo(minsAgo(12), now: oldNoon, calendar: oldUTC))
+check("the amber line: the time, then 'the last read failed' or 'reading now…' (reading wins), or the time alone when not known; no reason is ever named",
+      QCOldNumbers.line(from: minsAgo(58), failed: true, reading: false, now: oldNoon, calendar: oldUTC) == "Numbers from 14:02 · the last read failed"
+      && QCOldNumbers.line(from: minsAgo(58), failed: false, reading: true, now: oldNoon, calendar: oldUTC) == "Numbers from 14:02 · reading now…"
+      && QCOldNumbers.line(from: minsAgo(58), failed: true, reading: true, now: oldNoon, calendar: oldUTC) == "Numbers from 14:02 · reading now…"
+      && QCOldNumbers.line(from: minsAgo(58), failed: false, reading: false, now: oldNoon, calendar: oldUTC) == "Numbers from 14:02"
+      && QCOldNumbers.line(from: nil, failed: true, reading: false, now: oldNoon, calendar: oldUTC) == "Last known numbers · the last read failed"
+      && QCOldNumbers.line(from: minsAgo(1440 + 58), failed: true, reading: false, now: oldNoon, calendar: oldUTC) == "Numbers from Fri 14:02 · the last read failed"
+      && !["busy", "internet", "next try", "sign-in"].contains { QCOldNumbers.line(from: minsAgo(58), failed: true, reading: false, now: oldNoon, calendar: oldUTC).contains($0) })
+check("the failed line: 'Last refresh failed', no reason and no next try", QCOldNumbers.failedLine == "Last refresh failed")
+
 // ── the menu's items ────────────────────────────────────────────────────────────────────────────────
 let work2 = Profile(id: "work", name: "Work", folder: "~/.claude-sample-work")
 let infos: [QCStatusMenu.Info] = [
