@@ -1859,6 +1859,9 @@ final class QuickChat {
     private var fitRetried = false
     /// The start of the last fit() try that fell short of its target (nil: the last one reached it, or none yet).
     private var fitMiss: FitTry?
+    /// The bar's height as the last fit() left it: a taller frame than this at the next fit() is growth that macOS did itself
+    /// (the content's least height rose, the top edge staying), which may have put the bottom below the visible frame.
+    private var lastFitHeight: CGFloat?
     private let hotKey = QuickChatHotKey()
     /// The shortcut: "on", or why it isn't registered; nil while it's turned off. Shown in Settings.
     private(set) var shortcutState: String?
@@ -2626,9 +2629,15 @@ final class QuickChat {
         var f = p.frame
         let top = topAnchor ?? f.maxY       // the top edge where the mode change found it
         topAnchor = nil
+        // The bar grew by itself (an opened Waiting list: the content's least height rose and macOS made the window taller at once,
+        // its top edge staying, before this ran), so its height is the content's already, but the bottom edge may be below the
+        // visible frame (over the Dock, out of reach). It goes up as far as it must, no further: the clamp below does that.
+        // Only for growth: a bar the user put low and that has not grown stays where it is.
+        let grewPast: Bool
+        if !chat, let vis, let last = lastFitHeight, f.height > last + 0.5, f.minY < vis.minY - 0.5 { grewPast = true } else { grewPast = false }
         // `start`: what this try starts from, with the content's least height (its fitting size: the window's own minimum
         // lags a change of the constraints) and ideal height; only worked out when there is something to set
-        if abs(f.height - h) > 0.5 || abs(f.maxY - top) > 0.5,
+        if abs(f.height - h) > 0.5 || abs(f.maxY - top) > 0.5 || grewPast,
            case let start = FitTry(target: h, top: top, from: f.height, least: host.fittingSize.height, ideal: host.intrinsicContentSize.height),
            start != fitMiss {
             f.size.height = h
@@ -2656,6 +2665,7 @@ final class QuickChat {
         if abs(p.frame.height - h) <= 0.5 { fitRetried = false; fitMiss = nil }
         // the chat is the user's from here on, once it really has its height (else the next change tries again)
         if chat { sizedForChat = abs(p.frame.height - h) <= 0.5 }
+        lastFitHeight = p.frame.height
         p.invalidateShadow()
     }
 
