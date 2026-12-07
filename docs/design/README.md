@@ -7,6 +7,17 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [usage-pace-harmonize-sketch.html](usage-pace-harmonize-sketch.html): make the usage menu look and behave like cl_audit's
+  (the operator thinks cl_audit's double bar is better). At real size, dark, on sample states. Today (build 890) against
+  H (recommended: cl_audit's pace look in the menu: the chip right after the name in cl_audit's shape and colours, the 3 pt
+  time bar 3 pt above the used bar; the menu needs 390 pt against about 402 today, no extra height, the row still fits:
+  3 + 3 + 5 = 11 of 16 pt) and H2 (the chip on a second line, the menu stays 308 pt but 32 pt taller), with the hard
+  cases (just reset, no reset time, 100%, old numbers). Second section: old numbers, S (recommended: cl_audit's way, hatched
+  bars, dim numbers, the amber age in the header, one amber "Numbers from 14:02 · the last read failed" line, the muted
+  "Updated 14:02 · 12 min ago" line, and the amber triangle with the age on the menu bar icon), with what cl_quick can and
+  cannot say (it does not know why a refresh failed). A table of the rules both apps share and which side moves. Ends with
+  the exact reply words (Harmonize H, Harmonize H2, Keep 890, Stale S, Keep old grey). Proposed 2026-12-06, not approved
+  yet.
 - [usage-pace-sketch.html](usage-pace-sketch.html): pace in the usage menu. Each limit (5-hour, Week) shows the share used
   but not whether you use it faster than time passes. Three looks at real size in the profile block, on three states
   (on pace, ahead of pace, room to spare): A (recommended: a thin 2 pt time bar above the thick used bar, A1 bars only,
