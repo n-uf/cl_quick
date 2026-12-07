@@ -368,7 +368,7 @@ check("hard case: 100% used: the time bar stays (how far through the wait), no b
       fullWeek.rows[1].share == "100%" && fullWeek.rows[1].elapsed != nil && fullWeek.rows[1].pace == nil && fullWeek.rows[1].text.hasPrefix("Week 100% back "), "\(fullWeek.rows[1])")
 check("hard case: 100% used: the spoken text keeps the share of the window gone and says no pace (the badge is hidden)",
       fullWeek.rows[1].spoken.contains("% of the window gone") && !fullWeek.rows[1].spoken.contains("pace") && !fullWeek.rows[1].spoken.contains("room to spare")
-      && QCPace.spoken(used: 100, elapsed: 20, stale: false) == "20% of the window gone" && QCPace.spoken(used: 2, elapsed: 0.7, stale: false) == "0% of the window gone",
+      && QCPace.spoken(used: 100, elapsed: 20, stale: false) == "20% of the window gone" && QCPace.spoken(used: 2, elapsed: 0.4, stale: false) == "0% of the window gone",
       fullWeek.rows[1].spoken)
 check("hard case: a window that has reset since shows no time bar for its dash", weekOnly.rows[0].p == nil && weekOnly.rows[0].elapsed == nil && weekOnly.rows[0].pace == nil)
 // the menu builds its rows with the time it is given, so opening it again later moves the bar on
