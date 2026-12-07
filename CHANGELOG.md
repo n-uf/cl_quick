@@ -190,10 +190,11 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   on."); it doesn't and the note says so ("Still not allowed", or "It's on" when only this running copy has to be
   reopened) with a Reopen cl_quick key. Reopen lets the Quick chat shortcut go first, and the new copy takes it once the old one has quit.
 
-- **Waiting on you: an opened list always fits on the screen; the chat moves up if it has to.** On the bar, low on the screen
+- **Waiting on you: an opened list always fits on the screen; the bar moves up if it has to.** On the bar, low on the screen
   (where it first opens), an opened list grew down past the visible frame, behind the Dock, with rows out of reach. The bar now
   moves up just as far as it must to stay on the screen (never further, and a bar you put somewhere with room to spare keeps its
-  place), and on a short screen the list is cut to the room that is left and scrolls.
+  place). Where the bar with its list is taller than the screen (a short screen, a long draft, a row of pictures), the list is
+  cut to the room that is left and scrolls, and it is made again when the bar goes to another display.
 
 ## 26.11.2 — 2026-11-30
 
