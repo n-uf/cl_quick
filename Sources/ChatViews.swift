@@ -82,14 +82,12 @@ struct QCBar: View {
 
     /// The least the open list is cut to on a short screen (a page of rows shows; the rest scrolls).
     static let leastListHeight: CGFloat = 120
-    /// What the bar needs besides its open list (the strip, the field box and the keys row, with some slack for a line or two more).
-    static let barBesidesList: CGFloat = 190
 
-    /// The open list's height on a screen whose visible frame is `visible` tall (nil: no screen known): as tall as it is made to be,
-    /// less where the bar with it would not fit the screen; it scrolls. (The bar itself moves up to stay on the screen: QuickChat.fit.)
-    static func listHeight(visible: CGFloat?) -> CGFloat {
-        guard let visible else { return waitingListHeight }
-        return max(leastListHeight, min(waitingListHeight, visible - barBesidesList))
+    /// The open list's height: as tall as it is made to be, or the height QuickChat.fit cut it to (`cap`) because the bar, with
+    /// whatever else it holds (a draft's lines, a row of pictures), would not fit the screen; it scrolls. The bar itself moves up
+    /// to stay on the screen (QuickChat.fit).
+    static func listHeight(cap: CGFloat?) -> CGFloat {
+        min(waitingListHeight, max(leastListHeight, cap ?? waitingListHeight))
     }
 
     var body: some View {
@@ -107,8 +105,11 @@ struct QCBar: View {
             if let note = model.imageNote { QCNote(text: note) }
             // what waits for the person: nothing waits, nothing is drawn
             if !waiting.rows.isEmpty || waiting.notice != nil {
-                waitingSection(model: model, waiting: waiting, listHeight: Self.listHeight(visible: QuickChat.shared.lightboxVisible?.height),
-                               onExpandedChange: { _ in }, state: Self.listStart)
+                waitingSection(model: model, waiting: waiting, listHeight: Self.listHeight(cap: model.waitingListCap),
+                               onExpandedChange: { [model] open in
+                                   model.waitingListOpen = open
+                                   if !open, model.waitingListCap != nil { model.waitingListCap = nil }     // closed: the next opening starts from the full height
+                               }, state: Self.listStart)
             }
             QCAttachRow(model: model)
             QCField(model: model, placeholder: "Ask anything", size: 15, grows: true)

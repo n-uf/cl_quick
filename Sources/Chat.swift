@@ -354,6 +354,11 @@ final class QuickChatModel: ObservableObject {
     @Published var knownModels: [QuickChatModelChoice: String] = [:]
     /// Asks the field to take the keyboard.
     @Published var focusTick = 0
+    /// The Waiting list is open on the bar (QCBar says so as it opens and closes).
+    var waitingListOpen = false
+    /// The height the open Waiting list on the bar is cut to, because the bar with it would not fit the screen (QuickChat.fit sets it, the
+    /// list closing or the panel changing screen clears it); nil: the list is as tall as it is made to be.
+    @Published var waitingListCap: CGFloat?
     /// The chat's text changed: the window keeps the end in view when it is following (ChatScroll.swift).
     @Published var scrollTick = 0
     /// A message was sent (or asked again, or the chat was cleared): the window jumps to the end and follows.
@@ -1861,7 +1866,7 @@ final class QuickChat {
     private var fitMiss: FitTry?
     /// The bar's height as the last fit() left it: a taller frame than this at the next fit() is growth that macOS did itself
     /// (the content's least height rose, the top edge staying), which may have put the bottom below the visible frame.
-    private var lastFitHeight: CGFloat?
+    private(set) var lastFitHeight: CGFloat?
     private let hotKey = QuickChatHotKey()
     /// The shortcut: "on", or why it isn't registered; nil while it's turned off. Shown in Settings.
     private(set) var shortcutState: String?
@@ -2625,7 +2630,16 @@ final class QuickChat {
             h = natural + barExtra
         }
         var clamped = false                 // h is the screen's, not the content's or the user's: no retry for that
-        if let vis, h > vis.height { h = vis.height; clamped = true }
+        if let vis, h > vis.height {
+            // the open Waiting list is the part of the bar that gives: it is cut by what is over (never under its least) and scrolls;
+            // the bar draws it shorter, its content changes, and fit() runs again
+            if !chat, model.waitingListOpen {
+                let used = min(QCBar.waitingListHeight, model.waitingListCap ?? .infinity)
+                let cut = max(QCBar.leastListHeight, used - (h - vis.height))
+                if cut < used - 0.5 { model.waitingListCap = cut }
+            }
+            h = vis.height; clamped = true
+        }
         var f = p.frame
         let top = topAnchor ?? f.maxY       // the top edge where the mode change found it
         topAnchor = nil
@@ -2724,6 +2738,7 @@ final class QuickChat {
     /// After the user sized it: an edge dragged past the screen's visible frame (under the menu bar, over the Dock, off a
     /// side) leaves the panel back inside it, no larger than that frame.
     private func keepOnScreen(_ p: NSPanel) {
+        defer { lastFitHeight = p.frame.height }      // the size the user (or the lightbox's close) left is the one fit() compares growth with
         guard let vis = visibleFrame(of: p) else { return }
         var f = p.frame
         let top = f.maxY
@@ -2779,8 +2794,17 @@ final class QuickChat {
     /// The content laid out as it is now (a state change that hides the chat is taken before the panel is sized).
     func flushContent() { host?.layoutSubtreeIfNeeded() }
 
-    /// The visible frame of the screen the panel is on, while a lightbox could be sized in it (nil: no panel).
+    /// The visible frame of the screen the panel is on (the main one when it is on none; QCQuiet's stand-in in checks; nil: no panel).
+    /// What the lightbox is sized in, what a live resize of it is held to, and what the bar's open Waiting list is made to fit.
     var lightboxVisible: NSRect? { panel.flatMap { visibleFrame(of: $0) } }
+
+    /// The panel is on another screen now (the panel's delegate): an open Waiting list on the bar is made again for the room it has
+    /// there (cut by fit() if the bar would not fit, as tall as it is made to be when it does).
+    func screenChanged() {
+        guard panel != nil else { return }
+        if model.waitingListCap != nil { model.waitingListCap = nil }
+        fit()
+    }
 
     /// The lightbox opens (`open`) or closes. Open (and again at each zoom step, or for another picture while it is up): the
     /// panel's frame follows the picture as `ask` says it is shown now (QCViewerLayout.panelSize, frame): from the frame the
@@ -2863,6 +2887,7 @@ final class QuickChat {
 
     /// On opening: the size held to the screen it's on (a smaller display than last time).
     private func clampToScreen(_ p: NSPanel) {
+        defer { lastFitHeight = p.frame.height }
         guard let vis = visibleFrame(of: p) else { return }
         var f = p.frame
         let w = min(f.width, vis.width), h = min(f.height, vis.height)
@@ -2954,6 +2979,8 @@ final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
     /// The panel was moved while the lightbox is up (a drag by its strip, or the window server's): the lightbox grows it from
     /// where it is now, on the screen it is on (QuickChat.lightboxMoved). A frame the lightbox set itself is no move.
     func windowDidMove(_ notification: Notification) { QuickChat.shared.lightboxMoved() }
+    /// The panel went to another display: the bar's open Waiting list is sized for that screen (QuickChat.screenChanged).
+    func windowDidChangeScreen(_ notification: Notification) { QuickChat.shared.screenChanged() }
     /// The user is sizing the panel while the lightbox is up: the zoom fills the new surface from the window's own size, at
     /// every step of the drag (the overlay is laid out by SwiftUI a turn later, so its own size would lag the drag).
     func windowDidResize(_ notification: Notification) {
