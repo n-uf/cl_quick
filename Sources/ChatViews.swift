@@ -55,8 +55,9 @@ struct QuickChatRoot: View {
 /// "Waiting on you" for the chat and the bar: what the module's section shows and does, wired to the waiting model (the one place
 /// that does, so the two hosts say the same). `listHeight`: nil, the list takes all the room it is given (the chat); else its height.
 func waitingSection(model: QuickChatModel, waiting: WaitingModel, listHeight: CGFloat?, onExpandedChange: @escaping (Bool) -> Void,
+                    state: WaitingListState = WaitingListState(),
                     onClear: ((String) -> Void)? = nil, onClearAll: (([String]) -> Void)? = nil) -> WaitingSectionView {
-    WaitingSectionView(strip: waiting.strip, rows: waiting.rows,
+    WaitingSectionView(strip: waiting.strip, rows: waiting.rows, state: state,
                        onOpen: { waiting.open($0) },
                        onAllow: { id, digest in waiting.allow(id, digest: digest) },
                        onDeny: { id, digest in waiting.deny(id, digest: digest) },
@@ -75,6 +76,21 @@ struct QCBar: View {
 
     /// The open list's height on the bar: the chat's first height less its header, the strip and the field box.
     static let waitingListHeight: CGFloat = QuickChatRoot.windowHeight - QCSpace.header - 190
+    /// What the list starts as when the section appears (the checks: a click can't be sent to the panel without making this program
+    /// the active app, so a check starts the list open; the app always starts it closed).
+    static var listStart = WaitingListState()
+
+    /// The least the open list is cut to on a short screen (a page of rows shows; the rest scrolls).
+    static let leastListHeight: CGFloat = 120
+    /// What the bar needs besides its open list (the strip, the field box and the keys row, with some slack for a line or two more).
+    static let barBesidesList: CGFloat = 190
+
+    /// The open list's height on a screen whose visible frame is `visible` tall (nil: no screen known): as tall as it is made to be,
+    /// less where the bar with it would not fit the screen; it scrolls. (The bar itself moves up to stay on the screen: QuickChat.fit.)
+    static func listHeight(visible: CGFloat?) -> CGFloat {
+        guard let visible else { return waitingListHeight }
+        return max(leastListHeight, min(waitingListHeight, visible - barBesidesList))
+    }
 
     var body: some View {
         // the field box on its own: the same text size and rows as in the window, with the window's corners
@@ -91,7 +107,8 @@ struct QCBar: View {
             if let note = model.imageNote { QCNote(text: note) }
             // what waits for the person: nothing waits, nothing is drawn
             if !waiting.rows.isEmpty || waiting.notice != nil {
-                waitingSection(model: model, waiting: waiting, listHeight: Self.waitingListHeight) { _ in }
+                waitingSection(model: model, waiting: waiting, listHeight: Self.listHeight(visible: QuickChat.shared.lightboxVisible?.height),
+                               onExpandedChange: { _ in }, state: Self.listStart)
             }
             QCAttachRow(model: model)
             QCField(model: model, placeholder: "Ask anything", size: 15, grows: true)
