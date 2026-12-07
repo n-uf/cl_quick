@@ -52,7 +52,7 @@ enum QCPace {
         return elapsed >= sayingFrom
     }
 
-    /// The pace the menu's badge shows after the time to the reset, in every state (ahead of pace, on pace, room to spare): nil
+    /// The pace the menu's chip shows right after the limit's name, in every state (ahead of pace, on pace, room to spare): nil
     /// for a window not yet 1% gone, no reset time, an old number, and at 100% used (the time to the reset is what matters then).
     static func shown(used: Double?, elapsed: Double?, stale: Bool) -> Verdict? {
         guard says(used: used, elapsed: elapsed, stale: stale), let used, let elapsed, used.rounded() < 100 else { return nil }
@@ -60,11 +60,12 @@ enum QCPace {
     }
 
     /// What VoiceOver adds to a row: "41% of the window gone, on pace" (all three words, the pace only where the badge shows it:
-    /// not under 1% gone, not at 100% used); the share of the window alone ("0% of the window gone", rounded down, or "70% of the
-    /// window gone" at 100% used) otherwise; nothing without a reset time or for an old number.
+    /// not under 1% gone, not at 100% used); the share of the window alone ("0% of the window gone", or "70% of the
+    /// window gone" at 100% used) otherwise; nothing without a reset time or for an old number. The share is rounded to the nearest
+    /// whole percent, as cl_audit's TimeGoneWords.gone does (the same words in both apps).
     static func spoken(used: Double?, elapsed: Double?, stale: Bool) -> String? {
         guard !stale, let elapsed else { return nil }
-        let gone = "\(Int((elapsed + 1e-9).rounded(.down)))% of the window gone"
+        let gone = "\(Int(elapsed.rounded()))% of the window gone"
         guard let pace = shown(used: used, elapsed: elapsed, stale: stale) else { return gone }
         return gone + ", " + pace.words
     }

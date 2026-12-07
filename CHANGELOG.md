@@ -18,7 +18,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   hatched with dimmed percentages, the pace bar and chip go, and one amber line says "Numbers from 14:02 · the last read
   failed" (or "reading now…"). A full limit reads "Week full · 2 h 10 min old". The menu does not change height when an
   answer arrives. In the menu bar an amber warning triangle replaces the chat bubble with the age beside it ("43m", "3h",
-  "2d"), and VoiceOver says "43 min old". Acting on a session still waits only 5 minutes.
+  "2d"), and VoiceOver says "43 min old". Nothing acts on numbers more than 5 minutes old (no full-limit notice, no Ask on …
+  or switch offer); the 30 minutes only change how they look. Settings' limit bars lose their colours at the same 30 minutes.
 
 - **Waiting on you: Open on a Claude app session goes to that session in the Claude app.** It used to bring the app forward on
   whatever it showed. If the app doesn't have the session, or it is archived there, the app still comes forward and a short note

@@ -111,6 +111,10 @@ struct QCMenuProfile: Equatable {
     /// `updated` says a read is under way ("· reading now…"); `idleUpdated` is what it says otherwise.
     var reading = false
     var idleUpdated: String? = nil
+    /// When the numbers shown were read, and whether the last try to read them ended with no answer after that: what
+    /// `idleUpdated` is made from (`readEnded` makes it again).
+    var readAt: Date? = nil
+    var failed = false
     /// The menu gives this profile "Use a week reset…" under its bars: the account in use is signed in and the numbers
     /// shown (last known ones too) say what the kit's WeekReset.wanted says: the week at 95% or more (as shown, rounded), or
     /// a limit on the week (or one that names no window) holds the account back; a 5-hour limit alone doesn't count (a weekly
@@ -174,10 +178,20 @@ struct QCMenuProfile: Equatable {
     /// The same block, no longer saying a read is under way: "Reading now…" back to "No usage yet", "Numbers from 14:02 · reading
     /// now…" back to what it says otherwise. What an open menu shows when the read ended with an answer that changes the block's
     /// height (the numbers then wait for the next time it opens; the words mustn't say it is still reading).
-    var notReading: QCMenuProfile {
+    var notReading: QCMenuProfile { readEnded(failed: failed) }
+
+    /// `notReading`, saying of the last try what is known now (`failed`: it ended with no answer): the amber line is made again
+    /// from the time the numbers were read, so a read that ended with an answer doesn't leave "the last read failed" showing
+    /// from the try before.
+    func readEnded(failed now: Bool) -> QCMenuProfile {
         var m = self
         if m.noUsageText == Self.readingWords { m.noUsageText = Self.noUsageWords }
-        if m.reading { m.reading = false; m.updated = m.idleUpdated }
+        if m.reading {
+            m.reading = false
+            m.failed = now
+            m.updated = QCOldNumbers.line(from: m.readAt, failed: now, reading: false)
+            m.idleUpdated = m.updated
+        }
         return m
     }
 
@@ -252,7 +266,7 @@ struct QCMenuProfile: Equatable {
                              oldAge: isOld ? readAt.map { QCOldNumbers.age($0, now: now) } : nil,
                              updatedTime: isOld ? readAt.map { QCOldNumbers.time($0, now: now) } : nil,
                              failedLine: shown && !old && failed && updated != nil ? QCOldNumbers.failedLine : nil,
-                             reading: isOld && reading, idleUpdated: idle, offersReset: offersReset)
+                             reading: isOld && reading, idleUpdated: idle, readAt: readAt, failed: failed, offersReset: offersReset)
     }
 }
 
@@ -287,6 +301,8 @@ final class QCMenuUsageBlock: NSView {
     static let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
     static let noteFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     static let accountFont = NSFont.systemFont(ofSize: 11)
+    /// The time inside the amber line ("14:02") is drawn in this, a little brighter than the words around it.
+    static let timeFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     static let rowFont = NSFont.systemFont(ofSize: 11)
     static let shareFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
     static let resetFont = NSFont.systemFont(ofSize: 10.5)
@@ -329,6 +345,13 @@ final class QCMenuUsageBlock: NSView {
     /// Where the bars start: after the name column.
     static let barX = padX + nameColumn + colGap
 
+    /// The amber line's pieces as they are drawn: the words before the time, the time (semibold), the words after it.
+    static func amberPieces(_ m: QCMenuProfile) -> [(text: String, font: NSFont, isTime: Bool)] {
+        guard let updated = m.updated else { return [] }
+        guard let t = m.updatedTime, let r = updated.range(of: t) else { return [(updated, accountFont, false)] }
+        return [(String(updated[..<r.lowerBound]), accountFont, false), (t, timeFont, true), (String(updated[r.upperBound...]), accountFont, false)]
+    }
+
     /// The least width that shows it all (nothing is cut): the widest of the header, the account line, the rows, the note.
     static func width(_ m: QCMenuProfile) -> CGFloat {
         let head = padX + textGap + w(m.title, titleFont) + (m.headNote.map { 16 + w($0, noteFont) } ?? 0) + padX
@@ -338,8 +361,9 @@ final class QCMenuUsageBlock: NSView {
         case .problem(let words): account = padX + textGap + w(words, accountFont) + padX
         }
         let rows = m.rows.isEmpty ? 0 : barX + barW + colGap + shareW + colGap + resetColumn(m) + padX
-        // (the amber line has a dot before it, as the account line has its lamp, and the account line's size of type)
-        let note = max(m.updated.map { m.old ? padX + textGap + w($0, accountFont) + padX : padX + w($0, resetFont) + padX } ?? 0,
+        // (the amber line has a dot before it, as the account line has its lamp, and the account line's size of type, its time semibold)
+        let amber = amberPieces(m).reduce(CGFloat(0)) { $0 + w($1.text, $1.font) }
+        let note = max(m.updated.map { m.old ? padX + textGap + amber + padX : padX + w($0, resetFont) + padX } ?? 0,
                        m.failedLine.map { padX + w($0, resetFont) + padX } ?? 0,
                        m.noUsage ? padX + w(m.noUsageText, accountFont) + padX : 0)
         return max(minWidth, head, account, rows, note)
@@ -407,7 +431,7 @@ final class QCMenuUsageBlock: NSView {
         super.viewDidMoveToWindow()
         guard window != nil, let provider else { watch = nil; return }
         // the store says it will change before it has: read it once it has. A read that ends with no answer changes no
-        // numbers, only "Reading now…" back to "Last known …": the refresher says so.
+        // numbers, only "Reading now…" / "· reading now…" back to what the block said before, and perhaps "the last read failed": the refresher says so.
         watch = ProfileStore.shared.$levels.map { _ in () }.merge(with: QCMenuUsageRefresher.shared.changed).sink { [weak self] _ in
             DispatchQueue.main.async { guard let self else { return }; self.reload(provider()) }
         }
@@ -417,9 +441,11 @@ final class QCMenuUsageBlock: NSView {
     /// and it still fits the width the menu gave it (a header note that grew would be cut). A fresh answer that takes a
     /// "Last refresh failed" line away is taken too: the block keeps its height, the line's room blank (QCMenuProfile.fits).
     /// An answer that changes the height waits for the next time the menu opens, but once the read is over the block
-    /// stops saying "Reading now…" (QCMenuProfile.notReading).
+    /// stops saying "Reading now…" (QCMenuProfile.readEnded), and says of the last try what the new numbers' block says: an
+    /// answer that arrived clears "the last read failed". The same when the new block is too wide for the menu.
     func reload(_ m: QCMenuProfile) {
-        let next = m.fits(in: model) ? m : m.isReading ? model : model.notReading
+        let takes = m.fits(in: model) && Self.width(m) <= frame.width
+        let next = takes ? m : m.isReading ? model : model.readEnded(failed: m.failed)
         guard next != model, Self.width(next) <= frame.width else { return }
         model = next
         needsDisplay = true
@@ -469,19 +495,10 @@ final class QCMenuUsageBlock: NSView {
     private func oldLine(_ m: QCMenuProfile, midY: CGFloat) {
         let c = QCOldLook.line(dark: QCMenuLook.dark)
         lamp(c.dot, glow: true, midY: midY)
-        guard let updated = m.updated else { return }
         var x = Self.padX + Self.textGap
-        func put(_ s: String, _ font: NSFont, _ color: NSColor) {
-            guard !s.isEmpty else { return }
-            Self.drawText(s, font, color, x: x, midY: midY)
-            x += (s as NSString).size(withAttributes: [.font: font]).width
-        }
-        if let t = m.updatedTime, let r = updated.range(of: t) {
-            put(String(updated[..<r.lowerBound]), Self.accountFont, c.text)
-            put(t, NSFont.systemFont(ofSize: 11, weight: .semibold), c.time)
-            put(String(updated[r.upperBound...]), Self.accountFont, c.text)
-        } else {
-            put(updated, Self.accountFont, c.text)
+        for piece in Self.amberPieces(m) where !piece.text.isEmpty {
+            Self.drawText(piece.text, piece.font, piece.isTime ? c.time : c.text, x: x, midY: midY)
+            x += (piece.text as NSString).size(withAttributes: [.font: piece.font]).width
         }
     }
 

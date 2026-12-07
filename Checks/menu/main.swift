@@ -332,6 +332,9 @@ check("shown: a stale reading, no reset time or no number shows none", QCPace.sh
 check("spoken: the share of the window gone and the pace, in cl_audit's words",
       QCPace.spoken(used: 38, elapsed: 41, stale: false) == "41% of the window gone, on pace" && QCPace.spoken(used: 72, elapsed: 35, stale: false) == "35% of the window gone, ahead of pace"
       && QCPace.spoken(used: 12, elapsed: 60, stale: false) == "60% of the window gone, room to spare")
+check("spoken: the share gone is rounded to the nearest percent, as cl_audit's TimeGoneWords.gone does (41.4 → 41, 41.6 → 42, 0.4 → 0, 99.6 → 100)",
+      QCPace.spoken(used: 38, elapsed: 41.4, stale: false) == "41% of the window gone, on pace" && QCPace.spoken(used: 38, elapsed: 41.6, stale: false) == "42% of the window gone, on pace"
+      && QCPace.spoken(used: 2, elapsed: 0.4, stale: false) == "0% of the window gone" && QCPace.spoken(used: 2, elapsed: 99.6, stale: false)?.hasPrefix("100% of the window gone") == true)
 check("spoken: a window just begun says how much has gone and no pace; an old number or no reset time says nothing",
       QCPace.spoken(used: 2, elapsed: 0, stale: false) == "0% of the window gone" && QCPace.spoken(used: 72, elapsed: 35, stale: true) == nil && QCPace.spoken(used: 72, elapsed: nil, stale: false) == nil)
 
@@ -574,6 +577,28 @@ let liveOldFail = QCMenuUsageBlock(o43Reading) {}
 liveOldFail.reload(o43)
 check("live: a read that ends with no answer on old numbers: 'Numbers from … · the last read failed' in place of 'reading now…', the same height",
       liveOldFail.model.updated == o43.updated && !liveOldFail.model.reading && liveOldFail.frame.height == QCMenuUsageBlock.height(rich))
+// a read that ends with an answer which changes the height: the old line stops saying the last read failed (made again from what is
+// known now, not restored from before the read)
+let liveGone = QCMenuUsageBlock(o43Reading) {}
+let liveGoneHeight = liveGone.frame.height
+liveGone.reload(make(level(five: nil, week: 20, ago: 1)))
+check("live: an answer that changes the height leaves old numbers waiting, no longer 'reading now…' and no longer 'the last read failed'",
+      liveGone.model.old && liveGone.model.rows.count == 2 && !liveGone.model.reading && liveGone.model.updated == from(43 * 60) && liveGone.model.updated?.contains("failed") == false
+      && liveGone.frame.height == liveGoneHeight, "\(liveGone.model.lines)")
+// …and the same when the new block is too wide for the menu (the width guard): the reading words still go
+let wideProfile = Profile(id: "main", name: String(repeating: "Wide ", count: 14), folder: "~/.claude-sample-main")
+let liveWide = QCMenuUsageBlock(o43Reading) {}
+let wideModel = make(old43, profile: wideProfile)
+liveWide.reload(wideModel)
+check("live: a block too wide for the menu is not taken, but 'reading now…' still goes (and what is known of the last try is said)",
+      QCMenuUsageBlock.width(wideModel) > liveWide.frame.width && liveWide.model.title == o43.title && !liveWide.model.reading && liveWide.model.updated == from(43 * 60), "\(liveWide.model.lines)")
+// the amber line's time is measured as it is drawn: semibold
+let pieces = QCMenuUsageBlock.amberPieces(o43)
+let piecesWidth: CGFloat = pieces.map { (p: (text: String, font: NSFont, isTime: Bool)) -> CGFloat in (p.text as NSString).size(withAttributes: [.font: p.font]).width }.reduce(0, +)
+let regularWidth: CGFloat = ((o43.updated ?? "") as NSString).size(withAttributes: [.font: QCMenuUsageBlock.accountFont]).width
+check("amber line: the words before and after the time regular, the time semibold, together the line; measured so (a hair wider than all regular)",
+      pieces.map(\.text).joined() == o43.updated && pieces.count == 3 && pieces[1].isTime && pieces[1].font == QCMenuUsageBlock.timeFont && piecesWidth > regularWidth,
+      "\(pieces.map(\.text)) \(piecesWidth) \(regularWidth)")
 // the picture (drawn into a bitmap: nothing is shown or heard); the look's constants
 for m in [o43, o43Reading, o26, s5, recentFailed, atEdge, pastEdge] {
     let v = QCMenuUsageBlock(m, pick: {})
