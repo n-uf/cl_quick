@@ -754,6 +754,13 @@ final class WaitingModel: ObservableObject {
         }
     }
 
+    /// What the strip and the list draw, set by hand (the checks: the bar and the chat draw these rows, with no board behind them).
+    /// Main thread; the next real look at the boards (`merged` changing) replaces them.
+    func drawForChecks(rows: [WaitingRowValue], strip: WaitingStripValue) {
+        self.rows = rows
+        self.strip = strip
+    }
+
     /// What the views would draw (waited for).
     var snapshot: (rows: [WaitingRowValue], strip: WaitingStripValue) { q.sync { (merged.rows, merged.strip) } }
     var setupSnapshot: [String: WaitingSetupValue] { q.sync { setupValues } }

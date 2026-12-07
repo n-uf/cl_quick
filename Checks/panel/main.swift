@@ -6092,6 +6092,9 @@ func screenshotChecks() {
 }
 screenshotChecks()
 
+// ── an opened Waiting list always fits on the screen (Checks/panel/listfit.swift) ──────────────────────────────────────────────
+MainActor.assumeIsolated { listFitChecks() }
+
 CheckQuiet.verify("at the end")
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
 // a changed count is only a NOTE
