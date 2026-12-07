@@ -132,12 +132,19 @@ folder… (it must be a signed-in Claude Code folder), or "A new account, in a n
 Besides Quick chat, Settings… and Quit, the menu bar icon's menu has a block for each profile, drawn as cl_audit's menu
 draws it: the profile's name with a dot in the colour of its fuller limit, the account in use with a green lamp
 (`<address> · in use`, the address blurred until the pointer is on it), two bars, **5-hour** and **Week**, in green,
-amber and red by level, each with its share and the time to its reset ("13% in 1h 5m"), and how old the numbers are
-("Updated just now"). Numbers count as the account's state for 5 minutes: older ones are grey however old, as "Last
-known 3 h ago", with no full limit (but one whose reset is still ahead), and a window that has reset since shows "–".
+amber and red by level, each with its share and the time to its reset ("13% in 1h 5m"). Right after a limit's name a
+chip says whether you are ahead of pace ("ahead of pace" red, "on pace" grey, "room to spare" green, as in cl_audit), over a
+thin bar that shows how much of the window has passed; a limit with no known reset time, or old numbers, has neither.
+A muted line says when the numbers were read ("Updated 14:02 · 12 min ago"), with "Last refresh failed" when the last try
+got no answer. Numbers count as the account's state for 5 minutes (the chat acts only on those) and look as they are until
+they are **old**, more than 30 minutes: then the header shows their age in amber ("43 min old", "14 h old", "1 d old"),
+the bars are hatched with dimmed percentages (no pace bar or chip), and one amber line says "Numbers from 14:02 · the last
+read failed" or "· reading now…" (with the day when it isn't today). Old numbers never show a full limit as full now, except
+one whose reset is still ahead ("Week full · 2 h 10 min old"), and a window that has reset since shows "–". Settings'
+limit bars lose their colours at the same 30 minutes.
 As the menu opens, cl_quick asks Claude Code for fresh ones (its `get_usage`; nothing goes to a model), and meanwhile
-the line says "Reading now… · last known 3 h ago"; the answer replaces the grey bars while the menu is open. The chat
-acts only on fresh ones (no full-limit notice, Ask on … or switch offer on old numbers). A click on a block opens the quick chat on that profile. Only the account in use shows usage;
+the amber line says "reading now…"; the answer replaces the numbers while the menu is open, and the menu keeps its height.
+The chat acts only on fresh ones (no full-limit notice, Ask on … or switch offer on numbers over 5 minutes old). A click on a block opens the quick chat on that profile. Only the account in use shows usage;
 a profile with no numbers yet says "No usage yet" ("Reading now…" while they are asked for). A profile's standby accounts are rows in its group, under the
 account in use and its bars: dimmed, with a hollow lamp, the address (blurred until the row is highlighted) and
 "· standby", and no usage. Point at one and it is highlighted, the address turns sharp and a quiet **Switch…** shows at
@@ -176,8 +183,9 @@ The menu bar icon carries the usage too: the chat bubble fills from the bottom w
 or the week, whichever is closer to full) of the account in use on the default profile (the first one if none is the
 default), in the menu bar's own colour, so the amount reads from its height. It turns amber from 80%, and crimson and
 full while a limit holds the account back, with the time to its reset beside it ("1h 42m"). With no numbers (none yet,
-signed out, or every window reset since) it is a dashed outline. It shows the same numbers as the menu, last known ones
-too, and reads nothing of its own.
+signed out, or every window reset since) it is a dashed outline. It shows the same numbers as the menu and reads nothing
+of its own. When they are more than 30 minutes old (the menu's rule) an amber warning triangle takes the bubble's place,
+with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old").
 
 ## The chat
 
