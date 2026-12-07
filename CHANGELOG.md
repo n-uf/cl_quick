@@ -4,12 +4,13 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
-- **Usage menu: a thin bar above each limit shows how much of its window has passed, and a badge says whether you are ahead of
-  pace.** The 5-hour and Week rows get a 2 pt bar right above the used bar (a window counts from one reset to the next), and
-  after the time to the reset a badge: "ahead of pace" (red) when you have used 10 points more than time has passed, "on pace"
-  (grey), or "room to spare" (green), the same words and limits as cl_audit. No badge for a window that has just reset (its bar is
-  empty); neither bar nor badge for a limit with no known reset time, or numbers that are no longer fresh (and no badge at 100%, where the bar stays). VoiceOver
-  reads the share of the window gone and the pace for each row.
+- **Usage menu: a thin bar above each limit shows how much of its window has passed, and a chip next to each limit's name says
+  whether you are ahead of pace.** The 5-hour and Week rows get a 3 pt bar 3 pt above the used bar (a window counts from one
+  reset to the next), and right after the limit's name a chip: "ahead of pace" (red) when you have used 10 points more than time
+  has passed, "on pace" (grey), or "room to spare" (green), the same words, limits and look as cl_audit. The name column holds the
+  widest name and the widest chip in every row, so the bars line up and the menu keeps its width (about 390 pt). No chip for a
+  window that has just reset (its bar is empty); neither bar nor chip for a limit with no known reset time, or numbers that are
+  no longer fresh (and no chip at 100%, where the bar stays). VoiceOver reads the share of the window gone and the pace for each row.
 
 - **Waiting on you: Open on a Claude app session goes to that session in the Claude app.** It used to bring the app forward on
   whatever it showed. If the app doesn't have the session, or it is archived there, the app still comes forward and a short note

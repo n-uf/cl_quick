@@ -46,7 +46,7 @@ func make(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInP
 // ── the words of a block ───────────────────────────────────────────────────────────────────────────
 let rich = make(level(five: 13, week: 88))
 check("lines: header, account in use (masked), the two bars' words, how old", rich.lines == [
-    "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour 13% in 1h 5m room to spare", "Week 88% in 1d 5h on pace", "Updated just now"], "\(rich.lines)")
+    "Claude Main", AddressText.mask(mainAddress) + " · in use", "5-hour room to spare 13% in 1h 5m", "Week on pace 88% in 1d 5h", "Updated just now"], "\(rich.lines)")
 check("rows: 13% and 88% with the time to each reset", rich.rows.map(\.share) == ["13%", "88%"] && rich.rows.map(\.resets) == ["in 1h 5m", "in 1d 5h"])
 check("colours: 13% green, 88% red (cl_audit's scale)", rich.rows[0].colour == LevelInk.green && rich.rows[1].colour == LevelInk.red)
 check("colours: amber from 50%, red from 80%, crimson from 95%",
@@ -290,15 +290,15 @@ check("spoken: a window just begun says how much has gone and no pace; an old nu
 // the rows of a block: the three sample states of the sketch (usage-pace-sketch.html), by the time left to each reset
 let aheadBlock = make(level(five: 72, fiveIn: 3.25 * 3600, week: 40, weekIn: 4 * 86400 + 3600))
 check("a row: 72% used with 35% gone is ahead of pace, its words end with the badge's and it speaks both",
-      near(aheadBlock.rows[0].elapsed, 35) && aheadBlock.rows[0].pace == .ahead && aheadBlock.rows[0].text == "5-hour 72% in 3h 15m ahead of pace"
+      near(aheadBlock.rows[0].elapsed, 35) && aheadBlock.rows[0].pace == .ahead && aheadBlock.rows[0].text == "5-hour ahead of pace 72% in 3h 15m"
       && aheadBlock.rows[0].spoken == "5-hour 72% in 3h 15m, 35% of the window gone, ahead of pace", "\(aheadBlock.rows[0])")
 check("a row: the week at 40% with 42% gone is on pace and the badge says so",
-      aheadBlock.rows[1].pace == .onPace && aheadBlock.rows[1].text.hasSuffix(" on pace") && aheadBlock.rows[1].spoken.hasSuffix("% of the window gone, on pace"), "\(aheadBlock.rows[1])")
+      aheadBlock.rows[1].pace == .onPace && aheadBlock.rows[1].text.hasPrefix("Week on pace ") && aheadBlock.rows[1].spoken.hasSuffix("% of the window gone, on pace"), "\(aheadBlock.rows[1])")
 let spareBlock = make(level(five: 8, fiveIn: 2.75 * 3600, week: 12, weekIn: 2 * 86400 + 19 * 3600))
-check("a row: the week at 12% with 60% gone has room to spare", spareBlock.rows[1].pace == .roomToSpare && spareBlock.rows[1].text.hasSuffix(" room to spare") && near(spareBlock.rows[1].elapsed, 100 * (1 - (2 * 86400 + 19 * 3600) / weekW)))
+check("a row: the week at 12% with 60% gone has room to spare", spareBlock.rows[1].pace == .roomToSpare && spareBlock.rows[1].text.hasPrefix("Week room to spare ") && near(spareBlock.rows[1].elapsed, 100 * (1 - (2 * 86400 + 19 * 3600) / weekW)))
 check("the block's spoken text has each row's window and pace; the shown lines are the visible words only",
       aheadBlock.spoken.contains("35% of the window gone, ahead of pace") && aheadBlock.spoken.contains("of the window gone, on pace")
-      && !aheadBlock.lines.joined().contains("of the window gone") && aheadBlock.lines.contains("5-hour 72% in 3h 15m ahead of pace"), aheadBlock.spoken)
+      && !aheadBlock.lines.joined().contains("of the window gone") && aheadBlock.lines.contains("5-hour ahead of pace 72% in 3h 15m"), aheadBlock.spoken)
 // the hard cases
 let justReset = make(level(five: 1, fiveIn: fiveW, week: 2, weekIn: weekW))
 check("hard case: just reset (0% gone): the time bar is empty (0), no badge, nothing but the share of the window said",
@@ -329,38 +329,73 @@ check("height: with or without a time bar and a badge, a block is as tall as eve
       QCMenuUsageBlock.height(aheadBlock) == QCMenuUsageBlock.height(rich) && QCMenuUsageBlock.height(noResetBlock) == QCMenuUsageBlock.height(rich)
       && QCMenuUsageBlock.height(staleBlock) == QCMenuUsageBlock.height(rich) && QCMenuUsageBlock.height(justReset) == QCMenuUsageBlock.height(rich)
       && aheadBlock.shape == rich.shape && QCMenuUsageBlock(aheadBlock, pick: {}).frame.height == QCMenuUsageBlock(rich, pick: {}).frame.height)
-let usedBar = NSRect(x: 68, y: 5.5, width: 110, height: 5)
+// the time bar's geometry (cl_audit's, docs/design/usage-pace-harmonize-sketch.html): 3 pt thick, 3 pt above the used bar; in a 16 pt row the
+// time bar is 0–3 and the used bar 6–11, so the row, and the menu, get no taller
+let rowTop = 100.0
+let usedBar = NSRect(x: QCMenuUsageBlock.barX, y: rowTop + QCMenuUsageBlock.barTop, width: 110, height: 5)
 let timeBar = QCPaceBar.rect(above: usedBar)
-check("time bar: 2 pt thick, 1 pt above the used bar, the same width and start, inside the 16 pt row",
-      timeBar.height == 2 && timeBar.maxY + 1 == usedBar.minY && timeBar.minX == usedBar.minX && timeBar.width == usedBar.width && timeBar.minY >= 0)
-check("badge: it fits the 16 pt row (14 pt high)", QCPaceBadge.height <= QCMenuUsageBlock.rowH && QCPaceBadge.width("ahead of pace") > QCPaceBadge.width("on pace"))
-check("badge: three tones, red on a red tint, green on a green tint, grey on a grey tint",
+check("time bar: 3 pt thick, 3 pt above the used bar, the same width and start",
+      timeBar.height == 3 && QCPaceBar.height == 3 && timeBar.maxY + 3 == usedBar.minY && QCPaceBar.gap == 3 && timeBar.minX == usedBar.minX && timeBar.width == usedBar.width)
+check("time bar: in the 16 pt row it is 0–3 and the used bar 6–11 (the used bar 0.5 pt lower than before, the menu no taller)",
+      timeBar.minY - rowTop == 0 && timeBar.maxY - rowTop == 3 && usedBar.minY - rowTop == 6 && usedBar.maxY - rowTop == 11 && usedBar.maxY - rowTop <= QCMenuUsageBlock.rowH)
+let timeBarDark = QCPaceBar.colours(dark: true)
+check("time bar: #ffffff80 on a #ffffff12 track, neutral (never a level's colour)",
+      timeBarDark.fill == NSColor(white: 1, alpha: 0x80 / 255) && timeBarDark.track == NSColor(white: 1, alpha: 0x12 / 255)
+      && QCPaceBar.colours(dark: false).fill == NSColor(white: 0, alpha: 0x80 / 255))
+check("chip: it fits the 16 pt row (14 pt high), radius 6, padding 0 6, 10.5 semibold",
+      QCPaceBadge.height <= QCMenuUsageBlock.rowH && QCPaceBadge.height == 14 && QCPaceBadge.radius == 6 && QCPaceBadge.padX == 6
+      && QCPaceBadge.font.pointSize == 10.5 && QCPaceBadge.width("ahead of pace") > QCPaceBadge.width("on pace"))
+check("chip: on pace #8e8e931f behind #ececeecc, room to spare #22c55e33 behind #22c55e, ahead of pace #ef444433 behind #ef4444",
+      QCPaceBadge.colours(.even, dark: true).tint == NSColor(srgbRed: 0x8e / 255, green: 0x8e / 255, blue: 0x93 / 255, alpha: 0x1f / 255)
+      && QCPaceBadge.colours(.even, dark: true).text == NSColor(srgbRed: 0xec / 255, green: 0xec / 255, blue: 0xee / 255, alpha: 0xcc / 255)
+      && QCPaceBadge.colours(.spare).text == NSColor(srgbRed: 0x22 / 255, green: 0xc5 / 255, blue: 0x5e / 255, alpha: 1)
+      && QCPaceBadge.colours(.spare).tint == NSColor(srgbRed: 0x22 / 255, green: 0xc5 / 255, blue: 0x5e / 255, alpha: 0x33 / 255)
+      && QCPaceBadge.colours(.ahead).text == NSColor(srgbRed: 0xef / 255, green: 0x44 / 255, blue: 0x44 / 255, alpha: 1)
+      && QCPaceBadge.colours(.ahead).tint == NSColor(srgbRed: 0xef / 255, green: 0x44 / 255, blue: 0x44 / 255, alpha: 0x33 / 255))
+check("chip: three tones, red on a red tint, green on a green tint, grey on a grey tint; the words' tones",
       QCPaceBadge.colours(.ahead).text == LevelInk.red && QCPaceBadge.colours(.spare).text == LevelInk.green && QCPaceBadge.colours(.even).tint != QCPaceBadge.colours(.ahead).tint
       && aheadBlock.rows[0].pace?.tone == .ahead && spareBlock.rows[1].pace?.tone == .spare && aheadBlock.rows[1].pace?.tone == .even)
-check("width: a block with bars is as wide as its row needs with the widest badge after the time to the reset, more than one with no bars",
+// the name column: the widest name, 6 pt, the widest chip; the bars start after it, the same x in every row and state
+check("name column: the widest name (\"5-hour\"), 6 pt, then the widest chip; the chip starts right after the name",
+      QCMenuUsageBlock.labelW == ceil(("5-hour" as NSString).size(withAttributes: [.font: QCMenuUsageBlock.rowFont]).width)
+      && QCPaceBadge.nameGap == 6 && QCMenuUsageBlock.widestChip == QCPaceBadge.width("ahead of pace")
+      && QCMenuUsageBlock.nameColumn == QCMenuUsageBlock.labelW + 6 + QCPaceBadge.width("ahead of pace")
+      && QCMenuUsageBlock.chipX == 14 + QCMenuUsageBlock.labelW + 6 && QCMenuUsageBlock.barX == 14 + QCMenuUsageBlock.nameColumn + 8,
+      "\(QCMenuUsageBlock.labelW) \(QCMenuUsageBlock.widestChip) \(QCMenuUsageBlock.chipX) \(QCMenuUsageBlock.barX)")
+check("name column: about the sketch's 36 + 6 + 86 = 128 pt (measured here in AppKit, a point or two either way)",
+      abs(QCMenuUsageBlock.nameColumn - 128) <= 3 && abs(QCMenuUsageBlock.labelW - 36) <= 2 && abs(QCPaceBadge.width("ahead of pace") - 86) <= 2,
+      "\(QCMenuUsageBlock.nameColumn) \(QCMenuUsageBlock.labelW) \(QCPaceBadge.width("ahead of pace"))")
+check("width: a block with bars is as wide as its row needs (14, the name column, the bar, the share, the longest time to the reset, 14), more than one with no bars",
       QCMenuUsageBlock.width(aheadBlock) > QCMenuUsageBlock.width(none) && QCMenuUsageBlock.width(aheadBlock) >=
-      14 + 46 + 8 + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(aheadBlock) + QCPaceBadge.gap + QCPaceBadge.width("ahead of pace") + 14,
+      14 + QCMenuUsageBlock.nameColumn + 8 + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(aheadBlock) + 14,
       "\(QCMenuUsageBlock.width(aheadBlock)) \(QCMenuUsageBlock.width(none))")
+check("width: about the sketch's 390 pt (14 + 36 + 6 + 86 + 8 + 110 + 8 + 36 + 8 + 64 + 14), a point or two either way",
+      abs(QCMenuUsageBlock.width(aheadBlock) - 390) <= 4, "\(QCMenuUsageBlock.width(aheadBlock))")
 check("width: the same in every state, so a fresh answer is taken in place and the menu does not change width with the numbers (badge shown or not)",
       Set([aheadBlock, spareBlock, rich, justReset, noResetBlock, staleBlock].map { QCMenuUsageBlock.width($0) }).count == 1
       && QCMenuUsageBlock.width(staleBlock) == QCMenuUsageBlock.width(aheadBlock),
       "\([aheadBlock, spareBlock, rich, justReset, noResetBlock, staleBlock].map { QCMenuUsageBlock.width($0) })")
-check("width: the badges line up in one column after the longest time to a reset, as wide as the widest of the three",
-      QCMenuUsageBlock.badgeColumn(aheadBlock) == QCPaceBadge.gap + max(QCPaceBadge.width("ahead of pace"), QCPaceBadge.width("on pace"), QCPaceBadge.width("room to spare"))
-      && QCMenuUsageBlock.badgeColumn(none) == 0)
+check("width: the chip column is as wide as the widest of the three, whether a chip shows or not",
+      QCMenuUsageBlock.widestChip == max(QCPaceBadge.width("ahead of pace"), QCPaceBadge.width("on pace"), QCPaceBadge.width("room to spare")))
 // drawn once into a bitmap: nothing is shown or heard
 for m in [aheadBlock, spareBlock, justReset, noResetBlock, staleBlock, fullWeek] {
     let v = QCMenuUsageBlock(m, pick: {})
     if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: rep) }
 }
-check("the picture: a badge starts after the reset column, the same x on every row, and ends inside the block (padX to spare)",
+check("the picture: a chip starts right after the name, the same x on every row, and ends before the bars start (the gap to spare)",
       [aheadBlock, spareBlock].allSatisfy { m in
           m.rows.allSatisfy { r in
               guard let pace = r.pace else { return true }
-              return QCMenuUsageBlock.badgeX(m) == 14 + 46 + 8 + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(m) + QCPaceBadge.gap
-                  && QCMenuUsageBlock.badgeX(m) + QCPaceBadge.width(pace.words) + 14 <= QCMenuUsageBlock.width(m)
+              return QCMenuUsageBlock.chipX == 14 + QCMenuUsageBlock.labelW + 6
+                  && QCMenuUsageBlock.chipX + QCPaceBadge.width(pace.words) + 8 <= QCMenuUsageBlock.barX
+                  && QCMenuUsageBlock.barX + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(m) + 14 <= QCMenuUsageBlock.width(m)
           }
       } && aheadBlock.rows.compactMap(\.pace).count == 2)
+check("the picture: the bars start at the same x in a block with chips, with none, with no reset time and with old numbers (the column is reserved)",
+      [aheadBlock, rich, justReset, noResetBlock, staleBlock].allSatisfy { m in
+          QCMenuUsageBlock.barX == 14 + QCMenuUsageBlock.nameColumn + 8
+              && QCMenuUsageBlock.width(m) >= QCMenuUsageBlock.barX + 110 + 8 + 36 + 8 + QCMenuUsageBlock.resetColumn(m) + 14
+      })
 // a stale block (last known) in an open menu takes a fresh model of the same shape in place: the width it was given holds the
 // badges (their room is always reserved)
 let staleOpen = QCMenuUsageBlock(staleBlock, pick: {})
@@ -379,7 +414,7 @@ var chosen: [String] = []
 let items = QCStatusMenu.items(infos, now: now) { chosen.append($0) }
 let blocks = items.compactMap { $0.view as? QCMenuUsageBlock }
 check("the menu: a block per profile and a line between them", blocks.count == 2 && items.count == 3 && items[1].isSeparatorItem)
-check("the menu: the first has its bars, the second 'No usage yet'", blocks.first?.model.lines.contains("Week 88% in 1d 5h on pace") == true && blocks.last?.model.lines.contains("No usage yet") == true)
+check("the menu: the first has its bars, the second 'No usage yet'", blocks.first?.model.lines.contains("Week on pace 88% in 1d 5h") == true && blocks.last?.model.lines.contains("No usage yet") == true)
 let menuText = blocks.flatMap { $0.model.lines }.joined(separator: "\n")
 check("the menu: no standby account's address in it (the words are 'hidden address', the same for every address)", !menuText.contains("zed") && menuText.contains(AddressText.hidden))
 check("the menu: no address in full in it (masked only)", !menuText.contains("ultra-"))
