@@ -2,7 +2,7 @@
 // and a dot in the colour of its fuller limit, the account in use with a green lamp (its address blurred until the
 // pointer is on it, as in the profile menu: MenuRow.swift), two bars ("5-hour", "Week") with their share and the time
 // to the reset, a thin time bar above each used bar (how much of the limit's window has gone) and right after the limit's name
-// a pace chip (ahead of pace, on pace, room to spare: QCPace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
+// a pace chip (ahead of pace, on pace, room to spare: ProfileCore's Pace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
 // numbers are. Only the account in use shows usage; a standby account shows none.
 //
 // The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`); the menu shows them at
@@ -63,20 +63,20 @@ struct QCMenuProfile: Equatable {
         /// Old numbers (more than 30 minutes: QuickChatLevel.ages' greyAfter): the bar is hatched and the share dimmed, with no time
         /// bar and no chip.
         var stale = false
-        /// How much of the limit's window has gone (0–100, QCPace.elapsed) when the menu was built; nil: no reset time known,
+        /// How much of the limit's window has gone (0–100, Pace.elapsed) when the menu was built; nil: no reset time known,
         /// old numbers, or no number now. The time bar is drawn from it and the pace said from it.
         var elapsed: Double? = nil
         /// The level's colour (cl_audit's: green, amber from 50%, red from 80%, crimson from 95%); grey when stale (drawn dimmed).
         var colour: NSColor { LevelInk.color(p, stale: stale) }
-        /// The pace the chip after the limit's name shows (QCPace.shown); nil: no chip.
-        var pace: QCPace.Verdict? { QCPace.shown(used: p, elapsed: elapsed, stale: stale) }
+        /// The pace the chip after the limit's name shows (Pace.shown); nil: no chip.
+        var pace: Pace.Verdict? { Pace.shown(used: p, elapsed: elapsed, stale: stale) }
         private var base: String { [label, share, resets].filter { !$0.isEmpty }.joined(separator: " ") }
         /// The row's words in the order they are drawn: the name, the chip's words, the share, the time to the reset.
         var text: String { [label, pace?.words ?? "", share, resets].filter { !$0.isEmpty }.joined(separator: " ") }
         /// What VoiceOver reads: the words, and how much of the window has gone with the pace ("Week 38% in 4d 3h, 41% of the
         /// window gone, on pace").
         var spoken: String {
-            [base, QCPace.spoken(used: p, elapsed: elapsed, stale: stale)].compactMap { $0 }.joined(separator: ", ")
+            [base, Pace.spoken(used: p, elapsed: elapsed, stale: stale)].compactMap { $0 }.joined(separator: ", ")
         }
     }
 
@@ -225,8 +225,8 @@ struct QCMenuProfile: Equatable {
             var words = ""
             if let p, let at { words = p.rounded() >= 100 ? TimeWords.back(at, now: now) : "in " + TimeWords.countdown(at, now: now) }
             // how much of the window has gone, from the reset time and `now` (the menu is built as it opens); none for an old
-            // number or one that says nothing now (QCPace.says)
-            let gone = !old && p != nil ? QCPace.elapsed(at, QCPace.window(row: id), now: now) : nil
+            // number or one that says nothing now (Pace.shown)
+            let gone = !old && p != nil ? Pace.elapsed(at, id == "5h" ? Pace.fiveHourWindow : Pace.weeklyWindow, now: now) : nil
             return Row(id: id, label: label, p: p, share: QuickChatLevel.pct(p), resets: words, stale: old, elapsed: gone)
         }
         var rows: [Row] = []
@@ -270,9 +270,9 @@ struct QCMenuProfile: Equatable {
     }
 }
 
-extension QCPace.Verdict {
+extension Pace.Verdict {
     /// The badge's colours for the pace.
-    var tone: QCPaceTone { self == .ahead ? .ahead : self == .roomToSpare ? .spare : .even }
+    var tone: QCPaceTone { self == .ahead ? .ahead : self == .spare ? .spare : .even }
 }
 
 // MARK: - The view
@@ -338,7 +338,7 @@ final class QCMenuUsageBlock: NSView {
     /// just reset: a fresh answer that brings chips is taken in place in an open menu and the menu never changes width as the
     /// numbers do (docs/design/usage-pace-harmonize-sketch.html, H: 36 + 6 + 86 = 128 pt).
     static let labelW = max(w("5-hour", rowFont), w("Week", rowFont))
-    static let widestChip = [QCPace.Verdict.ahead, .onPace, .roomToSpare].map { QCPaceBadge.width($0.words) }.max() ?? 0
+    static let widestChip = [Pace.Verdict.ahead, .onPace, .spare].map { QCPaceBadge.width($0.words) }.max() ?? 0
     static let nameColumn = labelW + QCPaceBadge.nameGap + widestChip
     /// Where the chips start: right after the name, one x for every row.
     static let chipX = padX + labelW + QCPaceBadge.nameGap

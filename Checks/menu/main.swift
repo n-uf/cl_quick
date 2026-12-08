@@ -300,43 +300,43 @@ let wideNote = QCMenuProfile(id: "main", title: "Claude Main", dotP: nil, fullNo
 narrow.reload(wideNote)
 check("live: a header note wider than the block was given is not taken in place (it would be cut)", narrow.model.fullNote == nil)
 
-// ── pace: how much of a limit's window has gone (QCPace, cl_audit's StatusFace.elapsed), the badge and the time bar ─────────────
+// ── pace: how much of a limit's window has gone (ProfileCore's Pace, the kit's one rule), the badge and the time bar ─────────────
 func near(_ a: Double?, _ b: Double, _ eps: Double = 1e-6) -> Bool { a.map { abs($0 - b) < eps } ?? false }
-let fiveW = QCPace.fiveHourWindow, weekW = QCPace.weeklyWindow
-check("pace windows: 5 hours and 7 days, as cl_audit's", fiveW == 5 * 3600 && weekW == 7 * 86400 && QCPace.window(row: "5h") == fiveW && QCPace.window(row: "wk") == weekW)
+let fiveW = Pace.fiveHourWindow, weekW = Pace.weeklyWindow
+check("pace windows: 5 hours and 7 days, as cl_audit's", fiveW == 5 * 3600 && weekW == 7 * 86400)
 check("elapsed: a reset a whole window away is 0% gone, one half a window away 50%, one at `now` 100%",
-      near(QCPace.elapsed(now.addingTimeInterval(fiveW), fiveW, now: now), 0) && near(QCPace.elapsed(now.addingTimeInterval(weekW / 2), weekW, now: now), 50)
-      && near(QCPace.elapsed(now, fiveW, now: now), 100))
+      near(Pace.elapsed(now.addingTimeInterval(fiveW), fiveW, now: now), 0) && near(Pace.elapsed(now.addingTimeInterval(weekW / 2), weekW, now: now), 50)
+      && near(Pace.elapsed(now, fiveW, now: now), 100))
 check("elapsed: the share of the window, 35% with 3 h 15 m left of 5 h; 41.97% with 4 d 1 h left of the week",
-      near(QCPace.elapsed(now.addingTimeInterval(3.25 * 3600), fiveW, now: now), 35) && near(QCPace.elapsed(now.addingTimeInterval(4 * 86400 + 3600), weekW, now: now), 100 * (1 - (4 * 86400 + 3600) / weekW)))
+      near(Pace.elapsed(now.addingTimeInterval(3.25 * 3600), fiveW, now: now), 35) && near(Pace.elapsed(now.addingTimeInterval(4 * 86400 + 3600), weekW, now: now), 100 * (1 - (4 * 86400 + 3600) / weekW)))
 check("elapsed: clamped, a reset already past is 100% and one farther away than the window 0%",
-      near(QCPace.elapsed(now.addingTimeInterval(-600), fiveW, now: now), 100) && near(QCPace.elapsed(now.addingTimeInterval(2 * weekW), weekW, now: now), 0))
-check("elapsed: no reset time known (or no window) is nil", QCPace.elapsed(nil, fiveW, now: now) == nil && QCPace.elapsed(now, 0, now: now) == nil)
+      near(Pace.elapsed(now.addingTimeInterval(-600), fiveW, now: now), 100) && near(Pace.elapsed(now.addingTimeInterval(2 * weekW), weekW, now: now), 0))
+check("elapsed: no reset time known (or no window) is nil", Pace.elapsed(nil, fiveW, now: now) == nil && Pace.elapsed(now, 0, now: now) == nil)
 check("elapsed: the time comes from `now`, nothing else (the same reset a minute later has gone a minute further)",
-      near(QCPace.elapsed(now.addingTimeInterval(3600), fiveW, now: now.addingTimeInterval(60)), 100 * (1 - 3540 / fiveW)))
+      near(Pace.elapsed(now.addingTimeInterval(3600), fiveW, now: now.addingTimeInterval(60)), 100 * (1 - 3540 / fiveW)))
 // the thresholds: used minus gone, more than +10 is ahead, less than −10 room to spare, exactly ±10 and between on pace
-check("verdict: exactly +10 points is on pace, just over is ahead of pace", QCPace.verdict(used: 50, elapsed: 40) == .onPace && QCPace.verdict(used: 50.001, elapsed: 40) == .ahead
-      && QCPace.verdict(used: 72, elapsed: 35) == .ahead)
-check("verdict: exactly −10 points is on pace, just under is room to spare", QCPace.verdict(used: 30, elapsed: 40) == .onPace && QCPace.verdict(used: 29.999, elapsed: 40) == .roomToSpare
-      && QCPace.verdict(used: 12, elapsed: 60) == .roomToSpare)
-check("verdict: level and near are on pace", QCPace.verdict(used: 38, elapsed: 41) == .onPace && QCPace.verdict(used: 0, elapsed: 0) == .onPace && QCPace.verdict(used: 100, elapsed: 100) == .onPace)
-check("verdict: cl_audit's three words", [QCPace.Verdict.ahead, .onPace, .roomToSpare].map(\.words) == ["ahead of pace", "on pace", "room to spare"])
+check("verdict: exactly +10 points is on pace, just over is ahead of pace", Pace.verdict(used: 50, elapsed: 40) == .onPace && Pace.verdict(used: 50.001, elapsed: 40) == .ahead
+      && Pace.verdict(used: 72, elapsed: 35) == .ahead)
+check("verdict: exactly −10 points is on pace, just under is room to spare", Pace.verdict(used: 30, elapsed: 40) == .onPace && Pace.verdict(used: 29.999, elapsed: 40) == .spare
+      && Pace.verdict(used: 12, elapsed: 60) == .spare)
+check("verdict: level and near are on pace", Pace.verdict(used: 38, elapsed: 41) == .onPace && Pace.verdict(used: 0, elapsed: 0) == .onPace && Pace.verdict(used: 100, elapsed: 100) == .onPace)
+check("verdict: cl_audit's three words", [Pace.Verdict.ahead, .onPace, .spare].map(\.words) == ["ahead of pace", "on pace", "room to spare"])
 // when a pace is shown: 1% of the window gone at least, never at 100% used, never for an old number, never with nothing known
-check("shown: at 1% gone it shows, just under 1% it does not", QCPace.shown(used: 20, elapsed: 1, stale: false) == .ahead && QCPace.shown(used: 20, elapsed: 0.99, stale: false) == nil
-      && QCPace.shown(used: 0, elapsed: 1, stale: false) == .onPace && QCPace.shown(used: 50, elapsed: 100, stale: false) == .roomToSpare)
-check("shown: at 0% gone (just reset) there is none", QCPace.shown(used: 2, elapsed: 0, stale: false) == nil)
+check("shown: at 1% gone it shows, just under 1% it does not", Pace.shown(used: 20, elapsed: 1, stale: false) == .ahead && Pace.shown(used: 20, elapsed: 0.99, stale: false) == nil
+      && Pace.shown(used: 0, elapsed: 1, stale: false) == .onPace && Pace.shown(used: 50, elapsed: 100, stale: false) == .spare)
+check("shown: at 0% gone (just reset) there is none", Pace.shown(used: 2, elapsed: 0, stale: false) == nil)
 check("shown: at 100% used there is none (99.4% rounds to 99 and shows, 99.5% rounds to 100 and does not)",
-      QCPace.shown(used: 100, elapsed: 40, stale: false) == nil && QCPace.shown(used: 99.5, elapsed: 40, stale: false) == nil && QCPace.shown(used: 99.4, elapsed: 40, stale: false) == .ahead)
-check("shown: a stale reading, no reset time or no number shows none", QCPace.shown(used: 72, elapsed: 35, stale: true) == nil && QCPace.shown(used: 72, elapsed: nil, stale: false) == nil
-      && QCPace.shown(used: nil, elapsed: 35, stale: false) == nil)
+      Pace.shown(used: 100, elapsed: 40, stale: false) == nil && Pace.shown(used: 99.5, elapsed: 40, stale: false) == nil && Pace.shown(used: 99.4, elapsed: 40, stale: false) == .ahead)
+check("shown: a stale reading, no reset time or no number shows none", Pace.shown(used: 72, elapsed: 35, stale: true) == nil && Pace.shown(used: 72, elapsed: nil, stale: false) == nil
+      && Pace.shown(used: nil, elapsed: 35, stale: false) == nil)
 check("spoken: the share of the window gone and the pace, in cl_audit's words",
-      QCPace.spoken(used: 38, elapsed: 41, stale: false) == "41% of the window gone, on pace" && QCPace.spoken(used: 72, elapsed: 35, stale: false) == "35% of the window gone, ahead of pace"
-      && QCPace.spoken(used: 12, elapsed: 60, stale: false) == "60% of the window gone, room to spare")
+      Pace.spoken(used: 38, elapsed: 41, stale: false) == "41% of the window gone, on pace" && Pace.spoken(used: 72, elapsed: 35, stale: false) == "35% of the window gone, ahead of pace"
+      && Pace.spoken(used: 12, elapsed: 60, stale: false) == "60% of the window gone, room to spare")
 check("spoken: the share gone is rounded to the nearest percent, as cl_audit's TimeGoneWords.gone does (41.4 → 41, 41.6 → 42, 0.4 → 0, 99.6 → 100)",
-      QCPace.spoken(used: 38, elapsed: 41.4, stale: false) == "41% of the window gone, on pace" && QCPace.spoken(used: 38, elapsed: 41.6, stale: false) == "42% of the window gone, on pace"
-      && QCPace.spoken(used: 2, elapsed: 0.4, stale: false) == "0% of the window gone" && QCPace.spoken(used: 2, elapsed: 99.6, stale: false)?.hasPrefix("100% of the window gone") == true)
+      Pace.spoken(used: 38, elapsed: 41.4, stale: false) == "41% of the window gone, on pace" && Pace.spoken(used: 38, elapsed: 41.6, stale: false) == "42% of the window gone, on pace"
+      && Pace.spoken(used: 2, elapsed: 0.4, stale: false) == "0% of the window gone" && Pace.spoken(used: 2, elapsed: 99.6, stale: false)?.hasPrefix("100% of the window gone") == true)
 check("spoken: a window just begun says how much has gone and no pace; an old number or no reset time says nothing",
-      QCPace.spoken(used: 2, elapsed: 0, stale: false) == "0% of the window gone" && QCPace.spoken(used: 72, elapsed: 35, stale: true) == nil && QCPace.spoken(used: 72, elapsed: nil, stale: false) == nil)
+      Pace.spoken(used: 2, elapsed: 0, stale: false) == "0% of the window gone" && Pace.spoken(used: 72, elapsed: 35, stale: true) == nil && Pace.spoken(used: 72, elapsed: nil, stale: false) == nil)
 
 // the rows of a block: the three sample states of the sketch (usage-pace-sketch.html), by the time left to each reset
 let aheadBlock = make(level(five: 72, fiveIn: 3.25 * 3600, week: 40, weekIn: 4 * 86400 + 3600))
@@ -346,7 +346,7 @@ check("a row: 72% used with 35% gone is ahead of pace, its words end with the ba
 check("a row: the week at 40% with 42% gone is on pace and the badge says so",
       aheadBlock.rows[1].pace == .onPace && aheadBlock.rows[1].text.hasPrefix("Week on pace ") && aheadBlock.rows[1].spoken.hasSuffix("% of the window gone, on pace"), "\(aheadBlock.rows[1])")
 let spareBlock = make(level(five: 8, fiveIn: 2.75 * 3600, week: 12, weekIn: 2 * 86400 + 19 * 3600))
-check("a row: the week at 12% with 60% gone has room to spare", spareBlock.rows[1].pace == .roomToSpare && spareBlock.rows[1].text.hasPrefix("Week room to spare ") && near(spareBlock.rows[1].elapsed, 100 * (1 - (2 * 86400 + 19 * 3600) / weekW)))
+check("a row: the week at 12% with 60% gone has room to spare", spareBlock.rows[1].pace == .spare && spareBlock.rows[1].text.hasPrefix("Week room to spare ") && near(spareBlock.rows[1].elapsed, 100 * (1 - (2 * 86400 + 19 * 3600) / weekW)))
 check("the block's spoken text has each row's window and pace; the shown lines are the visible words only",
       aheadBlock.spoken.contains("35% of the window gone, ahead of pace") && aheadBlock.spoken.contains("of the window gone, on pace")
       && !aheadBlock.lines.joined().contains("of the window gone") && aheadBlock.lines.contains("5-hour ahead of pace 72% in 3h 15m"), aheadBlock.spoken)
@@ -368,7 +368,7 @@ check("hard case: 100% used: the time bar stays (how far through the wait), no b
       fullWeek.rows[1].share == "100%" && fullWeek.rows[1].elapsed != nil && fullWeek.rows[1].pace == nil && fullWeek.rows[1].text.hasPrefix("Week 100% back "), "\(fullWeek.rows[1])")
 check("hard case: 100% used: the spoken text keeps the share of the window gone and says no pace (the badge is hidden)",
       fullWeek.rows[1].spoken.contains("% of the window gone") && !fullWeek.rows[1].spoken.contains("pace") && !fullWeek.rows[1].spoken.contains("room to spare")
-      && QCPace.spoken(used: 100, elapsed: 20, stale: false) == "20% of the window gone" && QCPace.spoken(used: 2, elapsed: 0.4, stale: false) == "0% of the window gone",
+      && Pace.spoken(used: 100, elapsed: 20, stale: false) == "20% of the window gone" && Pace.spoken(used: 2, elapsed: 0.4, stale: false) == "0% of the window gone",
       fullWeek.rows[1].spoken)
 check("hard case: a window that has reset since shows no time bar for its dash", weekOnly.rows[0].p == nil && weekOnly.rows[0].elapsed == nil && weekOnly.rows[0].pace == nil)
 // the menu builds its rows with the time it is given, so opening it again later moves the bar on
