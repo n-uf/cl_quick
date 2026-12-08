@@ -4,6 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Pace: the maths now comes from cl_kit 26.12.3 (ProfileCore `Pace`); nothing you see or hear changes.**
+
 - **Usage menu: a thin bar above each limit shows how much of its window has passed, and a chip next to each limit's name says
   whether you are ahead of pace.** The 5-hour and Week rows get a 3 pt bar 3 pt above the used bar (a window counts from one
   reset to the next), and right after the limit's name a chip: "ahead of pace" (red) when you have used 10 points more than time
