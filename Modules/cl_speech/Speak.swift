@@ -1,33 +1,34 @@
-// Read aloud: the speaker button in a finished answer's footer reads that answer with the Mac's own voice
-// (AVSpeechSynthesizer, on the device: nothing is sent anywhere, nothing is kept). Claude's own voice is not available to an
-// app that runs `claude -p`, so this is macOS's. One answer reads at a time: another's button, a click on the same one,
-// hiding the panel, a new chat (or the answer going away or starting again) stops it. No animation: the button shows a
-// stop glyph while it reads.
+// Speak (the speech module, Modules/cl_speech): text to speech. A QCVoiceSpeaking reads one text aloud at a time; today's is the
+// Mac's own voice (QCAppleVoice: AVSpeechSynthesizer, on the device: nothing is sent anywhere, nothing is kept). Claude's own voice
+// is not available to an app that runs `claude -p`, so this is macOS's. Which answer is being read, and what the speaker button
+// shows, is the app's (Sources/Speech.swift): another's button, a click on the same one, hiding the panel, a new chat or the
+// answer going away all end up as `stop()`.
 
 import AVFoundation
+import Foundation
 import NaturalLanguage
 
-final class QCSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
-    static let shared = QCSpeech()
+/// One voice that reads a text aloud, one text at a time. A check's stand-in implements it too.
+public protocol QCVoiceSpeaking: AnyObject {
+    /// Called on the main thread when a reading ends on its own (it finished, or the system cancelled it); not after `stop()`.
+    var onEnd: (() -> Void)? { get set }
+    /// Reads the text, stopping what was being read. Nothing to read: nothing starts.
+    func speak(_ text: String)
+    /// Stops reading at once (no-op when nothing is read); `onEnd` does not follow.
+    func stop()
+}
 
-    /// The turn being read (its button shows the stop glyph), nil when nothing is.
-    @Published private(set) var reading: UUID?
+/// The Mac's own voice (AVSpeechSynthesizer): the best installed voice for the text's language.
+public final class QCAppleVoice: NSObject, QCVoiceSpeaking, AVSpeechSynthesizerDelegate {
+    public var onEnd: (() -> Void)?
     private var synth: AVSpeechSynthesizer?
     private var utterance: AVSpeechUtterance?
 
-    /// The speaker button: reads this answer, or stops it when it is the one being read.
-    func toggle(_ id: UUID, answer: String) {
-        if reading == id { stop() } else { start(id, answer: answer) }
-    }
+    public override init() { super.init() }
 
-    /// Reads an answer's plain text (QuickChatMarkdown.spoken), stopping what was being read. Nothing to read: nothing starts.
-    /// (Checks never make a sound: QCQuiet.on keeps the state and skips the voice.)
-    func start(_ id: UUID, answer: String) {
+    public func speak(_ text: String) {
         stop()
-        let text = QuickChatMarkdown.spoken(answer)
         guard !text.isEmpty else { return }
-        reading = id
-        guard !QCQuiet.on else { return }
         let u = AVSpeechUtterance(string: text)
         u.voice = Self.voice(for: text)
         utterance = u
@@ -37,23 +38,21 @@ final class QCSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         s.speak(u)
     }
 
-    /// Stops reading (no-op when nothing is).
-    func stop() {
+    public func stop() {
         utterance = nil                    // so the synthesizer's "cancelled" is not taken for the end of a later one
         synth?.stopSpeaking(at: .immediate)
-        if reading != nil { reading = nil }
     }
 
     /// The utterance ended on its own.
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { ended(u) }
+    public func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { ended(u) }
     /// The system cancelled it (not our own stop, which has let go of the utterance first).
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { ended(u) }
+    public func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { ended(u) }
 
     private func ended(_ u: AVSpeechUtterance) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.utterance === u else { return }
             self.utterance = nil
-            self.reading = nil
+            self.onEnd?()
         }
     }
 
@@ -61,7 +60,7 @@ final class QCSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Premium first, then Enhanced (the natural Siri voices among them), so a downloaded Premium voice wins by itself;
     /// with only the compact ones installed, as before: nil (the voice chosen in Spoken Content) for the Mac's own
     /// language, the system's default voice for another. No text: nil.
-    static func voice(for text: String) -> AVSpeechSynthesisVoice? {
+    public static func voice(for text: String) -> AVSpeechSynthesisVoice? {
         guard !text.isEmpty else { return nil }
         let mine = AVSpeechSynthesisVoice.currentLanguageCode()                       // "en-US"
         let r = NLLanguageRecognizer()

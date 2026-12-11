@@ -5,6 +5,7 @@
 
 import AppKit
 import Carbon.HIToolbox
+import cl_speech
 
 // ── ↑ recalls your last message ──────────────────────────────────────────────────────────────────────────────────────────
 func recallChecks() {
@@ -167,11 +168,11 @@ func readAloudChecks() {
     m.turns = []
     check("read aloud: the answer going away stops it", speech.reading == nil)
     // the voice follows the answer's language: the best installed for it, else the user's default (nil); never one of another language
-    let en = QCSpeech.voice(for: "This is a plain English sentence about reading an answer aloud with the voice of the Mac.")
-    let uk = QCSpeech.voice(for: "Це звичайне українське речення про те, як прочитати відповідь уголос голосом комп'ютера.")
+    let en = QCAppleVoice.voice(for: "This is a plain English sentence about reading an answer aloud with the voice of the Mac.")
+    let uk = QCAppleVoice.voice(for: "Це звичайне українське речення про те, як прочитати відповідь уголос голосом комп'ютера.")
     check("read aloud: an English answer gets an English voice (or the default), a Ukrainian one a Ukrainian voice (or the default)",
           (en == nil || en!.language.hasPrefix("en")) && (uk == nil || uk!.language.hasPrefix("uk")), "\(String(describing: en?.language)) \(String(describing: uk?.language))")
-    check("read aloud: no text, no voice chosen", QCSpeech.voice(for: "") == nil)
+    check("read aloud: no text, no voice chosen", QCAppleVoice.voice(for: "") == nil)
     // the keys list needs no row: no key
     let rows = QCKeysView.rows(opener: "⌃⇧Space").map { $0.0 + " " + $0.1 }.joined(separator: "\n")
     check("read aloud: it has no key, so no row in the keys list", !rows.lowercased().contains("read") && !rows.lowercased().contains("aloud"), rows)
