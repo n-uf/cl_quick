@@ -1,4 +1,4 @@
-// Hold to talk (Settings ▸ General ▸ App ▸ Hold to talk, off until chosen): a second way to use ⌘D. A tap still starts and stops
+// Hold to talk (Settings ▸ General ▸ Speech ▸ Hold to talk, off until chosen): a second way to use ⌘D. A tap still starts and stops
 // voice input as it always did, and nothing waits for it: the press starts it. A press held for 0.35 s (cl_quick's own clock, the
 // key's repeat ignored) becomes hold-to-talk: from then letting go ends it and sends the message the field holds, but only when
 // something new was said during this hold. Esc while holding drops what was said and puts the field back as it was; the chat
@@ -96,7 +96,7 @@ extension QuickChat {
     /// A check's own answer for the setting (nil: it is read; the checks never read this Mac's settings: off).
     static var holdToTalkSetting: (() -> Bool)?
 
-    /// Hold to talk is on in Settings ▸ General ▸ App.
+    /// Hold to talk is on in Settings ▸ General ▸ Speech.
     var holdOn: Bool {
         if let own = Self.holdToTalkSetting { return own() }
         return QCQuiet.on ? false : settings.holdToTalk

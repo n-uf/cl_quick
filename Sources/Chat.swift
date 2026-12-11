@@ -57,12 +57,12 @@ struct QuickChatSettings: Codable, Equatable {
     var thinking: QuickChatThinking = .off
     /// Return during Dictation: shows the transcript first by default (a key missing from the file is the default).
     var dictationReturn: QuickChatDictationReturn = .showFirst
-    /// Voice input (Settings ▸ Chat): Automatic by default (a key missing from the file, or one that isn't a choice, is the default).
+    /// Voice input (Settings ▸ Speech): Automatic by default (a key missing from the file, or one that isn't a choice, is the default).
     var voiceInput: QCVoiceInputChoice = .automatic
-    /// The voice language fixed in Settings ▸ Chat ▸ Voice input; nil is Follow keyboard (the default, and a key missing from the
+    /// The voice language fixed in Settings ▸ Speech ▸ Voice input; nil is Follow keyboard (the default, and a key missing from the
     /// file, or one that isn't a language, is that).
     var voiceLanguage: QCVoiceLanguage? = nil
-    /// Hold to talk (Settings ▸ General ▸ App): hold ⌘D to talk, letting go sends. Off by default (a key missing from the file, or
+    /// Hold to talk (Settings ▸ General ▸ Speech): hold ⌘D to talk, letting go sends. Off by default (a key missing from the file, or
     /// one that isn't a switch, is off): a key that sends is a change in behaviour.
     var holdToTalk = false
     /// cl_audit's quick chat settings were looked at once, on the first run.
@@ -407,7 +407,7 @@ final class QuickChatModel: ObservableObject {
     /// The voice engine the next mic start would use (idle), or the one running or starting (Modules/cl_speech/Listen.swift): the mic button
     /// shows it (a mark for Dictation). nil until the first look (panel open).
     @Published var voiceEngine: QCVoiceEngine?
-    /// The voice language fixed in Settings ▸ Chat (nil: Follow keyboard); the mic shows its code, QuickChat keeps it current.
+    /// The voice language fixed in Settings ▸ Speech (nil: Follow keyboard); the mic shows its code, QuickChat keeps it current.
     @Published var voiceLanguage: QCVoiceLanguage?
     /// The Voice input engine key as set, for the dot and the words of a fixed language.
     var voiceEngineKey: QCVoiceInputChoice = .automatic
@@ -421,7 +421,7 @@ final class QuickChatModel: ObservableObject {
     @Published var holding = false
     /// What a hold left for a moment: Sent, Cancelled, Heard nothing.
     @Published var voiceFlash: QCVoiceFlash?
-    /// Hold to talk is on in Settings ▸ General ▸ App (the mic's tooltip says so).
+    /// Hold to talk is on in Settings ▸ General ▸ Speech (the mic's tooltip says so).
     @Published var holdToTalk = false
     /// The quiet line of voice input inside the field box (between the text and the keys): while a key is held "Listening · let go
     /// to send · Esc cancels", then for a moment Sent, Cancelled or Heard nothing; with a fixed language, while it listens, the
@@ -2456,7 +2456,7 @@ final class QuickChat {
     }
     private func setEngine(_ e: QCVoiceEngine) { if model.voiceEngine != e { model.voiceEngine = e } }
 
-    /// The mic shows the fixed voice language and the engine key as they are now (Settings ▸ Chat changed, a start).
+    /// The mic shows the fixed voice language and the engine key as they are now (Settings ▸ Speech changed, a start).
     func syncVoiceLanguage() {
         let language = voiceLanguageNow
         if model.voiceLanguage != language { model.voiceLanguage = language }

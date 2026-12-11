@@ -313,14 +313,14 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
 - Voice input (trial): on macOS 26 and later the mic button first tries Apple's on-device speech-to-text (SpeechTranscriber) for
   the language of your keyboard, with its words shown at the caret as you speak; where that isn't possible (an older macOS, a
   language it doesn't support, its language assets not installed yet, no microphone permission) it uses macOS Dictation as
-  below, and the mic then carries a tiny muted dot. Nothing is recorded or kept. Settings ▸ General ▸ Chat ▸ **Voice input**
+  below, and the mic then carries a tiny muted dot. Nothing is recorded or kept. Settings ▸ General ▸ Speech ▸ **Voice input**
   chooses: **Automatic** (the default), **On this Mac** (sets the language up first if it isn't yet) or **macOS Dictation**;
   where "On this Mac" can't run (macOS before 26, a language it doesn't support) the row says so and macOS Dictation is used.
 - The mic button left of Send starts macOS Dictation into the field (cl_quick stays in the background: the panel takes
   the keyboard as it does for the shortcut, so Dictation types into the field, not the app behind); ⌘D does the same
   as a click, on and off (also for a Dictation macOS's own shortcut started); a click again,
   sending, a new chat or hiding stops it. With Dictation off in macOS it says once where to turn it on. Return while
-  dictating stops it and shows the text, and Return again sends it (Settings ▸ General ▸ App ▸ **Dictation** can make the
+  dictating stops it and shows the text, and Return again sends it (Settings ▸ General ▸ Speech ▸ **Dictation** can make the
   first Return send at once). The field grows with what you dictate.
 - **⇧⌘C** copies the answer in view once you have scrolled up, else the latest complete answer, the same as that
   answer's Copy button.
@@ -436,8 +436,8 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
 
 ## Settings ▸ General
 
-Two sub-pages, chosen on a recessed track of small capitals under the tiles (in the same tray; shown only on the General
-tile): **APP** (first; the last one shown is remembered) and **CHAT**, then, under both, a strip for cl_quick's own data.
+Three sub-pages, chosen on a recessed track of small capitals under the tiles (in the same tray; shown only on the General
+tile): **APP** (first; the last one shown is remembered), **CHAT** and **SPEECH**, then, under all three, a strip for cl_quick's own data.
 
 **APP:**
 
@@ -451,8 +451,6 @@ tile): **APP** (first; the last one shown is remembered) and **CHAT**, then, und
   Other apps' shortcuts can't be read, and macOS lets two apps register the same key, so nothing else is guessed at: if
   the key also opens something else, pick another. It's registered the way macOS's own app shortcuts are, so there's no
   Accessibility permission to give.
-- **Dictation**: what Return does after dictating. **Shows text first** (the default: "Return after dictation shows
-  the text; Return again sends it.") or **Sends at once** ("Return after dictation sends the text at once.").
 - **Blur addresses**, **Open at login** (in the menu bar, ready for the shortcut) and **Updates**: on by default. About
   once a day cl_quick checks GitHub Releases and, when a newer version exists, the
   menu bar menu shows **Update available: 26.11.3**; it opens the release's page in your browser. Nothing is
@@ -467,14 +465,6 @@ tile): **APP** (first; the last one shown is remembered) and **CHAT**, then, und
   nearest. Before any list is known: the four aliases, and Low to High. The setting keeps the family, not a version.
 - **Links and search**: on by default. "Claude can open links and search the web. Pages count toward your usage." Off:
   Claude runs with no tools, as it did before, and a link in a message is only text. A change applies from the next message, in a new chat.
-- **Voice input**: what the mic button uses. **Automatic** (the default): your words become text on this Mac when it can
-  (macOS 26 or later, a language it supports, its language set up), otherwise macOS Dictation does it. **On this Mac**:
-  always on this Mac, setting the language up first when it isn't yet (the button waits for it). **macOS Dictation**:
-  as before. Where "On this Mac" can't run (macOS before 26, a language it doesn't support, the microphone not allowed) the
-  row still offers it and, only then, says in one quiet line under the choices, for example "Not available for Russian on
-  this Mac. Using macOS Dictation.", and Dictation is used (with nothing to say the row is just the choices, so the page keeps
-  its height; each choice's tooltip says what it does). A change applies to the next press of the mic. The choice is kept with the other
-  settings, and nothing is recorded or kept of what you say.
 - **Instructions**: a few lines of your own ("Answer in Ukrainian unless I write in another language."), at most
   1,000 characters (typing and pasting stop there; a counter under the box, "n / 1,000", turns amber from 900 and red at
   the limit). The box is one text view of about seven lines that scrolls inside itself: the window never changes height
@@ -488,6 +478,20 @@ tile): **APP** (first; the last one shown is remembered) and **CHAT**, then, und
   nothing. They apply to new chats: the
   instructions are part of what a chat's `claude` is started with, so an open chat keeps the text it started with and is
   never restarted for a change (an empty bar takes it at once). Remove… clears them with the rest.
+
+**SPEECH**, "How you talk to the chat.":
+
+- **Dictation**: what Return does after dictating. **Shows text first** (the default: "Return after dictation shows
+  the text; Return again sends it.") or **Sends at once** ("Return after dictation sends the text at once.").
+- **Hold to talk**: one switch, off until chosen.
+- **Voice input**: what the mic button uses. **Automatic** (the default): your words become text on this Mac when it can
+  (macOS 26 or later, a language it supports, its language set up), otherwise macOS Dictation does it. **On this Mac**:
+  always on this Mac, setting the language up first when it isn't yet (the button waits for it). **macOS Dictation**:
+  as before. Where "On this Mac" can't run (macOS before 26, a language it doesn't support, the microphone not allowed) the
+  row still offers it and, only then, says in one quiet line under the choices, for example "Not available for Russian on
+  this Mac. Using macOS Dictation.", and Dictation is used (with nothing to say the row is just the choices, so the page keeps
+  its height; each choice's tooltip says what it does). A change applies to the next press of the mic. The choice is kept with the other
+  settings, and nothing is recorded or kept of what you say.
 
 **The strip at the bottom**: with the incognito note ("Quick chats are incognito: nothing is saved on this Mac."), the size of
 cl_quick's own files, any old chats saved by earlier versions, **Show in Finder**, and **Remove…**, which moves

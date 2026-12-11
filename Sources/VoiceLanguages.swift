@@ -1,4 +1,4 @@
-// The fixed voice language (Settings ▸ Chat ▸ Voice input): what the menu lists, how a language is named, and what the mic, the
+// The fixed voice language (Settings ▸ Speech ▸ Voice input): what the menu lists, how a language is named, and what the mic, the
 // pop-up and the quiet line say about it. Logic only: the menu itself is quick_ui's (QCVoiceLanguagePopUp), which takes these
 // values. Everything here is a function of the facts it is given (the supported and installed locales, Dictation's languages,
 // Dictation's own language), so the checks play every case without a Mac's real speech models or preferences.

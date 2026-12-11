@@ -27,7 +27,7 @@ if [ -n "$voice_hits" ]; then
   echo "FAIL voice lint: the voice code (Modules/cl_speech, Sources/Voice.swift) touches a file (the lines above): audio and text stay in memory"
   exit 1
 fi
-# The voice engine is chosen in Settings ▸ Chat ▸ Voice input, never by a hidden defaults key: no `voiceEngine` key name, no
+# The voice engine is chosen in Settings ▸ Speech ▸ Voice input, never by a hidden defaults key: no `voiceEngine` key name, no
 # `defaults write` advice, and no UserDefaults in the speech module or Voice.swift (comments cut off).
 if grep -rnE '"voiceEngine"|forKey: *"voice|defaults write' "$repo/Sources" "$repo/Modules" \
    || { voice_hits="$(voice_scan 'UserDefaults')"; [ -n "$voice_hits" ] && echo "$voice_hits"; }; then

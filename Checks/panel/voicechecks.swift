@@ -1,6 +1,6 @@
 // The voice input's checks (Modules/cl_speech/Listen.swift, Sources/Voice.swift, Sources/Chat.swift ▸ SpeechTranscriber): which engine each start uses (an older
 // macOS, a supported language with its assets, with none, an unsupported language, a refused microphone, the Voice input
-// setting of Settings ▸ Chat), the words going into the field (volatile then final, at the caret, with text after it and with picture chips near),
+// setting of Settings ▸ Speech), the words going into the field (volatile then final, at the caret, with text after it and with picture chips near),
 // stopping (the button, ⌘D, Esc, hide, send, the keyboard leaving) leaving no provisional text, the fallback to Dictation, the
 // mic button's mark for Dictation (drawn, pixels) and nothing written to disk.
 //
@@ -161,7 +161,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         mac.asked = []; mac.installs = []; mac.supportedCalls = 0; mac.slow = 0
     }
 
-    // ── the Voice input setting (Settings ▸ Chat): its choices, storage, words and the engine choice ───────────────────────
+    // ── the Voice input setting (Settings ▸ Speech): its choices, storage, words and the engine choice ───────────────────────
     check("setting: the three choices, in order, with their plain words (Automatic, On this Mac, macOS Dictation)",
           QCVoiceInputChoice.allCases == [.automatic, .onThisMac, .dictation] && QCVoiceInputChoice.allCases.map(\.title) == ["Automatic", "On this Mac", "macOS Dictation"])
     check("setting: the choices map to the engine choice: Automatic is auto, On this Mac is transcriber, macOS Dictation is dictation",
