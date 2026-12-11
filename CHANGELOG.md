@@ -4,6 +4,12 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Settings ▸ General: a third page, SPEECH, holds everything about talking to the chat.** The track under the tiles now
+  reads APP | CHAT | SPEECH. **Dictation** (Shows text first / Sends at once), **Hold to talk** and **Voice input** (with its
+  language pop-up and notes) move there as they were; nothing changes in how they work. APP keeps Shortcut, Blur addresses,
+  Open at login and Updates; CHAT keeps Model, Thinking, Links and search and Instructions. The strip for cl_quick's own data
+  stays under all three pages, and the window keeps its height.
+
 - **Voice: the speech engines (listen and speak) move into their own module, cl_speech; nothing you see or hear changes.**
 
 - **Pace: the maths now comes from cl_kit 26.12.3 (ProfileCore `Pace`); nothing you see or hear changes.**
