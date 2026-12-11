@@ -498,10 +498,11 @@ do {
     check("tabs: the track is 26 pt high", SettingsTiles.trackHeight == 26)
 }
 
-// General ▸ APP | CHAT: the state, the pages Settings opens on, the track's metrics
+// General ▸ APP | CHAT | SPEECH: the state, the pages Settings opens on, the track's metrics
 do {
     let st = SettingsState()
     check("tabs: General opens on APP", st.page == .general && st.generalTab == .app)
+    check("tabs: the track reads APP | CHAT | SPEECH, in that order", GeneralTab.allCases.map(\.title) == ["App", "Chat", "Speech"], "\(GeneralTab.allCases.map(\.title))")
     // picking a segment is setting the track's binding: the state follows, and is remembered
     let pick = Binding(get: { st.generalTab }, set: { st.generalTab = $0 })
     pick.wrappedValue = .chat
@@ -516,22 +517,24 @@ do {
     check("tabs: the first run lands on the first profile", st.page == .profile("main"))
     st.generalTab = .app; st.recording = .some(nil); st.generalTab = .chat
     check("tabs: leaving APP ends a shortcut recording", st.recording == nil)
+    st.generalTab = .app; st.recording = .some(nil); st.generalTab = .speech
+    check("tabs: leaving APP for SPEECH ends a shortcut recording too", st.recording == nil && st.generalTab == .speech)
     // the track as cl_audit's Card style selector draws it (compact PillPicker), at the sizes the operator set
     let w = PillPicker<GeneralTab>.equalWidth(GeneralTab.allCases.map(\.title), size: SettingsTiles.tabSize, padding: 16)
-    let one = PillPicker<GeneralTab>.equalWidth(["CHAT"], size: SettingsTiles.tabSize, padding: 16)
+    let one = PillPicker<GeneralTab>.equalWidth(["SPEECH"], size: SettingsTiles.tabSize, padding: 16)
     check("tabs: label 10.5 pt; the segments are all one width: the widest label plus 16 pt each side", SettingsTiles.tabSize >= 10.5 && SettingsTiles.tabSize <= 11
           && w >= one && w - one < 16, "\(w) \(one)")
 }
 
-// the window's height: both sub-pages (and a profile's) are no taller than General was at eaed019. Drawn as the app draws
+// the window's height: the three sub-pages (and a profile's) are no taller than General was at eaed019. Drawn as the app draws
 // them (--render-settings): the picture is 2 pixels to the point, the old General 666 pt (its render, 1332 px).
 if #available(macOS 14, *) {
     let oldGeneralHeight: CGFloat = 666
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("ins-renders")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var heights: [String: CGFloat] = [:]
-    let pages = ["general", "profile", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "chat-voice-off", "chat-voice-ru", "chat-voice-mic", "chat-voice-none",
-                 "chat-voice-uk", "chat-voice-gb", "chat-voice-uk-narrow", "chat-voice-gb-narrow"]
+    let pages = ["general", "profile", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "speech", "speech-voice-off", "speech-voice-ru",
+                 "speech-voice-mic", "speech-voice-none", "speech-voice-uk", "speech-voice-gb", "speech-voice-uk-narrow", "speech-voice-gb-narrow"]
     for page in pages {
         let path = dir.appendingPathComponent(page + ".png").path
         MainActor.assumeIsolated { SettingsRender.write(to: path, page: page) }
@@ -539,7 +542,7 @@ if #available(macOS 14, *) {
     }
     // (a profile's page too: the track's row, which every page keeps, is paid for by that page's tighter spacing)
     let subPages = pages.compactMap { heights[$0] }
-    check("height: APP, CHAT (scrolled to Custom or to Built in, at the limit, Links and search off, the Voice input row with its second line or two, a fixed voice language with its pop-up and note) and a profile's page are each no taller than General's 666 pt",
+    check("height: APP, CHAT (scrolled to Custom or to Built in, at the limit, Links and search off), SPEECH (the Voice input row with its second line or two, a fixed voice language with its pop-up and note) and a profile's page are each no taller than General's 666 pt",
           heights.count == pages.count && subPages.count == pages.count && subPages.allSatisfy { $0 <= oldGeneralHeight }, "\(heights)")
     // (the pop-up sits on the engine line, so the page is as tall as it was: the numbers, for the record)
     print("NOTE heights (pt): \(heights.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
