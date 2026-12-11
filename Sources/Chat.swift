@@ -404,7 +404,7 @@ final class QuickChatModel: ObservableObject {
         var micState: QCMicState { self == .on ? .on : self == .starting ? .starting : .off }
     }
     @Published var dictation: DictationState = .off
-    /// The voice engine the next mic start would use (idle), or the one running or starting (Voice.swift): the mic button
+    /// The voice engine the next mic start would use (idle), or the one running or starting (Modules/cl_speech/Listen.swift): the mic button
     /// shows it (a mark for Dictation). nil until the first look (panel open).
     @Published var voiceEngine: QCVoiceEngine?
     /// The voice language fixed in Settings ▸ Chat (nil: Follow keyboard); the mic shows its code, QuickChat keeps it current.
@@ -2171,7 +2171,7 @@ final class QuickChat {
         set { model.dictationOffSaid = newValue }
     }
 
-    /// The mic button. On: the engine is chosen (Voice.swift: SpeechTranscriber when this Mac, the language and the assets
+    /// The mic button. On: the engine is chosen (Modules/cl_speech/Listen.swift: SpeechTranscriber when this Mac, the language and the assets
     /// allow it, else Dictation), and the voice starts for the field. Off: it stops, whichever engine runs; a SpeechTranscriber
     /// run keeps its words (the provisional ones are committed).
     /// `graceful`: a stop of the user's (the button, ⌘D, Return, Send) lets SpeechTranscriber deliver its last words first
@@ -2321,7 +2321,7 @@ final class QuickChat {
         setDictation(.off); model.quick.hideBar()
     }
 
-    // MARK: SpeechTranscriber (Voice.swift)
+    // MARK: SpeechTranscriber (Modules/cl_speech/Listen.swift)
 
     /// The run listening (or starting), and the field its words go to. Main thread; each start bumps `voiceGeneration`, so a
     /// late callback of an earlier run is never taken for this one's.

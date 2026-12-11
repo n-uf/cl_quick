@@ -68,7 +68,7 @@ commit and tag, as today):
 ## Entitlements under the hardened runtime
 
 cl_quick needs **two**: `com.apple.security.device.audio-input`, for voice input (SpeechTranscriber listens to the
-microphone, `Sources/Voice.swift`), and `com.apple.security.automation.apple-events`, for Open on a Waiting on you row (it
+microphone, `Modules/cl_speech/Listen.swift`), and `com.apple.security.automation.apple-events`, for Open on a Waiting on you row (it
 brings a Terminal or iTerm window forward). Both are in `Signing/cl_quick.entitlements`, which `build.sh` and the release pass
 to `codesign` under a Developer ID only (`sign_app` in `scripts/signing.sh`; an ad hoc build has no hardened runtime, so no
 entitlement to give). The hardened runtime blocks a few things unless an entitlement allows them; what cl_quick does, checked
@@ -81,9 +81,9 @@ one by one in `Sources/` and in the cl_kit modules it links:
 | Runs `claude` (the chat, the sign-in) and other tools as child processes | Allowed: they are separate programs with their own signatures; the runtime's limits don't pass to them | None |
 | WebKit (`WKWebView` in the HTML preview and the inline pages) | The page runs in WebKit's own processes, which hold their own JIT rights; the app itself maps no executable memory | None (no `allow-jit`) |
 | Carbon hot key (`RegisterEventHotKey`, `Shortcut.swift`) | Allowed, and needs no Accessibility permission | None |
-| Distributed notifications (`DictationIMNotificationDidEnterDictationMode` and its twin, `Dictation.swift`) | Allowed: it only listens to what macOS posts | None |
+| Distributed notifications (`DictationIMNotificationDidEnterDictationMode` and its twin, `Modules/cl_speech/Dictation.swift`) | Allowed: it only listens to what macOS posts | None |
 | Reading aloud (`AVSpeechSynthesizer`), Dictation (`startDictation:`, macOS's own) | Speech out and macOS's Dictation, which listens, not the app | None |
-| Voice input (`AVAudioEngine`'s microphone into `SpeechAnalyzer`, `Voice.swift`) | The microphone needs the audio-input entitlement, or the runtime delivers silence; the question comes from `NSMicrophoneUsageDescription` (Info.plist) | `com.apple.security.device.audio-input` |
+| Voice input (`AVAudioEngine`'s microphone into `SpeechAnalyzer`, `Modules/cl_speech/Listen.swift`) | The microphone needs the audio-input entitlement, or the runtime delivers silence; the question comes from `NSMicrophoneUsageDescription` (Info.plist) | `com.apple.security.device.audio-input` |
 | Open at login (`SMAppService.mainApp`), the Services entry | Allowed | None |
 | Loads code | Only Apple's frameworks; the modules are linked in statically. No `dlopen`, no plug-ins | None (library validation stays on) |
 | JIT, unsigned memory, DYLD variables, debugging | Not used | None |
