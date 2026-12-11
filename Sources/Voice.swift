@@ -2,7 +2,7 @@
 // choice between them) are told, and what the Settings row and the mic button read back. The engines have no setting, no UI and
 // no app state; this file is where the Voice input setting, the fixed voice language and the checks' stand-ins meet them.
 //
-// The choice is the person's, in Settings ▸ Chat ▸ Voice input (QCVoiceInputChoice, saved with the other settings):
+// The choice is the person's, in Settings ▸ General ▸ Speech ▸ Voice input (QCVoiceInputChoice, saved with the other settings):
 // Automatic (`auto`, the default), On this Mac (`transcriber`) or macOS Dictation (`dictation`). `transcriber` is `auto` that
 // doesn't give up on missing assets: it installs them first and then starts (the button stays "starting" until they are in).
 // Everything else that makes SpeechTranscriber impossible (an older macOS, a language it doesn't support, a refused
@@ -39,7 +39,7 @@ extension QuickChat {
     static func voiceInputMode(for settings: QuickChatSettings) -> QCVoiceMode { QCVoiceMode(settings.voiceInput) }
     /// A check's own answer for the mode (nil: the setting is read).
     static var voiceMode: (() -> QCVoiceMode)?
-    /// The mode now: the Voice input setting of this chat's own settings (Settings ▸ Chat). The checks never read this Mac's own
+    /// The mode now: the Voice input setting of this chat's own settings (Settings ▸ General ▸ Speech). The checks never read this Mac's own
     /// settings: with QCQuiet on it is Dictation, as before SpeechTranscriber, unless a check sets its own.
     var voiceModeNow: QCVoiceMode {
         if let own = Self.voiceMode { return own() }
@@ -47,7 +47,7 @@ extension QuickChat {
     }
     /// A check's own answer for the fixed voice language (nil: the setting is read; `.some(nil)`: Follow keyboard).
     static var voiceLanguage: (() -> QCVoiceLanguage?)?
-    /// The voice language fixed in Settings ▸ Chat now; nil is Follow keyboard. A check that sets none gets Follow keyboard
+    /// The voice language fixed in Settings ▸ General ▸ Speech now; nil is Follow keyboard. A check that sets none gets Follow keyboard
     /// under QCQuiet, as for the mode.
     var voiceLanguageNow: QCVoiceLanguage? {
         if let own = Self.voiceLanguage { return own() }

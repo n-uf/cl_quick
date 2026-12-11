@@ -30,7 +30,7 @@ import Speech
 public enum QCVoiceReason: Equatable {
     /// The Voice input setting says macOS Dictation.
     case chosen
-    /// The voice language was picked from the macOS Dictation group of Settings ▸ Chat (a bare code: "uk"), and the engine is
+    /// The voice language was picked from the macOS Dictation group of Settings ▸ General ▸ Speech (a bare code: "uk"), and the engine is
     /// Automatic: that language is Dictation's.
     case fixedLanguage(String)
     /// macOS before 26: no SpeechTranscriber.
@@ -153,7 +153,7 @@ public enum QCVoice {
     /// The engine for this start. `install`: whether a supported locale with no assets asks for them (a preview of what the
     /// next start would use asks for nothing).
     ///
-    /// `fixed`: the language fixed in Settings ▸ Chat (nil: Follow keyboard, as above). The table (the design sketch's 3D):
+    /// `fixed`: the language fixed in Settings ▸ General ▸ Speech (nil: Follow keyboard, as above). The table (the design sketch's 3D):
     ///   - a language of On this Mac's group: Automatic uses On this Mac when it is installed, else Dictation this time (the
     ///     install is asked for); On this Mac installs it first and waits; Dictation is Dictation, in its own language;
     ///   - a language of the Dictation group: Automatic is Dictation; On this Mac has no such language (`unsupportedLanguage`,

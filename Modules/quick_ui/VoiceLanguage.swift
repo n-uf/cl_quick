@@ -1,4 +1,4 @@
-// The UI module (Modules/quick_ui): the fixed voice language of Settings ▸ Chat ▸ Voice input. A pop-up on the engine line, right of the
+// The UI module (Modules/quick_ui): the fixed voice language of Settings ▸ General ▸ Speech ▸ Voice input. A pop-up on the engine line, right of the
 // three engine keys, with "Follow keyboard" (today's behaviour, the default) and a menu headed "Voice language" in two groups:
 // "On this Mac" (the languages Apple's on-device recognizer supports; one that isn't installed yet says "downloads first"; a
 // language with several regions opens a short sub-menu) and "macOS Dictation" (the languages On this Mac lacks; picking one

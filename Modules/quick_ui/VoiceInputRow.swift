@@ -1,4 +1,4 @@
-// The UI module (Modules/quick_ui): the Voice input row of Settings ▸ Chat. The row takes values and closures: the choice, what
+// The UI module (Modules/quick_ui): the Voice input row of Settings ▸ General ▸ Speech. The row takes values and closures: the choice, what
 // the app found out about this Mac (which choices can work, and why one can't), the look of the page's own segmented control
 // (its colours and the two shapes it draws its track and its raised key with), what to do on a pick and what to do on the
 // "Open … Settings" link. Nothing here reads a setting, a language, the microphone or a system preference.

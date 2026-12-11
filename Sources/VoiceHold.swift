@@ -17,7 +17,7 @@ import Carbon.HIToolbox
 import Foundation
 import quick_ui
 
-/// The words of the setting (General ▸ App); the key is the voice shortcut's, ⌘D.
+/// The words of the setting (General ▸ Speech); the key is the voice shortcut's, ⌘D.
 enum QCHoldWords {
     static let key = "⌘D"
     static let label = "Hold to talk"

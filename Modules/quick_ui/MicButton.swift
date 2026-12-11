@@ -28,8 +28,8 @@ public struct QCMicButton: View {
     let action: () -> Void
     @State private var hover = false
 
-    /// `language`: the language fixed in Settings ▸ Chat (its two-letter code at the lower right, the tooltip in full); nil with
-    /// Follow keyboard, when the mic is as it always was. `holdToTalk`: the switch in Settings ▸ App is on, the resting tooltip says so.
+    /// `language`: the language fixed in Settings ▸ General ▸ Speech (its two-letter code at the lower right, the tooltip in full); nil with
+    /// Follow keyboard, when the mic is as it always was. `holdToTalk`: the switch in Settings ▸ General ▸ Speech is on, the resting tooltip says so.
     public init(state: QCMicState, engine: QCMicEngine = .transcriber, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false,
                 action: @escaping () -> Void) {
         self.state = state
