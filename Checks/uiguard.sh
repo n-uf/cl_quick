@@ -210,7 +210,11 @@ for rule in 'import Runs' 'import ClaudeAuth' 'import Combine' 'let d = UserDefa
             'let w = NSWorkspace.shared' 'let n = DistributedNotificationCenter.default()' 'let o = NSOpenPanel()' 'let s = NSSavePanel()' \
             'let q = DispatchQueue.global()' 'let m = QuickChatModel.shared' 'NSApp.terminate(nil)' '@SceneStorage("k") var k = 1' \
             'import SwiftUI; import Runs' 'import struct Runs.Thing' 'let w = NSApplication.shared' 'let s = "\(UserDefaults.standard)"' \
-            'let r = #"a \"# ; let d = UserDefaults.standard' 'let r = ##"a "# b"## ; let d = FileManager.default' 'let r = #"\#(UserDefaults.standard)"#'; do
+            'let r = #"a \"# ; let d = UserDefaults.standard' 'let r = ##"a "# b"## ; let d = FileManager.default' 'let r = #"\#(UserDefaults.standard)"#' \
+            'let r = QCTranscriberRun(locale: l, installFirst: false)' 'let e = await QCVoice.choose(s, mode: .auto)' 'let v = QCAppleVoice()' \
+            'let s = QCVoiceSystem.make(keyboardLanguage: { nil })' 'var r: QCVoiceRecognizing?' 'var v: QCVoiceSpeaking?' 'let w = QCDictationWatch(listen: true)' \
+            'let u = QCDictation.systemState()' 'let e = AVAudioEngine()' 'let s = AVSpeechSynthesizer()' 'let t = SpeechTranscriber.isAvailable' \
+            'let a = SpeechAnalyzer(modules: [])' 'let ok = NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)'; do
   rm -rf "$work/mod"; mkdir -p "$work/mod"
   printf 'import SwiftUI\n// import Runs in a comment is fine\n%s\n' "$rule" > "$work/mod/Planted.swift"
   if "$lint" "$work/mod" > /dev/null 2>&1; then fail "the import lint accepted: $rule"; else pass "the import lint refuses: $rule"; fi
@@ -224,8 +228,12 @@ import cl_ui
 import ProfileCore
 import AddressPrivacy
 import MenuRows
+import cl_speech
 import struct SwiftUI.Text
-// UserDefaults in a comment is fine
+// UserDefaults in a comment is fine, and so is QCTranscriberRun
+let language = QCVoiceLanguage(id: "uk", group: .dictation)
+let unavailable: QCDictationUnavailable? = nil
+let engineWord = "QCVoice.choose and QCAppleVoice are only words here"
 /* and FileManager in a block comment,
    /* nested */ and Process() after it */
 let ok = 1
@@ -246,7 +254,10 @@ if "$lint" "$speech_dir" speech > /dev/null 2>&1; then pass "cl_speech passes it
 for rule in 'import SwiftUI' 'import AppKit' 'import cl_ui' 'import quick_ui' 'import Runs' 'import ClaudeAuth' 'import ProfileCore' 'import Carbon.HIToolbox' \
             'import struct SwiftUI.Text' 'import SwiftUI; import Foundation' 'let d = UserDefaults.standard' '@AppStorage("k") var k = 1' \
             'let m = FileManager.default' 'let f = try AVAudioFile(forWriting: u, settings: [:])' 'let h = FileHandle.nullDevice' \
-            'let t = NSTemporaryDirectory()' 'let s = "\(UserDefaults.standard)"'; do
+            'let t = NSTemporaryDirectory()' 'let s = "\(UserDefaults.standard)"' 'CFPreferencesSetAppValue(k as CFString, v, d as CFString)' \
+            'CFPreferencesSetValue(k as CFString, v, d as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)' \
+            'let d = kCFPreferencesCurrentApplication' 'let p = Process()' 'let s = URLSession.shared' 'try data.write(to: u)' \
+            'try text.write(toFile: p, atomically: true, encoding: .utf8)' 'let u = URL(fileURLWithPath: "/tmp/x")'; do
   rm -rf "$work/mod"; mkdir -p "$work/mod"
   printf 'import Foundation\n// import SwiftUI in a comment is fine\n%s\n' "$rule" > "$work/mod/Planted.swift"
   if "$lint" "$work/mod" speech > /dev/null 2>&1; then fail "the speech lint accepted: $rule"; else pass "the speech lint refuses: $rule"; fi
@@ -260,9 +271,12 @@ import Speech
 // import SwiftUI and UserDefaults in a comment are fine
 let center = DistributedNotificationCenter.default()
 let engine = AVAudioEngine.self
+let flag = CFPreferencesCopyAppValue("Dictation Enabled" as CFString, "com.apple.assistant.support" as CFString)
+let cores = ProcessInfo.processInfo.activeProcessorCount
+let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
 let word = "import AppKit, UserDefaults and FileManager are only words here"
 EOF
-if "$lint" "$work/mod" speech > /dev/null 2>&1; then pass "the speech lint accepts Apple's audio and speech frameworks, DistributedNotificationCenter, and words in comments and strings"; else fail "the speech lint refused allowed code: $("$lint" "$work/mod" speech 2>&1)"; fi
+if "$lint" "$work/mod" speech > /dev/null 2>&1; then pass "the speech lint accepts Apple's audio and speech frameworks, DistributedNotificationCenter, reading a system preference (CFPreferencesCopyAppValue), ProcessInfo, and words in comments and strings"; else fail "the speech lint refused allowed code: $("$lint" "$work/mod" speech 2>&1)"; fi
 if "$lint" "$work/mod" nonsense > /dev/null 2>&1; then fail "the lint accepted an unknown kind"; else pass "the lint refuses an unknown kind"; fi
 
 # 9. no type of ours takes a cl_ui name (CLAUDE.md): a type of the app's own with a cl_ui public type's name would shadow the
