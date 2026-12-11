@@ -3,6 +3,7 @@
 // values. Everything here is a function of the facts it is given (the supported and installed locales, Dictation's languages,
 // Dictation's own language), so the checks play every case without a Mac's real speech models or preferences.
 
+import cl_speech
 import Foundation
 import quick_ui
 

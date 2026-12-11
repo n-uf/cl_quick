@@ -18,8 +18,8 @@
 # counts the path and the commit, and nothing that gets committed changes. build.sh then refuses to install, scripts/release.sh
 # to release, and `vendor.sh --check` leaves the vendored copy out meanwhile.
 #
-#   build_modules OUT [swiftc flags...]               builds the five, cl_ui, then the UI module (Modules/quick_ui/), into OUT, each
-#                                                     only when its content stamp changed (below)
+#   build_modules OUT [swiftc flags...]               builds the five, cl_ui, cl_speech (Modules/cl_speech/), then the UI module
+#                                                     (Modules/quick_ui/), into OUT, each only when its content stamp changed (below)
 #   build_address_privacy OUT [swiftc flags...]       builds AddressPrivacy alone into OUT (its own suite)
 #   modules_link OUT                                  prints the flags that link them
 #   module_sources Core|Run|Auth|Privacy|MenuRows [left-out names...]  a module's vendored sources, one path per line
@@ -73,9 +73,17 @@ build_address_privacy() { kit_build_privacy "$@"; }
 #
 #   build_module NAME SOURCE_DIR OUT [swiftc flags...]   lints (scripts/module-lint.sh), then compiles <SOURCE_DIR>/*.swift into
 #                                                        OUT/lib<NAME>.a and OUT/<NAME>.swiftmodule, unless the stamp holds;
-#                                                        MODULE_DEPS="kit AddressPrivacy" names the stamps it imports
+#                                                        MODULE_DEPS="kit AddressPrivacy" names the stamps it imports;
+#                                                        MODULE_LINT=speech picks scripts/module-lint.sh's second rule set (default ui)
 #   ui_module_link OUT                                   prints the flags that link the UI module (with its frameworks);
 #                                                        cl_ui's own ui_link is the library's, and keeps its name
+#   speech_module_link OUT                               prints the flags that link cl_speech (with its frameworks)
+#
+# and the speech module, a seventh, cl_quick's own too (Modules/cl_speech/, not vendored): the voice engines, listen (speech to
+# text) and speak (text to speech), with no UI and no app state (its import rule is scripts/module-lint.sh speech). It imports
+# only Apple's frameworks, so it depends on no other stamp; the UI module and the app import it.
+speech_module_name="cl_speech"
+speech_module_dir="Modules/$speech_module_name"
 . "$repo/scripts/ui-module.sh"
 
 # _module_hash NAME OUT "DEPS" BUILD_FUNCTION [flags...] < source paths, one per line. The recipe is part of it: the build
@@ -125,7 +133,7 @@ _bm_swiftc() {
 # SOURCE_DIR is relative to the repo (Modules/quick_ui)
 build_module() {
   local name="$1" dir="$2" out="$3"; shift 3
-  "$repo/scripts/module-lint.sh" "$repo/$dir" || { echo "the $name module breaks its import rules (scripts/module-lint.sh): fix the lines above" >&2; return 1; }
+  "$repo/scripts/module-lint.sh" "$repo/$dir" "${MODULE_LINT:-ui}" || { echo "the $name module breaks its import rules (scripts/module-lint.sh): fix the lines above" >&2; return 1; }
   _bm_name="$name"; _bm_dir="$dir"
   _stamped "$name" "$out" "${MODULE_DEPS:-}" "lib$name.a $name.swiftmodule" "$(ls "$repo/$dir"/*.swift 2>/dev/null)" _bm_swiftc "$@"
 }
@@ -140,12 +148,16 @@ build_modules() {
   # cl_ui, the look (the vendored tag, or CL_UI_LOCAL's worktree): its own recipe, ui_build, which lints first. It imports
   # SwiftUI and AppKit only, so it depends on no other stamp; the UI module and the app import it
   _stamped cl_ui "$out" "" "libcl_ui.a cl_ui.swiftmodule" "$(ui_sources)" ui_build "$@" || return 1
-  MODULE_DEPS="kit AddressPrivacy MenuRows cl_ui" build_module "$ui_module_name" "$ui_module_dir" "$out" "$@"
+  # cl_speech, the voice engines: Apple's frameworks only (its own import lint), so no other stamp; before the UI module, which
+  # imports its plain value types
+  MODULE_LINT=speech MODULE_DEPS="" build_module "$speech_module_name" "$speech_module_dir" "$out" "$@" || return 1
+  MODULE_DEPS="kit AddressPrivacy MenuRows cl_ui $speech_module_name" build_module "$ui_module_name" "$ui_module_dir" "$out" "$@"
 }
 
 ui_module_link() { printf '%s\n' -I "$1" -L "$1" "-l$ui_module_name" -framework AppKit -framework SwiftUI; }
+speech_module_link() { printf '%s\n' -I "$1" -L "$1" "-l$speech_module_name" -framework AVFoundation -framework Speech -framework NaturalLanguage; }
 
-# The UI module's flags come first (a static library comes before the ones it needs: it may import any of the kit's and
-# cl_ui, and nothing imports it but the app), then cl_ui's (the app imports it too), then MenuRows', which come BEFORE
-# ProfileCore's and AddressPrivacy's (MenuRows needs AddressPrivacy only)
-modules_link() { ui_module_link "$1"; ui_link "$1"; kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; }
+# The UI module's flags come first (a static library comes before the ones it needs: it may import any of the kit's, cl_ui and
+# cl_speech, and nothing imports it but the app), then cl_speech's (the app imports it too), then cl_ui's, then MenuRows', which
+# come BEFORE ProfileCore's and AddressPrivacy's (MenuRows needs AddressPrivacy only)
+modules_link() { ui_module_link "$1"; speech_module_link "$1"; ui_link "$1"; kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; }

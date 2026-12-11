@@ -7,6 +7,7 @@
 //   (called from Checks/panel/main.swift, after the voice checks)
 
 import AppKit
+import cl_speech
 import SwiftUI
 @testable import quick_ui
 

@@ -10,6 +10,7 @@
 // and what is used instead), and both out (nothing works), each with a small link to the setting that fixes it. Every
 // segment's tooltip is its own words, or its reason.
 
+import cl_speech
 import SwiftUI
 
 /// What the Voice input row offers, in the words the person sees. Saved by the app with its other settings (these raw values
@@ -41,14 +42,6 @@ public enum QCVoiceInputUnavailable: Equatable, Sendable {
     case thisMac
     /// The microphone isn't allowed for cl_quick.
     case microphone
-}
-
-/// Why macOS Dictation can't work for now.
-public enum QCDictationUnavailable: Equatable, Sendable {
-    /// Turned off in System Settings ▸ Keyboard ▸ Dictation.
-    case off
-    /// Turned off by the Mac's administrator.
-    case blocked
 }
 
 /// What the app found out about this Mac, looked at without starting anything (no recording, no download, no question).

@@ -26,6 +26,7 @@
 // the panel losing the keyboard turn starting or on back to off (the ones from our side also stop Dictation).
 
 import AppKit
+import cl_speech
 import quick_ui
 
 /// Dictation ending, whatever ended it: a click on its floating mic, Esc, the Dictation key, its own timeout. Dictation's

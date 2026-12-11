@@ -11,6 +11,7 @@
 //   (called from Checks/panel/main.swift)
 
 import AppKit
+import cl_speech
 import SwiftUI
 import quick_ui
 

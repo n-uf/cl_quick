@@ -26,6 +26,7 @@
 import AppKit
 import AVFoundation
 import Carbon.HIToolbox
+import cl_speech
 import Foundation
 import Speech
 import quick_ui

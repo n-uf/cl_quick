@@ -3,7 +3,8 @@
 # SwiftUI view, a planted AppKit view, a planted extension conformance, and a new file that imports SwiftUI each fail with
 # the plain message; --update-baseline never adds the planted entries; a type removed from the copy drops off by
 # --update-baseline and the copy passes again; and the UI module's import lint refuses a planted UserDefaults, FileManager,
-# `.shared`, `import Runs` and an unlisted import, and accepts the real module. No compile, no app, nothing outside build/.
+# `.shared`, `import Runs` and an unlisted import, and accepts the real module; the speech module's lint (cl_speech: Apple's audio and
+# speech frameworks only, no UI, no UserDefaults, no file) does the same. No compile, no app, nothing outside build/.
 #   Checks/uiguard.sh
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -238,6 +239,31 @@ let fonts = NSFontManager.shared
 let colours = NSColorPanel.shared
 EOF
 if "$lint" "$work/mod" > /dev/null 2>&1; then pass "the import lint accepts the allowed imports (cl_ui among them), words in comments and strings, and NSFontManager/NSColorPanel .shared"; else fail "the import lint refused allowed code: $("$lint" "$work/mod" 2>&1)"; fi
+
+# 8b. the speech module's import lint (scripts/module-lint.sh <dir> speech): the real module passes; no UI, no app state, no file
+speech_dir="$repo/Modules/cl_speech"
+if "$lint" "$speech_dir" speech > /dev/null 2>&1; then pass "cl_speech passes its import lint"; else fail "the real cl_speech module fails its import lint: $("$lint" "$speech_dir" speech 2>&1)"; fi
+for rule in 'import SwiftUI' 'import AppKit' 'import cl_ui' 'import quick_ui' 'import Runs' 'import ClaudeAuth' 'import ProfileCore' 'import Carbon.HIToolbox' \
+            'import struct SwiftUI.Text' 'import SwiftUI; import Foundation' 'let d = UserDefaults.standard' '@AppStorage("k") var k = 1' \
+            'let m = FileManager.default' 'let f = try AVAudioFile(forWriting: u, settings: [:])' 'let h = FileHandle.nullDevice' \
+            'let t = NSTemporaryDirectory()' 'let s = "\(UserDefaults.standard)"'; do
+  rm -rf "$work/mod"; mkdir -p "$work/mod"
+  printf 'import Foundation\n// import SwiftUI in a comment is fine\n%s\n' "$rule" > "$work/mod/Planted.swift"
+  if "$lint" "$work/mod" speech > /dev/null 2>&1; then fail "the speech lint accepted: $rule"; else pass "the speech lint refuses: $rule"; fi
+done
+rm -rf "$work/mod"; mkdir -p "$work/mod"
+cat > "$work/mod/Ok.swift" <<'EOF'
+import AVFoundation
+import Foundation
+import NaturalLanguage
+import Speech
+// import SwiftUI and UserDefaults in a comment are fine
+let center = DistributedNotificationCenter.default()
+let engine = AVAudioEngine.self
+let word = "import AppKit, UserDefaults and FileManager are only words here"
+EOF
+if "$lint" "$work/mod" speech > /dev/null 2>&1; then pass "the speech lint accepts Apple's audio and speech frameworks, DistributedNotificationCenter, and words in comments and strings"; else fail "the speech lint refused allowed code: $("$lint" "$work/mod" speech 2>&1)"; fi
+if "$lint" "$work/mod" nonsense > /dev/null 2>&1; then fail "the lint accepted an unknown kind"; else pass "the lint refuses an unknown kind"; fi
 
 # 9. no type of ours takes a cl_ui name (CLAUDE.md): a type of the app's own with a cl_ui public type's name would shadow the
 # import without a word. The names are the top-level public types of the vendored copy; Sources/ and Modules/ (any nesting)

@@ -8,33 +8,10 @@
 // Values and closures only: the app passes in the lists (already named), the choice, and what to do on a pick and on the link.
 // Nothing here reads a setting, a language, the microphone or a system preference.
 
+import cl_speech
 import SwiftUI
 
-/// The language the person fixed for voice input (saved with the other Chat settings; nil there means Follow keyboard). Which
-/// group of the menu it was picked from decides the engine it asks for: On this Mac's, or macOS Dictation's.
-public struct QCVoiceLanguage: Codable, Equatable, Hashable, Sendable {
-    public enum Group: String, Codable, Sendable {
-        /// Picked from the "On this Mac" group.
-        case onThisMac
-        /// Picked from the "macOS Dictation" group.
-        case dictation
-    }
-
-    /// A locale identifier: a language with its region ("en-GB") or a bare language code ("uk"; with no region, the Mac's
-    /// preferred language's region is used when it is the same language, else the recognizer's own first).
-    public var id: String
-    public var group: Group
-
-    public init(id: String, group: Group) {
-        self.id = id
-        self.group = group
-    }
-
-    /// The language's own code, lower case: "en" for "en-GB", "yue" for "yue-CN".
-    public var code: String {
-        String(id.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "").lowercased()
-    }
-}
+// (QCVoiceLanguage, the language the person fixed, is cl_speech's: the engines choose by it too.)
 
 /// One language of the menu, named in English. With several regions (On this Mac's group) it opens a sub-menu of them.
 public struct QCVoiceLanguageOption: Equatable, Identifiable, Sendable {

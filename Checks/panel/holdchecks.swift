@@ -11,6 +11,7 @@
 
 import AppKit
 import Carbon.HIToolbox
+import cl_speech
 import SwiftUI
 import quick_ui
 

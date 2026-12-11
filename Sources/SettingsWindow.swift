@@ -14,6 +14,7 @@ import ProfileCore
 import Runs
 import ServiceManagement
 import SwiftUI
+import cl_speech
 import cl_ui
 import quick_ui
 
