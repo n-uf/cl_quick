@@ -13,6 +13,7 @@ import MenuRows
 import PDFKit
 import ProfileCore
 import SwiftUI
+import cl_speech
 import cl_ui
 import quick_ui
 

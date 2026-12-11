@@ -1,4 +1,4 @@
-// The fixed voice language's checks (Sources/VoiceLanguages.swift, Sources/Voice.swift ▸ choose, quick_ui's VoiceLanguage.swift and
+// The fixed voice language's checks (Sources/VoiceLanguages.swift, Modules/cl_speech/Listen.swift ▸ choose, quick_ui's VoiceLanguage.swift and
 // MicButton.swift): what each language asks of each engine key (the design sketch's table), the menu's two groups, the words
 // (the mic's code and tooltip, the listening note, Dictation's own-language note), what is saved, and the mic drawn with a code.
 //
@@ -7,7 +7,7 @@
 //   (called from Checks/panel/main.swift, after the voice checks)
 
 import AppKit
-import cl_speech
+@testable import cl_speech
 import SwiftUI
 @testable import quick_ui
 

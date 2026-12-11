@@ -15,16 +15,22 @@ if for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = Shortcut.swift ] 
   echo "FAIL waiting keys lint: Sources/ binds the Return or Delete key (the lines above); ⌘↩ and ⌘⌫ are the Waiting list's"
   exit 1
 fi
-# Voice input keeps audio and text in memory only (Incognito): Sources/Voice.swift names no file, no audio file or writer, no
-# temporary folder (comments cut off).
-if sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -nE 'AVAudioFile|AVAssetWriter|AVAssetExportSession|FileHandle|FileManager|NSTemporaryDirectory|createFile|\.write\(|writeToFile|URL\(fileURLWithPath|outputFileURL|SFSpeechURLRecognitionRequest'; then
-  echo "FAIL voice lint: Sources/Voice.swift touches a file (the lines above): audio and text stay in memory"
+# Voice input keeps audio and text in memory only (Incognito): the speech module (Modules/cl_speech/) and Sources/Voice.swift and
+# VoiceInsert.swift name no file, no audio file or writer, no temporary folder (comments cut off).
+voice_files=("$repo"/Modules/cl_speech/*.swift "$repo/Sources/Voice.swift" "$repo/Sources/VoiceInsert.swift")
+voice_scan() {   # voice_scan EXTENDED-REGEX: the matching lines of the voice files, comments cut off, as file:line:text
+  local f; for f in "${voice_files[@]}"; do sed -e 's://.*$::' "$f" | { grep -nE "$1" || true; } | sed "s|^|$(basename "$f"):|"; done
+}
+voice_hits="$(voice_scan 'AVAudioFile|AVAssetWriter|AVAssetExportSession|FileHandle|FileManager|NSTemporaryDirectory|createFile|\.write\(|writeToFile|URL\(fileURLWithPath|outputFileURL|SFSpeechURLRecognitionRequest')"
+if [ -n "$voice_hits" ]; then
+  echo "$voice_hits"
+  echo "FAIL voice lint: the voice code (Modules/cl_speech, Sources/Voice.swift) touches a file (the lines above): audio and text stay in memory"
   exit 1
 fi
 # The voice engine is chosen in Settings ▸ Chat ▸ Voice input, never by a hidden defaults key: no `voiceEngine` key name, no
-# `defaults write` advice, and no UserDefaults in Voice.swift (comments cut off).
+# `defaults write` advice, and no UserDefaults in the speech module or Voice.swift (comments cut off).
 if grep -rnE '"voiceEngine"|forKey: *"voice|defaults write' "$repo/Sources" "$repo/Modules" \
-   || sed -e 's://.*$::' "$repo/Sources/Voice.swift" | grep -n 'UserDefaults'; then
+   || { voice_hits="$(voice_scan 'UserDefaults')"; [ -n "$voice_hits" ] && echo "$voice_hits"; }; then
   echo "FAIL voice lint: a defaults key or a defaults command for voice input (the lines above); it is a Settings row"
   exit 1
 fi

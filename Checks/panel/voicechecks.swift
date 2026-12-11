@@ -1,4 +1,4 @@
-// The voice input's checks (Sources/Voice.swift, Sources/Chat.swift ▸ SpeechTranscriber): which engine each start uses (an older
+// The voice input's checks (Modules/cl_speech/Listen.swift, Sources/Voice.swift, Sources/Chat.swift ▸ SpeechTranscriber): which engine each start uses (an older
 // macOS, a supported language with its assets, with none, an unsupported language, a refused microphone, the Voice input
 // setting of Settings ▸ Chat), the words going into the field (volatile then final, at the caret, with text after it and with picture chips near),
 // stopping (the button, ⌘D, Esc, hide, send, the keyboard leaving) leaving no provisional text, the fallback to Dictation, the
@@ -11,7 +11,7 @@
 //   (called from Checks/panel/main.swift)
 
 import AppKit
-import cl_speech
+@testable import cl_speech
 import SwiftUI
 import quick_ui
 
@@ -181,7 +181,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
           { var s = QuickChatSettings(); s.voiceInput = .onThisMac
             return String(data: (try? JSONEncoder().encode(s)) ?? Data(), encoding: .utf8)?.contains(#""voiceInput":"onThisMac""#) == true }())
     check("setting: the checks never read this Mac's own settings (QCQuiet makes the default engine Dictation, read from the chat's own settings)", keep.mode == nil && defaultMode == .dictation)
-    // (no defaults key named voiceEngine remains: Checks/panel.sh greps the sources for it, and for UserDefaults in Voice.swift)
+    // (no defaults key named voiceEngine remains: Checks/panel.sh greps the sources for it, and for UserDefaults in the speech module and Voice.swift)
 
     // the row: what each choice says (the line under it while chosen, and its tooltip), a choice that can't work here dimmed with
     // its reason, and what is used instead when the chosen one can't work
