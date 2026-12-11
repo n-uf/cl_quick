@@ -4,6 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Voice: the speech engines (listen and speak) move into their own module, cl_speech; nothing you see or hear changes.**
+
 - **Pace: the maths now comes from cl_kit 26.12.3 (ProfileCore `Pace`); nothing you see or hear changes.**
 
 - **Usage menu: a thin bar above each limit shows how much of its window has passed, and a chip next to each limit's name says
