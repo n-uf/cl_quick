@@ -60,7 +60,7 @@ public final class QCAppleVoice: NSObject, QCVoiceSpeaking, AVSpeechSynthesizerD
     /// Premium first, then Enhanced (the natural Siri voices among them), so a downloaded Premium voice wins by itself;
     /// with only the compact ones installed, as before: nil (the voice chosen in Spoken Content) for the Mac's own
     /// language, the system's default voice for another. No text: nil.
-    public static func voice(for text: String) -> AVSpeechSynthesisVoice? {
+    static func voice(for text: String) -> AVSpeechSynthesisVoice? {
         guard !text.isEmpty else { return nil }
         let mine = AVSpeechSynthesisVoice.currentLanguageCode()                       // "en-US"
         let r = NLLanguageRecognizer()

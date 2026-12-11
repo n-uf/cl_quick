@@ -5,7 +5,7 @@
 
 import AppKit
 import Carbon.HIToolbox
-import cl_speech
+@testable import cl_speech
 
 // ── ↑ recalls your last message ──────────────────────────────────────────────────────────────────────────────────────────
 func recallChecks() {
