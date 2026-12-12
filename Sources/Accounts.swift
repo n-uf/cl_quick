@@ -171,21 +171,24 @@ enum AccountBook {
         return (true, up != old.key ? old.key : nil)
     }
 
-    /// An account was added beside the one in use (`from`, the record before the sign-in) and the list can't tell the two
-    /// seats apart: an entry whose seat isn't known (an older build's) is both (`note` would take the new seat for it and
-    /// the earlier one would be gone). The entry becomes the earlier seat, the record's, and the new seat gets an entry of
-    /// its own, so neither is lost or doubled. Nothing when the seats differ in the list already, when the earlier account
-    /// is no seat the record names (it has no organisation: nothing to split on), or when it is one seat. Returns whether
-    /// the list changed.
+    /// Another account or seat signed in beside the one in use (`from`, the record before the sign-in: an add, a switch) and
+    /// the earlier one's entry knows no seat (an older build's): the record names the seat, so the entry is stamped with it.
+    /// Left as it is, the entry is the new seat's as well (`note` would take the new seat for it, and the kit's standby tidy
+    /// joins an entry with no seat to its account's seat in use), and the earlier seat is gone from standby. The new seat
+    /// gets an entry of its own when the list has none for it, so neither is lost or doubled. Nothing when the seats are one,
+    /// when the record names no organisation (nothing to stamp), or when the list knows the earlier seat already. Returns
+    /// whether the list changed.
     @discardableResult
     static func splitSeat(_ list: inout [KnownAccount], from: SignedInAccount?, who: SignedInAccount, now: Date = Date()) -> Bool {
         guard let from, let fromKey = AccountKey(from), fromKey.seatKnown, let whoKey = AccountKey(who),
               from.match(who) == .different,
-              let fi = entryIndex(for: from, in: list), fi == entryIndex(for: who, in: list),
-              !list.contains(where: { $0.key == whoKey || $0.key == fromKey }) else { return false }
+              let fi = entryIndex(for: from, in: list), list[fi].organization == nil,
+              !list.contains(where: { $0.key == fromKey }) else { return false }
         let old = list[fi]
         list[fi] = KnownAccount(key: fromKey, email: old.email, lastSeen: old.lastSeen)
-        list.append(KnownAccount(key: whoKey, email: who.email ?? old.email, lastSeen: now))
+        if entryIndex(for: who, in: list) == nil && !list.contains(where: { $0.key == whoKey }) {
+            list.append(KnownAccount(key: whoKey, email: who.email ?? old.email, lastSeen: now))
+        }
         return true
     }
 
