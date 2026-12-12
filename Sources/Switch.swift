@@ -18,14 +18,23 @@ struct SwitchGoal: Equatable {
     var profileID: String
     var profileName: String
     var folder: String
-    /// The standby seat's key (AccountKey: account id and organisation); nil for an address typed in (Add an account…).
+    /// The standby seat's key (AccountKey: account id and organisation); nil for an add (no account wanted).
     var wantedKey: AccountKey?
-    var wantedEmail: String
+    /// The address of the account wanted; nil for an add (Add an account…): whoever signs in in the browser is the account.
+    var wantedEmail: String?
     /// The seat the folder was on as it began.
     var fromKey: AccountKey?
     var fromEmail: String?
     var origin: Origin
+    /// The folder's account as its record named it as the sign-in began, with its ids (an add judges "the same account came
+    /// back" against it, by seat, not against the end's list), and the profile's list of accounts then (which of them were on
+    /// standby). Only an add reads them.
+    var fromAccount: SignedInAccount? = nil
+    var knownBefore: [KnownAccount] = []
     var started = Date()
+
+    /// Add an account…: no account wanted, so Claude Code's login page is not pre-filled and whoever signs in is the account.
+    var adding: Bool { wantedEmail == nil }
 
     /// Signing in again on the account already in use (Sign in again…): the folder's account is the same before and after,
     /// so only Claude Code's login ending well says it's done (ClaudeSignIn follows it).
@@ -33,17 +42,33 @@ struct SwitchGoal: Equatable {
 
     /// The seat wanted, for ClaudeSignIn: by its account id when cl_quick knows one (not an address placeholder), its
     /// organisation when it knows the seat (then a sign-in that lands on another seat of the account is the wrong one),
-    /// and its address.
-    var wanted: SignedInAccount {
+    /// and its address. nil for an add.
+    var wanted: SignedInAccount? {
+        guard let wantedEmail else { return nil }
         var a = (wantedKey ?? AccountKey(account: AccountKey.addressPrefix + wantedEmail)).identity
         a.email = wantedEmail
         return a
     }
 }
 
+/// What an add (Add an account…) came to when someone signed in: the account that signed in, the one that was in use
+/// before (now on standby), and how it came.
+struct SwitchAdded: Equatable {
+    /// The address of the account now in use.
+    var address: String
+    /// The address of the account that was in use (on standby now).
+    var previous: String?
+    /// The account was already on this profile's standby list: no second row.
+    var wasOnStandby: Bool
+    /// The name of another profile the account is also in use on, if there is one.
+    var alsoOn: String?
+}
+
 enum SwitchOutcome: Equatable {
     /// The folder is on the account wanted (Claude Code confirmed it).
     case reached
+    /// An add: someone signed in and is the account in use now.
+    case added(SwitchAdded)
     /// It ended without the account wanted, and why.
     case ended(SwitchEndReason)
 }
@@ -53,6 +78,9 @@ enum SwitchEndReason: Equatable {
     /// The folder changed account, but to another one (the browser was signed in as someone else): the address it is on now,
     /// and the name of another profile that account is also in use on, if there is one.
     case wrongAccount(signedIn: String, alsoOn: String?)
+    /// An add: the browser signed in as the account already in use (the same seat), the address of it. Nothing went wrong,
+    /// so the note is amber.
+    case sameAccount(address: String)
     /// No sign-in came in ten minutes.
     case timedOut
     /// The person declined in the browser.
@@ -72,6 +100,9 @@ struct SwitchEnded: Equatable {
 
     /// The address that signed in instead, when another account did.
     var signedIn: String? { if case .wrongAccount(let a, _) = reason { return a } else { return nil } }
+
+    /// Nothing went wrong (the same account came back): its note is amber, not red.
+    var isCaution: Bool { if case .sameAccount = reason { return true } else { return false } }
 }
 
 final class AccountSwitcher {
@@ -86,6 +117,8 @@ final class AccountSwitcher {
     private(set) var ended: [String: SwitchEnded] = [:]
     /// By profile id: the address a sign-in again just ended on, the same account, until dismissed or something new begins.
     private(set) var signedAgain: [String: String] = [:]
+    /// By profile id: what an add came to, until dismissed or something new begins.
+    private(set) var added: [String: SwitchAdded] = [:]
     /// A switch ended (the chat carries on with it).
     var onOutcome: (SwitchGoal, SwitchOutcome) -> Void = { _, _ in }
     /// The sign-in under way (one at a time: ClaudeSignIn ends the earlier one when another starts), and its folder.
@@ -167,14 +200,20 @@ final class AccountSwitcher {
         return a
     }
 
-    /// Opens the sign-in for `email` on the profile's folder and waits for ClaudeSignIn's outcome.
-    func begin(_ p: Profile, key: AccountKey?, email: String, origin: SwitchGoal.Origin) {
+    /// Opens the sign-in for `email` on the profile's folder and waits for ClaudeSignIn's outcome. No `email`: an add, no
+    /// account wanted (Claude Code's login page isn't pre-filled; whoever signs in is the account), the account in use
+    /// and the profile's list as they are now kept to judge it by.
+    func begin(_ p: Profile, key: AccountKey?, email: String?, origin: SwitchGoal.Origin) {
         // the seat the folder is on, as the profile's list knows it (its key is the one a sign-in again wants)
-        let now = AccountBook.inUse(ClaudeFolder.account(p.path), in: (ProfileStore.shared.profile(p.id) ?? p).accounts)
+        let record = ClaudeFolder.account(p.path)
+        let accounts = (ProfileStore.shared.profile(p.id) ?? p).accounts
+        let now = AccountBook.inUse(record, in: accounts)
+        let adding = email == nil
         let goal = SwitchGoal(profileID: p.id, profileName: p.name, folder: p.path, wantedKey: key, wantedEmail: email,
-                              fromKey: now?.key, fromEmail: now?.email, origin: origin)
+                              fromKey: now?.key, fromEmail: now?.email, origin: origin,
+                              fromAccount: adding ? record : nil, knownBefore: adding ? accounts : [])
         waiting[p.id] = goal
-        ended[p.id] = nil; signedAgain[p.id] = nil
+        ended[p.id] = nil; signedAgain[p.id] = nil; added[p.id] = nil
         changed()
         signIn(folder: p.path, wanted: goal.wanted, couldNotStart: { [weak self] why in
             guard self?.waiting[p.id] == goal else { return }
@@ -196,9 +235,26 @@ final class AccountSwitcher {
         begin(p, key: now.key, email: now.email, origin: origin)
     }
 
-    /// "Try again as A" / "Sign in again" on a switch that ended: the same account wanted, begun from the folder as it is
-    /// now (after a wrong account the folder is on B, so this is a switch to A, not a sign-in again). Nothing while a
-    /// sign-in is waited for on that profile, or when none ended (the note it was asked from is gone).
+    /// Add an account…: Claude Code's sign-in in Terminal at once, no address and no question. Whoever signs in in the
+    /// browser is the account added (the browser decides, never cl_quick), and the note says which it was. Nothing while a
+    /// sign-in is waited for on the profile (a second click, or a start from another place meanwhile); a folder with nobody
+    /// signed in is the caller's (Sign in again…'s own sign-in: `signIn(folder:)`).
+    func addAccount(_ p: Profile, origin: SwitchGoal.Origin) {
+        guard waiting[p.id] == nil else { return }
+        begin(p, key: nil, email: nil, origin: origin)
+    }
+
+    /// Whether a sign-in on this folder is starting or open (not one that ended): a second start waits.
+    func isSigningIn(folder: String) -> Bool {
+        if let p = pending, Self.sameFolder(p.folder, folder) { return true }
+        if let a = active, Self.sameFolder(a.folder, folder) { return true }
+        return false
+    }
+
+    /// "Try again as A" / "Sign in again" / "Try again" (an add) on a switch that ended: the same account wanted, begun from
+    /// the folder as it is now (after a wrong account the folder is on B, so this is a switch to A, not a sign-in again; an
+    /// add has no account wanted and begins again the same). Nothing while a sign-in is waited for on that profile, or when
+    /// none ended (the note it was asked from is gone).
     func tryAgain(_ p: Profile, origin: SwitchGoal.Origin) {
         guard waiting[p.id] == nil, let m = ended[p.id] else { return }
         begin(p, key: m.goal.wantedKey, email: m.goal.wantedEmail, origin: origin)
@@ -269,6 +325,9 @@ final class AccountSwitcher {
     private func finished(_ goal: SwitchGoal, _ outcome: ClaudeSignIn.Outcome) {
         guard waiting[goal.profileID] == goal else { return }           // dropped, or begun again, meanwhile
         switch outcome {
+        case .signedIn(let a) where goal.adding: endAdd(goal, signedIn: a)
+        // (an add wants no account, so the kit never says "wrong": the same as signed in, whoever it was)
+        case .wrongAccount(let a, _) where goal.adding: endAdd(goal, signedIn: a)
         case .signedIn(let a): end(goal.profileID, goal, .reached, signedIn: a.email)
         case .wrongAccount(let a, _):
             // the folder was read again before this: it is on the account that signed in (its record, with its ids, when it
@@ -286,6 +345,32 @@ final class AccountSwitcher {
         }
     }
 
+    /// An add's sign-in landed: the folder was read again, so it is on the account that signed in (its record, with its ids,
+    /// when it is maybe that one; else the word as it is).
+    private func endAdd(_ goal: SwitchGoal, signedIn a: SignedInAccount) {
+        let who = ClaudeFolder.account(goal.folder).flatMap { $0.maybeSame(a) ? $0 : nil } ?? a
+        let also = Self.profileAlsoUsing(who, besides: goal.profileID, profiles: ProfileStore.shared.profiles,
+                                         account: { ClaudeFolder.account($0.path) })
+        end(goal.profileID, goal, Self.addOutcome(goal, signedIn: who, alsoOn: also))
+    }
+
+    /// What an add came to, judged against the folder as it was when the add began (the goal's `fromAccount` and
+    /// `knownBefore`, never the end's list, which already holds the account that signed in):
+    /// - the same seat as before (the account id and the organisation, SignedInAccount.match; the address where ids are
+    ///   missing; an organisation only one side names counts as the same, nothing changed in the record): the browser
+    ///   signed in as the account already in use, `.sameAccount`;
+    /// - an account that was on this profile's standby list: in use again, no second row (`wasOnStandby`);
+    /// - any other: a new account. Either way `alsoOn` names another profile it is in use on too.
+    static func addOutcome(_ goal: SwitchGoal, signedIn who: SignedInAccount, alsoOn: String?) -> SwitchOutcome {
+        let address = who.email ?? ""
+        if let from = goal.fromAccount, from.match(who) != .different {
+            return .ended(.sameAccount(address: from.email ?? address))
+        }
+        let standby = AccountBook.standby(goal.knownBefore, inUse: goal.fromAccount)
+        return .added(SwitchAdded(address: address, previous: goal.fromAccount?.email ?? goal.fromEmail,
+                                  wasOnStandby: AccountBook.entryIndex(for: who, in: standby) != nil, alsoOn: alsoOn))
+    }
+
     /// The name of another profile (not `besides`) whose folder is signed in to this account (maybe the same seat) now, if
     /// one is: the account the browser signed in is then in use there too (one seat never makes two profiles).
     static func profileAlsoUsing(_ account: SignedInAccount, besides id: String, profiles: [Profile],
@@ -294,11 +379,11 @@ final class AccountSwitcher {
     }
 
     /// Stops waiting for a profile's sign-in (and ends it: its `claude auth login` and its window), and dismisses a switch
-    /// that ended on another account or timed out, or the "Signed in again" line.
+    /// that ended on another account or timed out, or the "Signed in again" or "Added" line.
     func drop(_ id: String) {
         if let goal = waiting[id] { stop(folder: goal.folder) }
-        guard waiting[id] != nil || ended[id] != nil || signedAgain[id] != nil else { return }
-        waiting[id] = nil; ended[id] = nil; signedAgain[id] = nil
+        guard waiting[id] != nil || ended[id] != nil || signedAgain[id] != nil || added[id] != nil else { return }
+        waiting[id] = nil; ended[id] = nil; signedAgain[id] = nil; added[id] = nil
         changed()
     }
 
@@ -328,11 +413,12 @@ final class AccountSwitcher {
         waiting[id] = nil
         // a sign-in landed (the account wanted, or another one): an earlier failure is behind it
         switch outcome {
-        case .reached, .ended(.wrongAccount): ProfileStore.shared.signedIn(id)
+        case .reached, .added, .ended(.wrongAccount), .ended(.sameAccount): ProfileStore.shared.signedIn(id)
         case .ended: break
         }
         switch outcome {
         case .ended(let reason): ended[id] = SwitchEnded(goal: goal, reason: reason)
+        case .added(let a): ended[id] = nil; added[id] = a
         case .reached:
             ended[id] = nil
             if goal.again { signedAgain[id] = signedIn ?? goal.wantedEmail }
@@ -359,14 +445,19 @@ final class AccountSwitcher {
 /// blur (QCWords), the same in the chat and in Settings. Each way it ended has its own: only a timeout says no sign-in came.
 enum SwitchWords {
     static func ended(_ e: SwitchEnded) -> (lead: QCWords, rest: QCWords) {
-        let wanted = e.goal.wantedEmail
         switch e.reason {
         case .wrongAccount(let signedIn, let also):
             // the browser was signed in as B, not A, and the profile is on B now (and B is in use elsewhere too, if it is)
             let b: QCWords = signedIn.isEmpty ? .text("someone else") : .address(signedIn)
             var rest = QCWords(" ") + QCWords.isOn(e.goal.profileName, address: signedIn.isEmpty ? nil : signedIn)
             if let also, !signedIn.isEmpty { rest = rest + .text(" ") + .address(signedIn) + .text(" is also in use on \(also).") }
-            return (.text("The browser was signed in as ") + b + .text(", not ") + .address(wanted) + .text("."), rest)
+            // (an add wants no account: the kit never ends one as the wrong account, so there is no A to name)
+            let not: QCWords = e.goal.wantedEmail.map { .text(", not ") + .address($0) } ?? QCWords()
+            return (.text("The browser was signed in as ") + b + not + .text("."), rest)
+        case .sameAccount(let address):
+            // an add on which the browser signed in as the account already in use: nothing went wrong, so it says what to do
+            return (.text("Still ") + .address(address) + .text(":"),
+                    .text(" the browser signed in as the account already in use. Switch accounts on claude.ai, then try again."))
         case .timedOut: return (QCWords("No sign-in in 10 minutes."), QCWords(" The account in use hasn't changed."))
         case .declined: return (QCWords("The sign-in was declined in the browser."), QCWords(" The account in use hasn't changed."))
         case .unverified:
@@ -378,18 +469,41 @@ enum SwitchWords {
         }
     }
 
-    /// While the sign-in is open: what to do in the browser, in order.
-    static func steps(wanted: String) -> [QCWords] {
-        [.text("Finish the sign-in in the browser."),
-         .text("Before you press Authorize, check that “Logged in as” at the bottom of the page shows ") + .address(wanted) + .text("."),
-         .text("If it doesn't, use Switch account there.")]
+    /// What an add came to, as a note: "Added X." and who is on standby now, "X is in use again." for an account that was on
+    /// standby here (no second row), and, for an account in use on another profile too, the line the app uses for a shared
+    /// account. Addresses are pieces (QCWords), blurred by whoever draws them.
+    static func added(_ a: SwitchAdded) -> (lead: QCWords, rest: QCWords) {
+        let shared: QCWords? = a.alsoOn.map { .text(" It's also in use on \($0): both show the same numbers.") }
+        // the account that was in use, on standby now (nobody, when the folder was signed out: not said)
+        let was: QCWords? = a.previous.map { .address($0) + .text(" is on standby") }
+        if a.wasOnStandby {
+            return (.address(a.address) + .text(" is in use again."),
+                    .text(" It was here on standby") + (was.map { .text("; ") + $0 + .text(" now.") } ?? .text(".")) + (shared ?? QCWords()))
+        }
+        return (.text("Added ") + .address(a.address) + .text("."),
+                shared ?? (.text(" It's in use now") + (was.map { .text("; ") + $0 } ?? QCWords()) + .text(".")))
+    }
+
+    /// While the sign-in is open: what to do in the browser, in order. For an add (no account wanted) the browser's account
+    /// is the one added; for a switch to `wanted` it must be that one.
+    static func steps(wanted: String?) -> [QCWords] {
+        guard let wanted else {
+            return [.text("Finish the sign-in in the browser."),
+                    .text("“Logged in as” at the bottom of the page is the account that gets added."),
+                    .text("To add another one, use Switch account there first.")]
+        }
+        return [.text("Finish the sign-in in the browser."),
+                .text("Before you press Authorize, check that “Logged in as” at the bottom of the page shows ") + .address(wanted) + .text("."),
+                .text("If it doesn't, use Switch account there.")]
     }
     static let foot = "cl_quick looks for it for 10 minutes."
 
     /// The key that starts the same switch again: "Sign in again" when it was a sign-in again on the account in use and
-    /// nobody else signed in, else "Try again as <address wanted>" (the address blurred by whoever draws it).
-    static func retry(_ e: SwitchEnded) -> (title: String, address: String?) {
-        e.goal.again && e.signedIn == nil ? ("Sign in again", nil) : ("Try again as ", e.goal.wantedEmail)
+    /// nobody else signed in, "Try again" for an add (no address to name), else "Try again as <address wanted>" (the address
+    /// blurred by whoever draws it). `opens`: Settings' key ends with "…" (Sign in again… opens Terminal).
+    static func retry(_ e: SwitchEnded) -> (title: String, address: String?, opens: Bool) {
+        if e.goal.adding { return ("Try again", nil, false) }
+        return e.goal.again && e.signedIn == nil ? ("Sign in again", nil, true) : ("Try again as ", e.goal.wantedEmail, false)
     }
     /// The key that keeps what happened: "Keep <the address it is on>" after a wrong account on an account no other profile
     /// uses; nil otherwise (the caller's plain dismiss: Dismiss in the chat, OK in Settings). When that account is also in use

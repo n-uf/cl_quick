@@ -271,10 +271,11 @@ struct QuickChatSwitchOffer: Equatable {
 
 /// A switch of the chat's profile to another account, shown where the limit notice would be.
 enum QuickChatSwitchNotice: Equatable {
-    /// Claude Code's sign-in is open in Terminal; the folder is looked at every 2 s.
-    case waiting(wanted: String)
+    /// Claude Code's sign-in is open in Terminal; the folder is looked at every 2 s. No account wanted (an add): whoever
+    /// signs in in the browser is the account.
+    case waiting(wanted: String?)
     /// It ended without the account wanted (the browser signed in as someone else, no sign-in in 10 minutes, declined, not
-    /// confirmed, failed): each has its own note.
+    /// confirmed, failed; an add: the account already in use came back): each has its own note.
     case ended(SwitchEnded)
 }
 
@@ -617,7 +618,7 @@ final class QuickChatModel: ObservableObject {
     /// nothing flashes in when the look arrives), Dictation before it (the only engine there).
     var micEngine: QCMicEngine { voiceEngine?.micEngine ?? (QuickChat.voiceSystem.osSupported() ? .transcriber : .dictation) }
     var openSettings: (String?) -> Void = { _ in }
-    /// Add an account… in the profile menu: Settings on that profile with its Add an account… form open.
+    /// Add an account… in the profile menu: Settings on that profile with its sign-in under way.
     var openAddAccount: (String) -> Void = { _ in }
     /// A standby account's row in the profile menu: the same question and sign-in as the menu bar's row (the controller
     /// asks first, then opens Claude Code's sign-in and watches the folder).
@@ -1873,7 +1874,7 @@ final class QuickChat {
     private(set) var shortcutState: String?
     /// Opens Settings (main.swift), on a profile's card or General.
     var openSettings: (String?) -> Void = { _ in }
-    /// Opens Settings on a profile's card with its Add an account… form open (main.swift).
+    /// Opens Settings on a profile's card with its Add an account… sign-in under way (main.swift).
     var openAddAccount: (String) -> Void = { _ in }
 
     var isOpen: Bool { panel?.isVisible == true }

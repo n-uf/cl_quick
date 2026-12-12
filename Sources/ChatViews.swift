@@ -987,7 +987,9 @@ struct QCSwitchView: View {
         // a waiting note hidden by its × draws nothing (the sign-in goes on; the picker's lamp and menu say so)
         if let n = model.switchNotice, !model.waitingHidden {
             let waiting: Bool = { if case .waiting = n { return true } else { return false } }()
-            let tint = waiting ? QCColor.accent : QCColor.crimson
+            // amber while it waits, and for an add that came back on the account in use (nothing went wrong); red otherwise
+            let caution: Bool = { if case .ended(let e) = n { return e.isCaution } else { return false } }()
+            let tint = waiting || caution ? QCColor.accent : QCColor.crimson
             HStack(alignment: .top, spacing: 10) {
                 if waiting { QCPulse().padding(.top, 3) } else { Circle().fill(tint).frame(width: 8, height: 8).padding(.top, 5) }
                 VStack(alignment: .leading, spacing: 7) {
