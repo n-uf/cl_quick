@@ -1145,6 +1145,138 @@ do {
     spin(until: { sw.active == nil }, max: 5)
     againWrong.cleanUp()
 
+    // Switch… keeps the address: Claude Code's login page is pre-filled with it (--email), and the wrong account still ends in its note
+    let wrongArgs = (try? String(contentsOfFile: wrong.conf.path + ".args", encoding: .utf8)) ?? ""
+    check("switch: Switch… still passes --email with the address wanted, and ended in the wrong-account note",
+          wrongArgs.contains("ARG [--claudeai]\nARG [--email]\nARG [kim@example.com]"), wrongArgs)
+
+    // ── Add an account…: no account wanted, so no --email, and whoever signs in is the account ──
+    func args(_ c: Case) -> String { (try? String(contentsOfFile: c.conf.path + ".args", encoding: .utf8)) ?? "" }
+    func seeded(_ c: Case, _ known: [KnownAccount]) -> Profile { var p = profile(c); p.accounts = known; return p }
+    let annSeat = KnownAccount(uuid: uuid(1), organization: uuid(51), email: "ann@example.com")
+    let kimSeat = KnownAccount(uuid: uuid(7), organization: uuid(51), email: "kim@example.com")
+    func runAdd(_ c: Case) -> SwitchOutcome? {
+        last = c
+        let before = outcomes.count
+        sw.addAccount(profile(c), origin: .settings)
+        check("add \(c.name): waiting at once, no account wanted", sw.waiting[c.name].map { $0.adding && $0.wanted == nil && $0.wantedKey == nil } == true)
+        spin(until: { outcomes.count > before }, max: 20)
+        return outcomes.count > before ? outcomes.last : nil
+    }
+    let loginAs = { (email: String, id: Int, org: Int, orgName: String) -> [String: String] in
+        ["login": "ok", "email": email, "uuid": uuid(id), "org": uuid(org), "orgName": orgName]
+    }
+    // a new account signed in
+    let addNew = Case("add-new", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    addNew.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addNew, [annSeat])])
+    check("add: a new account signed in: added, and the one in use before is named",
+          runAdd(addNew) == .added(SwitchAdded(address: "kim@example.com", previous: "ann@example.com", wasOnStandby: false, alsoOn: nil)), "\(outcomes)")
+    check("add: …no --email in Claude Code's login (no account wanted)", !args(addNew).contains("--email") && args(addNew).contains("ARG [auth]\nARG [login]\nARG [--claudeai]\n"), args(addNew))
+    check("add: …the note is kept for Settings, nothing else is (no wrong-account or ended note)",
+          sw.added[addNew.name]?.address == "kim@example.com" && sw.ended[addNew.name] == nil && sw.waiting[addNew.name] == nil)
+    let newProfile = ProfileStore.shared.profile(addNew.name)!
+    check("add: …kim is in use now and ann is the one standby account (one row each)",
+          ProfileStore.shared.inUse(newProfile)?.email == "kim@example.com" && ProfileStore.shared.standby(newProfile).map(\.email) == ["ann@example.com"]
+          && newProfile.accounts.count == 2, "\(newProfile.accounts)")
+    sw.drop(addNew.name)
+    check("add: OK (drop) dismisses the note", sw.added[addNew.name] == nil)
+
+    // the same account came back: the browser was on the account in use
+    let addSame = Case("add-same", login: loginAs("ann@example.com", 1, 51, "Sample Org"))
+    addSame.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addSame, [annSeat])])
+    check("add: the browser signed in as the account in use: the same account came back (amber, not red)",
+          runAdd(addSame) == .ended(.sameAccount(address: "ann@example.com")) && sw.ended[addSame.name]?.isCaution == true
+          && sw.added[addSame.name] == nil, "\(outcomes)")
+    check("add: …its keys are Try again (no address to name, no …) and OK; Keep is none",
+          sw.ended[addSame.name].map { e -> Bool in
+              let r = SwitchWords.retry(e)
+              return r.title == "Try again" && r.address == nil && !r.opens && SwitchWords.keep(e) == nil
+          } == true)
+    let sameOpens = addSame.terminal.count, sameBefore = outcomes.count
+    sw.tryAgain(profile(addSame), origin: .settings)
+    let again = sw.waiting[addSame.name]
+    sw.tryAgain(profile(addSame), origin: .settings)          // pressed again while it waits: nothing more
+    check("add: Try again starts the add again, with no account wanted, once", again.map { $0.adding && $0.wanted == nil && $0.origin == .settings } == true
+          && sw.ended[addSame.name] == nil)
+    spin(until: { outcomes.count > sameBefore }, max: 20)
+    check("add: …one more sign-in opened (not two), no --email, and the same account came back again",
+          addSame.terminal.count == sameOpens + 1 && outcomes.last == .ended(.sameAccount(address: "ann@example.com")) && !args(addSame).contains("--email"),
+          "\(addSame.terminal.count) \(outcomes)")
+    sw.drop(addSame.name)
+
+    // the same address on another seat (an other organisation, by id) is another account: added
+    let addTeam = Case("add-team", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
+    addTeam.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addTeam, [annSeat])])
+    check("add: the same address on another organisation is another seat: added, not \"still\"",
+          runAdd(addTeam) == .added(SwitchAdded(address: "ann@example.com", previous: "ann@example.com", wasOnStandby: false, alsoOn: nil)), "\(outcomes)")
+    sw.drop(addTeam.name)
+    // …and where ids are missing the address decides (a record with no account id, an address the same)
+    let addNoIDs = Case("add-noids", login: loginAs("ann@example.com", 1, 51, "Sample Org"))
+    try? #"{"oauthAccount":{"emailAddress":"Ann@Example.com","organizationName":"Sample Org"}}"#.write(to: addNoIDs.folder.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+    ProfileStore.shared.save([profile(addNoIDs)])
+    check("add: with no ids before the sign-in the address decides (case doesn't count): the same account came back",
+          { if case .ended(.sameAccount)? = runAdd(addNoIDs) { return true } else { return false } }(), "\(outcomes)")
+    sw.drop(addNoIDs.name)
+
+    // an account that was on standby here: in use again, no second row
+    let addBack = Case("add-back", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    addBack.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addBack, [annSeat, kimSeat])])
+    check("add: an account that was on standby: in use again, the one before on standby now",
+          runAdd(addBack) == .added(SwitchAdded(address: "kim@example.com", previous: "ann@example.com", wasOnStandby: true, alsoOn: nil)), "\(outcomes)")
+    let backProfile = ProfileStore.shared.profile(addBack.name)!
+    check("add: …no second row: kim once in the list, in use; ann on standby",
+          backProfile.accounts.filter { $0.email == "kim@example.com" }.count == 1 && ProfileStore.shared.inUse(backProfile)?.email == "kim@example.com"
+          && ProfileStore.shared.standby(backProfile).map(\.email) == ["ann@example.com"], "\(backProfile.accounts)")
+    sw.drop(addBack.name)
+
+    // an account another profile has in use too: added, with the line for a shared account
+    let addElse = Case("add-else", login: ["login": "hang"])
+    addElse.record("kim@example.com", uuid(7))
+    let addAlso = Case("add-also", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    addAlso.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addAlso, [annSeat]), profile(addElse)])
+    check("add: an account in use on another profile too: added, naming that profile",
+          runAdd(addAlso) == .added(SwitchAdded(address: "kim@example.com", previous: "ann@example.com", wasOnStandby: false, alsoOn: "add-else")), "\(outcomes)")
+    sw.drop(addAlso.name)
+
+    // a second start while one is waited for is refused (the sign-in's own guard, Settings' key, a double click)
+    let addTwice = Case("add-twice", login: ["login": "hang"])
+    addTwice.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([profile(addTwice)])
+    last = addTwice
+    sw.addAccount(profile(addTwice), origin: .settings)
+    let first1 = sw.waiting[addTwice.name]
+    sw.addAccount(profile(addTwice), origin: .chat)
+    let st = SettingsState()
+    st.addAccount(to: profile(addTwice))
+    let twiceLogin = addTwice.waitLogin()
+    spin(0.5)
+    check("add: a second start on the profile while one is waited for does nothing (the goal stays, one sign-in opened)",
+          first1 != nil && sw.waiting[addTwice.name] == first1 && addTwice.terminal.count == 1, "\(addTwice.terminal.count)")
+    sw.drop(addTwice.name)
+    check("add: Stop ends it (its login and its window), no note left", spin(until: { !pidAlive(twiceLogin) }, max: 5) && addTwice.shellEnded() == 0
+          && sw.waiting[addTwice.name] == nil && sw.ended[addTwice.name] == nil && sw.added[addTwice.name] == nil)
+
+    // a folder with nobody signed in: what Sign in again… does there (Claude Code's own sign-in), once for a double click
+    let addOut = Case("add-out", login: ["login": "hang"])
+    ProfileStore.shared.save([profile(addOut)])
+    last = addOut
+    let stOut = SettingsState()
+    stOut.addAccount(to: profile(addOut))
+    stOut.addAccount(to: profile(addOut))                    // a double click, before its window opened
+    let outLogin = addOut.waitLogin()
+    spin(0.5)
+    check("add: on a folder with nobody signed in it is Claude Code's own sign-in (no account wanted, no --email), opened once for a double click",
+          addOut.terminal.count == 1 && !args(addOut).contains("--email") && sw.waiting[addOut.name] == nil, "\(addOut.terminal.count) \(args(addOut))")
+    sw.stop(folder: addOut.folder.path)
+    check("add: …and stopped", spin(until: { !pidAlive(outLogin) }, max: 5))
+    ProfileStore.shared.save([profile(ok)])
+    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut] { c.cleanUp() }
+
     let none = Case("sw-none", login: ["login": "hang"])
     none.record("ann@example.com", uuid(1))
     check("switch: no sign-in is the timeout's note", run(none, uuid: uuid(7), email: "kim@example.com") == .ended(.timedOut)
@@ -1333,8 +1465,42 @@ do {
           steps.map(\.spoken) == ["Finish the sign-in in the browser.",
                                   "Before you press Authorize, check that “Logged in as” at the bottom of the page shows \(k).",
                                   "If it doesn't, use Switch account there."] && steps[1].addresses == ["kim@example.com"] && steps[0].addresses.isEmpty && steps[2].addresses.isEmpty)
+    // an add (no account wanted): what to do in the browser names no address; its end words
+    let addSteps = SwitchWords.steps(wanted: nil)
+    check("waiting (an add): finish it in the browser; \"Logged in as\" is the account that gets added; Switch account first to add another",
+          addSteps.map(\.spoken) == ["Finish the sign-in in the browser.", "“Logged in as” at the bottom of the page is the account that gets added.",
+                                     "To add another one, use Switch account there first."] && addSteps.allSatisfy { $0.addresses.isEmpty })
+    let a = AddressText.mask("alex@example.com")
+    func added(_ was: Bool = false, previous: String? = "alex@example.com", also: String? = nil) -> String {
+        let w = SwitchWords.added(SwitchAdded(address: "kim@example.com", previous: previous, wasOnStandby: was, alsoOn: also))
+        return w.lead.spoken + w.rest.spoken
+    }
+    check("words (add): a new account is in use now and the one before is on standby", added() == "Added \(k). It's in use now; \(a) is on standby.")
+    check("words (add): one that was on standby is in use again, no second row", added(true) == "\(k) is in use again. It was here on standby; \(a) is on standby now.")
+    check("words (add): one in use on another profile too says so, as the app's shared-account line does",
+          added(also: "Work") == "Added \(k). It's also in use on Work: both show the same numbers.")
+    check("words (add): the addresses are pieces of their own (blurred)",
+          SwitchWords.added(SwitchAdded(address: "kim@example.com", previous: "alex@example.com", wasOnStandby: false, alsoOn: nil)).lead.addresses == ["kim@example.com"]
+          && SwitchWords.added(SwitchAdded(address: "kim@example.com", previous: "alex@example.com", wasOnStandby: false, alsoOn: nil)).rest.addresses == ["alex@example.com"])
+    let addGoal = SwitchGoal(profileID: "main", profileName: "Main", folder: "~/.claude", wantedKey: nil, wantedEmail: nil,
+                             fromKey: AccountKey(account: uuid(1)), fromEmail: "alex@example.com", origin: .settings)
+    func addEnded(_ r: SwitchEndReason) -> SwitchEnded { SwitchEnded(goal: addGoal, reason: r) }
+    check("words (add): the account in use came back is amber and says what to do",
+          line(addEnded(.sameAccount(address: "alex@example.com"))) == "Still \(a): the browser signed in as the account already in use. Switch accounts on claude.ai, then try again."
+          && addEnded(.sameAccount(address: "alex@example.com")).isCaution && !addEnded(.declined).isCaution && !ended(.declined).isCaution)
+    check("words (add): declined, timed out, unverified, failed, replaced keep today's words",
+          line(addEnded(.declined)) == line(ended(.declined)) && line(addEnded(.timedOut)) == line(ended(.timedOut))
+          && line(addEnded(.unverified)) == line(ended(.unverified)) && line(addEnded(.replaced)) == line(ended(.replaced))
+          && line(addEnded(.failed(.windowClosed))) == line(ended(.failed(.windowClosed))))
+    check("keys (add): every ending of an add is Try again (no address on it, nothing to keep)",
+          [SwitchEndReason.sameAccount(address: "alex@example.com"), .declined, .timedOut, .unverified, .replaced, .failed(.noAccount)].allSatisfy {
+              let r = SwitchWords.retry(addEnded($0))
+              return r.title == "Try again" && r.address == nil && !r.opens && SwitchWords.keep(addEnded($0)) == nil
+          })
+    check("an add wants no account: no address, no key, nothing for ClaudeSignIn", addGoal.adding && addGoal.wanted == nil && !addGoal.again
+          && !goal().adding && goal().wanted?.email == "kim@example.com")
     // the keys
-    let wrongKeys = (SwitchWords.retry(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))), SwitchWords.keep(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))))
+    let wrongKeys =(SwitchWords.retry(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))), SwitchWords.keep(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))))
     check("keys: after a wrong account: \"Try again as A\" (the same switch) and \"Keep B\"",
           wrongKeys.0.title == "Try again as " && wrongKeys.0.address == "kim@example.com" && wrongKeys.1?.title == "Keep " && wrongKeys.1?.address == "bob@example.com")
     // B also in use on another profile: nothing to keep, so only Try again as A and the plain dismiss; the line still says so

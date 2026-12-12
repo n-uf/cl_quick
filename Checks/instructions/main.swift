@@ -507,8 +507,13 @@ do {
     let pick = Binding(get: { st.generalTab }, set: { st.generalTab = $0 })
     pick.wrappedValue = .chat
     check("tabs: picking CHAT selects it, and it is remembered across pages", st.generalTab == .chat)
+    // (Add an account… starts a sign-in: no claude is found, so none starts, and nothing is said in an alert)
+    let keepFind = AccountSwitcher.shared.findClaude, keepTell = AccountSwitcher.tell
+    AccountSwitcher.shared.findClaude = { nil }; AccountSwitcher.tell = { _ in }
     st.open(profile: "main", addAccount: true)
-    check("tabs: Add an account… still lands on the profile's page with its form open", st.page == .profile("main") && st.addingFor == "main" && st.generalTab == .chat)
+    check("tabs: Add an account… still lands on the profile's page, on the sub-page last shown", st.page == .profile("main") && st.generalTab == .chat)
+    AccountSwitcher.shared.drop("main"); AccountSwitcher.shared.stop(folder: sampleFolder)      // nothing may start after this
+    AccountSwitcher.shared.findClaude = keepFind; AccountSwitcher.tell = keepTell
     st.open(profile: SettingsWindow.addPage)
     check("tabs: Add a profile still lands on its page", st.page == .add)
     st.open(profile: nil)

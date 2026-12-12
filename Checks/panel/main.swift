@@ -989,19 +989,6 @@ do {
             AccountSwitcher.runAlert = keepAlert
             AccountSwitcher.shared.findClaude = keepFind; AccountSwitcher.tell = keepTell
         }
-        // Settings: a profile whose sign-in becomes waited for (begun in the chat or the menu bar) has its form closed
-        do {
-            let st2 = SettingsState()
-            st2.open(profile: "main", addAccount: true)
-            st2.switchMoved(waiting: { _ in false })
-            let keptOpen = st2.addingFor == "main"
-            st2.switchMoved(waiting: { $0 == "main" })
-            check("accounts: a switch starting elsewhere for the profile closes its open Add an account… form (and not another's)",
-                  keptOpen && st2.addingFor == nil)
-            st2.open(profile: "main", addAccount: true)
-            st2.switchMoved(waiting: { $0 == "work" })
-            check("accounts: …another profile's waiting switch leaves it open", st2.addingFor == "main")
-        }
         // the picker's lamp says what it means to VoiceOver while it pulses
         check("accounts: the pulsing picker lamp has words for VoiceOver", QCChip.waitingValue == "waiting for the sign-in")
         // Add an account…
@@ -1016,22 +1003,31 @@ do {
         chat.model.openAddAccount("work")
         chat.openAddAccount = keepAdd
         check("accounts: the chat's Add an account… reaches the controller's opener with the profile", asked == ["work"], "\(asked)")
-        // Settings opens on that profile with the form open
-        let st = SettingsState()
-        st.open(profile: "work", addAccount: true)
-        check("accounts: Settings opens on that profile's page with its Add an account… form open", st.page == .profile("work") && st.addingFor == "work")
-        st.open(profile: "main", addAccount: true)
-        check("accounts: and on another profile's with that one's form open (never two)", st.page == .profile("main") && st.addingFor == "main")
-        st.open(profile: "main")
-        check("accounts: opened without it the form stays as it was (closed pages stay closed)", st.page == .profile("main") && st.addingFor == "main")
-        st.page = .general
-        check("accounts: moving to another page closes the form", st.addingFor == nil)
-        st.open(profile: "work")
-        check("accounts: Settings opened on a profile with no ask has the form closed", st.page == .profile("work") && st.addingFor == nil)
-        st.open(profile: SettingsWindow.addPage, addAccount: true)
-        check("accounts: the Add a profile page has no such form", st.page == .add && st.addingFor == nil)
-        st.open(profile: nil, addAccount: true)
-        check("accounts: no profile, no form", st.page == .general && st.addingFor == nil)
+        // Settings opens on that profile with its sign-in under way (no form, no address). No claude is found here, so no sign-in
+        // is ever made: the goal waits (what the card shows) until it drops itself, and nothing is said in an alert.
+        do {
+            let sw = AccountSwitcher.shared
+            let keepFind = sw.findClaude, keepTell = AccountSwitcher.tell
+            sw.findClaude = { nil }; AccountSwitcher.tell = { _ in }
+            let st = SettingsState()
+            st.open(profile: "main", addAccount: true)
+            let goal = sw.waiting["main"]
+            check("accounts: Settings opens on the profile's page with its Add an account… sign-in started at once: waiting, no account wanted, no form",
+                  st.page == .profile("main") && goal.map { $0.adding && $0.wanted == nil && $0.origin == .settings } == true, "\(String(describing: goal))")
+            st.open(profile: "main", addAccount: true)
+            check("accounts: asked again while it is waited for (the menu, a double click) starts nothing second", sw.waiting["main"] == goal && sw.waiting.count == 1)
+            spinUntil(10) { sw.waiting["main"] == nil }          // nothing to run: it drops itself
+            st.open(profile: "main")
+            check("accounts: opened without the ask starts no sign-in (a page opened on its own stays quiet)", st.page == .profile("main") && sw.waiting["main"] == nil)
+            st.open(profile: "work", addAccount: true)
+            check("accounts: a profile that isn't there has none to add to: its page opens, nothing starts", st.page == .profile("work") && sw.waiting.isEmpty)
+            st.open(profile: SettingsWindow.addPage, addAccount: true)
+            check("accounts: the Add a profile page has no such sign-in", st.page == .add && sw.waiting.isEmpty)
+            st.open(profile: nil, addAccount: true)
+            check("accounts: no profile, none", st.page == .general && sw.waiting.isEmpty)
+            sw.drop("main"); sw.stop(folder: sampleFolder)
+            sw.findClaude = keepFind; AccountSwitcher.tell = keepTell
+        }
         // while a switch is waited for on the profile its rows are off, the other profile's are on
         let wait = accounts(waiting: ["main"])
         let wRows = wait.items.compactMap { $0.view as? MenuAccountRowView }.filter { !$0.row.isAdd }
@@ -1080,6 +1076,17 @@ do {
         check("waiting note: a new switch begun shows its note whatever was hidden before", !m.waitingHidden)
         m.hideSwitchNote(); m.forgetAccount()
         check("waiting note: another profile's chat starts with nothing hidden", !m.waitingHidden && m.switchNotice == nil)
+        // an add (Add an account…) wants no account: its note draws with no address, and its ending is amber with Try again
+        let addGoal = SwitchGoal(profileID: "main", profileName: "Main", folder: "~/.claude-sample", wantedKey: nil, wantedEmail: nil,
+                                 fromKey: AccountKey(account: "u1"), fromEmail: "alex@example.com", origin: .settings)
+        let addWaiting = QuickChatSwitchNotice.waiting(wanted: nil)
+        m.accountNote = QCWords.isOn("Main", address: "ultra-1@example.com")
+        m.update(target: nil, level: nil, offer: nil, notice: addWaiting)
+        check("add note (chat): waiting for an add draws its note (no address) and clears the last line", m.switchWaiting && height(m) > 40 && m.accountNote == nil, "\(height(m))")
+        let same = QuickChatSwitchNotice.ended(SwitchEnded(goal: addGoal, reason: .sameAccount(address: "alex@example.com")))
+        m.update(target: nil, level: nil, offer: nil, notice: same)
+        check("add note (chat): the account in use came back: its note is shown, with a height", m.switchNotice == same && height(m) > 40, "\(height(m))")
+        m.update(target: nil, level: nil, offer: nil, notice: nil)
         // the picker's menu: a row that brings the note back, only while it is hidden
         let one: [(Profile, QuickChatLevel?)] = [(Profile(id: "main", name: "Main", folder: "~/.claude-sample"), nil)]
         var shown = 0
@@ -1171,6 +1178,8 @@ do {
     do {
         let g = SwitchGoal(profileID: "main", profileName: "Main", folder: "~/.claude", wantedKey: AccountKey(account: "u2"), wantedEmail: "kim@example.org",
                            fromKey: AccountKey(account: "u1"), fromEmail: "alex@example.com", origin: .settings)
+        let ga = SwitchGoal(profileID: "main", profileName: "Main", folder: "~/.claude", wantedKey: nil, wantedEmail: nil,
+                            fromKey: AccountKey(account: "u1"), fromEmail: "alex@example.com", origin: .settings)
         func look(_ v: SwitchNotice) -> (size: CGSize, edges: Double) {
             MainActor.assumeIsolated {
                 let r = ImageRenderer(content: v.face(.std).frame(width: 520).background(Color.black))
@@ -1186,7 +1195,11 @@ do {
             ("waiting", SwitchNotice(waiting: g)),
             ("wrong account", SwitchNotice(ended: SwitchEnded(goal: g, reason: .wrongAccount(signedIn: "robin@example.net", alsoOn: "Work")))),
             ("wrong account, on no other profile (Keep B)", SwitchNotice(ended: SwitchEnded(goal: g, reason: .wrongAccount(signedIn: "robin@example.net", alsoOn: nil)))),
-            ("signed in again", SwitchNotice(signedAgain: "robin@example.net"))]
+            ("signed in again", SwitchNotice(signedAgain: "robin@example.net")),
+            // an add (no account wanted): its end notes name the accounts, their addresses blurred like the others'
+            ("added", SwitchNotice(added: SwitchAdded(address: "kim@example.org", previous: "alex@example.com", wasOnStandby: false, alsoOn: nil))),
+            ("added, back from standby", SwitchNotice(added: SwitchAdded(address: "kim@example.org", previous: "alex@example.com", wasOnStandby: true, alsoOn: "Work"))),
+            ("added, the same account again", SwitchNotice(ended: SwitchEnded(goal: ga, reason: .sameAccount(address: "alex@example.com"))))]
         for (what, notice) in notes {
             AddressPrivacy.shared.apply(blur: true)
             let on = look(notice)
