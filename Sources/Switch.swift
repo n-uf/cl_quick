@@ -204,6 +204,9 @@ final class AccountSwitcher {
     /// account wanted (Claude Code's login page isn't pre-filled; whoever signs in is the account), the account in use
     /// and the profile's list as they are now kept to judge it by.
     func begin(_ p: Profile, key: AccountKey?, email: String?, origin: SwitchGoal.Origin) {
+        // the folder's account is in the list first (Terminal may have moved it since Settings looked), so what the note calls
+        // the account before is one the list holds
+        ProfileStore.shared.noteAccount(of: p.id)
         // the seat the folder is on, as the profile's list knows it (its key is the one a sign-in again wants)
         let record = ClaudeFolder.account(p.path)
         let accounts = (ProfileStore.shared.profile(p.id) ?? p).accounts
@@ -235,13 +238,38 @@ final class AccountSwitcher {
         begin(p, key: now.key, email: now.email, origin: origin)
     }
 
-    /// Add an account…: Claude Code's sign-in in Terminal at once, no address and no question. Whoever signs in in the
+    /// Add an account…: Claude Code's sign-in in Terminal at once, no address. Whoever signs in in the
     /// browser is the account added (the browser decides, never cl_quick), and the note says which it was. Nothing while a
     /// sign-in is waited for on the profile (a second click, or a start from another place meanwhile); a folder with nobody
-    /// signed in is the caller's (Sign in again…'s own sign-in: `signIn(folder:)`).
+    /// signed in goes the same way (nobody before, so the note says who came in). One click, except when another profile's
+    /// sign-in is waited for: one sign-in runs at a time, so this would end that one, and the question says so first.
     func addAccount(_ p: Profile, origin: SwitchGoal.Origin) {
         guard waiting[p.id] == nil else { return }
+        if let other = otherSignIn(besides: p) {
+            let answer = Self.runAlert(Self.stopsOtherAlert(p, other: other))
+            // the question was modal: a sign-in may have begun on this profile meanwhile
+            guard answer == .alertFirstButtonReturn, waiting[p.id] == nil else { return }
+        }
         begin(p, key: nil, email: nil, origin: origin)
+    }
+
+    /// The name of the profile (or the folder) whose sign-in is waited for or starting, when it isn't `p`'s: starting one
+    /// on `p` would end it.
+    func otherSignIn(besides p: Profile) -> String? {
+        if let name = waiting.values.filter({ $0.profileID != p.id }).map(\.profileName).sorted().first { return name }
+        for folder in [pending?.folder, active?.folder].compactMap({ $0 }) where !Self.sameFolder(folder, p.path) {
+            return ProfileStore.shared.profiles.first { Self.sameFolder($0.path, folder) }?.name ?? tilde(folder)
+        }
+        return nil
+    }
+
+    /// The question an add asks when another profile's sign-in is waited for: it stops that one.
+    static func stopsOtherAlert(_ p: Profile, other: String) -> NSAlert {
+        let a = NSAlert()
+        a.messageText = "Add an account to \(p.name)?"
+        a.informativeText = "\(other)'s sign-in is still waiting in the browser. Starting this one stops it."
+        a.addButton(withTitle: "Add an account"); a.addButton(withTitle: "Cancel")
+        return a
     }
 
     /// Whether a sign-in on this folder is starting or open (not one that ended): a second start waits.
@@ -325,9 +353,7 @@ final class AccountSwitcher {
     private func finished(_ goal: SwitchGoal, _ outcome: ClaudeSignIn.Outcome) {
         guard waiting[goal.profileID] == goal else { return }           // dropped, or begun again, meanwhile
         switch outcome {
-        case .signedIn(let a) where goal.adding: endAdd(goal, signedIn: a)
-        // (an add wants no account, so the kit never says "wrong": the same as signed in, whoever it was)
-        case .wrongAccount(let a, _) where goal.adding: endAdd(goal, signedIn: a)
+        case .signedIn(let a) where goal.adding: endAdd(goal, signedIn: a)       // (an add wants no account: the kit never says "wrong")
         case .signedIn(let a): end(goal.profileID, goal, .reached, signedIn: a.email)
         case .wrongAccount(let a, _):
             // the folder was read again before this: it is on the account that signed in (its record, with its ids, when it
@@ -351,7 +377,10 @@ final class AccountSwitcher {
         let who = ClaudeFolder.account(goal.folder).flatMap { $0.maybeSame(a) ? $0 : nil } ?? a
         let also = Self.profileAlsoUsing(who, besides: goal.profileID, profiles: ProfileStore.shared.profiles,
                                          account: { ClaudeFolder.account($0.path) })
-        end(goal.profileID, goal, Self.addOutcome(goal, signedIn: who, alsoOn: also))
+        // both seats are in the list before the note is written, and the note names only what the list really holds
+        ProfileStore.shared.noteAdded(to: goal.profileID, from: goal.fromAccount, who: who)
+        let now = ProfileStore.shared.profile(goal.profileID)?.accounts ?? []
+        end(goal.profileID, goal, Self.addOutcome(goal, signedIn: who, alsoOn: also, resulting: now))
     }
 
     /// What an add came to, judged against the folder as it was when the add began (the goal's `fromAccount` and
@@ -361,14 +390,21 @@ final class AccountSwitcher {
     ///   signed in as the account already in use, `.sameAccount`;
     /// - an account that was on this profile's standby list: in use again, no second row (`wasOnStandby`);
     /// - any other: a new account. Either way `alsoOn` names another profile it is in use on too.
-    static func addOutcome(_ goal: SwitchGoal, signedIn who: SignedInAccount, alsoOn: String?) -> SwitchOutcome {
+    /// The earlier account is named as on standby only when `resulting`, the profile's list once the new account is noted,
+    /// really holds it as a standby account (an account the list never had, or one the new seat took the place of, is
+    /// not named).
+    static func addOutcome(_ goal: SwitchGoal, signedIn who: SignedInAccount, alsoOn: String?,
+                           resulting: [KnownAccount]) -> SwitchOutcome {
         let address = who.email ?? ""
         if let from = goal.fromAccount, from.match(who) != .different {
             return .ended(.sameAccount(address: from.email ?? address))
         }
-        let standby = AccountBook.standby(goal.knownBefore, inUse: goal.fromAccount)
-        return .added(SwitchAdded(address: address, previous: goal.fromAccount?.email ?? goal.fromEmail,
-                                  wasOnStandby: AccountBook.entryIndex(for: who, in: standby) != nil, alsoOn: alsoOn))
+        let before = AccountBook.standby(goal.knownBefore, inUse: goal.fromAccount)
+        let previous = goal.fromAccount.flatMap { from in
+            AccountBook.entryIndex(for: from, in: AccountBook.standby(resulting, inUse: who)) == nil ? nil : from.email
+        }
+        return .added(SwitchAdded(address: address, previous: previous,
+                                  wasOnStandby: AccountBook.entryIndex(for: who, in: before) != nil, alsoOn: alsoOn))
     }
 
     /// The name of another profile (not `besides`) whose folder is signed in to this account (maybe the same seat) now, if
@@ -451,8 +487,7 @@ enum SwitchWords {
             let b: QCWords = signedIn.isEmpty ? .text("someone else") : .address(signedIn)
             var rest = QCWords(" ") + QCWords.isOn(e.goal.profileName, address: signedIn.isEmpty ? nil : signedIn)
             if let also, !signedIn.isEmpty { rest = rest + .text(" ") + .address(signedIn) + .text(" is also in use on \(also).") }
-            // (an add wants no account: the kit never ends one as the wrong account, so there is no A to name)
-            let not: QCWords = e.goal.wantedEmail.map { QCWords.text(", not ") + QCWords.address($0) } ?? QCWords()
+            let not: QCWords = e.goal.wantedEmail.map { QCWords.text(", not ") + QCWords.address($0) } ?? QCWords()   // (a switch names A)
             return (.text("The browser was signed in as ") + b + not + .text("."), rest)
         case .sameAccount(let address):
             // an add on which the browser signed in as the account already in use: nothing went wrong, so it says what to do

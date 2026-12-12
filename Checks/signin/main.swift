@@ -979,7 +979,17 @@ do {
     check("the ad-hoc stand-in's environment is read: its CLAUDE_CONFIG_DIR", l?.environmentRead == true && l?.configDir == target.path,
           "\(String(describing: l))")
     check("environment: a login on this folder (by its CLAUDE_CONFIG_DIR): refused", attempt("env-same") == .failed(.alreadySigningIn))
-    check("environment: …another folder's isn't", attempt("env-other") == nil)
+    // The sign-in's guard looks at every `claude auth login` of this user on the Mac (loginRuns), so a stand-in login of another
+    // suite running at the same time (this repo's or another's) refuses this attempt for any folder where the kernel gives no
+    // environment (a shell stand-in). A red here names the logins that were there, to tell that from a leftover of this suite.
+    func logins() -> String {
+        (ProcessTable.table() ?? []).filter { e in
+            e.launch.map { l in zip(l.args, l.args.dropFirst()).contains(where: { $0 == "auth" && $1 == "login" }) } == true
+        }.map { "pid \($0.pid) env \($0.launch?.environmentRead == true ? "read" : "not given")" }.joined(separator: ", ")
+    }
+    let otherOutcome = attempt("env-other")
+    check("environment: …another folder's isn't", otherOutcome == nil,
+          "\(String(describing: otherOutcome)); logins on the Mac now (this check's own stand-in is the one it started): [\(logins())]")
     same.terminate(); same.waitUntilExit()
     for (what, dir) in [("relative", "rel/.claude-x"), ("empty", ""), ("~-led", "~/.claude-env-same")] {
         let p = bareLogin(dir)
@@ -1261,7 +1271,7 @@ do {
     check("add: Stop ends it (its login and its window), no note left", spin(until: { !pidAlive(twiceLogin) }, max: 5) && addTwice.shellEnded() == 0
           && sw.waiting[addTwice.name] == nil && sw.ended[addTwice.name] == nil && sw.added[addTwice.name] == nil)
 
-    // a folder with nobody signed in: what Sign in again… does there (Claude Code's own sign-in), once for a double click
+    // a folder with nobody signed in: the same add (nobody before, so the note says who came in), once for a double click
     let addOut = Case("add-out", login: ["login": "hang"])
     ProfileStore.shared.save([profile(addOut)])
     last = addOut
@@ -1270,12 +1280,140 @@ do {
     stOut.addAccount(to: profile(addOut))                    // a double click, before its window opened
     let outLogin = addOut.waitLogin()
     spin(0.5)
-    check("add: on a folder with nobody signed in it is Claude Code's own sign-in (no account wanted, no --email), opened once for a double click",
-          addOut.terminal.count == 1 && !args(addOut).contains("--email") && sw.waiting[addOut.name] == nil, "\(addOut.terminal.count) \(args(addOut))")
-    sw.stop(folder: addOut.folder.path)
-    check("add: …and stopped", spin(until: { !pidAlive(outLogin) }, max: 5))
+    check("add: on a folder with nobody signed in it is the add (no account wanted, nobody before, no --email), opened once for a double click",
+          addOut.terminal.count == 1 && !args(addOut).contains("--email")
+          && sw.waiting[addOut.name].map { $0.adding && $0.fromAccount == nil && $0.wanted == nil } == true, "\(addOut.terminal.count) \(args(addOut))")
+    sw.drop(addOut.name)
+    check("add: …Stop ends it (its login), no note left", spin(until: { !pidAlive(outLogin) }, max: 5) && sw.waiting[addOut.name] == nil
+          && sw.ended[addOut.name] == nil && sw.added[addOut.name] == nil)
+    // …and who came in is said: a new account, or one that was here on standby
+    let addIn = Case("add-in", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    ProfileStore.shared.save([profile(addIn)])
+    check("add: on a folder with nobody signed in a new account is added: nobody before, so no standby named",
+          runAdd(addIn) == .added(SwitchAdded(address: "kim@example.com", previous: nil, wasOnStandby: false, alsoOn: nil)), "\(outcomes)")
+    sw.drop(addIn.name)
+    let addInBack = Case("add-inback", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    ProfileStore.shared.save([seeded(addInBack, [kimSeat])])
+    check("add: …one that was here on standby is in use again (no second row)",
+          runAdd(addInBack) == .added(SwitchAdded(address: "kim@example.com", previous: nil, wasOnStandby: true, alsoOn: nil))
+          && ProfileStore.shared.profile(addInBack.name)?.accounts.count == 1, "\(outcomes)")
+    sw.drop(addInBack.name)
+    // the earlier account the note names is one the list really holds on standby afterwards (never a row that isn't there):
+    // Terminal moved the folder from ann to carol while Settings was open, and the list never saw carol
+    let addMoved = Case("add-moved", login: loginAs("dave@example.com", 4, 51, "Sample Org"))
+    addMoved.record("carol@example.com", uuid(3))
+    ProfileStore.shared.save([seeded(addMoved, [annSeat])])
+    check("add: the account before came from Terminal (the list never held it): the note names it",
+          runAdd(addMoved) == .added(SwitchAdded(address: "dave@example.com", previous: "carol@example.com", wasOnStandby: false, alsoOn: nil)), "\(outcomes)")
+    let movedProfile = ProfileStore.shared.profile(addMoved.name)!
+    check("add: …and it is on standby with ann, dave in use: three rows, nothing lost, nothing doubled",
+          ProfileStore.shared.inUse(movedProfile)?.email == "dave@example.com"
+          && Set(ProfileStore.shared.standby(movedProfile).map(\.email)) == ["carol@example.com", "ann@example.com"] && movedProfile.accounts.count == 3, "\(movedProfile.accounts)")
+    sw.drop(addMoved.name)
+    // the list's entry for ann knows no seat, the record says her personal organisation, and her Team seat is added: the one
+    // entry is both seats until they are told apart, so both are kept (the personal one is not taken over by the Team seat)
+    let addSplit = Case("add-split", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
+    addSplit.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addSplit, [KnownAccount(uuid: uuid(1), email: "ann@example.com")])])
+    check("add: a Team seat added beside the personal seat of one account, the list's entry knowing no seat: added, the earlier named",
+          runAdd(addSplit) == .added(SwitchAdded(address: "ann@example.com", previous: "ann@example.com", wasOnStandby: false, alsoOn: nil)), "\(outcomes)")
+    let splitProfile = ProfileStore.shared.profile(addSplit.name)!
+    check("add: …both seats are in the list: the Team seat in use, the personal seat on standby (one row each)",
+          Set(splitProfile.accounts.compactMap(\.organization)) == [uuid(51).lowercased(), uuid(52).lowercased()] && splitProfile.accounts.count == 2
+          && ProfileStore.shared.inUse(splitProfile)?.organization == uuid(52).lowercased()
+          && ProfileStore.shared.standby(splitProfile).map(\.organization) == [uuid(51).lowercased()], "\(splitProfile.accounts)")
+    sw.drop(addSplit.name)
+    // a record that names no organisation can't be told from the seat that signed in: the same account, one entry
+    let addNoOrg = Case("add-noorg", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
+    try? #"{"oauthAccount":{"accountUuid":"\#(uuid(1))","emailAddress":"ann@example.com"}}"#.write(to: addNoOrg.folder.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+    ProfileStore.shared.save([seeded(addNoOrg, [KnownAccount(uuid: uuid(1), email: "ann@example.com")])])
+    check("add: a record with no organisation before the sign-in: the same account (nothing tells the seats apart), one entry, none invented",
+          { if case .ended(.sameAccount)? = runAdd(addNoOrg) { return true } else { return false } }()
+          && ProfileStore.shared.profile(addNoOrg.name)?.accounts.count == 1, "\(outcomes) \(String(describing: ProfileStore.shared.profile(addNoOrg.name)?.accounts))")
+    sw.drop(addNoOrg.name)
+
+    // the page's own key (ProfilePage.actions) starts the add, once, with no question; the page is handed what the switcher holds
+    var asked: [NSAlert] = [], answer = NSApplication.ModalResponse.alertSecondButtonReturn
+    let keepAlert = AccountSwitcher.runAlert
+    AccountSwitcher.runAlert = { asked.append($0); return answer }
+    let addKey = Case("add-key", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    addKey.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addKey, [annSeat])])
+    last = addKey
+    let keyPage = ProfilePage(state: SettingsState(), store: ProfileStore.shared, profile: ProfileStore.shared.profile(addKey.name)!)
+    let beforeKey = outcomes.count
+    keyPage.actions.addAccount()
+    keyPage.actions.addAccount()                                  // a double click
+    let keyGoal = sw.waiting[addKey.name]
+    check("add key: the page's own key starts the add at once (Settings' own, no account wanted), and the page is handed that goal",
+          keyGoal.map { $0.adding && $0.wanted == nil && $0.origin == .settings } == true && keyPage.model.waiting == keyGoal && keyPage.model.busy
+          && asked.isEmpty, "\(String(describing: keyGoal)) \(asked.count)")
+    spin(until: { outcomes.count > beforeKey }, max: 20)
+    check("add key: …one sign-in for a double click; when it lands the page is handed the note (added) and no goal",
+          addKey.terminal.count == 1 && keyPage.model.waiting == nil && keyPage.model.added?.address == "kim@example.com"
+          && keyPage.model.added == sw.added[addKey.name] && !args(addKey).contains("--email"), "\(addKey.terminal.count) \(String(describing: keyPage.model.added))")
+    sw.drop(addKey.name)
+    check("add key: …OK takes the note from the page", keyPage.model.added == nil)
+
+    // an add that gets no sign-in: the timeout's note and nothing added; Try again begins the add again
+    let addLate = Case("add-late", login: ["login": "hang"])
+    addLate.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addLate, [annSeat])])
+    check("add: no sign-in in time: the timeout's note, nothing added, the list as it was",
+          runAdd(addLate) == .ended(.timedOut) && sw.ended[addLate.name]?.goal.adding == true && sw.added[addLate.name] == nil
+          && ProfileStore.shared.profile(addLate.name)?.accounts == [annSeat], "\(outcomes)")
+    sw.tryAgain(profile(addLate), origin: .settings)
+    check("add: …Try again begins the add again (no account wanted)", sw.waiting[addLate.name].map { $0.adding && $0.wanted == nil } == true && sw.ended[addLate.name] == nil)
+    sw.drop(addLate.name)
+
+    // a profile removed while its add waits (what the page's Remove does first: drop, stop the folder): the login and the window end, nothing is left
+    let addGone = Case("add-gone", login: ["login": "hang"])
+    ProfileStore.shared.save([seeded(addGone, [annSeat])])
+    last = addGone
+    let goneOutcomes = outcomes.count
+    sw.addAccount(profile(addGone), origin: .settings)
+    let goneLogin = addGone.waitLogin()
+    sw.drop(addGone.name); sw.stop(folder: addGone.folder.path); ProfileStore.shared.remove(addGone.name)
+    check("add: a profile removed while its add waits: its login ends, no goal and no note left, no outcome",
+          spin(until: { !pidAlive(goneLogin) }, max: 5) && sw.waiting[addGone.name] == nil && sw.ended[addGone.name] == nil
+          && sw.added[addGone.name] == nil && outcomes.count == goneOutcomes && sw.active == nil)
+
+    // another profile's sign-in is waited for: an add elsewhere would end it, so it asks first, in plain words
+    let addFirst = Case("add-first", login: ["login": "hang"])
+    addFirst.record("ann@example.com", uuid(1))
+    let addSecond = Case("add-second", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    addSecond.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addFirst, [annSeat]), seeded(addSecond, [annSeat])])
+    last = addFirst
+    sw.addAccount(profile(addFirst), origin: .settings)
+    let firstAddLogin = addFirst.waitLogin()
+    let secondPage = ProfilePage(state: SettingsState(), store: ProfileStore.shared, profile: ProfileStore.shared.profile(addSecond.name)!)
+    last = addSecond
+    asked = []; answer = .alertSecondButtonReturn
+    secondPage.actions.addAccount()
+    let askedText = asked.first.map { $0.messageText + " | " + $0.informativeText } ?? ""
+    check("add: another profile's sign-in is waited for: the key asks first, naming it and saying plainly that it stops",
+          asked.count == 1 && askedText == "Add an account to add-second? | add-first's sign-in is still waiting in the browser. Starting this one stops it."
+          && asked.first?.buttons.map(\.title) == ["Add an account", "Cancel"], askedText)
+    check("add: …Cancel: nothing started, the other sign-in waits on",
+          sw.waiting[addSecond.name] == nil && sw.waiting[addFirst.name] != nil && pidAlive(firstAddLogin) && addSecond.terminal.count == 0)
+    asked = []; answer = .alertFirstButtonReturn
+    let beforeYes = outcomes.count
+    secondPage.actions.addAccount()
+    spin(until: { sw.ended[addFirst.name] != nil }, max: 10)
+    check("add: …the yes starts this add, and the other profile's sign-in ends with its own note (replaced), never silently",
+          asked.count == 1 && sw.waiting[addSecond.name].map { $0.adding } == true && sw.ended[addFirst.name]?.reason == .replaced
+          && !pidAlive(firstAddLogin), "\(asked.count) \(String(describing: sw.ended[addFirst.name]))")
+    spin(until: { outcomes.count > beforeYes + 1 }, max: 20)
+    check("add: …and with the other's sign-in not waited for, the key asks nothing (one click)",
+          { asked = []; sw.drop(addFirst.name); sw.drop(addSecond.name); last = addFirst
+            let p = ProfilePage(state: SettingsState(), store: ProfileStore.shared, profile: ProfileStore.shared.profile(addFirst.name)!)
+            p.actions.addAccount(); defer { sw.drop(addFirst.name) }
+            return asked.isEmpty && sw.waiting[addFirst.name] != nil }())
+    AccountSwitcher.runAlert = keepAlert
+    spin(until: { sw.active == nil }, max: 5)
     ProfileStore.shared.save([profile(ok)])
-    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut] { c.cleanUp() }
+    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addNoOrg, addKey, addLate, addGone, addFirst, addSecond] { c.cleanUp() }
 
     let none = Case("sw-none", login: ["login": "hang"])
     none.record("ann@example.com", uuid(1))
