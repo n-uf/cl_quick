@@ -1009,6 +1009,19 @@ do {
         var exact = [KnownAccount(uuid: "uw-2", organization: "org-personal", email: "wv@example.com", lastSeen: t0)]
         check("split: a list that knows the earlier seat needs none (the new seat is its own entry)",
               !AccountBook.splitSeat(&exact, from: personal, who: team) && exact.count == 1)
+        // the Team seat is listed already, beside the entry that knows no seat, and the folder is on the personal plan: the two
+        // seats resolve to two entries, and the kit's standby tidy would join the entry with no seat to the Team seat in use
+        let teamEntry = KnownAccount(uuid: "uw-2", organization: "org-team", email: "wv@example.com", lastSeen: t0.addingTimeInterval(30))
+        let listed = legacy + [teamEntry]
+        check("split: …(the tidy, as the kit has it) an entry with no seat beside the Team seat in use is the Team seat's: the personal plan is gone from standby",
+              AccountBook.standby(listed, inUse: team).isEmpty, AccountBook.standby(listed, inUse: team))
+        var stamped = listed
+        check("split: the Team seat already listed beside an entry that knows no seat, the record on the personal plan: the entry is stamped with its seat",
+              AccountBook.splitSeat(&stamped, from: personal, who: team, now: t0.addingTimeInterval(60)) && stamped.count == 2
+              && Set(stamped.map(\.key)) == [key("uw-2", "org-personal"), key("uw-2", "org-team")] && stamped.contains(teamEntry), stamped)
+        check("split: …so the personal plan stands by while the Team seat is in use, and the other way round",
+              AccountBook.standby(stamped, inUse: team).map(\.key) == [key("uw-2", "org-personal")]
+              && AccountBook.standby(stamped, inUse: personal).map(\.key) == [key("uw-2", "org-team")], AccountBook.standby(stamped, inUse: team))
         var noSeat = legacy
         check("split: an earlier account whose record names no organisation has no seat to keep: nothing split, nothing invented",
               !AccountBook.splitSeat(&noSeat, from: rec("uw-2", "wv@example.com"), who: team) && noSeat == legacy)
