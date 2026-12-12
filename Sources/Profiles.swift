@@ -269,6 +269,14 @@ final class ProfileStore: ObservableObject {
         update(q)
     }
 
+    /// An account was added to a profile's folder beside `from`, the account in use before (AccountBook.splitSeat): the
+    /// list keeps both seats, then the account now signed in is noted.
+    func noteAdded(to id: String, from: SignedInAccount?, who: SignedInAccount) {
+        guard var p = profile(id) else { return }
+        if AccountBook.splitSeat(&p.accounts, from: from, who: who) { update(p) }
+        noteAccount(of: id)
+    }
+
     /// Every profile's folder looked at once (Settings opens, the menu opens, cl_quick starts).
     func noteAccounts() { profiles.map(\.id).forEach { noteAccount(of: $0) } }
 

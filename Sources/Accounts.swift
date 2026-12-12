@@ -171,6 +171,24 @@ enum AccountBook {
         return (true, up != old.key ? old.key : nil)
     }
 
+    /// An account was added beside the one in use (`from`, the record before the sign-in) and the list can't tell the two
+    /// seats apart: an entry whose seat isn't known (an older build's) is both (`note` would take the new seat for it and
+    /// the earlier one would be gone). The entry becomes the earlier seat, the record's, and the new seat gets an entry of
+    /// its own, so neither is lost or doubled. Nothing when the seats differ in the list already, when the earlier account
+    /// is no seat the record names (it has no organisation: nothing to split on), or when it is one seat. Returns whether
+    /// the list changed.
+    @discardableResult
+    static func splitSeat(_ list: inout [KnownAccount], from: SignedInAccount?, who: SignedInAccount, now: Date = Date()) -> Bool {
+        guard let from, let fromKey = AccountKey(from), fromKey.seatKnown, let whoKey = AccountKey(who),
+              from.match(who) == .different,
+              let fi = entryIndex(for: from, in: list), fi == entryIndex(for: who, in: list),
+              !list.contains(where: { $0.key == whoKey || $0.key == fromKey }) else { return false }
+        let old = list[fi]
+        list[fi] = KnownAccount(key: fromKey, email: old.email, lastSeen: old.lastSeen)
+        list.append(KnownAccount(key: whoKey, email: who.email ?? old.email, lastSeen: now))
+        return true
+    }
+
     /// The name of the profile the account is maybe in use on (SignedInAccount.maybeSame: the same seat, or the same
     /// account whose seat isn't known), among profiles given as (name, the account signed in to its folder now); nil when
     /// no profile uses it. A personal plan and a Team seat on one address are two: each may be one profile's.

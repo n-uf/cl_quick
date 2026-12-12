@@ -984,6 +984,40 @@ do {
               && !AccountBook.processOn(record: team, trail: t, target: key("uw-1", "org-personal")))
     }
 
+    // an account added beside the one in use (AccountBook.splitSeat): an entry whose seat isn't known is both seats until it
+    // is told apart; the earlier seat never gets lost, and nothing is split that needn't be
+    do {
+        let personal = rec("uw-2", "wv@example.com", org: "org-personal", orgName: "wv@example.com's Organization")
+        let team = rec("uw-2", "wv@example.com", org: "org-team", orgName: "Sample Team")
+        let legacy = [KnownAccount(uuid: "uw-2", email: "wv@example.com", lastSeen: t0)]
+        // without the split the Team seat is noted onto the legacy entry and the personal seat is gone
+        var unsplit = legacy
+        AccountBook.note(&unsplit, team, now: t0.addingTimeInterval(60))
+        check("split: …the seat not known takes the new seat for itself (what the split is for): one entry, the standby empty",
+              unsplit.count == 1 && AccountBook.standby(unsplit, inUse: team).isEmpty, unsplit)
+        var l = legacy
+        check("split: the earlier seat (the record's) and the new seat on one account whose entry knows no seat: split",
+              AccountBook.splitSeat(&l, from: personal, who: team, now: t0.addingTimeInterval(60)))
+        AccountBook.note(&l, team, now: t0.addingTimeInterval(60))
+        check("split: …two entries, one per seat, the earlier one keeping its address and its time",
+              l.count == 2 && Set(l.map(\.key)) == [key("uw-2", "org-personal"), key("uw-2", "org-team")]
+              && l.first { $0.organization == "org-personal" }?.lastSeen == t0, l)
+        check("split: …the earlier seat stands by, the new one is in use (the personal plan is not lost)",
+              AccountBook.standby(l, inUse: team).map(\.key) == [key("uw-2", "org-personal")] && AccountBook.inUse(team, in: l)?.organization == "org-team")
+        var again = l
+        check("split: …nothing more to split once the seats differ in the list", !AccountBook.splitSeat(&again, from: personal, who: team) && again == l)
+        var exact = [KnownAccount(uuid: "uw-2", organization: "org-personal", email: "wv@example.com", lastSeen: t0)]
+        check("split: a list that knows the earlier seat needs none (the new seat is its own entry)",
+              !AccountBook.splitSeat(&exact, from: personal, who: team) && exact.count == 1)
+        var noSeat = legacy
+        check("split: an earlier account whose record names no organisation has no seat to keep: nothing split, nothing invented",
+              !AccountBook.splitSeat(&noSeat, from: rec("uw-2", "wv@example.com"), who: team) && noSeat == legacy)
+        var same = legacy
+        check("split: one seat (the record's account came back) is no split", !AccountBook.splitSeat(&same, from: personal, who: personal) && same == legacy)
+        var nobody = legacy
+        check("split: nobody before is no split", !AccountBook.splitSeat(&nobody, from: nil, who: team) && nobody == legacy)
+    }
+
     // the stored keys: an entry and a week an older build wrote (no organisation) are a seat not known, upgraded in place
     // only when the numbers' own source names the seat (AccountKey.upgraded(with:seatOfTheNumbers:)); never two copies
     do {
