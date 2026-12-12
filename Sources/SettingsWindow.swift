@@ -63,12 +63,12 @@ final class SettingsState: ObservableObject {
     }
 
     /// Add an account…: Claude Code's sign-in at once, no form and no address: whoever signs in in the browser is the account
-    /// added. A folder with nobody signed in does what Sign in again… does there (`signIn(folder:)`). Nothing while a sign-in
-    /// is waited for or starting on the profile (a second click, a start from the menu meanwhile): it would end that one.
+    /// added, a folder with nobody signed in too (the note says who came in). Nothing while a sign-in is waited for or
+    /// starting on the profile (a second click, a start from the menu meanwhile): it would end that one.
     func addAccount(to p: Profile) {
         let switcher = AccountSwitcher.shared
         guard switcher.waiting[p.id] == nil, !switcher.isSigningIn(folder: p.path), !signingIn.contains(expand(p.path)) else { return }
-        if ProfileStore.shared.inUse(p) == nil { signIn(folder: p.path) } else { switcher.addAccount(p, origin: .settings) }
+        switcher.addAccount(p, origin: .settings)
     }
 
     // MARK: Record another…
@@ -233,7 +233,8 @@ struct SettingsRoot: View {
         let waiting = AccountSwitcher.shared.waiting[p.id] != nil || state.signingIn.contains(p.path)
         let problem = store.signInProblem(p)
         let lamp: Lamp = waiting ? .waiting : problem != nil ? .broken : .ok
-        let who = waiting ? "switching…" : problem == .signedOut ? "signed out" : store.inUse(p)?.email ?? tilde(p.path)
+        let adding = AccountSwitcher.shared.waiting[p.id]?.adding == true
+        let who = adding ? "adding…" : waiting ? "switching…" : problem == .signedOut ? "signed out" : store.inUse(p)?.email ?? tilde(p.path)
         return .init(id: p.id, name: p.name, sub: (p.id == defaultID ? "default · " : "") + who, lamp: lamp)
     }
 }
@@ -811,15 +812,20 @@ struct ProfilePage: View {
 
     private var switcher: AccountSwitcher { .shared }
 
-    var body: some View {
+    /// What the page draws: the profile's account list and the switcher's goal and notes for it (internal so the checks read
+    /// what the page is handed).
+    var model: ProfileModel {
         let waiting = switcher.waiting[profile.id]
-        let model = ProfileModel(
+        return ProfileModel(
             name: profile.name, path: profile.path, entries: entries(waiting),
             folderSignedOut: store.inUse(profile) == nil, folderSigning: state.signingIn.contains(profile.path),
             waiting: waiting, ended: switcher.ended[profile.id], signedAgain: switcher.signedAgain[profile.id],
             added: switcher.added[profile.id],
             isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
             waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()))
+    }
+
+    var body: some View {
         ProfileContent(model: model, actions: actions) {
             SWellField(placeholder: "Name", text: $name, width: 240, size: 16, weight: .semibold, onCommit: rename)
                 .onAppear { name = profile.name; store.noteAccount(of: profile.id); WaitingModel.shared.reload() }

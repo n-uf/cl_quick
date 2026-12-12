@@ -922,7 +922,7 @@ do {
     check("add: a click the rule refuses opens nothing", added.isEmpty, "\(added)")
     QCStatusMenu.allowAddAccount = realAdd
     let nobody = Profile(id: "no-such-profile-in-the-store", name: "Nobody", folder: "~/.claude-sample-nobody")
-    check("add: the real rule is the one rows are built with (a profile that isn't in the store has no form to open)", !QCStatusMenu.mayAddAccount(nobody) && !realAdd(nobody))
+    check("add: the real rule is the one rows are built with (a profile that isn't in the store has no sign-in to start)", !QCStatusMenu.mayAddAccount(nobody) && !realAdd(nobody))
     QCStatusMenu.allowAddAccount = { _ in true }
     // waiting for a sign-in on the profile: its row is off (the item too), the other profile's is on
     let waitingAdd = addMenu([mainOne, workOne], switching: { $0.id == "main" })
