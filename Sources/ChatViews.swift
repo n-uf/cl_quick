@@ -2192,6 +2192,10 @@ struct QCTextField: NSViewRepresentable {
         tv.drawsBackground = false
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
+        // misspelled words are underlined as they are typed (a text view starts with that off), in the language macOS finds
+        // by itself; nothing typed is ever changed for the user
+        tv.isContinuousSpellCheckingEnabled = true
+        tv.isAutomaticSpellingCorrectionEnabled = false
         tv.textContainerInset = .zero
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = true

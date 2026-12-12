@@ -646,6 +646,44 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         cm.newChat(); cm.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
 
+    // ── spell check: macOS underlines a misspelled word in the field, never a chip or words still being dictated ────────
+    m.newChat(); chat.hide(); chat.open(); spin(0.3)
+    if let f = p.firstResponder as? QCTextView {
+        let none = NSRange(location: NSNotFound, length: 0)
+        f.pasteboard = board
+        /// The words macOS marked as misspelled.
+        func marked() -> [String] {
+            guard let lm = f.layoutManager else { return [] }
+            let ns = f.string as NSString, all = NSRange(location: 0, length: ns.length)
+            var out: [String] = [], i = 0
+            while i < ns.length {
+                var r = NSRange()
+                if lm.temporaryAttribute(.spellingState, atCharacterIndex: i, longestEffectiveRange: &r, in: all) != nil { out.append(ns.substring(with: r)) }
+                i = max(NSMaxRange(r), i + 1)
+            }
+            return out
+        }
+        func put(_ s: String) { for c in s { f.insertText(String(c), replacementRange: none); spin(0.01) } }
+        check("spelling: the field checks as you type and corrects nothing by itself", f.isContinuousSpellCheckingEnabled && !f.isAutomaticSpellingCorrectionEnabled)
+        put("please read the wrold news ")
+        spinUntil(8) { !marked().isEmpty }
+        check("spelling: a misspelled word is marked, the others aren't, and the text stays as typed",
+              marked() == ["wrold"] && m.field == "please read the wrold news ", "\(marked()) \(m.field.debugDescription)")
+        putPNG(anchorPNG(120, 90, (0.5, 0.3, 0.6)))
+        f.paste(nil)
+        waitImages(1)
+        put("and teh rest ")
+        spinUntil(8) { marked().count > 1 }
+        check("spelling: a picture's chip is never marked, the words around it are",
+              marked() == ["wrold", "teh"] && QCAnchorText.hasChips(m.field), "\(marked()) \(m.field.debugDescription)")
+        let before = marked()
+        f.setMarkedText("blorft said ", selectedRange: NSRange(location: 12, length: 0), replacementRange: none)
+        spin(0.8)
+        check("spelling: words still being dictated are not marked", marked() == before, "\(marked())")
+        f.unmarkText()
+        f.pasteboard = .general
+    } else { check("spelling: the field has the keyboard", false) }
+
     // ── incognito: nothing written for the chips ────────────────────────────────────────────────────────────────────────
     let newTmp = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).subtracting(tmpBefore)
         .filter { ["png", "jpg", "jpeg", "tiff", "tif", "heic"].contains(($0 as NSString).pathExtension.lowercased()) }

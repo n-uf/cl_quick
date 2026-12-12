@@ -190,6 +190,7 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
 ## The chat
 
 - Return sends, Shift-Return adds a line, Esc or ⌘W hides it, ⌘N starts a new chat.
+- macOS underlines misspelled words in the field as you type (a right-click offers corrections); nothing is corrected by itself.
 - **Send at any time.** Return always takes the field at once, and the message is in the chat as your bubble. While an
   answer runs, it is queued: a small muted "Queued" under the bubble, with a ✕ that takes it back out (its text returns
   to the field when the field is empty). The queued messages are asked one by one, oldest first, each as soon as the answer
