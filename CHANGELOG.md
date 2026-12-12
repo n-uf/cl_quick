@@ -4,6 +4,17 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Add an account… no longer asks for an address: one click starts Claude Code's sign-in, and whoever signs in in the browser
+  is the account added.** The address only ever pre-filled Claude Code's login page; the account claude.ai is signed in to in
+  the browser was the one authorised anyway. While it waits, the amber note says "Adding an account to Main." with the three
+  steps (finish the sign-in, "Logged in as" at the bottom of the page is the account that gets added, use Switch account there
+  to add another) and Show Terminal and Stop. It ends with "Added kim@example.org. It's in use now; alex@example.com is on
+  standby.", or "kim@example.org is in use again" for an account that was on standby here (no second row), or the line for an
+  account in use on another profile too; if the browser signed in as the account already in use (the same seat: account and
+  organisation, so a personal plan and a Team seat on one address are two), an amber note says so and offers Try again. The menu
+  bar's and the chat's Add an account… open Settings on the profile with the sign-in already under way. Switch… on a standby
+  account and Sign in again… are as before (the address is pre-filled, with the question and the wrong-account note).
+
 - **The chat field checks spelling as you type.** A misspelled word is underlined in red, in whatever language macOS finds you
   are writing in (one of the spelling languages set in System Settings); a right-click on it offers corrections. Nothing you
   type is ever changed by itself, and picture chips and words still being dictated are never underlined. Learn Spelling in

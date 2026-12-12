@@ -54,7 +54,10 @@ the account in use. A profile's page has:
   yet"). Under it, each standby account is a row with its address and when it was last in use, and two buttons,
   **Switch…** and **Forget…**. A standby account shows no usage: one folder holds one sign-in, so its limits aren't
   known here. **Sign in again…** appears only when the sign-in is broken (or the folder has no account signed in).
-  **Add an account…** takes an address and signs in as it; the account in use then goes to standby. Accounts are
+  **Add an account…** asks for nothing: it opens Claude Code's sign-in in Terminal at once, and whichever account the
+  browser is signed in to on claude.ai is the one added (a note says what to do in the browser; to add another account,
+  switch accounts on claude.ai first). It then becomes the account in use and the earlier one goes to standby; if the
+  browser signed in as the account already in use, the note says so and offers **Try again**. Accounts are
   read from the folder's own `.claude.json`, never the Keychain.
 - **In the chat**: Make default (the profile the shortcut opens on), whether the chat's profile picker offers it, and
   **Waiting on you**: one switch that, after a one-time Allow (nothing is added before it), lets cl_quick tell you in the
@@ -166,14 +169,14 @@ more than 5 minutes ahead of the clock, older than cl_quick's last sign-in on th
 Claude Code fetches again; remembered until cl_quick quits) or the feature isn't on. The older 5-hour reset's flag (`tengu_nifty_lemur`) never counts, and while it is on in the same cache
 the item is hidden: its `/limit-reset` uses a reset without asking. After the standby rows (or straight after the block when
 there are none) comes **Add an account…**: a plus and the words, in the same dimmed look; it opens Settings on that profile
-with its Add an account… form open, and is dimmed while a sign-in for the profile is waited for. Lines separate profiles
+with the sign-in already under way (no address to type), and is dimmed while a sign-in for the profile is waited for. Lines separate profiles
 only, not a profile's block from its rows.
 
 The chat's profile menu (the picker's) is built from the same rows: each profile's row (its week, its account in use with
 the address blurred, a copy button) is followed by its standby accounts, each "<address> · standby" with **Switch…** at
 the right on the highlight, and **Add an account…**. Choosing a standby account asks the same question and starts the same
 switch as the menu bar's row (same guards: not while a sign-in is waited for on that profile, and only while the account
-is still on standby); Add an account… hides the chat and opens Settings on that profile with the form open. After the
+is still on standby); Add an account… hides the chat and opens Settings on that profile with the sign-in under way. After the
 line come Settings for the chat's profile and Add a profile…, as before. The numbers are the ones Claude Code last gave cl_quick, shown at
 once; when they are over 5 minutes old, opening the menu asks again in the background: one short-lived `claude` at a
 time is sent `get_usage` and nothing else (no message to a model, no Keychain, no token), at most once every 3
