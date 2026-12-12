@@ -1500,7 +1500,7 @@ do {
     check("an add wants no account: no address, no key, nothing for ClaudeSignIn", addGoal.adding && addGoal.wanted == nil && !addGoal.again
           && !goal().adding && goal().wanted?.email == "kim@example.com")
     // the keys
-    let wrongKeys =(SwitchWords.retry(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))), SwitchWords.keep(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))))
+    let wrongKeys = (SwitchWords.retry(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))), SwitchWords.keep(ended(.wrongAccount(signedIn: "bob@example.com", alsoOn: nil))))
     check("keys: after a wrong account: \"Try again as A\" (the same switch) and \"Keep B\"",
           wrongKeys.0.title == "Try again as " && wrongKeys.0.address == "kim@example.com" && wrongKeys.1?.title == "Keep " && wrongKeys.1?.address == "bob@example.com")
     // B also in use on another profile: nothing to keep, so only Try again as A and the plain dismiss; the line still says so

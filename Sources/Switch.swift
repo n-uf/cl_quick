@@ -452,7 +452,7 @@ enum SwitchWords {
             var rest = QCWords(" ") + QCWords.isOn(e.goal.profileName, address: signedIn.isEmpty ? nil : signedIn)
             if let also, !signedIn.isEmpty { rest = rest + .text(" ") + .address(signedIn) + .text(" is also in use on \(also).") }
             // (an add wants no account: the kit never ends one as the wrong account, so there is no A to name)
-            let not: QCWords = e.goal.wantedEmail.map { .text(", not ") + .address($0) } ?? QCWords()
+            let not: QCWords = e.goal.wantedEmail.map { QCWords.text(", not ") + QCWords.address($0) } ?? QCWords()
             return (.text("The browser was signed in as ") + b + not + .text("."), rest)
         case .sameAccount(let address):
             // an add on which the browser signed in as the account already in use: nothing went wrong, so it says what to do
@@ -473,15 +473,20 @@ enum SwitchWords {
     /// standby here (no second row), and, for an account in use on another profile too, the line the app uses for a shared
     /// account. Addresses are pieces (QCWords), blurred by whoever draws them.
     static func added(_ a: SwitchAdded) -> (lead: QCWords, rest: QCWords) {
-        let shared: QCWords? = a.alsoOn.map { .text(" It's also in use on \($0): both show the same numbers.") }
+        let shared: QCWords? = a.alsoOn.map { QCWords.text(" It's also in use on \($0): both show the same numbers.") }
         // the account that was in use, on standby now (nobody, when the folder was signed out: not said)
-        let was: QCWords? = a.previous.map { .address($0) + .text(" is on standby") }
+        let was: QCWords? = a.previous.map { QCWords.address($0) + QCWords.text(" is on standby") }
+        let t = { (s: String) in QCWords.text(s) }
+        let who = QCWords.address(a.address)
         if a.wasOnStandby {
-            return (.address(a.address) + .text(" is in use again."),
-                    .text(" It was here on standby") + (was.map { .text("; ") + $0 + .text(" now.") } ?? .text(".")) + (shared ?? QCWords()))
+            var rest = t(" It was here on standby")
+            if let was { rest = rest + t("; ") + was + t(" now.") } else { rest = rest + t(".") }
+            return (who + t(" is in use again."), rest + (shared ?? QCWords()))
         }
-        return (.text("Added ") + .address(a.address) + .text("."),
-                shared ?? (.text(" It's in use now") + (was.map { .text("; ") + $0 } ?? QCWords()) + .text(".")))
+        var rest = t(" It's in use now")
+        if let was { rest = rest + t("; ") + was }
+        rest = rest + t(".")
+        return (t("Added ") + who + t("."), shared ?? rest)
     }
 
     /// While the sign-in is open: what to do in the browser, in order. For an add (no account wanted) the browser's account

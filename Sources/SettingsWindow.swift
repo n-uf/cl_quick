@@ -1528,7 +1528,7 @@ enum SettingsRender {
             if page == "accounts-added-also" {
                 entries[0] = AccountEntry(id: "u5", email: "sam@work.example", plan: "Team", inUse: true, level: nil)
                 added = SwitchAdded(address: "sam@work.example", previous: "alex@example.com", wasOnStandby: false, alsoOn: "Work")
-                tile.sub = "default · sam@work.example"
+                tile = .init(id: "main", name: "Main", sub: "default · sam@work.example", lamp: .ok)
             }
             tiles[0] = tile
             view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: entries, added: added, isDefault: true))
