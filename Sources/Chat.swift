@@ -2243,6 +2243,7 @@ final class QuickChat {
     /// the same way (known by its enter notice or its input source; marked text alone may be an input method's composition,
     /// left alone). A start still waiting for its notice is cancelled the same way.
     private func dictateOff() {
+        dictationStart += 1          // a start still waiting for its turn of the run loop doesn't go ahead after this stop
         if let p = panel, model.dictation != .off || model.isDictationActive {
             QCDictation.end(for: p.firstResponder) { p.makeFirstResponder(nil); p.focusField() }
             dictationStopped = Date()           // an enter notice just after is the stopped Dictation's, not a new one
@@ -2264,8 +2265,10 @@ final class QuickChat {
         p.focusField()
         // on the next turn of the run loop, once the keyboard (and the text input system with it) has moved to the
         // panel, and only while the field still has it: Dictation binds to the text that has the keyboard
+        dictationStart += 1
+        let start = dictationStart
         DispatchQueue.main.async { [weak self, weak p] in
-            guard let self, let p, p.isVisible, p.isKeyWindow, let field = p.firstResponder as? QCTextView else { return }
+            guard let self, start == self.dictationStart, let p, p.isVisible, p.isKeyWindow, let field = p.firstResponder as? QCTextView else { return }
             let started = QCDictation.begin(for: field)
             guard started else { self.model.dictationNote = QCDictation.failedWords; self.setDictation(.off); return }
             self.dictationStarted = Date()
@@ -2483,6 +2486,8 @@ final class QuickChat {
     let dictationWatch = QCDictationWatch(listen: !QCQuiet.on)
     static var exitGrace: TimeInterval = 0.5
     private var dictationStarted = Date.distantPast
+    /// Which start of macOS's Dictation may still go ahead: each start and each stop bumps it.
+    private var dictationStart = 0
     var dictationStopped = Date.distantPast
     /// `starting` and `on` end with an exit: a stale "Dictation runs" would turn an input method's Return into a stop.
     /// The grace only holds while `starting`; once `on`, the enter notice has come and any exit is this Dictation's.

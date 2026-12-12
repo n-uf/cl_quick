@@ -368,6 +368,15 @@ final class HoldJob {
     m.dictate(true); spin(0.1)
     check("late: starting Dictation from the mic button ends it first (nothing of the new Dictation is reset)", chat.hold.lateGuard == nil)
     m.dictate(false)
+    // a stop in the same turn of the run loop as the start (the start waits for the next one) cancels it: nothing starts afterwards
+    reopen("draft"); mode = .dictation
+    m.dictate(true); m.dictate(false); spin(0.2)
+    check("dictation: a stop right after the start cancels it (Dictation doesn't start after the stop)",
+          !dictationSent.contains { $0.0 == QCDictation.start } && m.dictation == .off, "\(dictationSent.map { NSStringFromSelector($0.0) }) \(m.dictation)")
+    m.dictate(true); m.dictate(false); m.dictate(true); spinUntil(5) { !dictationSent.isEmpty }; spin(0.1)
+    check("dictation: …and a start after that stop goes ahead, once",
+          dictationSent.filter { $0.0 == QCDictation.start }.count == 1 && m.dictation != .off, "\(dictationSent.map { NSStringFromSelector($0.0) }) \(m.dictation)")
+    m.dictate(false)
     reopen("draft"); mode = .dictation
     chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
     holdFor(0.5)

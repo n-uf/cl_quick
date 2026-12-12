@@ -9,6 +9,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   type is ever changed by itself, and picture chips and words still being dictated are never underlined. Learn Spelling in
   that menu is macOS's own: it adds the word to your Mac's dictionary, only when you choose it.
 
+- **Fixed: macOS Dictation stopped at the very moment it was starting no longer starts anyway.** The start waits a moment
+  for the field to get the keyboard; a stop in that moment now cancels it.
+
 - **Settings ▸ General: a third page, SPEECH, holds everything about talking to the chat.** The track under the tiles now
   reads APP | CHAT | SPEECH. **Dictation** (Shows text first / Sends at once), **Hold to talk** and **Voice input** (with its
   language pop-up and notes) move there as they were; nothing changes in how they work. APP keeps Shortcut, Blur addresses,
