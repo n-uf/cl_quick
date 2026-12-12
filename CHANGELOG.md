@@ -4,6 +4,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Switching to or adding the Team seat of an account no longer loses its personal plan from standby, Try again on an add asks
+  before it stops another profile's sign-in (and about any sign-in that began while it asked), and Sign in again stays a
+  sign-in again when the account was only known by its address.**
+
 - **Add an account… no longer asks for an address: one click starts Claude Code's sign-in, and whoever signs in in the browser
   is the account added.** The address only ever pre-filled Claude Code's login page; the account claude.ai is signed in to in
   the browser was the one authorised anyway. While it waits, the amber note says "Adding an account to Main." with the three
