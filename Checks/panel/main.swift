@@ -55,6 +55,23 @@ func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     if ok { passed += 1 } else { failed += 1; print("FAIL \(name) \(detail())") }
 }
 func spin(_ s: TimeInterval = 0.4) { RunLoop.current.run(until: Date().addingTimeInterval(s)); CheckQuiet.verify("after a spin") }
+/// The app's support folder as a listing (the checks' `ls`: "path size modified" lines) without its `waiting/` subtree. The
+/// installed cl_quick shares this folder and keeps writing there while a suite runs (its waiting log, the session files it
+/// consumes, its backups); the suite never writes there, so only what is outside it is looked at, to the byte and the second:
+/// a picture, an attachment copy or any file or folder anywhere else in the support folder still fails the check.
+func supportListing(_ listing: [String]) -> [String] {
+    let waiting = Files.folder.path + "/waiting/"
+    return listing.filter { !$0.hasPrefix(waiting) }
+}
+/// What differs between two listings of the support folder, by name only (never sizes, times or contents): "+" appeared, "-" gone.
+func supportDiff(_ before: [String], _ after: [String]) -> String {
+    func names(_ l: [String]) -> Set<String> {
+        Set(l.map { $0.split(separator: " ", omittingEmptySubsequences: false).dropLast(2).joined(separator: " ").replacingOccurrences(of: Files.folder.path, with: "~support") })
+    }
+    let (b, a) = (names(before), names(after))
+    let changed = before.filter { !after.contains($0) }.map { $0.split(separator: " ", omittingEmptySubsequences: false).dropLast(2).joined(separator: " ").replacingOccurrences(of: Files.folder.path, with: "~support") }
+    return "+\(a.subtracting(b).sorted()) -\(b.subtracting(a).sorted()) rewritten or touched: \(Set(changed).intersection(a).sorted())"
+}
 /// Pumps the run loop until `done()` holds, for `ceiling` s at most: a slow runner (a CI virtual Mac, a Mac under load) gets the
 /// time its deferred layout passes need, and a condition that never comes ends at the ceiling, where the check that follows
 /// fails with its own detail. Returns whether `done()` held.
@@ -3059,7 +3076,20 @@ do {
     m.target = tg
     m.resolveClaude = { $0(stub) }
     m.freshTarget = { _, done in done(tg) }
-    let support = ls(Files.folder), work = ls(dir.appendingPathComponent("work"))
+    do {   // the listing the two "nothing was written" checks compare: only the installed app's waiting/ is left out
+        let fp = Files.folder.path
+        let base = ["\(fp)/settings.json 355 1.0", "\(fp)/waiting/open.log 291 2.0"]
+        let kept = supportListing(base)
+        check("support listing: what the installed app writes under waiting/ is left out (appearing, going, rewritten)",
+              kept == ["\(fp)/settings.json 355 1.0"] && supportListing(base + ["\(fp)/waiting/a/b 0 3.0"]) == kept
+              && supportListing(["\(fp)/settings.json 355 1.0"]) == kept)
+        check("support listing: …a picture or any file or folder written anywhere else still differs, so the check still fails on it",
+              supportListing(base + ["\(fp)/image-1.png 10 3.0"]) != kept && supportListing(base + ["\(fp)/work/p/pic.png 10 3.0"]) != kept
+              && supportListing(base + ["\(fp)/waitingroom/pic.png 10 3.0"]) != kept && supportListing(["\(fp)/settings.json 356 1.0"]) != kept
+              && supportListing(["\(fp)/settings.json 355 9.0"]) != kept && supportListing([]) != kept)
+        check("support listing: a difference is named by path only", supportDiff(kept, kept + ["\(fp)/image-1.png 10 3.0"]) == "+[\"~support/image-1.png\"] -[] rewritten or touched: []")
+    }
+    let support = supportListing(ls(Files.folder)), work = ls(dir.appendingPathComponent("work"))
     let tmp = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? [])
     func attach(_ srcs: [QCImages.Source], _ n: Int) {
         var landed = false
@@ -3128,7 +3158,8 @@ do {
     check("images: Ask again sends the same images again", lines2.count == 6 && lines2[4].contains("\"image\"") && lines2[5].contains("\"image\""), "\(lines2.count)")
     m.shutdown()
     // nothing written: the app's folder, the work folder and the temp folder (no picture files) are as they were
-    check("images: nothing was written to the app's support folder", ls(Files.folder) == support, "\(ls(Files.folder).count) vs \(support.count)")
+    check("images: nothing was written to the app's support folder (outside waiting/, which the installed app writes)",
+          supportListing(ls(Files.folder)) == support, supportDiff(support, supportListing(ls(Files.folder))))
     check("images: nothing was written to the work folder", ls(dir.appendingPathComponent("work")) == work, "\(ls(dir.appendingPathComponent("work")))")
     let newTmp = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).subtracting(tmp)
         .filter { ["png", "jpg", "jpeg", "tiff", "tif", "heic"].contains(($0 as NSString).pathExtension.lowercased()) }
@@ -3576,7 +3607,7 @@ do {
             .map { u in let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]); return "\(u.path) \(v?.fileSize ?? -1) \(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)" }
             .sorted()
     }
-    let support = ls(Files.folder)
+    let support = supportListing(ls(Files.folder))
     let tmp = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? [])
     let c = imageFixChat("files-chat"), m = c.m
     let work = ls(c.dir.appendingPathComponent("work"))
@@ -3934,7 +3965,8 @@ do {
 
     let fixtureNames = ((try? FileManager.default.contentsOfDirectory(atPath: fx.path)) ?? []).filter { $0.count > 4 }
     // incognito: nothing was written for the files, not in the app's folder, the work folder or the temp folder
-    check("files: nothing was written to the app's support folder", ls(Files.folder) == support, "\(ls(Files.folder).count) vs \(support.count)")
+    check("files: nothing was written to the app's support folder (outside waiting/, which the installed app writes)",
+          supportListing(ls(Files.folder)) == support, supportDiff(support, supportListing(ls(Files.folder))))
     check("files: nothing was written to the work folder", ls(c.dir.appendingPathComponent("work")) == work, "\(ls(c.dir.appendingPathComponent("work")))")
     let newTmp = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).subtracting(tmp)
         // (other programs write to the temp folder too: only a name of one of these fixtures counts as a copy of a file)
