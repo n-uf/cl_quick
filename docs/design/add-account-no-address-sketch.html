@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add an account, without an address</title>
+<style>
+  :root {
+    --page: #e9e8e4; --ink: #1d1d1b; --muted: #6b6a66; --card: #fbfaf7; --line: #d9d7d0;
+    --chassis: #2b2b2a; --legend: #f1f1f0; --soft: rgba(241,241,240,.72); --dim: rgba(241,241,240,.5);
+    --key: #5d5d59; --key-hi: #6d6d68; --key-lo: #4a4a47;
+    --ok: #3fbf5a; --amber: #f0a020; --red: #e5615a; --tag-bg: #efe6df; --tag-ink: #8a4a33; --rec-bg: #e2efe2; --rec-ink: #2f6b34;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #171716; --ink: #ecebe7; --muted: #9b9a95; --card: #20201f; --line: #34332f;
+      --tag-bg: #3a2a23; --tag-ink: #f0b49c; --rec-bg: #1f3321; --rec-ink: #9bd6a0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 16px 56px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  h3 { font-size: 14px; margin: 18px 0 4px; }
+  p { margin: 0 0 10px; }
+  .lede { color: var(--muted); max-width: 74ch; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 22px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    padding: 1px 7px; border-radius: 999px; background: var(--tag-bg); color: var(--tag-ink); margin-left: 6px; vertical-align: 2px; }
+  .tag.rec { background: var(--rec-bg); color: var(--rec-ink); }
+  .note { color: var(--muted); font-size: 13px; margin-top: 8px; max-width: 74ch; }
+  table.facts { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+  table.facts td, table.facts th { border-top: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  table.facts th { font-weight: 600; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 10px; }
+
+  /* the Accounts card, drawn in the app's look */
+  .scroll { overflow-x: auto; }
+  .acc { background: #2a2a29; border: 1px solid #191918; border-radius: 9px; padding: 14px 16px 16px; color: var(--legend);
+    font-size: 13px; max-width: 640px; min-width: 300px; box-shadow: 0 6px 20px rgba(0,0,0,.22); }
+  .acc .head { font-size: 10.5px; font-weight: 700; letter-spacing: 2px; color: var(--dim); display: flex; align-items: center; gap: 10px; }
+  .acc .head::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.08); }
+  .row { background: #1f1f1e; border-radius: 7px; padding: 9px 12px; margin-top: 8px; display: flex; align-items: center; gap: 10px; }
+  .row .who { flex: 1; min-width: 0; }
+  .row b { display: block; font-size: 13.5px; overflow-wrap: anywhere; }
+  .row .sub { font-size: 11.5px; color: var(--dim); }
+  .led { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #3a3a38; }
+  .led.ok { background: var(--ok); box-shadow: 0 0 5px rgba(63,191,90,.7); }
+  .led.amber { background: var(--amber); box-shadow: 0 0 5px rgba(240,160,32,.7); }
+  .led.red { background: var(--red); box-shadow: 0 0 5px rgba(229,97,90,.7); }
+  .badge { font: 700 10px ui-monospace, Menlo, monospace; letter-spacing: 2px; color: #3fdc6a; background: #0f1a12;
+    border: 1px solid #142a18; border-radius: 3px; padding: 3px 8px; flex: none; }
+  .key { display: inline-block; padding: 3px 10px; border-radius: 4px; color: var(--legend); font-size: 12.5px; font-weight: 600;
+    background: linear-gradient(var(--key-hi), var(--key) 45%, var(--key-lo)); white-space: nowrap;
+    box-shadow: 0 1px 0 rgba(255,255,255,.14) inset, 0 2px 3px rgba(0,0,0,.6); }
+  .key.next { box-shadow: 0 2px 0 #d97757 inset, 0 1px 0 rgba(255,255,255,.14) inset, 0 2px 3px rgba(0,0,0,.6); }
+  .key.off { opacity: .45; }
+  .keys { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .notice { border-radius: 7px; padding: 10px 12px 11px; margin-top: 10px; border: 1px solid; }
+  .notice .lead { display: flex; gap: 8px; align-items: baseline; }
+  .notice .lead .led { position: relative; top: 1px; }
+  .notice strong { font-weight: 600; }
+  .notice ol { margin: 6px 0 0 18px; padding-left: 16px; color: var(--soft); }
+  .notice ol li { margin: 2px 0; }
+  .notice .rest { color: var(--soft); }
+  .notice .body { padding-left: 16px; }
+  .notice.waiting { background: #3a3122; border-color: #8a6420; }
+  .notice.bad { background: #3b2624; border-color: #8a3a35; }
+  .notice.ok { background: #213325; border-color: #2f6b38; }
+  .addr { overflow-wrap: anywhere; }
+  .muted { color: var(--dim); font-size: 11.5px; margin-top: 8px; }
+  .form { border: 1px solid rgba(255,255,255,.08); border-radius: 7px; padding: 10px; margin-top: 10px; }
+  .form .t { font-size: 12px; color: var(--soft); }
+  .gone { text-decoration: line-through; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Add an account, without an address</h1>
+  <p class="lede">Settings ▸ a profile ▸ Accounts ▸ <b>Add an account…</b> asks for an address today, but the address only fills
+  in the login page. Whichever account claude.ai is signed in to in the browser is the one that gets added. So the field goes:
+  the sign-in starts, and whoever signs in is added. Sketch, 2026-12-11. Sample profiles and addresses only.</p>
+
+  <section class="card">
+    <h2>What the address can and can't do</h2>
+    <table class="facts">
+      <tr><th>Question</th><th>Answer</th></tr>
+      <tr><td>Does the typed address choose the account?</td><td>No. It only pre-fills Claude Code's login page
+        (<code>--email</code>); the browser's claude.ai account is the one authorised.</td></tr>
+      <tr><td>Can cl_quick tell who signed in?</td><td>Yes, afterwards: it asks Claude Code on the folder, as it does today.</td></tr>
+      <tr><td>Does cl_kit need a change?</td><td>No. A sign-in with no account wanted ends as "signed in to someone"
+        (cl_audit hub, 2026-12-11). "The same account came back" is cl_quick's own check, by account id.</td></tr>
+      <tr><td>Switch… on a standby account</td><td>Unchanged: it still pre-fills that address and still says when someone
+        else signed in. Only adding a <i>new</i> account loses the field.</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>1 · Today <span class="tag">as built</span></h2>
+    <div class="scroll"><div class="acc">
+      <div class="head">ACCOUNTS</div>
+      <div class="row"><span class="led ok"></span><div class="who"><b>alex@example.com</b><span class="sub">Max</span></div><span class="badge">IN USE</span></div>
+      <div class="form">
+        <div class="t">Address of the account to add</div>
+        <div class="keys"><span class="key" style="background:#181817;box-shadow:inset 0 1px 2px rgba(0,0,0,.6);font-weight:400;color:var(--dim);min-width:200px">name@domain</span>
+          <span class="key next off">Sign in…</span><span class="key">Cancel</span></div>
+        <div class="muted">Claude Code's sign-in opens in Terminal; finish it in the browser as this address. alex@example.com stays here on standby.</div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="card">
+    <h2>2 · Starting it: two ways</h2>
+    <div class="grid">
+      <div>
+        <h3>A · One click starts it <span class="tag rec">recommended</span></h3>
+        <p class="note" style="margin-top:0">Add an account… starts the sign-in at once; the amber note says what to do. The account
+          is chosen where it is shown, on the login page, and Switch account there changes it.</p>
+        <div class="scroll"><div class="acc">
+          <div class="head">ACCOUNTS</div>
+          <div class="notice waiting">
+            <div class="lead"><span class="led amber"></span><span><strong>Adding an account to Main.</strong> <span class="rest">cl_quick looks for it for 10 minutes.</span></span></div>
+            <div class="body"><ol>
+              <li>Finish the sign-in in the browser.</li>
+              <li>“Logged in as” at the bottom of the page is the account that gets added.</li>
+              <li>To add another one, use Switch account there first.</li>
+            </ol>
+            <div class="keys"><span class="key">Show Terminal</span><span class="key">Stop</span></div></div>
+          </div>
+          <div class="row"><span class="led ok"></span><div class="who"><b>alex@example.com</b><span class="sub">Max</span></div><span class="badge">IN USE</span></div>
+          <div class="keys"><span class="key off">Add an account…</span></div>
+        </div></div>
+      </div>
+      <div>
+        <h3>B · A short check first</h3>
+        <p class="note" style="margin-top:0">The form stays, without the field: one line about the browser, then Sign in. One more
+          click, and it says before Terminal opens what the note in A says after.</p>
+        <div class="scroll"><div class="acc">
+          <div class="head">ACCOUNTS</div>
+          <div class="row"><span class="led ok"></span><div class="who"><b>alex@example.com</b><span class="sub">Max</span></div><span class="badge">IN USE</span></div>
+          <div class="form">
+            <div class="t">The account claude.ai is signed in to in your browser is the one added. To add another, switch accounts on claude.ai first.</div>
+            <div class="keys"><span class="key next">Sign in</span><span class="key">Cancel</span></div>
+            <div class="muted">Claude Code's sign-in opens in Terminal. alex@example.com stays here on standby.</div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="note">From the menu bar and the chat's profile menu, Add an account… does what it does here (A: Settings opens on the
+      profile with the sign-in under way; B: with the form open, as today).</p>
+  </section>
+
+  <section class="card">
+    <h2>3 · How it ends</h2>
+    <div class="grid">
+      <div>
+        <h3>A new account signed in</h3>
+        <div class="scroll"><div class="acc">
+          <div class="head">ACCOUNTS</div>
+          <div class="notice ok"><div class="lead"><span class="led ok"></span><span><strong>Added <span class="addr">kim@example.org</span>.</strong>
+            <span class="rest">It's in use now; alex@example.com is on standby.</span></span></div>
+            <div class="body"><div class="keys"><span class="key">OK</span></div></div></div>
+          <div class="row"><span class="led ok"></span><div class="who"><b>kim@example.org</b><span class="sub">Pro</span></div><span class="badge">IN USE</span></div>
+          <div class="row"><span class="led"></span><div class="who"><b>alex@example.com</b><span class="sub">On standby · last in use just now</span></div><span class="key">Switch…</span><span class="key">Forget…</span></div>
+        </div></div>
+      </div>
+      <div>
+        <h3>The same account came back</h3>
+        <p class="note" style="margin-top:0">Amber, not red: nothing went wrong, the browser is on the account already in use.</p>
+        <div class="scroll"><div class="acc">
+          <div class="head">ACCOUNTS</div>
+          <div class="notice waiting"><div class="lead"><span class="led amber"></span><span><strong>Still <span class="addr">alex@example.com</span>:</strong>
+            <span class="rest">the browser signed in as the account already in use. Switch accounts on claude.ai, then try again.</span></span></div>
+            <div class="body"><div class="keys"><span class="key next">Try again</span><span class="key">OK</span></div></div></div>
+          <div class="row"><span class="led ok"></span><div class="who"><b>alex@example.com</b><span class="sub">Max</span></div><span class="badge">IN USE</span></div>
+        </div></div>
+      </div>
+      <div>
+        <h3>An account already on standby</h3>
+        <p class="note" style="margin-top:0">It was known: it just becomes the one in use, no second row.</p>
+        <div class="scroll"><div class="acc">
+          <div class="head">ACCOUNTS</div>
+          <div class="notice ok"><div class="lead"><span class="led ok"></span><span><strong><span class="addr">kim@example.org</span> is in use again.</strong>
+            <span class="rest">It was here on standby; alex@example.com is on standby now.</span></span></div>
+            <div class="body"><div class="keys"><span class="key">OK</span></div></div></div>
+          <div class="row"><span class="led ok"></span><div class="who"><b>kim@example.org</b><span class="sub">Pro</span></div><span class="badge">IN USE</span></div>
+          <div class="row"><span class="led"></span><div class="who"><b>alex@example.com</b><span class="sub">On standby · last in use just now</span></div><span class="key">Switch…</span><span class="key">Forget…</span></div>
+        </div></div>
+      </div>
+      <div>
+        <h3>Another profile has it too</h3>
+        <p class="note" style="margin-top:0">Added all the same, with the line the app already uses for a shared account.</p>
+        <div class="scroll"><div class="acc">
+          <div class="head">ACCOUNTS</div>
+          <div class="notice ok"><div class="lead"><span class="led ok"></span><span><strong>Added <span class="addr">sam@work.example</span>.</strong>
+            <span class="rest">It's also in use on Work: both show the same numbers.</span></span></div>
+            <div class="body"><div class="keys"><span class="key">OK</span></div></div></div>
+          <div class="row"><span class="led ok"></span><div class="who"><b>sam@work.example</b><span class="sub">Team</span></div><span class="badge">IN USE</span></div>
+        </div></div>
+      </div>
+    </div>
+    <p class="note">Unchanged: declined in the browser, no sign-in in 10 minutes, a Terminal window closed early, and "couldn't
+      start" keep today's words, ending with "The account in use hasn't changed."</p>
+  </section>
+</main>
+</body>
+</html>

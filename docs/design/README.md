@@ -128,6 +128,10 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 - [menu-accounts-sketch.html](menu-accounts-sketch.html): the menu showing which accounts a profile holds (standby
   rows, Add an account…).
+- [add-account-no-address-sketch.html](add-account-no-address-sketch.html): Add an account… without asking for an
+  address (the browser's claude.ai account is the one added): A, one click starts the sign-in, or B, a short check
+  first; and how it ends (a new account, the same one back, one already on standby, one in use on another profile).
+  Proposed 2026-12-11; option A picked 2026-12-11 and built.
 - [model-controls-sketch.html](model-controls-sketch.html): the chat's model and thinking controls, four ideas.
 - [compact-controls-sketch.html](compact-controls-sketch.html): small chat controls that open on hover.
 - [chat-window-design.html](chat-window-design.html): the chat window, redesigned.
