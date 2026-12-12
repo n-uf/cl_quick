@@ -5,8 +5,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 ## Unreleased
 
 - **The chat field checks spelling as you type.** A misspelled word is underlined in red, in whatever language macOS finds you
-  are writing in; a right-click on it offers corrections. Nothing you type is ever changed by itself, and picture chips and
-  words still being dictated are never underlined.
+  are writing in (one of the spelling languages set in System Settings); a right-click on it offers corrections. Nothing you
+  type is ever changed by itself, and picture chips and words still being dictated are never underlined. Learn Spelling in
+  that menu is macOS's own: it adds the word to your Mac's dictionary, only when you choose it.
 
 - **Settings ▸ General: a third page, SPEECH, holds everything about talking to the chat.** The track under the tiles now
   reads APP | CHAT | SPEECH. **Dictation** (Shows text first / Sends at once), **Hold to talk** and **Voice input** (with its

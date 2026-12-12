@@ -681,6 +681,8 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         spin(0.8)
         check("spelling: words still being dictated are not marked", marked() == before, "\(marked())")
         f.unmarkText()
+        spinUntil(8) { marked().contains("blorft") }
+        check("spelling: …and are once they are committed", marked().contains("blorft"), "\(marked())")
         f.pasteboard = .general
     } else { check("spelling: the field has the keyboard", false) }
 
