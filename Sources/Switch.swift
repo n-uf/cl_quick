@@ -26,9 +26,10 @@ struct SwitchGoal: Equatable {
     var fromKey: AccountKey?
     var fromEmail: String?
     var origin: Origin
-    /// The folder's account as its record named it as the sign-in began, with its ids (an add judges "the same account came
-    /// back" against it, by seat, not against the end's list), and the profile's list of accounts then (which of them were on
-    /// standby). Only an add reads them.
+    /// The folder's account as its record named it as the sign-in began, with its ids and its organisation: an add judges "the
+    /// same account came back" against it, by seat, not against the end's list, and when another seat signs in it is the seat
+    /// the earlier entry is stamped with (AccountBook.splitSeat). `knownBefore`: the profile's list of accounts then (which
+    /// of them were on standby); only an add reads it.
     var fromAccount: SignedInAccount? = nil
     var knownBefore: [KnownAccount] = []
     var started = Date()
@@ -214,7 +215,7 @@ final class AccountSwitcher {
         let adding = email == nil
         let goal = SwitchGoal(profileID: p.id, profileName: p.name, folder: p.path, wantedKey: key, wantedEmail: email,
                               fromKey: now?.key, fromEmail: now?.email, origin: origin,
-                              fromAccount: adding ? record : nil, knownBefore: adding ? accounts : [])
+                              fromAccount: record, knownBefore: adding ? accounts : [])
         waiting[p.id] = goal
         ended[p.id] = nil; signedAgain[p.id] = nil; added[p.id] = nil
         changed()
@@ -229,6 +230,9 @@ final class AccountSwitcher {
     /// and follows it like a switch: the same account is "Signed in again", another one is the wrong account, and no
     /// sign-in is the timeout's note.
     func signInAgain(_ p: Profile, origin: SwitchGoal.Origin) {
+        // the folder's account is noted first: `begin` does it too, and a placeholder key it upgrades would no longer be the
+        // key taken here, so the sign-in again would count as a switch
+        if waiting[p.id] == nil { ProfileStore.shared.noteAccount(of: p.id) }
         guard waiting[p.id] == nil,
               let now = AccountBook.inUse(ClaudeFolder.account(p.path), in: (ProfileStore.shared.profile(p.id) ?? p).accounts) else {
             // not signed in at all: no account to wait for; Claude Code's own sign-in on the folder
@@ -244,23 +248,32 @@ final class AccountSwitcher {
     /// signed in goes the same way (nobody before, so the note says who came in). One click, except when another profile's
     /// sign-in is waited for: one sign-in runs at a time, so this would end that one, and the question says so first.
     func addAccount(_ p: Profile, origin: SwitchGoal.Origin) {
-        guard waiting[p.id] == nil else { return }
-        if let other = otherSignIn(besides: p) {
-            let answer = Self.runAlert(Self.stopsOtherAlert(p, other: other))
-            // the question was modal: a sign-in may have begun on this profile meanwhile
-            guard answer == .alertFirstButtonReturn, waiting[p.id] == nil else { return }
-        }
+        guard waiting[p.id] == nil, mayStopOthers(for: p) else { return }
         begin(p, key: nil, email: nil, origin: origin)
     }
 
-    /// The name of the profile (or the folder) whose sign-in is waited for or starting, when it isn't `p`'s: starting one
-    /// on `p` would end it.
-    func otherSignIn(besides p: Profile) -> String? {
-        if let name = waiting.values.filter({ $0.profileID != p.id }).map(\.profileName).sorted().first { return name }
-        for folder in [pending?.folder, active?.folder].compactMap({ $0 }) where !Self.sameFolder(folder, p.path) {
-            return ProfileStore.shared.profiles.first { Self.sameFolder($0.path, folder) }?.name ?? tilde(folder)
+    /// The question an add asks when another profile's sign-in is waited for (Add an account…, and Try again on an add): yes
+    /// to stop it. The question is modal, so another sign-in may have begun meanwhile: it is looked for again after each
+    /// yes, and one the question never named is asked about too, never stopped silently. False when the answer was no, or
+    /// a sign-in began on this profile meanwhile.
+    private func mayStopOthers(for p: Profile) -> Bool {
+        var named: Set<String> = []
+        while let other = otherSignIns(besides: p).first(where: { !named.contains($0) }) {
+            guard Self.runAlert(Self.stopsOtherAlert(p, other: other)) == .alertFirstButtonReturn, waiting[p.id] == nil else { return false }
+            named.insert(other)
         }
-        return nil
+        return true
+    }
+
+    /// The names of the profiles (or folders) whose sign-ins are waited for or starting, when they aren't `p`'s: starting one
+    /// on `p` would end them.
+    func otherSignIns(besides p: Profile) -> [String] {
+        var names = waiting.values.filter { $0.profileID != p.id }.map(\.profileName).sorted()
+        for folder in [pending?.folder, active?.folder].compactMap({ $0 }) where !Self.sameFolder(folder, p.path) {
+            let name = ProfileStore.shared.profiles.first { Self.sameFolder($0.path, folder) }?.name ?? tilde(folder)
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
     }
 
     /// The question an add asks when another profile's sign-in is waited for: it stops that one.
@@ -285,6 +298,8 @@ final class AccountSwitcher {
     /// none ended (the note it was asked from is gone).
     func tryAgain(_ p: Profile, origin: SwitchGoal.Origin) {
         guard waiting[p.id] == nil, let m = ended[p.id] else { return }
+        // an add asks the same question Add an account… does (the note it is asked from may be dismissed meanwhile)
+        if m.goal.adding { guard mayStopOthers(for: p), ended[p.id] != nil else { return } }
         begin(p, key: m.goal.wantedKey, email: m.goal.wantedEmail, origin: origin)
     }
 
@@ -458,6 +473,13 @@ final class AccountSwitcher {
         case .reached:
             ended[id] = nil
             if goal.again { signedAgain[id] = signedIn ?? goal.wantedEmail }
+        }
+        // a switch lands another seat the way an add does: the seat the folder was on keeps its own entry first
+        if let who = ClaudeFolder.account(goal.folder) {
+            switch outcome {
+            case .reached, .ended(.wrongAccount): ProfileStore.shared.noteAdded(to: id, from: goal.fromAccount, who: who)
+            default: break
+            }
         }
         ProfileStore.shared.noteAccount(of: id)          // the account now signed in is remembered
         changed()

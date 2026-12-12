@@ -1154,6 +1154,19 @@ do {
     sw.drop(againWrong.name)
     spin(until: { sw.active == nil }, max: 5)
     againWrong.cleanUp()
+    // a list that holds the account by its address only (a placeholder key): noting the folder's record upgrades the key to
+    // the account id, and a sign-in again is still a sign-in again (not a switch), as the chat needs it to be
+    let againPlaceholder = Case("sw-againph", login: ["login": "hang"])
+    againPlaceholder.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(againPlaceholder, [KnownAccount(uuid: "email:ann@example.com", email: "ann@example.com")])])
+    last = againPlaceholder
+    sw.signInAgain(profile(againPlaceholder), origin: .chat)
+    check("retry: a sign-in again with the account known by its address only (its key upgraded when the folder is noted) is still a sign-in again",
+          sw.waiting[againPlaceholder.name].map { $0.again && $0.fromKey == $0.wantedKey && $0.wantedKey?.isPlaceholder == false } == true,
+          "\(String(describing: sw.waiting[againPlaceholder.name]))")
+    sw.drop(againPlaceholder.name)
+    spin(until: { sw.active == nil }, max: 5)
+    againPlaceholder.cleanUp()
 
     // Switch… keeps the address: Claude Code's login page is pre-filled with it (--email), and the wrong account still ends in its note
     let wrongArgs = (try? String(contentsOfFile: wrong.conf.path + ".args", encoding: .utf8)) ?? ""
@@ -1323,6 +1336,33 @@ do {
           && ProfileStore.shared.inUse(splitProfile)?.organization == uuid(52).lowercased()
           && ProfileStore.shared.standby(splitProfile).map(\.organization) == [uuid(51).lowercased()], "\(splitProfile.accounts)")
     sw.drop(addSplit.name)
+    // the Team seat is listed already, beside an entry that knows no seat, and the folder is on the personal plan: the kit's
+    // standby tidy gives the entry with no seat to the Team seat in use, so the personal plan must be stamped on it first
+    let teamSeat = KnownAccount(uuid: uuid(1), organization: uuid(52), email: "ann@example.com")
+    let noSeatAnn = KnownAccount(uuid: uuid(1), email: "ann@example.com")
+    let addListed = Case("add-listed", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
+    addListed.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addListed, [noSeatAnn, teamSeat])])
+    check("add: the Team seat on standby beside the personal plan's entry that knows no seat: added back from standby, the earlier named",
+          runAdd(addListed) == .added(SwitchAdded(address: "ann@example.com", previous: "ann@example.com", wasOnStandby: true, alsoOn: nil)), "\(outcomes)")
+    let listedProfile = ProfileStore.shared.profile(addListed.name)!
+    check("add: …the personal plan is on standby (its own entry, stamped), the Team seat in use, two entries",
+          listedProfile.accounts.count == 2 && ProfileStore.shared.inUse(listedProfile)?.organization == uuid(52).lowercased()
+          && ProfileStore.shared.standby(listedProfile).map(\.organization) == [uuid(51).lowercased()], "\(listedProfile.accounts)")
+    sw.drop(addListed.name)
+    // …and Switch… to that seat does the same (the goal keeps the record the folder began on)
+    let switchListed = Case("sw-listed", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
+    switchListed.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(switchListed, [noSeatAnn, teamSeat])])
+    last = switchListed
+    let beforeSwitchListed = outcomes.count
+    sw.begin(profile(switchListed), key: teamSeat.key, email: "ann@example.com", origin: .settings)
+    spin(until: { outcomes.count > beforeSwitchListed }, max: 20)
+    let switchedProfile = ProfileStore.shared.profile(switchListed.name)!
+    check("switch: Switch… to the Team seat beside the personal plan's entry that knows no seat: reached, and the personal plan stands by (stamped, not hidden)",
+          outcomes.last == .reached && switchedProfile.accounts.count == 2 && ProfileStore.shared.inUse(switchedProfile)?.organization == uuid(52).lowercased()
+          && ProfileStore.shared.standby(switchedProfile).map(\.organization) == [uuid(51).lowercased()], "\(String(describing: outcomes.last)) \(switchedProfile.accounts)")
+    sw.drop(switchListed.name)
     // a record that names no organisation can't be told from the seat that signed in: the same account, one entry
     let addNoOrg = Case("add-noorg", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
     try? #"{"oauthAccount":{"accountUuid":"\#(uuid(1))","emailAddress":"ann@example.com"}}"#.write(to: addNoOrg.folder.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
@@ -1335,7 +1375,8 @@ do {
     // the page's own key (ProfilePage.actions) starts the add, once, with no question; the page is handed what the switcher holds
     var asked: [NSAlert] = [], answer = NSApplication.ModalResponse.alertSecondButtonReturn
     let keepAlert = AccountSwitcher.runAlert
-    AccountSwitcher.runAlert = { asked.append($0); return answer }
+    var duringAlert: (() -> Void)? = nil                      // something that happens once while a question is open
+    AccountSwitcher.runAlert = { asked.append($0); if let d = duringAlert { duringAlert = nil; d() }; return answer }
     let addKey = Case("add-key", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
     addKey.record("ann@example.com", uuid(1))
     ProfileStore.shared.save([seeded(addKey, [annSeat])])
@@ -1410,10 +1451,40 @@ do {
             let p = ProfilePage(state: SettingsState(), store: ProfileStore.shared, profile: ProfileStore.shared.profile(addFirst.name)!)
             p.actions.addAccount(); defer { sw.drop(addFirst.name) }
             return asked.isEmpty && sw.waiting[addFirst.name] != nil }())
+    // Try again on an add asks the same question Add an account… does (another profile's sign-in is waited for); and after a
+    // yes a sign-in the question never named (one that began meanwhile) is asked about too, never stopped silently
+    let tryWho = Case("add-tryw", login: ["login": "hang"])
+    tryWho.record("ann@example.com", uuid(1))
+    let tryHold = Case("add-tryh", login: ["login": "hang"])
+    tryHold.record("ann@example.com", uuid(1))
+    let tryThird = Case("add-tryt", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    tryThird.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(tryWho, [annSeat]), seeded(tryHold, [annSeat]), seeded(tryThird, [annSeat])])
+    answer = .alertFirstButtonReturn
+    check("add: no sign-in in time on add-tryw: its note is the timeout's", runAdd(tryWho) == .ended(.timedOut) && sw.ended[tryWho.name]?.goal.adding == true, "\(outcomes)")
+    last = tryHold
+    sw.addAccount(profile(tryHold), origin: .settings)
+    let tryHoldLogin = tryHold.waitLogin()
+    asked = []; answer = .alertSecondButtonReturn
+    sw.tryAgain(profile(tryWho), origin: .settings)
+    check("add: Try again on an add, another profile's sign-in waited for: it asks first, naming it; Cancel starts nothing and keeps the note",
+          asked.count == 1 && asked.first?.informativeText == "add-tryh's sign-in is still waiting in the browser. Starting this one stops it."
+          && sw.waiting[tryWho.name] == nil && sw.ended[tryWho.name] != nil && pidAlive(tryHoldLogin), "\(asked.count) \(String(describing: sw.waiting.keys))")
+    asked = []; answer = .alertFirstButtonReturn
+    // while the question is open another profile's sign-in begins (it takes the place of add-tryh's)
+    duringAlert = { last = tryThird; sw.addAccount(profile(tryThird), origin: .chat) }
+    sw.tryAgain(profile(tryWho), origin: .settings)
+    let askedTexts = asked.map(\.informativeText)
+    check("add: …a yes, and a sign-in that began while the question was open is asked about too (it is not stopped silently)",
+          askedTexts.first == "add-tryh's sign-in is still waiting in the browser. Starting this one stops it."
+          && askedTexts.last == "add-tryt's sign-in is still waiting in the browser. Starting this one stops it."
+          && sw.waiting[tryWho.name].map { $0.adding } == true, "\(askedTexts)")
+    sw.drop(tryWho.name); sw.drop(tryHold.name); sw.drop(tryThird.name)
+    spin(until: { sw.active == nil }, max: 5)
     AccountSwitcher.runAlert = keepAlert
     spin(until: { sw.active == nil }, max: 5)
     ProfileStore.shared.save([profile(ok)])
-    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addNoOrg, addKey, addLate, addGone, addFirst, addSecond] { c.cleanUp() }
+    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird] { c.cleanUp() }
 
     let none = Case("sw-none", login: ["login": "hang"])
     none.record("ann@example.com", uuid(1))
