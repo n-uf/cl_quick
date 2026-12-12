@@ -12,8 +12,13 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   standby.", or "kim@example.org is in use again" for an account that was on standby here (no second row), or the line for an
   account in use on another profile too; if the browser signed in as the account already in use (the same seat: account and
   organisation, so a personal plan and a Team seat on one address are two), an amber note says so and offers Try again. The menu
-  bar's and the chat's Add an account… open Settings on the profile with the sign-in already under way. Switch… on a standby
-  account and Sign in again… are as before (the address is pre-filled, with the question and the wrong-account note).
+  bar's and the chat's Add an account… open Settings on the profile with the sign-in already under way. A folder with nobody
+  signed in goes the same way, so its note says who came in. The profile's tile says "adding…" while it waits. When another
+  profile's sign-in is waiting in the browser, the key asks first (that sign-in stops; one sign-in runs at a time); otherwise
+  it is one click. The note names the earlier account as on standby only when the profile's list really holds it: an account
+  Terminal moved the folder to is noted first, and a Team seat added beside a personal plan whose entry knew no seat keeps
+  both seats. Switch… on a standby account and Sign in again… are as before (the address is pre-filled, with the question and
+  the wrong-account note).
 
 - **The chat field checks spelling as you type.** A misspelled word is underlined in red, in whatever language macOS finds you
   are writing in (one of the spelling languages set in System Settings); a right-click on it offers corrections. Nothing you

@@ -57,7 +57,8 @@ the account in use. A profile's page has:
   **Add an account…** asks for nothing: it opens Claude Code's sign-in in Terminal at once, and whichever account the
   browser is signed in to on claude.ai is the one added (a note says what to do in the browser; to add another account,
   switch accounts on claude.ai first). It then becomes the account in use and the earlier one goes to standby; if the
-  browser signed in as the account already in use, the note says so and offers **Try again**. Accounts are
+  browser signed in as the account already in use, the note says so and offers **Try again**. If another profile's sign-in is
+  still waiting in the browser, the key asks first, because starting this one stops that one. Accounts are
   read from the folder's own `.claude.json`, never the Keychain.
 - **In the chat**: Make default (the profile the shortcut opens on), whether the chat's profile picker offers it, and
   **Waiting on you**: one switch that, after a one-time Allow (nothing is added before it), lets cl_quick tell you in the
