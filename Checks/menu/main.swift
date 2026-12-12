@@ -1448,7 +1448,7 @@ do {
     let goal = SwitchGoal(profileID: "seats", profileName: "Seats", folder: dir, wantedKey: info.standby.first?.key, wantedEmail: "wu@example.com",
                           fromKey: AccountKey(account: "uw-1", organization: "org-personal"), fromEmail: "wu@example.com", origin: .settings)
     check("seats: a switch to the Team seat wants that seat (its organisation), and isn't a sign-in again",
-          goal.wanted.organizationID == "org-team" && goal.wanted.accountID == "uw-1" && !goal.again)
+          goal.wanted?.organizationID == "org-team" && goal.wanted?.accountID == "uw-1" && !goal.adding && !goal.again)
 }
 
 // ── cl-quick://chat?folder=… (Sources/OpenURL.swift): only picks a profile, by the folder's path as a string ────────────
