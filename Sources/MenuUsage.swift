@@ -637,7 +637,7 @@ enum QCStatusMenu {
     }
 
     /// Add an account… (MenuRows' MenuAccountRowView), last in its profile's group: opens Settings on the profile with its Add
-    /// an account… form open (`add`). Nothing new is begun here: the form is Settings' own. Off while a sign-in for the profile
+    /// an account… sign-in under way (`add`). Nothing is begun here: Settings starts it (SettingsState.open). Off while a sign-in for the profile
     /// is waited for, as Settings' own key is. Both menus build it here.
     static func addAccountItem(_ p: Profile, waiting: Bool, columns: MenuRowColumns = .bar,
                                add: @escaping (Profile) -> Void) -> (NSMenuItem, MenuAccountRowView) {

@@ -128,7 +128,6 @@ type Sources/Level.swift QCUsageCard
 type Sources/Level.swift QCUsageView
 type Sources/MenuRow.swift QCProfileMenuRow
 type Sources/MenuUsage.swift QCMenuUsageBlock
-type Sources/SettingsWindow.swift AddAccountForm
 type Sources/SettingsWindow.swift AddContent
 type Sources/SettingsWindow.swift AddPage
 type Sources/SettingsWindow.swift ChatCard

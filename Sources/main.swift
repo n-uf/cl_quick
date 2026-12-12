@@ -36,7 +36,10 @@
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,
 //                                       accounts-timedout, accounts-declined, accounts-unverified, accounts-failed,
 //                                       accounts-again, accounts-stopped, accounts-signedout, accounts-signing,
-//                                       accounts-other, accounts-forget), Add a profile (add, first, add-refused,
+//                                       accounts-other, accounts-forget; Add an account…, no address: accounts-adding (the
+//                                       sign-in under way), accounts-added (a new account), accounts-back (one that was on
+//                                       standby), accounts-added-also (one in use on another profile too), accounts-same
+//                                       (the browser signed in as the account in use)), Add a profile (add, first, add-refused,
 //                                       add-empty) and General (general, general-clash, general-off,
 //                                       general-recording, general-taken, general-nbsp (⌥Space and its note), general-kept
 //                                       (a ⌃Space kept from an older version, as Other…), general-fable, general-haiku,
@@ -190,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         icon?.update()
         // each profile: its name, the account in use, and that account's two limits (MenuUsage.swift); a click opens the chat on it
         // (a profile's standby accounts are rows under its block: a click asks the same question and sign-in as Settings' Switch…;
-        // after them Add an account…, which opens Settings on the profile with that form open)
+        // after them Add an account…, which opens Settings on the profile with its sign-in under way)
         QCStatusMenu.items(QCStatusMenu.infos(store), live: { QCStatusMenu.info($0, store) }, reading: { refresher.reading($0.id) },
                            failed: { refresher.lastFailure($0.id) },
                            switching: { AccountSwitcher.shared.waiting[$0.id] != nil },

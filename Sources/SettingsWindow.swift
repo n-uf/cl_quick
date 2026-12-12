@@ -35,10 +35,7 @@ enum GeneralTab: String, CaseIterable {
     }
 }
 final class SettingsState: ObservableObject {
-    /// A move to another page closes the Add an account… form (it belongs to one profile's page).
-    @Published var page: SettingsPage = .general { didSet { if page != oldValue { addingFor = nil } } }
-    /// The profile whose page has its Add an account… form open (nil: none).
-    @Published var addingFor: String?
+    @Published var page: SettingsPage = .general
     @Published var settings = QuickChat.shared.settings
     /// The sub-page of General last shown (APP first; the window remembers it while cl_quick runs). Leaving the shortcut's
     /// page ends a recording.
@@ -51,26 +48,27 @@ final class SettingsState: ObservableObject {
     init() {
         // a switch of account began, ended or was dropped (the chat's or this window's): the cards are drawn again
         switchWatch = NotificationCenter.default.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.switchMoved()
             self?.tick += 1
         }
     }
     deinit { if let switchWatch { NotificationCenter.default.removeObserver(switchWatch) } }
 
-    /// A switch began, ended or was dropped: a profile whose sign-in is now waited for (begun in the chat or the menu bar,
-    /// say) has its Add an account… form closed: nothing in it may start a second sign-in.
-    func switchMoved(waiting: (String) -> Bool = { AccountSwitcher.shared.waiting[$0] != nil }) {
-        if let id = addingFor, waiting(id) { addingFor = nil }
-    }
-
     /// The page a `show` lands on: a profile's card, Add a profile (`SettingsWindow.addPage`) or General; the first run
-    /// goes to the first profile found, or Add a profile when none was. `addAccount` opens the profile's Add an account…
-    /// form (only for a profile that is there to have one).
+    /// goes to the first profile found, or Add a profile when none was. `addAccount` starts the profile's Add an account…
+    /// sign-in at once (only for a profile that is there to have one): the card shows it under way.
     func open(profile: String?, addAccount: Bool = false, firstProfile: String? = nil, firstRun: Bool = false) {
         page = profile == SettingsWindow.addPage ? .add
             : profile.map(SettingsPage.profile) ?? (firstRun ? (firstProfile.map(SettingsPage.profile) ?? .add) : .general)
-        // (set after the page: moving to another page closes the form)
-        if addAccount, let profile, profile != SettingsWindow.addPage { addingFor = profile }
+        if addAccount, let profile, profile != SettingsWindow.addPage, let p = ProfileStore.shared.profile(profile) { self.addAccount(to: p) }
+    }
+
+    /// Add an account…: Claude Code's sign-in at once, no form and no address: whoever signs in in the browser is the account
+    /// added. A folder with nobody signed in does what Sign in again… does there (`signIn(folder:)`). Nothing while a sign-in
+    /// is waited for or starting on the profile (a second click, a start from the menu meanwhile): it would end that one.
+    func addAccount(to p: Profile) {
+        let switcher = AccountSwitcher.shared
+        guard switcher.waiting[p.id] == nil, !switcher.isSigningIn(folder: p.path), !signingIn.contains(expand(p.path)) else { return }
+        if ProfileStore.shared.inUse(p) == nil { signIn(folder: p.path) } else { switcher.addAccount(p, origin: .settings) }
     }
 
     // MARK: Record another…
@@ -175,7 +173,7 @@ final class SettingsWindow {
     static let addPage = "+add"
 
     /// Opens the window (and brings cl_quick forward, as a settings window should) on a profile's card, Add a profile
-    /// (`addPage`), or General. `addAccount`: the profile's Add an account… form is open (the menus' Add an account…).
+    /// (`addPage`), or General. `addAccount`: the profile's Add an account… sign-in starts at once (the menus' Add an account…).
     func show(profile: String?, addAccount: Bool = false, firstRun: Bool = false) {
         state.settings = QuickChat.shared.settings
         ProfileStore.shared.noteAccounts()
@@ -578,34 +576,36 @@ enum ForgetWords {
 
 /// At the top of a profile's accounts, one notice at a time: a sign-in being waited for (Show Terminal, Stop), a switch
 /// that ended without the account wanted, each way with its own words (SwitchWords.ended; Try again as …, and Keep … or
-/// OK), or a sign-in again that worked (OK). Addresses in the notes are blurred until the pointer is on them.
+/// OK; an add whose browser came back on the account in use is amber, not red), a sign-in again that worked (OK), or an
+/// add that worked (SwitchWords.added; OK). Addresses in the notes are blurred until the pointer is on them.
 struct SwitchNotice: View {
     var waiting: SwitchGoal?
     var ended: SwitchEnded?
     /// The address a sign-in again just ended on: the same account.
     var signedAgain: String?
+    /// What an add came to (an account added, or one back from standby).
+    var added: SwitchAdded?
     var showTerminal: () -> Void = {}
     var drop: () -> Void = {}
     var retry: (SwitchGoal) -> Void = { _ in }
 
     var body: some View {
         if let waiting {
-            // the lead, then what to do in the browser in order (the address blurred in both)
+            // the lead, then what to do in the browser in order (the address blurred in both); an add names no address
             NoticeBox(tone: .waiting,
-                      words: (waiting.again ? QCWords.text("Signing in again as ") : .text("Switching to ")).strong
-                        + QCWords.address(waiting.wantedEmail).strong + QCWords.text(".").strong + .text(" " + SwitchWords.foot),
+                      words: lead(waiting) + .text(" " + SwitchWords.foot),
                       steps: SwitchWords.steps(wanted: waiting.wantedEmail)) {
                 Button("Show Terminal", action: showTerminal)
                 Button("Stop", action: drop)
             }
         } else if let m = ended {
             let words = SwitchWords.ended(m)
-            NoticeBox(tone: .bad, words: words.lead.strong + words.rest) {
+            NoticeBox(tone: m.isCaution ? .waiting : .bad, words: words.lead.strong + words.rest) {
                 // the same switch again, named after the account it was for, so it doesn't read as the in-use account's own
                 // Sign in again…; after a wrong account, Keep the one it is on now
                 let again = SwitchWords.retry(m)
                 Button { retry(m.goal) } label: {
-                    if let a = again.address { AddressKeyLabel(title: again.title, address: a) } else { Text(again.title + "…") }
+                    if let a = again.address { AddressKeyLabel(title: again.title, address: a) } else { Text(again.title + (again.opens ? "…" : "")) }
                 }
                 if let keep = SwitchWords.keep(m) {
                     Button(action: drop) { AddressKeyLabel(title: keep.title, address: keep.address) }
@@ -618,7 +618,20 @@ struct SwitchNotice: View {
             NoticeBox(tone: .ok, words: (QCWords.text("Signed in again as ") + .address(signedAgain) + .text(".")).strong) {
                 Button("OK", action: drop)
             }
+        } else if let added {
+            let words = SwitchWords.added(added)
+            NoticeBox(tone: .ok, words: words.lead.strong + words.rest) {
+                Button("OK", action: drop)
+            }
         }
+    }
+
+    /// The bold lead of the waiting note: "Adding an account to Main." (an add), "Signing in again as <address>." or
+    /// "Switching to <address>.".
+    private func lead(_ g: SwitchGoal) -> QCWords {
+        guard let wanted = g.wantedEmail else { return QCWords.text("Adding an account to \(g.profileName).").strong }
+        return (g.again ? QCWords.text("Signing in again as ") : .text("Switching to ")).strong
+            + QCWords.address(wanted).strong + QCWords.text(".").strong
     }
 }
 
@@ -634,6 +647,7 @@ struct ProfileModel {
     var waiting: SwitchGoal? = nil
     var ended: SwitchEnded? = nil
     var signedAgain: String? = nil
+    var added: SwitchAdded? = nil
     var isDefault = false
     var inPicker = true
     /// "Waiting on you" for this profile (WaitingModel); nil: the page has no such row (pictures, the checks' sample pages).
@@ -649,6 +663,8 @@ struct ProfileActions {
     var switchTo: (AccountEntry) -> Void = { _ in }
     var forget: (AccountEntry) -> Void = { _ in }
     var signInAgain: () -> Void = {}
+    /// Add an account…: Claude Code's sign-in at once, whoever signs in is the account added.
+    var addAccount: () -> Void = {}
     var signInSignedOut: () -> Void = {}
     var drop: () -> Void = {}
     var retry: (SwitchGoal) -> Void = { _ in }
@@ -663,11 +679,10 @@ struct ProfileActions {
 
 /// A profile's page in three layers: who it is (its name and folder), its accounts, and how the chat uses it; then
 /// Remove, alone and quiet, with what it leaves behind.
-struct ProfileContent<Name: View, Add: View>: View {
+struct ProfileContent<Name: View>: View {
     let model: ProfileModel
     var actions = ProfileActions()
     @ViewBuilder let nameField: Name
-    @ViewBuilder let addAccount: Add
     @Environment(\.face) private var face
 
     var body: some View {
@@ -686,7 +701,7 @@ struct ProfileContent<Name: View, Add: View>: View {
                   + (ClaudeFolder.isDefault(model.path) ? "Claude Code in Terminal and editors" : "Claude Code pointed at \(tilde(model.path))")
                   + " to the other account, sessions running now included; the Claude app keeps its own sign-in.") {
                 VStack(alignment: .leading, spacing: 8) {
-                    SwitchNotice(waiting: model.waiting, ended: model.ended, signedAgain: model.signedAgain,
+                    SwitchNotice(waiting: model.waiting, ended: model.ended, signedAgain: model.signedAgain, added: model.added,
                                  showTerminal: actions.showTerminal, drop: actions.drop, retry: actions.retry)
                     if model.folderSignedOut {
                         SignedOutBox(path: model.path, profileName: model.name, signing: model.folderSigning, busy: model.waiting != nil,
@@ -700,7 +715,8 @@ struct ProfileContent<Name: View, Add: View>: View {
                         Text("No other account on this folder yet. Add one to switch between them here.")
                             .font(.system(size: 11.5)).foregroundStyle(face.muted)
                     }
-                    addAccount
+                    // (dimmed while a sign-in is waited for: nothing may start a second one)
+                    Button("Add an account…", action: actions.addAccount).buttonStyle(.sentenceKey()).disabled(model.busy)
                 }
                 .padding(.bottom, 4)
             }
@@ -785,60 +801,15 @@ struct GridLine<Control: View>: View {
     }
 }
 
-/// Add an account…: a key that opens a small form with its own label, Sign in… and Cancel.
-struct AddAccountForm: View {
-    @Binding var open: Bool
-    @Binding var address: String
-    var problem: String? = nil
-    var inUse: String? = nil
-    var busy = false
-    var signIn: () -> Void = {}
-    /// Cancel: the form's own problem line goes with it.
-    var cancel: () -> Void = {}
-    @Environment(\.face) private var face
-
-    var body: some View {
-        // while a sign-in is waited for, the form is closed: nothing in it may start a second one
-        if !open || busy {
-            Button("Add an account…") { open = true }.buttonStyle(.sentenceKey()).disabled(busy)
-        } else {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("Address of the account to add").font(.system(size: 12)).foregroundStyle(face.soft)
-                HStack(spacing: 8) {
-                    SWellField(placeholder: "name@domain", text: $address, width: 240,
-                           onCommit: { if !busy && ProfilePage.looksLikeAddress(address) { signIn() } })
-                    Button("Sign in…", action: signIn).buttonStyle(.sentenceKey(next: true))
-                        .disabled(!ProfilePage.looksLikeAddress(address) || busy)
-                    Button("Cancel") { open = false; address = ""; cancel() }.buttonStyle(.sentenceKey())
-                }
-                if let problem { Text(problem).font(.system(size: 11)).foregroundStyle(face.danger) }
-                Text("Claude Code's sign-in opens in Terminal; finish it in the browser as this address."
-                     + (inUse.map { " \($0) stays here on standby." } ?? ""))
-                    .font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-        }
-    }
-}
-
 struct ProfilePage: View {
     @ObservedObject var state: SettingsState
     @ObservedObject var store: ProfileStore
     @ObservedObject private var waitingModel = WaitingModel.shared
     let profile: Profile
     @State private var name = ""
-    @State private var address = ""
-    @State private var problem: String?
     @Environment(\.face) private var face
 
     private var switcher: AccountSwitcher { .shared }
-    /// The Add an account… form's open state: it lives in the window's state (SettingsState.addingFor), so the menus' Add
-    /// an account… can open it.
-    private var adding: Binding<Bool> {
-        Binding(get: { state.addingFor == profile.id }, set: { state.addingFor = $0 ? profile.id : nil })
-    }
 
     var body: some View {
         let waiting = switcher.waiting[profile.id]
@@ -846,15 +817,13 @@ struct ProfilePage: View {
             name: profile.name, path: profile.path, entries: entries(waiting),
             folderSignedOut: store.inUse(profile) == nil, folderSigning: state.signingIn.contains(profile.path),
             waiting: waiting, ended: switcher.ended[profile.id], signedAgain: switcher.signedAgain[profile.id],
+            added: switcher.added[profile.id],
             isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
             waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()))
         ProfileContent(model: model, actions: actions) {
             SWellField(placeholder: "Name", text: $name, width: 240, size: 16, weight: .semibold, onCommit: rename)
                 .onAppear { name = profile.name; store.noteAccount(of: profile.id); WaitingModel.shared.reload() }
-                .onChange(of: profile.id) { _ in name = profile.name; problem = nil; address = "" }
-        } addAccount: {
-            AddAccountForm(open: adding, address: $address, problem: problem, inUse: store.inUse(profile)?.email,
-                           busy: model.busy, signIn: addAccount, cancel: { problem = nil })
+                .onChange(of: profile.id) { _ in name = profile.name }
         }
     }
 
@@ -866,6 +835,7 @@ struct ProfilePage: View {
             switchTo: { e in switcher.confirmAndSwitch(profile, key: AccountKey(text: e.id), email: e.email, origin: .settings) },
             forget: { e in confirmForget(e) },
             signInAgain: { switcher.signInAgain(profile, origin: .settings) },
+            addAccount: { state.addAccount(to: profile) },
             signInSignedOut: { signInSignedOut() },
             drop: { switcher.drop(profile.id) },
             retry: { _ in switcher.tryAgain(profile, origin: .settings) },
@@ -893,32 +863,12 @@ struct ProfilePage: View {
         }
         // one row per seat: a personal plan and a Team seat on one address are two
         for a in store.standby(profile) {
-            let signing = waiting.map { w in w.wantedKey.map { $0 == a.key } ?? (w.wantedEmail.lowercased() == a.email.lowercased()) } ?? false
+            // (an add wants none: no standby row is "signing")
+            let signing = waiting.map { w in w.wantedKey.map { $0 == a.key } ?? (w.wantedEmail.map { $0.lowercased() == a.email.lowercased() } ?? false) } ?? false
             // no level: a standby account shows no usage (an old week stays in levels.json, unshown)
             out.append(AccountEntry(id: a.id, email: a.email, inUse: false, level: nil, lastSeen: a.lastSeen, signing: signing))
         }
         return out
-    }
-
-    /// Something@something.something, no spaces: Claude Code's own sign-in page checks the rest.
-    static func looksLikeAddress(_ s: String) -> Bool {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        guard !t.contains(" "), let at = t.firstIndex(of: "@"), at != t.startIndex else { return false }
-        let host = t[t.index(after: at)...]
-        return host.contains(".") && !host.hasPrefix(".") && !host.hasSuffix(".") && !host.contains("@")
-    }
-
-    private func addAccount() {
-        let a = address.trimmingCharacters(in: .whitespaces)
-        // the account in use's address goes on when another seat may be on it (a Team seat beside the personal plan)
-        switch AccountBook.adding(a, record: ClaudeFolder.account(profile.path), accounts: profile.accounts) {
-        case .inUseAlready: problem = "\(a) is the account in use already."; return
-        case .signIn(let key, let email):
-            problem = nil
-            switcher.confirmAndSwitch(profile, key: key, email: email, origin: .settings)
-        }
-        address = ""
-        adding.wrappedValue = false
     }
 
     private func rename() {
@@ -1543,21 +1493,49 @@ enum SettingsRender {
         var tiles: [SettingsTiles.Item] = [.init(id: "main", name: "Main", sub: "default · alex@example.com", lamp: .ok),
                                            .init(id: "work", name: "Work", sub: "sam@work.example", lamp: .ok)]
         var at: SettingsPage = .profile("main")
-        func profile(_ m: ProfileModel, adding: Bool = false, address: String = "") -> AnyView {
+        func profile(_ m: ProfileModel) -> AnyView {
             AnyView(ProfileContent(model: m) {
                 Text(m.name).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 7).frame(width: 240, height: 29, alignment: .leading)
                     .background(WellShape(well: FaceTheme.std.win, radius: 4))
-            } addAccount: {
-                AddAccountForm(open: .constant(adding), address: .constant(address), inUse: m.entries.first(where: \.inUse)?.email, busy: m.busy)
             })
+        }
+        // an add: no account wanted (no address), the folder on alex as it began
+        let adding = SwitchGoal(profileID: "main", profileName: "Main", folder: "~/.claude", wantedKey: nil, wantedEmail: nil,
+                                fromKey: AccountKey(account: "u1"), fromEmail: "alex@example.com", origin: .settings)
+        /// kim (Pro) in use now with alex on standby: what an add that landed on a new account, or on one that was on standby, looks like
+        func kimInUse() -> (entries: [AccountEntry], tile: SettingsTiles.Item) {
+            var k = kim; k.inUse = true; k.plan = "Pro"; k.lastSeen = now
+            var a = alex; a.inUse = false; a.plan = nil; a.level = nil; a.lastSeen = now.addingTimeInterval(-30)
+            return ([k, a], .init(id: "main", name: "Main", sub: "default · kim@example.org", lamp: .ok))
         }
         let main = ProfileModel(name: "Main", path: "~/.claude", entries: [alex, kim], isDefault: true)
         switch page {
         case "profile", "accounts":
             view = profile(main)
         case "accounts-one":
-            // one account only, with Add an account… opened
-            view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex], isDefault: true), adding: true, address: "kim@example.org")
+            // one account only
+            view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex], isDefault: true))
+        case "accounts-adding":
+            // Add an account… clicked: the sign-in is open in Terminal, no address asked (the key is dimmed while it is waited for)
+            tiles[0] = .init(id: "main", name: "Main", sub: "default · adding…", lamp: .waiting)
+            view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex], waiting: adding, isDefault: true))
+        case "accounts-added", "accounts-back", "accounts-added-also":
+            // the browser signed in as another account: a new one (kim), kim who was on standby here (no second row), or sam,
+            // who is in use on Work too (the line for a shared account)
+            var (entries, tile) = kimInUse()
+            var added = SwitchAdded(address: "kim@example.org", previous: "alex@example.com", wasOnStandby: false, alsoOn: nil)
+            if page == "accounts-back" { added.wasOnStandby = true }
+            if page == "accounts-added-also" {
+                entries[0] = AccountEntry(id: "u5", email: "sam@work.example", plan: "Team", inUse: true, level: nil)
+                added = SwitchAdded(address: "sam@work.example", previous: "alex@example.com", wasOnStandby: false, alsoOn: "Work")
+                tile.sub = "default · sam@work.example"
+            }
+            tiles[0] = tile
+            view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: entries, added: added, isDefault: true))
+        case "accounts-same":
+            // the browser signed in as the account already in use: amber, with Try again and OK
+            view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex],
+                                        ended: SwitchEnded(goal: adding, reason: .sameAccount(address: "alex@example.com")), isDefault: true))
         case "accounts-two":
             view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex, kim, lee], isDefault: true))
         case "accounts-switching":
