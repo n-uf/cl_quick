@@ -266,12 +266,20 @@ final class AccountSwitcher {
     }
 
     /// The names of the profiles (or folders) whose sign-ins are waited for or starting, when they aren't `p`'s: starting one
-    /// on `p` would end them.
+    /// on `p` would end them. A profile is told apart by its id, never its name (a rename while its sign-in waits leaves the
+    /// goal with the old name): each is listed once, by the name it has now.
     func otherSignIns(besides p: Profile) -> [String] {
-        var names = waiting.values.filter { $0.profileID != p.id }.map(\.profileName).sorted()
+        var ids: Set<String> = []
+        var names: [String] = []
+        for g in waiting.values.filter({ $0.profileID != p.id }).sorted(by: { $0.profileName < $1.profileName }) where ids.insert(g.profileID).inserted {
+            names.append(ProfileStore.shared.profile(g.profileID)?.name ?? g.profileName)
+        }
         for folder in [pending?.folder, active?.folder].compactMap({ $0 }) where !Self.sameFolder(folder, p.path) {
-            let name = ProfileStore.shared.profiles.first { Self.sameFolder($0.path, folder) }?.name ?? tilde(folder)
-            if !names.contains(name) { names.append(name) }
+            if let other = ProfileStore.shared.profiles.first(where: { Self.sameFolder($0.path, folder) }) {
+                if other.id != p.id, ids.insert(other.id).inserted { names.append(other.name) }
+            } else if !names.contains(tilde(folder)) {
+                names.append(tilde(folder))
+            }
         }
         return names
     }

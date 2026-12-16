@@ -1496,10 +1496,30 @@ do {
           && sw.waiting[tryWho.name].map { $0.adding } == true, "\(askedTexts)")
     sw.drop(tryWho.name); sw.drop(tryHold.name); sw.drop(tryThird.name)
     spin(until: { sw.active == nil }, max: 5)
+    // a profile renamed while its sign-in waits is the same profile (by its id, not its name): asked about once, by its name now
+    let renWho = Case("add-renw", login: ["login": "hang"])
+    renWho.record("ann@example.com", uuid(1))
+    let renHold = Case("add-renh", login: ["login": "hang"])
+    renHold.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(renWho, [annSeat]), seeded(renHold, [annSeat])])
+    last = renHold
+    sw.addAccount(profile(renHold), origin: .settings)
+    let renLogin = renHold.waitLogin()
+    var renamed = seeded(renHold, [annSeat]); renamed.name = "Renamed"
+    ProfileStore.shared.update(renamed)
+    check("add: a profile renamed while its sign-in waits is one sign-in, by its name now (not listed twice)",
+          sw.otherSignIns(besides: profile(renWho)) == ["Renamed"], "\(sw.otherSignIns(besides: profile(renWho)))")
+    asked = []; answer = .alertFirstButtonReturn
+    last = renWho
+    sw.addAccount(profile(renWho), origin: .settings)
+    check("add: …so the key asks once about it, by its name now",
+          asked.map(\.informativeText) == ["Renamed's sign-in is still waiting in the browser. Starting this one stops it."], "\(asked.map(\.informativeText))")
+    sw.drop(renWho.name); sw.drop(renHold.name)
+    spin(until: { !pidAlive(renLogin) && sw.active == nil }, max: 5)
     AccountSwitcher.runAlert = keepAlert
     spin(until: { sw.active == nil }, max: 5)
     ProfileStore.shared.save([profile(ok)])
-    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird, addSplitUnverified] { c.cleanUp() }
+    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird, renWho, renHold, addSplitUnverified] { c.cleanUp() }
 
     let none = Case("sw-none", login: ["login": "hang"])
     none.record("ann@example.com", uuid(1))
