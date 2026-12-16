@@ -2018,6 +2018,7 @@ struct QCButton: View {
     var after = ""
     var ghost = false
     let action: () -> Void
+    @ObservedObject private var privacy = AddressPrivacy.shared
     var body: some View {
         Button(action: action) {
             HStack(spacing: 0) {
@@ -2034,7 +2035,7 @@ struct QCButton: View {
             .qcControl()
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(address.map { title + AddressPrivacy.words($0) + after } ?? title)
+        .accessibilityLabel(address.map { title + AddressText.words($0, blur: privacy.blur) + after } ?? title)
     }
 }
 
