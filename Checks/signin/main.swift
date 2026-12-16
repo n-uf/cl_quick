@@ -1508,7 +1508,7 @@ do {
     var renamed = seeded(renHold, [annSeat]); renamed.name = "Renamed"
     ProfileStore.shared.update(renamed)
     check("add: a profile renamed while its sign-in waits is one sign-in, by its name now (not listed twice)",
-          sw.otherSignIns(besides: profile(renWho)) == ["Renamed"], "\(sw.otherSignIns(besides: profile(renWho)))")
+          sw.otherSignIns(besides: profile(renWho)).map(\.name) == ["Renamed"], "\(sw.otherSignIns(besides: profile(renWho)))")
     asked = []; answer = .alertFirstButtonReturn
     last = renWho
     sw.addAccount(profile(renWho), origin: .settings)
@@ -1516,10 +1516,36 @@ do {
           asked.map(\.informativeText) == ["Renamed's sign-in is still waiting in the browser. Starting this one stops it."], "\(asked.map(\.informativeText))")
     sw.drop(renWho.name); sw.drop(renHold.name)
     spin(until: { !pidAlive(renLogin) && sw.active == nil }, max: 5)
+    // two profiles with one name are two profiles: after a yes, a sign-in that began meanwhile on the other one is asked about
+    // too (what was asked is kept by profile id, not by name), never stopped silently. Three questions: the first about the one
+    // waiting, the second from the sign-in that begins while it is open (it stops the first), the third from the first caller's
+    // loop about that new one (on the old name-keyed code the third was skipped: "Twin" was already named, so it was stopped unasked)
+    let twinWho = Case("add-twinw", login: ["login": "hang"])
+    twinWho.record("ann@example.com", uuid(1))
+    let twinHold = Case("add-twinh", login: ["login": "hang"])
+    twinHold.record("ann@example.com", uuid(1))
+    let twinThird = Case("add-twint", login: loginAs("kim@example.com", 7, 51, "Sample Org"))
+    twinThird.record("ann@example.com", uuid(1))
+    var twinSeed = [seeded(twinWho, [annSeat]), seeded(twinHold, [annSeat]), seeded(twinThird, [annSeat])]
+    for i in [1, 2] { twinSeed[i].name = "Twin" }
+    ProfileStore.shared.save(twinSeed)
+    last = twinHold
+    func twin(_ c: Case) -> Profile { var t = profile(c); t.name = "Twin"; return t }
+    sw.addAccount(twin(twinHold), origin: .settings)
+    let twinLogin = twinHold.waitLogin()
+    asked = []; answer = .alertFirstButtonReturn
+    duringAlert = { last = twinThird; sw.addAccount(twin(twinThird), origin: .chat) }
+    last = twinWho
+    sw.addAccount(profile(twinWho), origin: .settings)
+    check("add: two profiles with one name: the sign-in that began meanwhile on the second is asked about too, not stopped silently",
+          asked.map(\.informativeText) == Array(repeating: "Twin's sign-in is still waiting in the browser. Starting this one stops it.", count: 3)
+          && sw.waiting[twinWho.name].map { $0.adding } == true, "\(asked.map(\.informativeText))")
+    sw.drop(twinWho.name); sw.drop(twinHold.name); sw.drop(twinThird.name)
+    spin(until: { !pidAlive(twinLogin) && sw.active == nil }, max: 5)
     AccountSwitcher.runAlert = keepAlert
     spin(until: { sw.active == nil }, max: 5)
     ProfileStore.shared.save([profile(ok)])
-    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird, renWho, renHold, addSplitUnverified] { c.cleanUp() }
+    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird, renWho, renHold, twinWho, twinHold, twinThird, addSplitUnverified] { c.cleanUp() }
 
     let none = Case("sw-none", login: ["login": "hang"])
     none.record("ann@example.com", uuid(1))

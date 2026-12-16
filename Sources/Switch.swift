@@ -257,31 +257,34 @@ final class AccountSwitcher {
     /// yes, and one the question never named is asked about too, never stopped silently. False when the answer was no, or
     /// a sign-in began on this profile meanwhile.
     private func mayStopOthers(for p: Profile) -> Bool {
+        // what was asked is kept by id (two profiles may share a name), the name is for the question's words only
         var named: Set<String> = []
-        while let other = otherSignIns(besides: p).first(where: { !named.contains($0) }) {
-            guard Self.runAlert(Self.stopsOtherAlert(p, other: other)) == .alertFirstButtonReturn, waiting[p.id] == nil else { return false }
-            named.insert(other)
+        while let other = otherSignIns(besides: p).first(where: { !named.contains($0.id) }) {
+            guard Self.runAlert(Self.stopsOtherAlert(p, other: other.name)) == .alertFirstButtonReturn, waiting[p.id] == nil else { return false }
+            named.insert(other.id)
         }
         return true
     }
 
-    /// The names of the profiles (or folders) whose sign-ins are waited for or starting, when they aren't `p`'s: starting one
-    /// on `p` would end them. A profile is told apart by its id, never its name (a rename while its sign-in waits leaves the
-    /// goal with the old name): each is listed once, by the name it has now.
-    func otherSignIns(besides p: Profile) -> [String] {
+    /// The profiles (or folders) whose sign-ins are waited for or starting, when they aren't `p`'s: starting one on `p`
+    /// would end them. A profile is told apart by its id, never its name (two may share one, and a rename while its sign-in
+    /// waits leaves the goal with the old name): each is listed once, by the name it has now. A folder no profile has is its
+    /// own id and name (the tilde path). Waiting ones first, by name; then a sign-in only starting.
+    func otherSignIns(besides p: Profile) -> [(id: String, name: String)] {
         var ids: Set<String> = []
-        var names: [String] = []
-        for g in waiting.values.filter({ $0.profileID != p.id }).sorted(by: { $0.profileName < $1.profileName }) where ids.insert(g.profileID).inserted {
-            names.append(ProfileStore.shared.profile(g.profileID)?.name ?? g.profileName)
+        var waited: [(id: String, name: String)] = []
+        for g in waiting.values where g.profileID != p.id && ids.insert(g.profileID).inserted {
+            waited.append((g.profileID, ProfileStore.shared.profile(g.profileID)?.name ?? g.profileName))
         }
+        var found = waited.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
         for folder in [pending?.folder, active?.folder].compactMap({ $0 }) where !Self.sameFolder(folder, p.path) {
             if let other = ProfileStore.shared.profiles.first(where: { Self.sameFolder($0.path, folder) }) {
-                if other.id != p.id, ids.insert(other.id).inserted { names.append(other.name) }
-            } else if !names.contains(tilde(folder)) {
-                names.append(tilde(folder))
+                if other.id != p.id, ids.insert(other.id).inserted { found.append((other.id, other.name)) }
+            } else if ids.insert(tilde(folder)).inserted {
+                found.append((tilde(folder), tilde(folder)))
             }
         }
-        return names
+        return found
     }
 
     /// The question an add asks when another profile's sign-in is waited for: it stops that one.
