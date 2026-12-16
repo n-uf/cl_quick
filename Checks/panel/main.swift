@@ -55,13 +55,14 @@ func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     if ok { passed += 1 } else { failed += 1; print("FAIL \(name) \(detail())") }
 }
 func spin(_ s: TimeInterval = 0.4) { RunLoop.current.run(until: Date().addingTimeInterval(s)); CheckQuiet.verify("after a spin") }
-/// The app's support folder as a listing (the checks' `ls`: "path size modified" lines) without its `waiting/` subtree. The
-/// installed cl_quick shares this folder and keeps writing there while a suite runs (its waiting log, the session files it
-/// consumes, its backups); the suite never writes there, so only what is outside it is looked at, to the byte and the second:
-/// a picture, an attachment copy or any file or folder anywhere else in the support folder still fails the check.
+/// The app's support folder as a listing (the checks' `ls`: "path size modified" lines) without its `waiting/` folder: its
+/// own line (its modified time moves while the installed app runs) and its subtree. The installed cl_quick shares this folder
+/// and keeps writing there while a suite runs (its waiting log, the session files it consumes, its backups); the suite never
+/// writes there, so only what is outside it is looked at, to the byte and the second: a picture, an attachment copy or any file
+/// or folder anywhere else in the support folder still fails the check.
 func supportListing(_ listing: [String]) -> [String] {
-    let waiting = Files.folder.path + "/waiting/"
-    return listing.filter { !$0.hasPrefix(waiting) }
+    let waiting = Files.folder.path + "/waiting"
+    return listing.filter { !$0.hasPrefix(waiting + "/") && !$0.hasPrefix(waiting + " ") }
 }
 /// What differs between two listings of the support folder, by name only (never sizes, times or contents): "+" appeared, "-" gone.
 func supportDiff(_ before: [String], _ after: [String]) -> String {
@@ -3106,14 +3107,18 @@ do {
     m.freshTarget = { _, done in done(tg) }
     do {   // the listing the two "nothing was written" checks compare: only the installed app's waiting/ is left out
         let fp = Files.folder.path
-        let base = ["\(fp)/settings.json 355 1.0", "\(fp)/waiting/open.log 291 2.0"]
+        let base = ["\(fp)/settings.json 355 1.0", "\(fp)/waiting 96 5.0", "\(fp)/waiting/open.log 291 2.0"]
         let kept = supportListing(base)
         check("support listing: what the installed app writes under waiting/ is left out (appearing, going, rewritten)",
               kept == ["\(fp)/settings.json 355 1.0"] && supportListing(base + ["\(fp)/waiting/a/b 0 3.0"]) == kept
               && supportListing(["\(fp)/settings.json 355 1.0"]) == kept)
+        check("support listing: …and so is the waiting folder's own line (its modified time moves with the installed app's writes)",
+              supportListing(["\(fp)/settings.json 355 1.0", "\(fp)/waiting 128 9.0"]) == kept
+              && supportListing(["\(fp)/waiting 64 1.0", "\(fp)/settings.json 355 1.0"]) == kept)
         check("support listing: …a picture or any file or folder written anywhere else still differs, so the check still fails on it",
               supportListing(base + ["\(fp)/image-1.png 10 3.0"]) != kept && supportListing(base + ["\(fp)/work/p/pic.png 10 3.0"]) != kept
-              && supportListing(base + ["\(fp)/waitingroom/pic.png 10 3.0"]) != kept && supportListing(["\(fp)/settings.json 356 1.0"]) != kept
+              && supportListing(base + ["\(fp)/waitingroom/pic.png 10 3.0"]) != kept && supportListing(base + ["\(fp)/waitingroom 10 3.0"]) != kept
+              && supportListing(["\(fp)/settings.json 356 1.0"]) != kept
               && supportListing(["\(fp)/settings.json 355 9.0"]) != kept && supportListing([]) != kept)
         check("support listing: a difference is named by path only", supportDiff(kept, kept + ["\(fp)/image-1.png 10 3.0"]) == "+[\"~support/image-1.png\"] -[] rewritten or touched: []")
     }
