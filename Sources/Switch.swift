@@ -474,10 +474,12 @@ final class AccountSwitcher {
             ended[id] = nil
             if goal.again { signedAgain[id] = signedIn ?? goal.wantedEmail }
         }
-        // a switch lands another seat the way an add does: the seat the folder was on keeps its own entry first
+        // a switch lands another seat the way an add does: the seat the folder was on keeps its own entry first. A sign-in
+        // Claude Code couldn't confirm (.unverified) may have landed on another seat of the same address too (a Team seat
+        // beside a personal plan), so the plan the folder began on stays on the list then as well
         if let who = ClaudeFolder.account(goal.folder) {
             switch outcome {
-            case .reached, .ended(.wrongAccount): ProfileStore.shared.noteAdded(to: id, from: goal.fromAccount, who: who)
+            case .reached, .ended(.wrongAccount), .ended(.unverified): ProfileStore.shared.noteAdded(to: id, from: goal.fromAccount, who: who)
             default: break
             }
         }

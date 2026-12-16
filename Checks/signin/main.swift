@@ -1336,6 +1336,21 @@ do {
           && ProfileStore.shared.inUse(splitProfile)?.organization == uuid(52).lowercased()
           && ProfileStore.shared.standby(splitProfile).map(\.organization) == [uuid(51).lowercased()], "\(splitProfile.accounts)")
     sw.drop(addSplit.name)
+    // the same add, but Claude Code can't confirm the Team seat's sign-in (its `initialize` names nobody): the add ends unverified,
+    // and the personal plan the folder began on is still on the list beside the seat that signed in (it is never taken over)
+    try? "account=none\n".write(to: base.appendingPathComponent("confirm/stub.conf"), atomically: true, encoding: .utf8)
+    let addSplitUnverified = Case("add-split-unv", login: loginAs("ann@example.com", 1, 52, "Sample Team"))
+    addSplitUnverified.record("ann@example.com", uuid(1))
+    ProfileStore.shared.save([seeded(addSplitUnverified, [KnownAccount(uuid: uuid(1), email: "ann@example.com")])])
+    check("add: a Team seat signed in that Claude Code never confirmed: ended unverified, nothing added",
+          runAdd(addSplitUnverified) == .ended(.unverified) && sw.added[addSplitUnverified.name] == nil, "\(outcomes)")
+    let splitUnverified = ProfileStore.shared.profile(addSplitUnverified.name)!
+    check("add: …the personal plan stays on the list (on standby, its own entry) beside the Team seat in use: both seats, one row each",
+          Set(splitUnverified.accounts.compactMap(\.organization)) == [uuid(51).lowercased(), uuid(52).lowercased()] && splitUnverified.accounts.count == 2
+          && ProfileStore.shared.inUse(splitUnverified)?.organization == uuid(52).lowercased()
+          && ProfileStore.shared.standby(splitUnverified).map(\.organization) == [uuid(51).lowercased()], "\(splitUnverified.accounts)")
+    sw.drop(addSplitUnverified.name)
+    try? "".write(to: base.appendingPathComponent("confirm/stub.conf"), atomically: true, encoding: .utf8)
     // the Team seat is listed already, beside an entry that knows no seat, and the folder is on the personal plan: the kit's
     // standby tidy gives the entry with no seat to the Team seat in use, so the personal plan must be stamped on it first
     let teamSeat = KnownAccount(uuid: uuid(1), organization: uuid(52), email: "ann@example.com")
@@ -1484,7 +1499,7 @@ do {
     AccountSwitcher.runAlert = keepAlert
     spin(until: { sw.active == nil }, max: 5)
     ProfileStore.shared.save([profile(ok)])
-    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird] { c.cleanUp() }
+    for c in [addNew, addSame, addTeam, addNoIDs, addBack, addElse, addAlso, addTwice, addOut, addIn, addInBack, addMoved, addSplit, addListed, switchListed, addNoOrg, addKey, addLate, addGone, addFirst, addSecond, tryWho, tryHold, tryThird, addSplitUnverified] { c.cleanUp() }
 
     let none = Case("sw-none", login: ["login": "hang"])
     none.record("ann@example.com", uuid(1))
