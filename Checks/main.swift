@@ -1333,6 +1333,19 @@ do {
           AccountBook.forgetting(key("u1", "org-1"), of: "main", accounts: known + [KnownAccount(uuid: "u1", organization: "org-1", email: "ultra-1@example.com")],
                                  levels: weeks, inUse: rec("u1", "ultra-1@example.com", org: "org-9"))?.accounts.map(\.key) == [key("u1"), key("u2")])
     check("forget: an account without a week", AccountBook.forgetting(key("u2"), of: "main", accounts: known, levels: ["main|u1": 50], inUse: a1)?.levels == ["main|u1": 50])
+    // a reading kept under the account's key with no organisation (no entry in the list stands for it) is the forgotten seat's
+    // too, when that seat is the only one the account has here; never another seat's, the account in use's, or another profile's
+    let oneSeat = [KnownAccount(uuid: "u1", email: "ultra-1@example.com"), KnownAccount(uuid: "u2", organization: "org-2", email: "ultra-2@example.com")]
+    let noOrgWeeks: [String: Int] = ["main|u1": 3, "main|u2": 1, "main|u2|org-2": 2, "main|u2|org-3": 4, "work|u2": 5]
+    let noOrgGone = AccountBook.forgetting(key("u2", "org-2"), of: "main", accounts: oneSeat, levels: noOrgWeeks, inUse: a1)
+    check("forget: the seat's week goes, and the older reading of its account kept under no organisation with it",
+          noOrgGone?.accounts.map(\.key) == [key("u1")] && noOrgGone?.levels == ["main|u1": 3, "main|u2|org-3": 4, "work|u2": 5], noOrgGone as Any)
+    let twoKnown = oneSeat + [KnownAccount(uuid: "u2", organization: "org-3", email: "ultra-2@example.com")]
+    check("forget: with two seats of the account known, the reading under no organisation stays (it may be the other seat's)",
+          AccountBook.forgetting(key("u2", "org-2"), of: "main", accounts: twoKnown, levels: noOrgWeeks, inUse: a1)?.levels
+          == ["main|u1": 3, "main|u2": 1, "main|u2|org-3": 4, "work|u2": 5])
+    check("forget: another account's reading under no organisation is never taken",
+          AccountBook.forgetting(key("u2", "org-2"), of: "main", accounts: oneSeat, levels: ["main|u1": 3, "main|u3": 6], inUse: a1)?.levels == ["main|u1": 3, "main|u3": 6])
     // a switch's confirmation says what it affects: Claude Code on the folder, not the Claude app
     let sw0 = AccountBook.switchWords(folder: "~/.claude", isDefault: true)
     check("switch words: ~/.claude", sw0.hasPrefix("Claude Code in Terminal and editors on ~/.claude moves to this account, sessions running now included")

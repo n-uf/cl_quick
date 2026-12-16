@@ -388,16 +388,21 @@ enum AccountBook {
         // the entries of that account whose seat isn't known that the tidy folds into this row (its account's one known
         // seat here), so the row doesn't come back: never the account in use's own entry
         var gone: Set<AccountKey> = [key]
+        var goneWeeks: Set<AccountKey> = []          // readings kept under a key no entry stands for any more
         if let org = key.organization {
             let inUseKey = record.flatMap { r in entryIndex(for: r, in: accounts).map { accounts[$0].key } }
             var seats = Set(accounts.filter { $0.uuid == key.account }.compactMap(\.organization))
             if let r = record.flatMap(AccountKey.init), r.account == key.account, let o = r.organization { seats.insert(o) }
             if seats == [org] {
                 for a in accounts where a.uuid == key.account && a.organization == nil && a.key != inUseKey { gone.insert(a.key) }
+                // the account's reading under no organisation (an older build's key, or numbers kept before the seat was
+                // known) is this seat's, the only one the account has here: it goes too, unless it is the account in use's
+                let noSeat = AccountKey(account: key.account)
+                if noSeat != inUseKey, noSeat != record.flatMap(AccountKey.init) { goneWeeks.insert(noSeat) }
             }
         }
         var kept = levels
-        for k in gone { kept[levelKey(profile, k)] = nil }
+        for k in gone.union(goneWeeks) { kept[levelKey(profile, k)] = nil }
         return (accounts.filter { !gone.contains($0.key) }, kept)
     }
 }
