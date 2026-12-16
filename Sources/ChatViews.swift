@@ -947,7 +947,7 @@ struct QCProblemView: View {
         case .limitFull:
             if let o = model.offer { QCButton(title: "Ask on \(o.name)") { model.askOnOffer() } }
             if let s = model.switchOffer, model.switchNotice == nil {
-                // the address blurred at rest, sharp while the pointer is on the button
+                // the address blurred at rest, sharp after a click on it (a click beside it switches)
                 QCButton(title: "Switch to ", address: s.email, after: "…", ghost: model.offer != nil) { model.switchTo(s) }
             }
         }
@@ -1044,8 +1044,8 @@ struct QCSwitchView: View {
     }
 }
 
-/// One line at the top of a chat: where it is now ("Main is on <address> now.", the address blurred until the pointer
-/// is on it).
+/// One line at the top of a chat: where it is now ("Main is on <address> now.", the address blurred until it is
+/// clicked).
 struct QCNote: View {
     let words: QCWords
     init(text: String) { words = QCWords(text) }
@@ -2012,22 +2012,18 @@ enum QCMenu {
 
 struct QCButton: View {
     let title: String
-    /// An address between `title` and `after` ("Switch to ", the address, "…"): blurred until the pointer is on the
-    /// button, and masked in the button's accessibility label.
+    /// An address between `title` and `after` ("Switch to ", the address, "…"): blurred until it is clicked (a click on the
+    /// address only shows it; a click beside it fires the button), and masked in the button's accessibility label.
     var address: String? = nil
     var after = ""
     var ghost = false
     let action: () -> Void
-    @State private var gate = AddressHoverGate()
-    @ObservedObject private var privacy = AddressPrivacy.shared
     var body: some View {
-        // (worked out from the counter now, so a hover that just ended is never drawn one update late)
-        let reveal = gate.isOn(at: privacy.hoverEnded)
         Button(action: action) {
             HStack(spacing: 0) {
                 Text(title)
                 if let address {
-                    BlurredAddress(address: address, revealed: reveal)
+                    BlurredAddress(address: address)
                     Text(after)
                 }
             }
@@ -2038,8 +2034,6 @@ struct QCButton: View {
             .qcControl()
         }
         .buttonStyle(.plain)
-        .onHover { gate.pointer($0) }
-        .onChange(of: privacy.hoverEnded) { gate.sync($0) }
         .accessibilityLabel(address.map { title + AddressPrivacy.words($0) + after } ?? title)
     }
 }

@@ -406,8 +406,8 @@ struct NoticeBox<Keys: View>: View {
     let tone: Tone
     var title: String = ""
     var text: String = ""
-    /// A sentence with an account address in it, instead of `title` and `text`: the address is blurred until the pointer is
-    /// on it (Blur addresses), like everywhere but the account rows.
+    /// A sentence with an account address in it, instead of `title` and `text`: the address is blurred until it is
+    /// clicked (Blur addresses), like everywhere but the account rows.
     var words: QCWords? = nil
     /// Short lines under it, numbered.
     var steps: [QCWords] = []
@@ -578,7 +578,7 @@ enum ForgetWords {
 /// At the top of a profile's accounts, one notice at a time: a sign-in being waited for (Show Terminal, Stop), a switch
 /// that ended without the account wanted, each way with its own words (SwitchWords.ended; Try again as …, and Keep … or
 /// OK; an add whose browser came back on the account in use is amber, not red), a sign-in again that worked (OK), or an
-/// add that worked (SwitchWords.added; OK). Addresses in the notes are blurred until the pointer is on them.
+/// add that worked (SwitchWords.added; OK). Addresses in the notes are blurred until they are clicked.
 struct SwitchNotice: View {
     var waiting: SwitchGoal?
     var ended: SwitchEnded?
@@ -615,7 +615,7 @@ struct SwitchNotice: View {
                 }
             }
         } else if let signedAgain {
-            // the address a piece of its own (blurred until the pointer is on it, and in the accessibility text), like the others
+            // the address a piece of its own (blurred until it is clicked, and in the accessibility text), like the others
             NoticeBox(tone: .ok, words: (QCWords.text("Signed in again as ") + .address(signedAgain) + .text(".")).strong) {
                 Button("OK", action: drop)
             }
@@ -1166,7 +1166,7 @@ struct GeneralPage: View {
                     SSwitch(isOn: Binding(get: { state.settings.blurAddresses },
                                           set: { state.settings.blurAddresses = $0; state.save() }), on: "", off: "")
                     note(state.settings.blurAddresses
-                         ? "Account addresses stay blurred until the pointer is on them."
+                         ? "Account addresses stay blurred until you click one."
                          : "Account addresses show in full.", face.muted)
                 }
             }
@@ -1587,7 +1587,7 @@ enum SettingsRender {
                     Text(confirm ? "Switch Main to this account?" : ForgetWords.title("kim@example.org")).font(.system(size: 13, weight: .bold))
                     Text(confirm ? AccountBook.switchWords(folder: "~/.claude", isDefault: true)
                                  : ForgetWords.detail(profile: "Main")).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
-                    // the switch question's address sits under its words, blurred until the pointer is on it (the real alert's accessory)
+                    // the switch question's address sits under its words, blurred until it is clicked (the real alert's accessory)
                     if confirm { BlurredAddress(address: "kim@example.org", size: 13) }
                     HStack(spacing: 8) {
                         Spacer()

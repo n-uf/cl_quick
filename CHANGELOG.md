@@ -4,6 +4,12 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A hidden address now shows on a click, not when the pointer is on it.** Resting on it shows nothing but a pointing hand; a
+  click reads it, and a second click, the pointer leaving, the window losing focus or closing hides it again. In a key like
+  "Switch to <address>…" or "Try again as <address>" a click on the address only shows it, and a click beside it presses the
+  key. The switch question's address works the same way. The menus' rows are as before (the address shows while the row is
+  highlighted). Settings ▸ General ▸ App says "Account addresses stay blurred until you click one." (cl_kit 26.12.4.)
+
 - **Switching to or adding the Team seat of an account no longer loses its personal plan from standby, Try again on an add asks
   before it stops another profile's sign-in (and about any sign-in that began while it asked), and Sign in again stays a
   sign-in again when the account was only known by its address.**

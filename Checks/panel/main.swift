@@ -1167,7 +1167,7 @@ do {
     let tokens = QCSentence.tokens(wrong).map { $0.map(\.text).joined() }
     check("address words: the wrapping tokens keep each address with the punctuation after it",
           tokens == ["Signed", "in", "as", a + ",", "not", b + "."] && wrong.addresses == [a, b] && !wrong.spoken.contains("ultra-"), "\(tokens)")
-    check("address words: the blur is at rest and gone while the pointer is on it",
+    check("address words: the blur is at rest and gone while the address is shown (clicked)",
           BlurredAddress.blurRadius(size: 12.5, revealed: false) > 2 && BlurredAddress.blurRadius(size: 12.5, revealed: true) == 0)
     // drawn: the note with an address is as wide as the same sentence in plain text (the wrapping is unchanged), and its
     // address is not sharp (less edge energy than the plain one)
@@ -1263,7 +1263,7 @@ do {
     }
     check("narrow: an address wider than the line is cut at its width, never overflowing sideways", overflow == nil, overflow ?? "")
 
-    // the switch question: its words never hold the address; it sits under them in an accessory, blurred until hovered
+    // the switch question: its words never hold the address; it sits under them in an accessory, blurred until clicked
     let alert = AccountSwitcher.confirmAlert(Profile(id: "main", name: "Main", folder: "~/.claude"), email: "kim@example.org")
     check("alert: the message and the text name no address (\"this account\"), whole or masked",
           alert.messageText == "Switch Main to this account?" && !alert.messageText.contains("@") && !alert.informativeText.contains("@")
@@ -1282,16 +1282,21 @@ do {
             return rep.tiffRepresentation
         }
         let rest = look()
-        // the tracking area's own handlers, called with real enter and exit events
+        // the tracking area's own handlers, called with real enter and exit events: the pointer coming shows nothing
         func crossing(_ type: NSEvent.EventType) -> NSEvent? {
             NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)
         }
         if let enter = crossing(.mouseEntered), let leave = crossing(.mouseExited) {
             label.mouseEntered(with: enter)
-            check("alert: the pointer entering the address makes it readable", label.revealed && look() != rest)
+            check("alert: the pointer entering the address shows nothing (it is clicked, not hovered)", !label.revealed && look() == rest)
+            label.click()
+            check("alert: a click on the address makes it readable", label.revealed && look() != rest)
+            label.click()
+            check("alert: a second click blurs it again, as at rest", !label.revealed && look() == rest)
+            label.click()
             label.mouseExited(with: leave)
-            check("alert: the pointer leaving it blurs it again, as at rest", !label.revealed && look() == rest)
-        } else { check("alert: enter and exit events for the hover checks", false) }
+            check("alert: the pointer leaving a shown address blurs it again, as at rest", !label.revealed && look() == rest)
+        } else { check("alert: enter and exit events for the click checks", false) }
         // a modal alert delivers no enter and exit to the tracking area: the label follows the pointer's place by itself
         // (the alert's window here is a stand-in, never shown; the timer's own reading is `follow(inWindow:)`)
         let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
@@ -1299,35 +1304,56 @@ do {
         host.contentView?.addSubview(label)
         label.frame.origin = NSPoint(x: 40, y: 50)
         let rest2 = look()
-        label.follow(inWindow: label.convert(NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: nil))
-        check("alert: with the pointer on the address (read from where it is) it is readable, with no enter event", label.revealed && look() != rest2)
+        let onIt = label.convert(NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: nil)
+        label.follow(inWindow: onIt)
+        check("alert: with the pointer on the address (read from where it is) nothing shows without a click", !label.revealed && look() == rest2)
+        label.click()
+        label.follow(inWindow: onIt)
+        check("alert: a clicked address stays readable while the pointer is on it", label.revealed && look() != rest2)
         label.follow(inWindow: label.convert(NSPoint(x: label.bounds.maxX + 30, y: label.bounds.midY), to: nil))
         check("alert: the pointer off the address blurs it again, as at rest", !label.revealed && look() == rest2)
-        label.follow(inWindow: label.convert(NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: nil))
+        label.follow(inWindow: onIt)
+        check("alert: …and the pointer coming back does not show it again", !label.revealed)
+        label.click()
         label.follow(inWindow: nil)
         check("alert: no pointer at all blurs it too", !label.revealed)
+        label.click()
+        label.cutOff()
+        label.follow(inWindow: onIt)
+        check("alert: a cut-off reveal (focus lost, a menu tracking) stays hidden until the next click", !label.revealed)
         check("alert: the label asks its window for mouse moves", host.acceptsMouseMovedEvents)
+        label.click()
         label.removeFromSuperview()
         check("alert: out of its window the address is blurred", !label.revealed)
     } else { check("alert: the address is in an accessory view", false) }
 
-    // a hover cut short (the panel hidden under the pointer, a modal alert, the window covered) sends no mouse-exit: the
-    // revealed address goes blurred again when the hover-ended count changes, and stays so until the pointer enters anew
-    var gate = AddressHoverGate()
-    gate.pointer(true)
+    // the pointer on an address shows nothing; a click shows it, a second click or the pointer leaving hides it. A reveal cut
+    // short (the panel hidden under the pointer, a modal alert, the window covered) sends no mouse-exit: the revealed
+    // address goes blurred again when the hover-ended count changes, and stays so until it is clicked anew
+    var gate = AddressRevealGate()
     gate.sync(AddressPrivacy.shared.hoverEnded)
-    check("hover: the pointer on an address reveals it, and nothing else changes that", gate.on)
+    check("click: the pointer resting on an address shows nothing", !gate.on && !gate.isOn(at: AddressPrivacy.shared.hoverEnded))
+    gate.click()
+    gate.sync(AddressPrivacy.shared.hoverEnded)
+    check("click: a click on an address reveals it", gate.on && gate.isOn(at: AddressPrivacy.shared.hoverEnded))
+    gate.click()
+    check("click: a second click hides it", !gate.on)
+    gate.click()
+    gate.pointerLeft()
+    check("click: the pointer leaving a shown address hides it", !gate.on)
+    gate.click()
     let ended0 = AddressPrivacy.shared.hoverEnded
     let wasVisible = p.isVisible
     if !wasVisible { chat.open(); spin(0.2) }
     p.orderOut(nil)
-    check("hover: hiding the panel ends a hover (the count moves)", AddressPrivacy.shared.hoverEnded > ended0, "\(ended0) \(AddressPrivacy.shared.hoverEnded)")
+    check("click: hiding the panel ends a reveal (the count moves)", AddressPrivacy.shared.hoverEnded > ended0, "\(ended0) \(AddressPrivacy.shared.hoverEnded)")
+    check("click: …and the address is blurred again in the same update, though no exit came", !gate.isOn(at: AddressPrivacy.shared.hoverEnded))
     gate.sync(AddressPrivacy.shared.hoverEnded)
-    check("hover: …and the revealed address is blurred again, though no exit came", !gate.on)
+    check("click: …and the gate lets go of it", !gate.on)
     gate.sync(AddressPrivacy.shared.hoverEnded)
-    check("hover: …and stays so until the pointer enters again", !gate.on)
-    gate.pointer(true)
-    check("hover: …when it enters, it reveals again", gate.on)
+    check("click: …and it stays so until it is clicked again", !gate.on)
+    gate.click()
+    check("click: …when it is clicked, it reveals again", gate.on)
     if wasVisible { chat.open(); spin(0.2) }
     let ended1 = AddressPrivacy.shared.hoverEnded
     let keepAlert = AccountSwitcher.runAlert
@@ -1336,7 +1362,7 @@ do {
     AccountSwitcher.shared.confirmAndSwitch(Profile(id: "main", name: "Main", folder: "~/.claude-sample"), key: AccountKey(account: "u2"), email: a, origin: .chat)
     AccountSwitcher.runAlert = keepAlert
     gate.sync(AddressPrivacy.shared.hoverEnded)
-    check("hover: the switch question closed (Cancel) ends a hover and begins no switch",
+    check("click: the switch question closed (Cancel) ends a reveal and begins no switch",
           asked == 1 && AddressPrivacy.shared.hoverEnded > ended1 && !gate.on && AccountSwitcher.shared.waiting["main"] == nil, "\(asked) \(ended1) \(AddressPrivacy.shared.hoverEnded)")
 
     // Settings ▸ Blur addresses: on by default, a key missing or wrong is on; off draws every address in full and sharp
@@ -1361,6 +1387,8 @@ do {
     if let label = offAlert.accessoryView as? AddressLabel {
         check("blur setting: off, the alert's address is drawn sharp at rest, its label is the full address",
               label.sharp && !label.revealed && label.accessibilityLabel() == "kim@example.org")
+        label.click()
+        check("blur setting: off, a click on the alert's address has nothing to show (no reveal handling)", !label.revealed && label.sharp)
     } else { check("blur setting: off, the alert still has its address accessory", false) }
     let button = QCButton(title: "Switch to ", address: a, after: "…") {}
     check("blur setting: off, the button's address is not blurred", BlurredAddress.blurRadius(size: 12.5, revealed: false, blur: AddressPrivacy.shared.blur) == 0 && button.address == a)

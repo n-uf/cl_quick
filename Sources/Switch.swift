@@ -191,7 +191,7 @@ final class AccountSwitcher {
     }
 
     /// The switch question. An alert's text can't blur, so the address is not in it: the words say "this account" and the
-    /// address sits under them in an accessory view, blurred until the pointer is on it.
+    /// address sits under them in an accessory view, blurred until it is clicked.
     static func confirmAlert(_ p: Profile, email: String) -> NSAlert {
         let a = NSAlert()
         a.messageText = "Switch \(p.name) to this account?"

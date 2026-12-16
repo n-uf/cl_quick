@@ -72,7 +72,7 @@ struct QuickChatSettings: Codable, Equatable {
     /// Web links and search: Claude may open a link in a message and search the web (WebFetch, WebSearch; the pages count
     /// toward the account's usage). On by default; a key missing from the file is on. It applies to the next chat.
     var webLinks = true
-    /// Account addresses are blurred until the pointer is on them (AddressPrivacy); off: drawn in full. On by default; a
+    /// Account addresses are blurred until one is clicked (AddressPrivacy; the menus' rows show it while highlighted); off: drawn in full. On by default; a
     /// key missing from the file is on. It applies at once to the chat and to the menus the next time they open.
     var blurAddresses = true
     /// Custom instructions: the user's own lines, added after the fixed system prompt of every new chat (Engine.swift,

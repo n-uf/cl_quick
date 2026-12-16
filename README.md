@@ -72,10 +72,10 @@ the account in use. A profile's page has:
 **Forget…** asks first, then drops a standby account from the profile's list. Nothing is signed out and no session is
 touched; the account comes back if it signs in on that folder again.
 
-Account addresses are shown in full in Settings. Everywhere else they are blurred until the pointer is on them; the
-words VoiceOver reads and an item's title say "hidden address" (nothing of the address: no first letter, length or domain). What is blurred is not the address: it is one fixed stand-in
+Account addresses are shown in full in Settings. Everywhere else they are blurred until you click one (in the menus, whose rows are AppKit's, until the row is
+highlighted); the words VoiceOver reads and an item's title say "hidden address" (nothing of the address: no first letter, length or domain). What is blurred is not the address: it is one fixed stand-in
 (`abcdefghijkl@mnopqrst.com`), the same for every address, so a screenshot of the blur gives nothing back (a blur over the
-real text keeps its length and letter shapes); the real address is drawn only while the pointer is on it. This is the
+real text keeps its length and letter shapes); the real address is drawn only after a click on it. This is the
 `AddressPrivacy` module, shared with cl_audit in [cl_kit](https://github.com/n-uf/cl_kit) (`Privacy/`, README there).
 
 The **+** tile adds a profile: a folder found on this Mac (Add, or Sign in… for one that isn't signed in), Choose a
@@ -84,8 +84,8 @@ folder… (it must be a signed-in Claude Code folder), or "A new account, in a n
 
 ### Switching accounts
 
-- cl_quick asks first: "Switch Main to this account?", with the account's address under it (blurred until the pointer
-  is on it, while Blur addresses is on). The question says that Claude Code in Terminal and editors on
+- cl_quick asks first: "Switch Main to this account?", with the account's address under it (blurred until you click
+  it, while Blur addresses is on). The question says that Claude Code in Terminal and editors on
   that folder (for a folder other than `~/.claude`, Claude Code pointed at it with `CLAUDE_CONFIG_DIR`) moves to the new
   account, sessions running now included, and that the Claude app keeps its own sign-in. It's not just the quick chat.
   Its last line says the browser must be signed in to claude.ai as that account, and to switch it there first if it's on
@@ -120,15 +120,16 @@ folder… (it must be a signed-in Claude Code folder), or "A new account, in a n
   whenever it changed), so a sign-in made outside cl_quick (`claude auth login`, /login, another app) counts at once.
   Numbers are kept only for the account the answering `claude` says it is (its `initialize` answer) and only while the
   folder is still on that account: an answer that arrives after the folder moved to another account is dropped.
-- Addresses are in full in Settings' account rows, and blurred in its switch notes. Everywhere else they are blurred until the pointer is on them (the switch question's
+- Addresses are in full in Settings' account rows, and blurred in its switch notes. Everywhere else they are blurred until you click one (the switch question's
   alert holds it under its words, in an accessory view); the words VoiceOver reads say "hidden address". In
   the chat's header there is none; the profile menu's rows have the address of the account in use, with a copy button
   beside it, and under each, in the same rows as the menu bar's menu, the profile's standby accounts (blurred at rest, clear
   while the pointer is on the row), and the chat's notes about an account change blur it too. The switch question's address
-  is clear under the pointer inside the alert as well. A blurred address is the fixed stand-in blurred, never the address
+  is clear after a click inside the alert as well. In a key ("Switch to <address>…", "Try again as <address>") a click on
+  the address only shows it; a click beside it presses the key. A blurred address is the fixed stand-in blurred, never the address
   (`Checks/addressprivacy.sh` and the menu and panel suites assert it on what each piece draws); an address is given the
   stand-in's room and no more (a longer address is cut while revealed), so its length is never in a neighbour's place. A
-  reveal ends when the pointer leaves, the app loses focus, a window closes or a menu opens. **Settings ▸ General ▸ App ▸
+  reveal ends at a second click, when the pointer leaves, the app loses focus, a window closes or a menu opens. **Settings ▸ General ▸ App ▸
   Blur addresses** (on by default) turns the blur off: addresses then show in full, sharp, and the words hold them in full.
 
 ## The menu bar menu

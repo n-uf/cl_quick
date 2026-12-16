@@ -1,5 +1,5 @@
-// An account address in the chat's sentences: blurred at rest and sharp while the pointer is on it, like the menu's
-// (QCProfileMenuRow). A sentence that holds one carries it apart from the words around it (QCWords), so only the
+// An account address in the chat's sentences: blurred at rest and sharp after a click on it (the menus' rows, which are
+// AppKit's, show it while the row is highlighted: QCProfileMenuRow). A sentence that holds one carries it apart from the words around it (QCWords), so only the
 // address blurs and the sentence keeps its layout and wrapping. As words (VoiceOver, the checks) the address is masked.
 
 import SwiftUI
@@ -7,7 +7,7 @@ import AppKit
 import AddressPrivacy
 import quick_ui
 
-// The blur itself (the stand-in, the hover gate, the views, the setting) is the AddressPrivacy module, cl_kit's Privacy/ (Vendor/).
+// The blur itself (the stand-in, the reveal gate, the views, the setting) is the AddressPrivacy module, cl_kit's Privacy/ (Vendor/).
 // What stays here is the chat's sentence in pieces, which draws its addresses through it.
 
 extension AddressPrivacy {
