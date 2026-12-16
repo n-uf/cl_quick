@@ -43,7 +43,7 @@ final class QCDragView: NSView {
     }
 
     /// The drag surface a press at this point would start a move from: only an empty area of the card, never the frame's
-    /// resize region, the field, a picker, a button, the address's hover zone or the profile's name (SwiftUI's hosting
+    /// resize region, the field, a picker, a button, the address (its click zone) or the profile's name (SwiftUI's hosting
     /// view, or an AppKit view of its own, takes those).
     static func surface(at inWindow: NSPoint, in w: NSWindow) -> QCDragView? { hit(at: inWindow, in: w) as? QCDragView }
 

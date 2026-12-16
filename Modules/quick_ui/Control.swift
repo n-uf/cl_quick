@@ -14,7 +14,7 @@ extension EnvironmentValues {
     }
 }
 
-/// A control (a button, a picker, the address's hover zone): its whole frame takes the press, so no part of it, its
+/// A control (a button, a picker, the address's click zone): its whole frame takes the press, so no part of it, its
 /// clear padding, the gaps between its glyphs and its rounded corners included, is left to the drag surface behind it
 /// (a plain-style button otherwise takes the press only where it draws). An inert AppKit marker of its frame goes with
 /// it (never hit, no tracking), so Checks/panel can prove no point of a control starts a move.

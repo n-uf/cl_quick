@@ -310,7 +310,7 @@ func press(_ d: QCDragView, at inWindow: NSPoint) {
                                windowNumber: p.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     d.mouseDown(with: e)
 }
-/// The controls (QCControlMarkView: buttons, pickers, the profile's name, the address's hover zone) and the field (its
+/// The controls (QCControlMarkView: buttons, pickers, the profile's name, the address's click zone) and the field (its
 /// text view), with their frames in window points. (SwiftUI builds no accessibility tree without a client, so the
 /// controls carry an inert marker of their frames instead.)
 func interactive() -> [(String, NSRect)] {

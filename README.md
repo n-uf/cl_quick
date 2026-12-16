@@ -72,8 +72,8 @@ the account in use. A profile's page has:
 **Forget…** asks first, then drops a standby account from the profile's list. Nothing is signed out and no session is
 touched; the account comes back if it signs in on that folder again.
 
-Account addresses are shown in full in Settings. Everywhere else they are blurred until you click one (in the menus, whose rows are AppKit's, until the row is
-highlighted); the words VoiceOver reads and an item's title say "hidden address" (nothing of the address: no first letter, length or domain). What is blurred is not the address: it is one fixed stand-in
+Account addresses are shown in full in Settings. Everywhere else they are blurred until you click one (in the menus, until you point at it: their rows are AppKit's, and
+show the address while the row is highlighted); the words VoiceOver reads and an item's title say "hidden address" (nothing of the address: no first letter, length or domain). What is blurred is not the address: it is one fixed stand-in
 (`abcdefghijkl@mnopqrst.com`), the same for every address, so a screenshot of the blur gives nothing back (a blur over the
 real text keeps its length and letter shapes); the real address is drawn only after a click on it. This is the
 `AddressPrivacy` module, shared with cl_audit in [cl_kit](https://github.com/n-uf/cl_kit) (`Privacy/`, README there).

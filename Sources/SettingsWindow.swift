@@ -1166,7 +1166,7 @@ struct GeneralPage: View {
                     SSwitch(isOn: Binding(get: { state.settings.blurAddresses },
                                           set: { state.settings.blurAddresses = $0; state.save() }), on: "", off: "")
                     note(state.settings.blurAddresses
-                         ? "Account addresses stay blurred until you click one."
+                         ? "Account addresses stay blurred until you click one (in the menus, until you point at it)."
                          : "Account addresses show in full.", face.muted)
                 }
             }

@@ -1344,6 +1344,12 @@ do {
     check("forget: with two seats of the account known, the reading under no organisation stays (it may be the other seat's)",
           AccountBook.forgetting(key("u2", "org-2"), of: "main", accounts: twoKnown, levels: noOrgWeeks, inUse: a1)?.levels
           == ["main|u1": 3, "main|u2": 1, "main|u2|org-3": 4, "work|u2": 5])
+    // the account in use is u2 itself with no organisation (its own entry is in the list): its reading under that key is the
+    // one in use now, never the forgotten seat's
+    let u2Own = [KnownAccount(uuid: "u2", email: "ultra-2@example.com"), KnownAccount(uuid: "u2", organization: "org-2", email: "ultra-2@example.com")]
+    let inUseNoOrg = AccountBook.forgetting(key("u2", "org-2"), of: "main", accounts: u2Own, levels: noOrgWeeks, inUse: a2)
+    check("forget: the reading under no organisation of the account in use (u2, no organisation) stays",
+          inUseNoOrg?.accounts.map(\.key) == [key("u2")] && inUseNoOrg?.levels == ["main|u1": 3, "main|u2": 1, "main|u2|org-3": 4, "work|u2": 5], inUseNoOrg as Any)
     check("forget: another account's reading under no organisation is never taken",
           AccountBook.forgetting(key("u2", "org-2"), of: "main", accounts: oneSeat, levels: ["main|u1": 3, "main|u3": 6], inUse: a1)?.levels == ["main|u1": 3, "main|u3": 6])
     // a switch's confirmation says what it affects: Claude Code on the folder, not the Claude app
