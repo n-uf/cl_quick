@@ -127,7 +127,11 @@ struct QCSentence: View {
         p.strong ? Text(p.text).fontWeight(.semibold).foregroundColor(strongColor) : Text(p.text).foregroundColor(color)
     }
     private func blurred(_ p: QCWords.Piece) -> some View {
+        // the pointing hand is the app's own marker (QCCursorView), as on every control: the panel's drag surfaces set the arrow
+        // on every mouse move, and the kit's own hand (pushed once, when the pointer enters) would lose to it. The marker takes
+        // no click (it is never hit), so the address still gets its own. With the blur off nothing is clicked: no hand.
         BlurredAddress(address: p.text, size: size, reserve: false).fontWeight(p.strong ? .semibold : .regular).foregroundColor(p.strong ? strongColor : color)
+            .qcPointingHand(privacy.blur)
     }
 
     /// The pieces cut at their spaces into tokens that don't break: an address keeps the punctuation next to it.

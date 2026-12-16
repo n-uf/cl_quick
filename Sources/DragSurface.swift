@@ -170,6 +170,10 @@ private struct QCPointingHand: ViewModifier {
 extension View {
     /// The pointing hand over this view.
     func qcPointingHand() -> some View { modifier(QCPointingHand()) }
+    /// The pointing hand over this view while `on` (an address that a click shows: only while the blur is on).
+    @ViewBuilder func qcPointingHand(_ on: Bool) -> some View {
+        if on { qcPointingHand() } else { self }
+    }
 }
 
 /// Who holds a window's cursor rectangles off: the usage card or the keys list over the panel (QCFloatHost), the picture

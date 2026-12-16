@@ -770,6 +770,39 @@ do {
               "\(String(describing: plain)) at \(m) hit \(QCDragView.hit(at: m, in: p).map { "\(type(of: $0))" } ?? "nil")")
         check("cursor: over the profile's name (pointing hand hovered) the drag surfaces set nothing", onHand == nil)
     } else { check("cursor: a control is found", false) }
+    // an address in the chat's note: the drag surfaces set the arrow on every mouse move, so the pointing hand over it is the
+    // app's own marker (QCCursorView) while the blur is on (the kit's own hand, pushed once on entering, would lose to the
+    // arrow); the marker takes no click, so the address still gets its own; with the blur off nothing is clicked: no hand
+    do {
+        func markers(_ v: NSView) -> [QCCursorView] { ((v as? QCCursorView).map { [$0] } ?? []) + v.subviews.flatMap(markers) }
+        let noteBefore = chat.model.accountNote
+        let marksBefore = Set(markers(cv).map(ObjectIdentifier.init))
+        chat.model.accountNote = QCWords.isOn("Main", address: "ultra-1@example.com")
+        spin(0.6)
+        let added = markers(cv).filter { !marksBefore.contains(ObjectIdentifier($0)) }
+        check("cursor: an address in the note has a pointing-hand marker while the blur is on (one, over the address alone)", added.count == 1, "\(added.count)")
+        if let m = added.first {
+            let r = m.convert(m.bounds, to: nil), mid = NSPoint(x: r.midX, y: r.midY)
+            check("cursor: …inside the panel and smaller than the note (the address, not the whole line)", NSRect(origin: .zero, size: p.frame.size).contains(mid) && r.width < p.frame.width / 2, "\(r)")
+            let plain = QCDragView.cursor(at: mid, in: p)
+            QCCursorView.hovered = true
+            let onAddress = QCDragView.cursor(at: mid, in: p)
+            QCCursorView.hovered = false
+            check("cursor: …over the address the drag surfaces set the arrow only until the marker is entered, then nothing (the hand stays)",
+                  plain === NSCursor.arrow && onAddress == nil, "\(String(describing: plain)) \(String(describing: onAddress))")
+            check("cursor: …and the marker is never hit: the click reaches the address", !(QCDragView.hit(at: mid, in: p) is QCCursorView))
+        } else { check("cursor: the address's marker is found", false) }
+        var offSettings = QuickChatSettings(); offSettings.blurAddresses = false
+        AddressPrivacy.shared.apply(offSettings)
+        spin(0.6)
+        let off = markers(cv).filter { !marksBefore.contains(ObjectIdentifier($0)) }
+        check("cursor: with the blur off the address has no marker (nothing to click: the old behaviour, the arrow)", off.isEmpty, "\(off.count)")
+        AddressPrivacy.shared.apply(QuickChatSettings())
+        spin(0.6)
+        check("cursor: …and with it on again the marker is back", markers(cv).filter { !marksBefore.contains(ObjectIdentifier($0)) }.count == 1)
+        chat.model.accountNote = noteBefore
+        spin(0.4)
+    }
     // hidden with the open hand up (Esc, ⌘W, the shortcut): it goes, at once
     NSCursor.openHand.set()
     let wasHand = NSCursor.current === NSCursor.openHand

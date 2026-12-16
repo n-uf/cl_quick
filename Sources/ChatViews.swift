@@ -2024,7 +2024,8 @@ struct QCButton: View {
             HStack(spacing: 0) {
                 Text(title)
                 if let address {
-                    BlurredAddress(address: address)
+                    // the app's own pointing hand over the address (the panel's drag surfaces set the arrow on every move)
+                    BlurredAddress(address: address).qcPointingHand(privacy.blur)
                     Text(after)
                 }
             }
