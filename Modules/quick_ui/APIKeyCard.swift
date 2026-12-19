@@ -76,14 +76,23 @@ public enum QCAPIKeyWords {
     public static let spentNote = "cl_quick can only add up what its own chats cost. Use of the same key elsewhere (other tools, the Console) isn't counted here, so the Console's figure can be higher."
 }
 
+/// Whether the card's paste field is open while there is no key: Add key opens it, Cancel closes it, a key that appears closes
+/// it for good (so after Remove the card is the compact row again), and a refused paste (a remark under it) keeps it open.
+public struct QCAPIKeyFieldState: Equatable {
+    public var opened = false
+    public init() {}
+    public mutating func keyChanged(hasKey: Bool) { if hasKey { opened = false } }
+    public func shows(_ value: QCAPIKeyValue) -> Bool { value.mask == nil && (opened || value.problem != nil || value.fieldOpen) }
+}
+
 public struct QCAPIKeyCard: View {
     let value: QCAPIKeyValue
     let add: (String) -> Void
     let remove: () -> Void
     let setUse: (QCKeyUse) -> Void
     @State private var pasted = ""
-    /// The paste field is open (Add key in the compact row opens it).
-    @State private var opened = false
+    /// Whether the paste field is open (Add key in the compact row opens it).
+    @State private var field = QCAPIKeyFieldState()
     @Environment(\.face) private var face
 
     public init(value: QCAPIKeyValue, add: @escaping (String) -> Void, remove: @escaping () -> Void, setUse: @escaping (QCKeyUse) -> Void) {
@@ -91,14 +100,18 @@ public struct QCAPIKeyCard: View {
     }
 
     public var body: some View {
-        if let mask = value.mask {
-            SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: true)) { keyed(mask) }
-        } else if opened || value.problem != nil || value.fieldOpen {
-            SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: false)) { empty }
-        } else {
-            // no key: one compact row (the page keeps the height it has without a key's card); Add key opens the paste field in place
-            SCard(title: "") { compact }
+        Group {
+            if let mask = value.mask {
+                SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: true)) { keyed(mask) }
+            } else if field.shows(value) {
+                SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: false)) { empty }
+            } else {
+                // no key: one compact row (the page keeps the height it has without a key's card); Add key opens the paste field in place
+                SCard(title: "") { compact }
+            }
         }
+        // a key that appears closes the paste field for good: after Remove the card is the compact row again
+        .onChange(of: value.mask != nil) { hasKey in field.keyChanged(hasKey: hasKey) }
     }
 
     /// No key yet, the paste field closed: "API key", a short line, and Add key.
@@ -109,7 +122,7 @@ public struct QCAPIKeyCard: View {
                 Text(QCAPIKeyWords.short).font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Button("Add key") { opened = true }.buttonStyle(.sentenceKey()).fixedSize()          // never squeezed by the line beside it
+            Button("Add key") { field.opened = true }.buttonStyle(.sentenceKey()).fixedSize()          // never squeezed by the line beside it
         }
         .padding(.vertical, 2)
     }
@@ -121,7 +134,7 @@ public struct QCAPIKeyCard: View {
                 SWellField(placeholder: APIKeyPlaceholder.text, text: $pasted, secure: true, onCommit: commit)
                 Button("Add key", action: commit).buttonStyle(.sentenceKey(next: true))
                     .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Cancel") { pasted = ""; opened = false }.buttonStyle(.sentenceKey())
+                Button("Cancel") { pasted = ""; field.opened = false }.buttonStyle(.sentenceKey())
             }
             if let p = value.problem {
                 Text(p).font(.system(size: 11)).foregroundStyle(face.caution).fixedSize(horizontal: false, vertical: true)

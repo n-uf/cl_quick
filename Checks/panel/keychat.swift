@@ -36,6 +36,21 @@ import SwiftUI
     func cleanup(_ x: (c: ImageFixChat, keys: APIKeys)...) { for y in x { y.c.m.shutdown(); try? FileManager.default.removeItem(at: y.c.dir) } }
     let dec = Date()
 
+    // ── the card's paste field: Add key opens it, a key that appears closes it for good ──
+    do {
+        var f = QCAPIKeyFieldState()
+        let none = QCAPIKeyValue(profile: "Main", mask: nil), keyed = QCAPIKeyValue(profile: "Main", mask: "sk-ant-…4f2a")
+        ck("card: with no key the paste field starts closed (the compact row)", !f.shows(none))
+        f.opened = true
+        ck("…Add key opens it in place", f.shows(none))
+        f.keyChanged(hasKey: false)
+        ck("…and a card that still has no key keeps it open", f.shows(none))
+        f.keyChanged(hasKey: true)
+        ck("…a key that appears closes it, and shows no field with a key", !f.opened && !f.shows(keyed))
+        ck("…so after Remove the card is the compact row again, not the open field", !f.shows(none))
+        ck("…a refused paste (its remark) keeps the field open", QCAPIKeyFieldState().shows(QCAPIKeyValue(profile: "Main", mask: nil, problem: "x")))
+    }
+
     // ── When the plan's limit is full (the default): the chat goes on with the key, history kept ──
     do {
         let (c, keys) = chat("key-full", use: .whenFull), m = c.m
