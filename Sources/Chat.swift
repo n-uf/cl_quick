@@ -523,8 +523,12 @@ final class QuickChatModel: ObservableObject {
     var blocked: Bool {
         guard level?.current().heldBack != nil else { return false }
         guard let t = target else { return true }
-        return !APIKeyPolicy.keyTakesFullPlan(use: keyUse(t.profileID), hasKey: keys.has(t.profileID), status: keys.status(t.profileID), sticky: onKey)
+        return !APIKeyPolicy.keyTakesFullPlan(use: keyUse(t.profileID), hasKey: keys.has(t.profileID), status: keys.status(t.profileID),
+                                              sticky: onKey, freeOption: freeOption)
     }
+    /// A free way on is offered while the limit is full: Ask on … (a profile with room) or Switch to … (the standby account).
+    /// The stop shows it; "When the plan's limit is full" then leaves the chat on the plan's stop, with "Use the API key" beside.
+    var freeOption: Bool { offer != nil || switchOffer != nil }
 
     // MARK: the API key
 
@@ -740,6 +744,9 @@ final class QuickChatModel: ObservableObject {
     /// Claude Code reported the account's limits after an answer: the profile, the account they belong to (the kit's
     /// numbersBelongTo: AccountBook.numbersOwner), the level.
     var levelReported: (String, SignedInAccount, QuickChatLevel) -> Void = { _, _, _ in }
+    /// The profile's free ways on as the profiles are now (Ask on …, Switch to …), asked when a full limit refuses a question
+    /// that "When the plan's limit is full" would move to the key. nil: the model's own (a check's).
+    var offersNow: ((String) -> (QuickChatOffer?, QuickChatSwitchOffer?))?
     /// The numbers kept for an account of a profile (ProfileStore.base), for an answer that isn't the chat's own account's
     /// to be applied on.
     var numbersBase: (String, SignedInAccount) -> QuickChatLevel? = { _, _ in nil }
@@ -1477,13 +1484,17 @@ final class QuickChatModel: ObservableObject {
     func update(target new: QuickChatTarget?, level: QuickChatLevel?, offer: QuickChatOffer?,
                 switchOffer: QuickChatSwitchOffer? = nil, notice: QuickChatSwitchNotice? = nil) {
         if new != target { target = new }
-        if level != self.level { self.level = level }
-        else if drawnBlocked != blocked { objectWillChange.send() }     // a full limit reset: drawn again
-        drawnBlocked = blocked
-        let o = blocked ? offer : nil
+        let levelChanged = level != self.level
+        if levelChanged { self.level = level }
+        // the offers are kept while the plan's limit is full, also when the key would take the chat on: "When the plan's limit is
+        // full" waits for them (a free way on first), so whether the chat is held back depends on them
+        let full = self.level?.current().heldBack != nil
+        let o = full ? offer : nil
         if o != self.offer { self.offer = o }
-        let s = blocked ? switchOffer : nil
+        let s = full ? switchOffer : nil
         if s != self.switchOffer { self.switchOffer = s }
+        if !levelChanged, drawnBlocked != blocked { objectWillChange.send() }     // a full limit reset: drawn again
+        drawnBlocked = blocked
         if notice != self.switchNotice {
             self.switchNotice = notice
             // another note (a switch ended, a new one began): shown, whatever was hidden before
@@ -1537,7 +1548,7 @@ final class QuickChatModel: ObservableObject {
         let planFull = level?.current().heldBack != nil
         let wasOnKey = onKey
         let useKey = APIKeyPolicy.runsOnKey(use: use, hasKey: keys.has(target.profileID), status: keys.status(target.profileID),
-                                            sticky: onKey, firstMessage: firstMessage, planFull: planFull)
+                                            sticky: onKey, firstMessage: firstMessage, planFull: planFull, freeOption: freeOption)
         var cmd = QuickChatCommand(claude: path, configDir: target.configDir, isDefaultDir: target.isDefaultDir,
                                    workFolder: target.workFolder, model: resolvedModel.value, effort: effectiveThinking.effort, web: web,
                                    instructions: instructions)
@@ -1843,10 +1854,17 @@ final class QuickChatModel: ObservableObject {
                 }
                 // the plan's limit is full and the profile has a key to go on with ("When the plan's limit is full"): the
                 // question that was refused goes on with the key, in this chat, instead of the stop
+                // (unless a free way on is offered: Ask on … or Switch to …; the stop shows them, with "Use the API key" beside)
                 if turns[i].problem == .limitFull, let t = target, onKey == false,
                    keyUse(t.profileID) == .whenFull, keys.has(t.profileID), keys.status(t.profileID) != .failed {
-                    goOnWithKey(turn: i)
-                    return
+                    // the offers as the profiles are now (the level just reported reaches the model a moment later)
+                    let now = offersNow?(t.profileID) ?? (offer, switchOffer)
+                    if now.0 != nil || now.1 != nil {
+                        offer = now.0; switchOffer = now.1          // the stop shows them
+                    } else {
+                        goOnWithKey(turn: i)
+                        return
+                    }
                 }
                 if case .keyFailed? = turns[i].problem, let t = target {
                     if processKeyCurrent { keys.setStatus(.failed, profile: t.profileID) }      // never a new key's: the old one failed
@@ -2130,6 +2148,10 @@ final class QuickChat {
         // refresh() may end the chat (profile removed, account or folder changed): never from inside the answer's own handling
         model.fieldChanged = { [weak self] in DispatchQueue.main.async { self?.fit() } }
         model.numbersBase = { [weak self] id, account in self?.store.base(id, for: account) }
+        model.offersNow = { [weak self] id in
+            guard let self, let p = self.store.profile(id) else { return (nil, nil) }
+            return self.freeOptions(of: p)
+        }
         model.levelReported = { [weak self] id, account, l in
             self?.store.record(id, account: account, l)
             DispatchQueue.main.async { self?.refresh() }
@@ -2216,6 +2238,26 @@ final class QuickChat {
         model.instructionsSettingChanged("")
     }
 
+    /// The free ways on from a profile whose limit is full: the other profile with the most room (Ask on …), and the profile's
+    /// own standby account (Switch to …).
+    private func freeOptions(of p: Profile) -> (QuickChatOffer?, QuickChatSwitchOffer?) {
+        // the most room first; one with no fresh numbers comes after, as it may have room too (old numbers say nothing:
+        // shownLevel leaves them out)
+        let others = store.profiles.filter { $0.inPicker && $0.id != p.id }
+            .compactMap { o -> QuickChatOffer? in
+                guard let l = store.shownLevel(of: o) else { return QuickChatOffer(profileID: o.id, name: o.name, used: nil) }
+                let d = l.current()
+                guard d.heldBack == nil else { return nil }
+                return QuickChatOffer(profileID: o.id, name: o.name, used: d.binding?.p)     // its fuller window
+            }
+            .sorted { ($0.used ?? 101) < ($1.used ?? 101) }
+        // the profile's own standby account seen most recently. A standby account shows no usage (one folder holds one
+        // sign-in, so its limits aren't known here), so none is picked or described by numbers kept from its last time
+        // in use
+        let standby = store.standby(p).first.map { QuickChatSwitchOffer(key: $0.key, email: $0.email) }
+        return (others.first, standby)
+    }
+
     /// The chat's profile, its account and its level now, and while its limit is full the profile with the most room.
     func refresh() {
         guard let id = model.target?.profileID, store.profile(id) != nil else {
@@ -2239,25 +2281,12 @@ final class QuickChat {
             model.accountChanged(to: now)
             restarted = true
         }
-        // the most room first; one with no fresh numbers comes after, as it may have room too (old numbers say nothing:
-        // shownLevel leaves them out)
-        let others = store.profiles.filter { $0.inPicker && $0.id != id }
-            .compactMap { o -> QuickChatOffer? in
-                guard let l = store.shownLevel(of: o) else { return QuickChatOffer(profileID: o.id, name: o.name, used: nil) }
-                let d = l.current()
-                guard d.heldBack == nil else { return nil }
-                return QuickChatOffer(profileID: o.id, name: o.name, used: d.binding?.p)     // its fuller window
-            }
-            .sorted { ($0.used ?? 101) < ($1.used ?? 101) }
-        // the profile's own standby account seen most recently. A standby account shows no usage (one folder holds one
-        // sign-in, so its limits aren't known here), so none is picked or described by numbers kept from its last time
-        // in use
-        let standby = store.standby(p).first.map { QuickChatSwitchOffer(key: $0.key, email: $0.email) }
+        let free = freeOptions(of: p)
         let notice: QuickChatSwitchNotice? = switcher.waiting[id].map { .waiting(wanted: $0.wantedEmail) }
             ?? switcher.ended[id].map { .ended($0) }
         // only fresh numbers: older ones never draw the account full or offer elsewhere (warm() asks for new ones)
-        model.update(target: now, level: store.shownLevel(of: p), offer: others.first,
-                     switchOffer: standby, notice: notice)
+        model.update(target: now, level: store.shownLevel(of: p), offer: free.0,
+                     switchOffer: free.1, notice: notice)
         // a new account or folder (a switch landed, open or hidden): its `claude` starts, so its limits are there by the
         // time the bar shows (a cold start takes about 12 s); with nothing asked it ends after 3 minutes
         if restarted { model.warm() }

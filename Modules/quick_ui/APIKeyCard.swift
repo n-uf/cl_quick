@@ -23,7 +23,8 @@ public enum QCKeyUse: String, CaseIterable, Equatable {
     public func line(profile: String) -> String {
         switch self {
         case .never: return "Chats on \(profile) don't use the key by themselves. A full limit offers \"Use the API key\" for the chat it stops."
-        case .whenFull: return "The default. A chat goes on with the key once the 5-hour or week limit has no room left."
+        case .whenFull:
+            return "The default. When the 5-hour or week limit has no room left and no other profile or standby account can take the chat, it goes on with the key. If one can, the stop offers Ask on … or Switch to … first, with \"Use the API key\" beside it."
         case .always: return "Every chat on \(profile) uses the key, from its first message."
         }
     }

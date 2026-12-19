@@ -65,8 +65,10 @@ the account in use. A profile's page has:
   with one it shows its stand-in (`sk-ant-…` and the last 4 characters, never more), what is known of it ("Not checked yet",
   "Checked: works" once a chat has used it, "The key didn't work"), **Remove**, and **Use it**: *Never* (the key is kept; the
   chat's stop for a full limit gets one more small link, **Use the API key**, which moves that one chat onto it),
-  *When the plan's limit is full* (the default: the chat goes on with the key instead of stopping, asks the same question
-  again on it with the chat so far sent along, and says so once; it stays on the key until it ends) and *Always* (every
+  *When the plan's limit is full* (the default: when no other profile and no standby account can take the chat, it goes on
+  with the key instead of stopping, asks the same question again on it with the chat so far sent along, and says so once; it
+  stays on the key until it ends. When Ask on … or Switch to … is offered, the usual stop shows it, with **Use the API key**
+  beside it, and the chat is not moved by itself) and *Always* (every
   chat on the profile runs on the key from its first message). A chat on the key shows an "API key" tag in its header and
   "· API key" in the answer's footer. **Spent on this key through cl_quick** is this month's total of what the chats on
   it cost (cl_quick can only count its own chats, so the Console's figure can be higher); the menu bar shows it as one

@@ -8,7 +8,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   (under Accounts): paste a Console key and press **Add key**; the card then shows only its start and last 4 characters
   (`sk-ant-…4f2a`), whether it has worked ("Not checked yet · it's checked with the first chat that uses it", "Checked:
   works", "The key didn't work"), **Remove**, and **Use it**: **Never**, **When the plan's limit is full** (the default) or
-  **Always**. When the plan's limit is full, the chat no longer stops: it goes on with the key, asking the same question again
+  **Always**. When the plan's limit is full and no other profile or standby account can take the chat (no Ask on … and no
+  Switch to … is offered), the chat no longer stops: it goes on with the key; when one is offered, the usual stop shows it,
+  with **Use the API key** beside it. On the key the chat asks the same question again
   with the chat so far sent along, under "Your plan's 5-hour limit is full. This chat goes on with the API key." (or "weekly
   limit"), and stays on the key until it ends. With **Never** the stop stays and gets one more small key, **Use the API key**,
   for that one chat. With **Always** every chat on the profile runs on the key from its first message, with "This chat runs on

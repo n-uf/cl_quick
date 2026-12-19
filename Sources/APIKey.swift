@@ -15,7 +15,9 @@ import ProfileCore
 enum APIKeyUse: String, Codable, CaseIterable, Equatable {
     /// Never: the key is kept, and a chat runs on it only when the chat asks (the full-limit stop's "Use the API key").
     case never
-    /// When the plan's limit is full: the default. A chat goes on with the key once the 5-hour or week limit has no room left.
+    /// When the plan's limit is full: the default. A chat goes on with the key once the 5-hour or week limit has no room left
+    /// and no free way on is offered (Ask on … another profile, Switch to … the standby account); with one, the stop shows it
+    /// beside "Use the API key".
     case whenFull
     /// Always: every chat on the profile runs on the key from its first message.
     case always
@@ -284,19 +286,27 @@ enum APIKeyPolicy {
     /// - `sticky`: the chat already goes on with the key (it stays on it until it ends).
     /// - `firstMessage`: this is the chat's first message (the setting "Always" applies from a chat's start).
     /// - `planFull`: the plan's limit is known to be full now.
-    static func runsOnKey(use: APIKeyUse, hasKey: Bool, status: APIKeyStatus, sticky: Bool, firstMessage: Bool, planFull: Bool) -> Bool {
+    /// - `freeOption`: a free way on is offered (Ask on … another profile with room, or Switch to … the standby account): the
+    ///   stop shows it, and "When the plan's limit is full" does not move the chat to the key by itself.
+    static func runsOnKey(use: APIKeyUse, hasKey: Bool, status: APIKeyStatus, sticky: Bool, firstMessage: Bool, planFull: Bool,
+                          freeOption: Bool = false) -> Bool {
         guard hasKey else { return false }
         if sticky { return true }
         switch use {
         case .never: return false
         case .always: return true          // every chat on the profile, from its first message (`firstMessage` only decides the note)
-        case .whenFull: return planFull && status != .failed
+        case .whenFull: return planFull && status != .failed && !freeOption
         }
     }
 
     /// Whether a known-full plan lets a message go on (to the key) instead of holding it back: the key takes it.
-    static func keyTakesFullPlan(use: APIKeyUse, hasKey: Bool, status: APIKeyStatus, sticky: Bool) -> Bool {
+    static func keyTakesFullPlan(use: APIKeyUse, hasKey: Bool, status: APIKeyStatus, sticky: Bool, freeOption: Bool = false) -> Bool {
         guard hasKey else { return false }
-        return sticky || (use != .never && status != .failed)
+        if sticky { return true }
+        switch use {
+        case .never: return false
+        case .always: return status != .failed
+        case .whenFull: return status != .failed && !freeOption
+        }
     }
 }

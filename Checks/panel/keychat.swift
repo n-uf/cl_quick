@@ -90,6 +90,27 @@ import SwiftUI
         cleanup((c, keys))
     }
 
+    // ── When full, with a free way on offered (Ask on …, Switch to …): the usual stop stays, with "Use the API key" beside ──
+    for (name, withOffer, withSwitch) in [("key-free-ask", true, false), ("key-free-switch", false, true)] {
+        let (c, keys) = chat(name, use: .whenFull), m = c.m
+        let ask1 = QuickChatOffer(profileID: "other", name: "Work", used: 20)
+        let sw = QuickChatSwitchOffer(key: AccountKey(account: "u2"), email: "ultra-2@example.com")
+        m.offersNow = { _ in (withOffer ? ask1 : nil, withSwitch ? sw : nil) }
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: { m.turns.count == 2 && m.turns[1].phase == .failed })
+        ck("\(name): the plan's refusal stays the stop: not moved to the key by itself", m.turns[1].phase == .failed && m.turns[1].problem == .limitFull
+           && !m.onKey && !recorded(c).contains("SAMPLEONLY") && c.lines.count == 2, "\(m.turns.map(\.phase)) \(m.onKey)")
+        ck("…the free way is offered, with the key beside it", m.blocked && m.canUseKey && m.freeOption && (m.offer != nil) == withOffer && (m.switchOffer != nil) == withSwitch,
+           "\(String(describing: m.offer)) \(String(describing: m.switchOffer))")
+        // the controller's refresh brings the offers again: they are kept while the limit is full, though the key could take it
+        m.update(target: m.target, level: m.level, offer: withOffer ? ask1 : nil, switchOffer: withSwitch ? sw : nil)
+        ck("…and a refresh keeps the offers", m.freeOption && m.blocked)
+        m.useKeyForRefusedTurn()
+        spinUntil(40, settled(m, 2))
+        ck("…\"Use the API key\" still moves the chat onto the key", m.turns[1].phase == .done && m.turns[1].onKey && m.onKey && count(recorded(c), "ENV KEY=\(sample)") == 1)
+        cleanup((c, keys))
+    }
+
     // ── Never: the stop stays, with one more small link that moves this one chat onto the key ──
     do {
         let (c, keys) = chat("key-never", use: .never), m = c.m

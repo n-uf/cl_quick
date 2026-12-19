@@ -150,6 +150,17 @@ func apiKeyChecks() {
            && !APIKeyPolicy.keyTakesFullPlan(use: .whenFull, hasKey: true, status: .failed, sticky: false)
            && APIKeyPolicy.keyTakesFullPlan(use: .never, hasKey: true, status: .works, sticky: true)
            && !APIKeyPolicy.keyTakesFullPlan(use: .whenFull, hasKey: false, status: .works, sticky: true))
+        // free ways on first (Ask on …, Switch to …): "When the plan's limit is full" leaves the chat on the stop while one is offered
+        ck("When full: with a free way on offered the chat isn't moved to the key by itself, and the message is held back",
+           !APIKeyPolicy.runsOnKey(use: .whenFull, hasKey: true, status: .works, sticky: false, firstMessage: true, planFull: true, freeOption: true)
+           && APIKeyPolicy.runsOnKey(use: .whenFull, hasKey: true, status: .works, sticky: false, firstMessage: true, planFull: true, freeOption: false)
+           && !APIKeyPolicy.keyTakesFullPlan(use: .whenFull, hasKey: true, status: .works, sticky: false, freeOption: true))
+        ck("…Always, Never and a chat already on the key don't depend on it",
+           APIKeyPolicy.runsOnKey(use: .always, hasKey: true, status: .works, sticky: false, firstMessage: true, planFull: true, freeOption: true)
+           && APIKeyPolicy.keyTakesFullPlan(use: .always, hasKey: true, status: .works, sticky: false, freeOption: true)
+           && !APIKeyPolicy.runsOnKey(use: .never, hasKey: true, status: .works, sticky: false, firstMessage: true, planFull: true, freeOption: true)
+           && APIKeyPolicy.runsOnKey(use: .whenFull, hasKey: true, status: .works, sticky: true, firstMessage: false, planFull: true, freeOption: true)
+           && APIKeyPolicy.keyTakesFullPlan(use: .whenFull, hasKey: true, status: .works, sticky: true, freeOption: true))
         // (the profile's own default and its saved choice are checked with the profiles, Checks/panel/keychat.swift)
     }
 
