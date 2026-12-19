@@ -1494,6 +1494,9 @@ do {
 // what cl_kit 26.11.10 handed to cl_quick: the finder, get_usage's reading, the account key, the trail, the key label
 kitMovedChecks()
 
+// the API key: the store seam, the amounts, the policy, the environment and a key run against the stand-in
+apiKeyChecks()
+
 try? FileManager.default.removeItem(atPath: argsFile)
 print("quick chat checks: \(passed)/\(passed + failed) passed")
 exit(failed == 0 ? 0 : 1)

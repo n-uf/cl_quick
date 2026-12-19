@@ -1,6 +1,7 @@
 // Files: where cl_quick keeps things, and Remove cl_quick data….
 //
-//   ~/Library/Application Support/cl_quick/   profiles.json, settings.json, levels.json, models.json, updates.json, work/<profile id>/
+//   ~/Library/Application Support/cl_quick/   profiles.json, settings.json, levels.json, models.json, updates.json, api-spend.json,
+//                                             work/<profile id>/
 //
 // Quick chats are incognito: Claude Code runs with --no-session-persistence, so a chat writes nothing. Chats saved by
 // earlier versions are Claude Code sessions in the profile's folder under projects/<the work folder, each
@@ -23,6 +24,9 @@ enum Files {
     static var updates: URL { folder.appendingPathComponent("updates.json") }
     /// Each profile's account's models, as Claude Code last listed them (ModelCatalog).
     static var models: URL { folder.appendingPathComponent("models.json") }
+    /// What each profile's API key has cost through cl_quick, by month, and whether it has been seen to work. Amounts and a
+    /// word only: the key itself is in the Keychain (APIKeyStore.swift), never in a file.
+    static var apiSpend: URL { folder.appendingPathComponent("api-spend.json") }
     static var work: URL { folder.appendingPathComponent("work") }
 
     static func read<T: Decodable>(_ type: T.Type, _ url: URL) -> T? {
