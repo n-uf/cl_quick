@@ -46,7 +46,7 @@ keychain_allowed=('import Security' 'SecItemAdd' 'SecItemCopyMatching' 'SecItemU
 keychain_forbidden=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecKeychain' 'kSecMatchLimitAll' 'Claude Code-credentials')
 # the allowed file's part of the lint (a function too: the probes below run it on altered copies)
 lint_keychain_file() {
-  local f="$1" args=() p hit bad body total inside
+  local f="$1" args=() p hit bad body total inside code
   grep -qF "static let service = \"$keychain_service\"" "$f" || fail "$f doesn't name its one service, \"$keychain_service\""
   for p in "${keychain_forbidden[@]}" "${token_names[@]}"; do args+=(-e "$p"); done
   hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
@@ -76,6 +76,16 @@ lint_keychain_file() {
   bad="$(grep -n -E '(var|let) (q|new)\b' "$f" | grep -v -E '= item\(profile\)$' | head -3 || true)"
   [ -z "$bad" ] || fail "$f makes the query q or new from something other than item(profile): $bad"
   [ "$(grep -c -E 'SecItem(Add|CopyMatching|Update|Delete)\(' "$f" || true)" -ge 1 ] || fail "$f makes no Keychain call (the lint has nothing to read)"
+  # a query is only ever item(profile) with constants added by subscript: never reassigned (q = q.filter {…} could drop its
+  # class, service or limit after every line above has been satisfied), never changed by a method (filter, merge, removeValue,
+  # removeAll…), and never keyed by a string literal (a key's name written out is not one of the kSec constants checked above)
+  code="$(grep -v -E '^[[:space:]]*//' "$f" || true)"
+  bad="$(printf '%s\n' "$code" | grep -n -E '^[[:space:]]*(q|new)[[:space:]]*=' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f reassigns the query q or new (only item(profile) and subscripts may make it): $bad"
+  bad="$(printf '%s\n' "$code" | grep -n -E '(^|[^A-Za-z0-9_])(q|new)\.[A-Za-z]' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f changes the query q or new by a method (filter, merge, removeValue…): $bad"
+  bad="$(printf '%s\n' "$code" | grep -n -E '"[A-Za-z_]+"' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f writes a Keychain key's name as a string literal (only the kSec constants name them): $bad"
   return 0
 }
 # one file's part of the lint (a function, so the self-checks below can run it on probe files); `allowed`: it is the one file
@@ -185,6 +195,13 @@ allowed_probe no-service-query 'func peek() { var q = [String: Any](); q[kSecRet
 allowed_probe account-only-query 'func peek2(_ p: String) { var out: CFTypeRef?; _ = SecItemCopyMatching([kSecAttrAccount as String: p] as CFDictionary, &out) }' "a query keyed only by account"
 allowed_probe own-query-from-item 'func peek3() { var out: CFTypeRef?; let q = [kSecAttrAccount as String: "x"]; _ = SecItemCopyMatching(q as CFDictionary, &out) }' "a query that doesn't come from item(profile)"
 allowed_probe second-class-key 'func peek4(_ p: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: p] }' "a second query beside item(_:)"
+# the reviewer's second reproduction: the query is cut down after the lines above are satisfied (it keeps a class, a data flag and a limit)
+allowed_probe filter-reassign '        q = q.filter { $0.key == "class" || $0.key == "r_Data" || $0.key == "m_Limit" }' "reassigning the query through a filter"
+allowed_probe reassign-plain '        q = [:]' "reassigning the query"
+allowed_probe new-reassign '    func edit() { var new = item("x"); new = new }' "reassigning a query"
+allowed_probe merge-method 'func edit2() { var q = item("x"); q.merge(["svce": "Other"]) { a, _ in a } }' "changing the query by a method"
+allowed_probe remove-method 'func edit3() { var q = item("x"); q.removeValue(forKey: "svce" as String) }' "removing a part of the query"
+allowed_probe literal-key 'func edit4() { var q = item("x"); q["svce"] = "Other" }' "a key named by a string literal"
 allowed_probe limit-all-var 'func peek5() -> [String: Any] { [kSecMatchLimit as String: kSecMatchLimitOne, kSecMatchLimit as String: 10] }' "a second match limit"
 # a second Security importer in the app's own UI module (a file there is compiled into the app and linted like any other:
 # the list of compiled files holds the UI module's, the voice module's and the vendored cl_ui's files)
