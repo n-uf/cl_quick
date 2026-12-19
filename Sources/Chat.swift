@@ -539,6 +539,14 @@ final class QuickChatModel: ObservableObject {
     private var keyNoteNext: QuickChatKeyNote?
     /// The running `claude` is on the key: it has no plan numbers to ask for or keep, and no account it reports.
     private var processKeyed = false
+    /// Which key (APIKeys.epoch) the running key run was started with: what it reports (a refusal, a cost) belongs to that key
+    /// only, never to one added since.
+    private var processKeyEpoch = 0
+    /// The running key run is still on the profile's current key.
+    private var processKeyCurrent: Bool {
+        guard processKeyed, let t = target else { return false }
+        return keys.has(t.profileID) && keys.epoch(t.profileID) == processKeyEpoch
+    }
     /// What the running key run has cost so far, so each answer adds only its own part (APIKeyCost).
     private var keyCost = APIKeyCost()
 
@@ -554,10 +562,10 @@ final class QuickChatModel: ObservableObject {
     /// A key was added, replaced or removed (Settings): the chat looks again at what it may use. A key that is gone is no
     /// longer in the running `claude` once it is idle.
     func keysChanged() {
-        if onKey, let t = target, !keys.has(t.profileID) {
-            onKey = false
-            if processKeyed, !busy { closeProcess() }
-        }
+        if onKey, let t = target, !keys.has(t.profileID) { onKey = false }
+        // a key that was replaced or removed is not in an idle key run's environment any more: it goes (a busy one finishes its
+        // answer, and what it reports is dropped: processKeyCurrent); the next message starts one on the key as it is now
+        if processKeyed, !processKeyCurrent, !busy { closeProcess() }
         objectWillChange.send()
         pumpQueue()
     }
@@ -1595,7 +1603,7 @@ final class QuickChatModel: ObservableObject {
     private func keyFor(_ path: String, _ target: QuickChatTarget, onKey: Bool = false) -> String {
         QuickChatCommand.processKey(claude: path, configDir: target.configDir, workFolder: target.workFolder,
                                     account: AccountBook.processAccount(target.account) ?? target.email ?? "", web: web, instructions: instructions,
-                                    onKey: onKey)
+                                    onKey: onKey, keyEpoch: keys.epoch(target.profileID))
     }
 
     /// A new `claude` for the target, asked at once for the account's models and limits (nothing goes to a model). One on the
@@ -1625,6 +1633,7 @@ final class QuickChatModel: ObservableObject {
         do { try p.start() } catch { return "Claude Code couldn't start: \(error.localizedDescription)" }
         process = p
         processKeyed = keyed
+        processKeyEpoch = keyed ? keys.epoch(target.profileID) : 0
         keyCost.reset()
         p.initialize()          // the account's models, for the model and thinking bars (nothing goes to a model)
         if !keyed { p.getUsage() }            // its limits now, before anything is asked
@@ -1698,7 +1707,8 @@ final class QuickChatModel: ObservableObject {
             // answer on the plan costs is not counted: it costs nothing here)
             guard processKeyed, let t = target else { return }
             let part = keyCost.added(by: total)
-            if part > 0 { keys.addSpent(part, profile: t.profileID) }
+            // (a run started with a key that has since been replaced or removed spent that key's credit: not counted on the new one)
+            if part > 0, processKeyCurrent { keys.addSpent(part, profile: t.profileID) }
             return
         case .limit where processKeyed:
             return          // a key has none of the plan's limits
@@ -1810,7 +1820,7 @@ final class QuickChatModel: ObservableObject {
                     return
                 }
                 if case .keyFailed? = turns[i].problem, let t = target {
-                    keys.setStatus(.failed, profile: t.profileID)
+                    if processKeyCurrent { keys.setStatus(.failed, profile: t.profileID) }      // never a new key's: the old one failed
                     // the key is in this `claude`'s environment: a new one reads the key as Settings has it after it is put right.
                     // The chat is off the key until then (Try again goes by the setting again; a full plan then stops it as usual)
                     onKey = false
@@ -1820,7 +1830,7 @@ final class QuickChatModel: ObservableObject {
                 if turns[i].answer.isEmpty { turns[i].answer = text }
                 turns[i].phase = .done
                 if let t = target, let u = numbersOwner { authResult(t.profileID, u, false) }      // it signed in fine
-                if processKeyed, let t = target { keys.setStatus(.works, profile: t.profileID) }      // the key was accepted
+                if processKeyCurrent, let t = target { keys.setStatus(.works, profile: t.profileID) }      // the key was accepted
             }
             if process?.getUsage() != nil { usageAsked = Date() }    // the limits after this answer (rate_limit_event stays as the fallback)
             // the chat may have ended meanwhile (reporting the level can refresh the profile): nothing more to draw

@@ -18,8 +18,8 @@ import SwiftUI
     let sample = "sk-ant-api03-SAMPLEONLYnotarealkeyDONOTUSE0123abcd"
 
     /// A chat on the stand-in with a key of its own store and a "Use it" setting; the key's run follows `keymode`.
-    func chat(_ name: String, use: APIKeyUse, key: Bool = true, mode: String = "limit2", keymode: String = "ok") -> (c: ImageFixChat, keys: APIKeys) {
-        let c = imageFixChat(name, conf: "keymode=\(keymode)\n", mode: mode)
+    func chat(_ name: String, use: APIKeyUse, key: Bool = true, mode: String = "limit2", keymode: String = "ok", extra: String = "") -> (c: ImageFixChat, keys: APIKeys) {
+        let c = imageFixChat(name, conf: "keymode=\(keymode)\n\(extra)", mode: mode)
         let keys = APIKeys(store: MemoryAPIKeyStore())
         if key { keys.add(sample, profile: name) }
         c.m.keys = keys
@@ -129,6 +129,53 @@ import SwiftUI
         ck("…and the next goes on in the same process, with no second note", m.turns[1].onKey && m.turns[1].keyNote == nil && c.pid == pid && count(recorded(c), "ENV KEY=\(sample)") == 1)
         ck("…the cost of both is counted, as the process's total grows", abs(keys.spent("key-always", now: dec) - 0.025) < 1e-9, "\(keys.spent("key-always", now: dec))")
         cleanup((c, keys))
+    }
+
+    // ── a key replaced or removed in the middle of a chat: the old key's run is not used any more ──
+    do {
+        let (c, keys) = chat("key-replace", use: .always, mode: "ok"), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        let pid1 = c.pid
+        ck("(set-up) the chat is on the first key", m.onKey && count(recorded(c), "ENV KEY=\(sample)") == 1 && m.turns[0].phase == .done)
+        let newKey = "sk-ant-api03-REPLACEDSAMPLEnotarealkey00000wxyz"
+        keys.add(newKey, profile: "key-replace")
+        m.keysChanged()
+        ask(c, "second question", until: settled(m, 2))
+        ck("a replaced key: the next message runs on the new key, in a new process", m.turns[1].phase == .done && c.pid != pid1
+           && count(recorded(c), "ENV KEY=\(newKey)") == 1 && !recorded(c).contains("SAMPLEONLY"), recorded(c))
+        ck("…and the chat so far goes along to it, as it does when a chat moves onto the key",
+           (c.lines.last ?? "").contains("This chat moved") && (c.lines.last ?? "").contains("first question") && (c.lines.last ?? "").contains("Answer 1"))
+        ck("…its cost is the new run's, counted on the new key", abs(keys.spent("key-replace", now: dec) - 0.0125) < 1e-9, "\(keys.spent("key-replace", now: dec))")
+        // removed: an idle key run goes, and the chat is on the plan again
+        let pid2 = c.pid
+        keys.remove(profile: "key-replace")
+        m.keysChanged()
+        ck("a removed key: the chat is off the key", !m.onKey && !m.canUseKey)
+        ask(c, "third question", until: { m.turns.count == 3 && m.turns[2].phase != .waiting && m.turns[2].phase != .streaming })
+        ck("…and its next message runs without it, in another process", c.pid != pid2 && count(recorded(c), "ENV KEY=<unset>") == 1 && !recorded(c).contains("REPLACEDSAMPLE"), recorded(c))
+        cleanup((c, keys))
+        // a run that is answering when the key is replaced: what it reports belongs to the old key and is dropped
+        let (d, dkeys) = chat("key-replace-busy", use: .always, mode: "ok", keymode: "ok", extra: "answerdelay=1.5\n"), dm = d.m
+        dm.field = "slow one"; dm.send()
+        spinUntil(10) { dm.turns.count == 1 && dm.turns[0].busy && d.lines.count == 1 }
+        ck("(set-up) the key run is answering", dm.turns.count == 1 && dm.turns[0].busy)
+        dkeys.add("sk-ant-api03-REPLACEDSAMPLEnotarealkey00000wxyz", profile: "key-replace-busy")
+        dm.keysChanged()
+        spinUntil(40, settled(dm, 1))
+        ck("a replaced key while a run answers: it finishes, and its spend and its being accepted are not put on the new key",
+           dm.turns[0].phase == .done && dkeys.spent("key-replace-busy", now: dec) == 0 && dkeys.status("key-replace-busy") == .notChecked,
+           "\(dm.turns[0].phase) \(dkeys.spent("key-replace-busy", now: dec)) \(dkeys.status("key-replace-busy"))")
+        cleanup((d, dkeys))
+        // …and an old run's refusal is not the new key's
+        let (e, ekeys) = chat("key-replace-bad", use: .always, mode: "ok", keymode: "invalid", extra: "answerdelay=1.5\n"), em = e.m
+        em.field = "slow one"; em.send()
+        spinUntil(10) { em.turns.count == 1 && em.turns[0].busy && e.lines.count == 1 }
+        ekeys.add("sk-ant-api03-REPLACEDSAMPLEnotarealkey00000wxyz", profile: "key-replace-bad")
+        em.keysChanged()
+        spinUntil(40) { em.turns.count == 1 && em.turns[0].phase == .failed }
+        ck("a refusal from the old key's run leaves the new key's status alone", ekeys.status("key-replace-bad") == .notChecked && ekeys.has("key-replace-bad"),
+           "\(ekeys.status("key-replace-bad"))")
+        cleanup((e, ekeys))
     }
 
     // ── a key Claude Code doesn't accept: said plainly, the status says so, nothing about signing in ──

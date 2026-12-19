@@ -39,7 +39,16 @@ func apiKeyChecks() {
         ck("two profiles keep two keys", keys.secret("main") == sample && keys.mask("work") == "sk-ant-…9999")
         keys.add("sk-ant-api03-REPLACEDSAMPLEnotarealkey00000wxyz", profile: "main")
         ck("a replaced key is the new one", keys.mask("main") == "sk-ant-…wxyz" && keys.secret("main")?.hasSuffix("wxyz") == true)
+        ck("every add or replace puts the profile's key epoch up, and not another profile's", keys.epoch("main") == 2 && keys.epoch("work") == 1 && keys.epoch("none") == 0,
+           "\(keys.epoch("main")) \(keys.epoch("work"))")
+        ck("a refused paste doesn't change the epoch", { _ = keys.add("nope", profile: "main"); return keys.epoch("main") == 2 }())
+        ck("a run on the key is keyed on its epoch: another key is another process, the same key the same",
+           QuickChatCommand.processKey(claude: "c", configDir: "d", workFolder: "w", account: "a", web: false, instructions: "", onKey: true, keyEpoch: 1)
+           != QuickChatCommand.processKey(claude: "c", configDir: "d", workFolder: "w", account: "a", web: false, instructions: "", onKey: true, keyEpoch: 2)
+           && QuickChatCommand.processKey(claude: "c", configDir: "d", workFolder: "w", account: "a", web: false, instructions: "", onKey: true, keyEpoch: 2)
+           == QuickChatCommand.processKey(claude: "c", configDir: "d", workFolder: "w", account: "a", web: false, instructions: "", onKey: true, keyEpoch: 2))
         keys.remove(profile: "main")
+        ck("a removal puts the epoch up too", keys.epoch("main") == 3)
         ck("a removed key is gone, and the other stays", !keys.has("main") && keys.secret("main") == nil && store.read(profile: "main") == nil && keys.has("work"))
         // nothing the app keeps holds the key: the ledger is the only thing written, and it never has the text
         keys.add(sample, profile: "main")

@@ -621,8 +621,9 @@ struct QuickChatCommand: Equatable {
     /// trimmed text, so blanks around it make no other chat). The model and thinking aren't part of it: they are changed
     /// in the running one. The text comes last, so no part of it can run into another.
     static func processKey(claude: String, configDir: String, workFolder: String, account: String, web: Bool,
-                           instructions: String, onKey: Bool = false) -> String {
-        [claude, configDir, workFolder, account, web ? "web" : "noweb", onKey ? "key" : "plan",
+                           instructions: String, onKey: Bool = false, keyEpoch: Int = 0) -> String {
+        // (a run on the key is keyed on which key: a replaced or removed key is another `claude`, APIKeys.epoch)
+        [claude, configDir, workFolder, account, web ? "web" : "noweb", onKey ? "key\(keyEpoch)" : "plan",
          QuickChatInstructions.trimmed(instructions)].joined(separator: "|")
     }
 

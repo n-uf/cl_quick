@@ -164,6 +164,12 @@ final class APIKeys: ObservableObject {
     func has(_ profile: String) -> Bool { masks[profile] != nil }
     func mask(_ profile: String) -> String? { masks[profile] }
 
+    /// Goes up every time the profile's key is added, replaced or removed: a `claude` that was started with an earlier key is
+    /// not the one for this key (it is part of what a chat's process is keyed on, and a late answer or cost from the old
+    /// run is never put on the new key).
+    private var epochs: [String: Int] = [:]
+    func epoch(_ profile: String) -> Int { epochs[profile] ?? 0 }
+
     enum AddResult: Equatable { case added, notAKey, couldNotKeep }
 
     /// Keeps a pasted key for the profile (replacing any): its status starts over, and the amounts counted for the old
@@ -172,6 +178,7 @@ final class APIKeys: ObservableObject {
     func add(_ pasted: String, profile: String) -> AddResult {
         guard let key = APIKeyText.clean(pasted) else { return .notAKey }
         guard store.save(key, profile: profile) else { return .couldNotKeep }
+        epochs[profile, default: 0] += 1
         masks[profile] = APIKeyText.mask(key)
         ledger.clear(profile: profile)
         persist(ledger)
@@ -181,6 +188,7 @@ final class APIKeys: ObservableObject {
     /// Deletes the profile's key, what was counted for it and what was known of it.
     func remove(profile: String) {
         store.remove(profile: profile)
+        epochs[profile, default: 0] += 1
         masks[profile] = nil
         ledger.clear(profile: profile)
         persist(ledger)
