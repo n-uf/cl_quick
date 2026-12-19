@@ -35,11 +35,42 @@ done
 # names are not in this list.
 keychain_names=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecItem' 'SecKeychain' 'kSecClass' 'import Security')
 token_names=('credentials.json' 'claudeAiOauth' 'accessToken' 'access_token' 'refreshToken' 'refresh_token')
-# one file's part of the lint (a function, so the self-checks below can run it on probe files)
+# The one exception (the API key, 2026-12): Sources/APIKeyStore.swift may touch the Keychain, for cl_quick's own entry and
+# nothing else: a generic password with the service "cl_quick API key", one per profile, found by its exact service and account.
+# It may name the five calls below and must name that service; it may not hold the security tool, a search of the Keychain
+# (kSecMatchLimitAll, SecKeychain…), another kind of item, another service, Claude Code's own item or any token's name. Every
+# other file keeps the full lint above (no Keychain name at all), so a second file that imports Security fails it.
+keychain_file=APIKeyStore.swift
+keychain_service='cl_quick API key'
+keychain_allowed=('import Security' 'SecItemAdd' 'SecItemCopyMatching' 'SecItemUpdate' 'SecItemDelete' 'kSecClassGenericPassword')
+keychain_forbidden=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecKeychain' 'kSecMatchLimitAll' 'Claude Code-credentials')
+# the allowed file's part of the lint (a function too: the probes below run it on altered copies)
+lint_keychain_file() {
+  local f="$1" args=() p hit bad
+  grep -qF "static let service = \"$keychain_service\"" "$f" || fail "$f doesn't name its one service, \"$keychain_service\""
+  for p in "${keychain_forbidden[@]}" "${token_names[@]}"; do args+=(-e "$p"); done
+  hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
+  [ -z "$hit" ] || fail "$f holds what even the Keychain file may not: $hit"
+  # only the four calls and the generic password class; no other kind of item (internet password, key, certificate, identity)
+  bad="$(grep -o -w -E 'SecItem[A-Za-z]*' "$f" | grep -v -x -E 'SecItemAdd|SecItemCopyMatching|SecItemUpdate|SecItemDelete' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f calls a Keychain function beyond the four it may: $bad"
+  bad="$(grep -o -w -E 'kSecClass[A-Za-z]*' "$f" | grep -v -x -E 'kSecClass|kSecClassGenericPassword' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f asks for another kind of Keychain item: $bad"
+  # the service is only ever its constant: no other service named in a query
+  bad="$(grep -n 'kSecAttrService' "$f" | grep -v -F 'kSecAttrService as String: Self.service' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f asks for a service other than its own: $bad"
+  return 0
+}
+# one file's part of the lint (a function, so the self-checks below can run it on probe files); `allowed`: it is the one file
+# that may touch the Keychain (only the real Sources/APIKeyStore.swift, or the probes that stand in for it)
 lint_file() {
-  local f="$1" args=() p hit
+  local f="$1" allowed="${2:-}" args=() p hit
   [ "$(basename "$f")" = Keychain.swift ] && fail "$f is compiled into cl_quick"
   [ "$(basename "$f")" = DiscoveryApp.swift ] && fail "$f is compiled into cl_quick"
+  if [ "$allowed" = allowed ]; then
+    lint_keychain_file "$f"
+    return 0
+  fi
   for p in "${keychain_names[@]}"; do args+=(-e "$p"); done
   hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
   [ -z "$hit" ] || fail "$f names the Keychain: $hit"
@@ -56,10 +87,17 @@ for m in Core Run Auth Privacy MenuRows; do
   while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(module_sources $m)
   [ "$n" -gt 0 ] || fail "the vendored kit's $m yields no source files (the lint would read nothing of it)"
 done
+keychain_seen=0
 for f in "${compiled[@]}"; do
   lintn=$((lintn + 1))
-  lint_file "$f"
+  if [ "$f" = "$repo/Sources/$keychain_file" ]; then keychain_seen=1; lint_file "$f" allowed; else lint_file "$f"; fi
 done
+lintn=$((lintn + 1))
+[ "$keychain_seen" = 1 ] || fail "Sources/$keychain_file (the one file that may touch the Keychain) is not among the compiled files"
+# only that file and main.swift (which installs it for the app) name its class: no check and no other file reaches it
+lintn=$((lintn + 1))
+hit="$(grep -l -F 'KeychainAPIKeyStore' "$repo"/Sources/*.swift "$here"/*.swift "$here"/*/*.swift 2>/dev/null | grep -v -E "/(Sources/$keychain_file|Sources/main.swift)\$" || true)"
+[ -z "$hit" ] || fail "KeychainAPIKeyStore is named outside APIKeyStore.swift and main.swift (a check must never reach the real Keychain): $hit"
 # the lint still fails on each of its patterns: one probe file (a neutral name) per pattern, holding that pattern alone; and
 # on the old reader's file names (the kit no longer has Keychain.swift or DiscoveryApp.swift)
 probe="$out/lint-probe"; rm -rf "$probe"; mkdir -p "$probe"
@@ -80,6 +118,41 @@ done
 printf 'let x = "nothing here"\n' > "$probe/clean.swift"
 lintn=$((lintn + 1))
 [ -z "$(lint_file "$probe/clean.swift" 2>&1)" ] || fail "the lint fails a file that holds none of its patterns"
+# the one exception, proved the same way. The real file passes as the allowed file; the same text under any other claim (a
+# second file) fails the full lint; and the allowed file, with one more line each, still fails for: another service, Claude
+# Code's own item, a search of the whole Keychain, the security tool, the old Keychain API, another kind of item, another
+# call, a token's name; and without its service it fails too
+real="$repo/Sources/$keychain_file"
+cp "$real" "$probe/APIKeyStore.swift"
+lintn=$((lintn + 1))
+[ -z "$(lint_file "$probe/APIKeyStore.swift" allowed 2>&1)" ] || fail "the lint fails the real Keychain file: $(lint_file "$probe/APIKeyStore.swift" allowed 2>&1 | head -2)"
+cp "$real" "$probe/SecondFile.swift"
+lintn=$((lintn + 1))
+[ -n "$(lint_file "$probe/SecondFile.swift" 2>&1)" ] || fail "the lint would not catch a second file importing Security (the allowed file's text under another name)"
+printf 'import Security\n' > "$probe/Second2.swift"
+lintn=$((lintn + 1))
+[ -n "$(lint_file "$probe/Second2.swift" 2>&1)" ] || fail "the lint would not catch a second file that only imports Security"
+printf 'let x = SecItemCopyMatching\n' > "$probe/Second3.swift"
+lintn=$((lintn + 1))
+[ -n "$(lint_file "$probe/Second3.swift" 2>&1)" ] || fail "the lint would not catch a second file calling SecItemCopyMatching"
+# (a probe of the allowed file: its text and one more line)
+allowed_probe() { # name, extra line
+  { cat "$real"; printf '\n%s\n' "$2"; } > "$probe/$1.swift"
+  lintn=$((lintn + 1))
+  [ -n "$(lint_file "$probe/$1.swift" allowed 2>&1)" ] || fail "the lint would not catch the allowed file: $3"
+}
+allowed_probe other-service 'let more = [kSecAttrService as String: "Some Other Tool"]' "reading another service"
+allowed_probe claude-item 'let more = "Claude Code-credentials"' "naming Claude Code's own item"
+allowed_probe match-all 'let more = [kSecMatchLimit as String: kSecMatchLimitAll]' "searching with kSecMatchLimitAll"
+allowed_probe security-tool 'let more = "/usr/bin/security"' "naming the security tool"
+allowed_probe find-password 'let more = "find-generic-password"' "naming find-generic-password"
+allowed_probe old-api 'let more = SecKeychainCopyDefault' "using the old Keychain API"
+allowed_probe internet-item 'let more = kSecClassInternetPassword' "asking for another kind of item"
+allowed_probe other-call 'let more = SecItemCopyAll' "calling another Keychain function"
+allowed_probe token-name 'let more = "claudeAiOauth"' "naming a sign-in's token"
+printf 'import Security\nimport Foundation\n' > "$probe/noservice.swift"
+lintn=$((lintn + 1))
+[ -n "$(lint_file "$probe/noservice.swift" allowed 2>&1)" ] || fail "the lint would not catch an allowed file with no service of its own"
 rm -rf "$probe"
 lintn=$((lintn + 1))
 grep -q -- '-framework Security' "$repo/build.sh" && fail "build.sh links the Security framework"
@@ -90,8 +163,10 @@ grep -n -E 'stored: *[A-Za-z]|\.stored *=|systemWithKeychain|KeychainSignInReade
 app="$repo/build/cl_quick.app/Contents/MacOS/cl_quick"
 if [ -x "$app" ]; then
   lintn=$((lintn + 3))
-  otool -L "$app" | grep -q 'Security.framework' && fail "the app links Security.framework"
-  nm -u "$app" | grep -q -E '_Sec[A-Z]' && fail "the app calls the Security API: $(nm -u "$app" | grep -E '_Sec[A-Z]' | head -3)"
+  # the Security framework is linked (the one file imports it) but only its four item calls are used
+  extra="$(nm -u "$app" | grep -E '_Sec[A-Z]' | grep -v -E '_SecItem(Add|CopyMatching|Update|Delete)$' | head -3 || true)"
+  [ -z "$extra" ] || fail "the app calls the Security API beyond its four item calls: $extra"
+  nm -u "$app" | grep -q -E '_SecKeychain' && fail "the app calls the old Keychain API"
   strings "$app" | grep -q -E '/usr/bin/security|find-generic-password' && fail "the app holds the security tool's path or command"
 else
   echo "note: no built app at $app (./build.sh --no-install): its part of the lint skipped"
