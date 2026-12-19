@@ -869,7 +869,7 @@ struct ProfilePage: View {
                 case .couldNotKeep: keyProblem = APIKeyWords.couldNotKeep
                 }
             },
-            removeKey: { keys.remove(profile: profile.id); keyProblem = nil },
+            removeKey: { keyProblem = keys.remove(profile: profile.id) ? nil : APIKeyWords.couldNotRemove },
             setKeyUse: { use in var p = profile; p.apiKeyUse = use.use; store.update(p) },
             remove: { confirmRemove() })
     }
@@ -926,12 +926,16 @@ struct ProfilePage: View {
         switcher.drop(profile.id)
         switcher.stop(folder: profile.path)          // a sign-in of the signed-out folder too
         WaitingModel.shared.turnOff(profile.id)          // Waiting on you first (it is queued before the profile list changes); another profile on the same folder keeps its own
-        APIKeys.shared.remove(profile: profile.id)          // the profile's API key goes with it (cl_quick's own Keychain entry)
+        let keyGone = APIKeys.shared.remove(profile: profile.id)          // the profile's API key goes with it (cl_quick's own Keychain entry)
         store.remove(profile.id)
         QuickChat.shared.refresh()          // a chat on the removed profile ends with its claude
         state.signingIn.remove(profile.path)
         if state.settings.defaultProfile == profile.id { state.settings.defaultProfile = nil; state.save() }
         state.page = .general
+        if !keyGone {          // the profile is gone, its card with it: the key that stayed is said plainly
+            let b = NSAlert(); b.messageText = APIKeyWords.couldNotRemove
+            b.informativeText = APIKeyWords.leftInKeychain(profile: profile.name); b.runModal()
+        }
     }
 }
 
@@ -1399,13 +1403,15 @@ struct GeneralPage: View {
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         // the API keys first: cl_quick's own Keychain entries, one per profile, by their exact names (nothing else is touched)
-        for p in store.profiles { APIKeys.shared.remove(profile: p.id) }
+        let keysStayed = APIKeys.shared.removeAll(store.profiles.map { $0.id })
         QuickChat.shared.closeForRemoval()
         state.dataRemoved()         // the custom instructions go with the rest (the window's own copy, never saved again)
         try? SMAppService.mainApp.unregister()
         let failed = Files.remove(store.profiles)
-        if !failed.isEmpty {
-            let b = NSAlert(); b.messageText = "Some of it couldn't be moved"; b.informativeText = failed.joined(separator: "\n"); b.runModal()
+        let stayed = store.profiles.filter { keysStayed.contains($0.id) }.map { APIKeyWords.couldNotRemove(profile: $0.name) }
+        if !failed.isEmpty || !stayed.isEmpty {
+            let b = NSAlert(); b.messageText = stayed.isEmpty ? "Some of it couldn't be moved" : "Some of it couldn't be removed"
+            b.informativeText = (failed + stayed).joined(separator: "\n"); b.runModal()
         }
         NSApp.terminate(nil)
     }
@@ -1543,7 +1549,7 @@ enum SettingsRender {
         switch page {
         case "profile", "accounts":
             view = profile(main)
-        case "api-key", "api-key-set", "api-key-failed", "api-key-refused", "api-key-always":
+        case "api-key", "api-key-set", "api-key-failed", "api-key-refused", "api-key-always", "api-key-remove-failed":
             // the API key card under Accounts (the key is a made-up sample; the card never has more than its stand-in):
             // none yet, one added and not yet used, one that works (spent this month), one that didn't, a paste that wasn't a key
             let mask = "sk-ant-…4f2a"
@@ -1553,6 +1559,9 @@ enum SettingsRender {
             case "api-key-refused": value = QCAPIKeyValue(profile: "Main", mask: nil, problem: APIKeyWords.notAKey)
             case "api-key-set": value = QCAPIKeyValue(profile: "Main", mask: mask, status: .works, use: .whenFull, spent: APIKeyWords.money(12.4))
             case "api-key-always": value = QCAPIKeyValue(profile: "Main", mask: mask, status: .notChecked, use: .always, spent: APIKeyWords.money(0))
+            case "api-key-remove-failed":
+                // Remove was clicked and the Keychain wouldn't delete the key: it is still there, and the card says so
+                value = QCAPIKeyValue(profile: "Main", mask: mask, status: .works, use: .whenFull, spent: APIKeyWords.money(12.4), problem: APIKeyWords.couldNotRemove)
             default: value = QCAPIKeyValue(profile: "Main", mask: mask, status: .failed, use: .never, spent: APIKeyWords.money(3.5))
             }
             view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex], isDefault: true, apiKey: value))

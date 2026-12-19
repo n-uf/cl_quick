@@ -557,14 +557,16 @@ if #available(macOS 14, *) {
     // didn't work; the last two at the window's least width): each draws, and the card makes the page taller than the page
     // without it (the window scrolls, as General's long pages do; the 666 pt rule above is for the page without a key's card)
     var keyHeights: [String: CGFloat] = [:]
-    for page in ["api-key", "api-key-refused", "api-key-set", "api-key-always", "api-key-failed", "api-key-set-narrow", "api-key-failed-narrow"] {
+    for page in ["api-key", "api-key-refused", "api-key-set", "api-key-always", "api-key-failed", "api-key-set-narrow", "api-key-failed-narrow", "api-key-remove-failed"] {
         let path = dir.appendingPathComponent(page + ".png").path
         MainActor.assumeIsolated { SettingsRender.write(to: path, page: page) }
         if let rep = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) { keyHeights[page] = CGFloat(rep.pixelsHigh) / 2 }
     }
     check("api key card: every state draws, and is taller than the page without it (an empty card is the shortest)",
-          keyHeights.count == 7 && keyHeights.values.allSatisfy { $0 > (heights["profile"] ?? .infinity) }
+          keyHeights.count == 8 && keyHeights.values.allSatisfy { $0 > (heights["profile"] ?? .infinity) }
           && keyHeights["api-key"] ?? .infinity <= keyHeights["api-key-set"] ?? 0, "\(keyHeights) \(heights["profile"] ?? 0)")
+    check("api key card: a key that couldn't be removed says so, on a line of its own, so its page is taller than the same page without it",
+          (keyHeights["api-key-remove-failed"] ?? 0) > (keyHeights["api-key-set"] ?? .infinity), "\(keyHeights["api-key-remove-failed"] ?? 0) \(keyHeights["api-key-set"] ?? 0)")
     print("NOTE heights with the API key card (pt): \(keyHeights.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
     try? FileManager.default.removeItem(at: dir)
 }

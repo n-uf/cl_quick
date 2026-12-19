@@ -526,7 +526,8 @@ cl_quick's data to the Trash.
   Keychain and never reads Claude Code's own items). It is read only to start a chat that runs on it, and goes to that
   `claude` as its one extra environment variable, never as an argument, a file, a log or a message. What is written to cl_quick's
   folder is `api-spend.json`: per profile, whether the key worked and what its chats cost each month (amounts only, the
-  last 12 months). Removing the key, removing its profile, and Remove… (which says so) delete its Keychain entry.
+  last 12 months). Removing the key, removing its profile, and Remove… (which says so) delete its Keychain entry; a delete the Keychain refuses leaves the key in place, and the card (or that alert) says
+  "The key couldn't be removed from the Keychain."
 - Chats: nothing. Claude Code runs with `--no-session-persistence`, so it writes no transcript, and a chat is never
   resumed. Checked on a signed-in folder (Claude Code 2.1.318): no file names the chat's session id or work folder, and
   no folder for it appears under `projects/`. Claude Code's built-in AGENTS.md plugin would note the session's id in

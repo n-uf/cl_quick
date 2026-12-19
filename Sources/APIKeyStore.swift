@@ -52,7 +52,9 @@ final class KeychainAPIKeyStore: APIKeyStoring {
         return (attrs[kSecAttrComment as String] as? String) ?? (APIKeyText.prefix + "…")
     }
 
-    func remove(profile: String) {
-        _ = SecItemDelete(item(profile) as CFDictionary)
+    /// Gone when it is deleted or was never there; anything else (the Keychain refused) is a key that is still kept.
+    func remove(profile: String) -> Bool {
+        let status = SecItemDelete(item(profile) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

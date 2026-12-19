@@ -36,8 +36,8 @@ protocol APIKeyStoring: AnyObject {
     func read(profile: String) -> String?
     /// The masked stand-in of the profile's key ("sk-ant-…4f2a"), without reading the key; nil: there is none.
     func masked(profile: String) -> String?
-    /// Deletes the profile's key. Nothing when there is none.
-    func remove(profile: String)
+    /// Deletes the profile's key. True when it is gone: deleted, or there was none. False when the Keychain refused.
+    func remove(profile: String) -> Bool
 }
 
 /// The stand-in store: keys in memory, never anywhere else.
@@ -60,7 +60,19 @@ final class MemoryAPIKeyStore: APIKeyStoring {
         return keys[profile]
     }
     func masked(profile: String) -> String? { note("masked", profile); lock.lock(); defer { lock.unlock() }; return keys[profile].map(APIKeyText.mask) }
-    func remove(profile: String) { note("remove", profile); lock.lock(); keys[profile] = nil; lock.unlock() }
+    /// A check sets this to make every removal fail, as a Keychain that refuses to delete does: the key stays.
+    var refusesRemoval: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return refuses }
+        set { lock.lock(); refuses = newValue; lock.unlock() }
+    }
+    private var refuses = false
+    func remove(profile: String) -> Bool {
+        note("remove", profile)
+        lock.lock(); defer { lock.unlock() }
+        if refuses { return false }
+        keys[profile] = nil
+        return true
+    }
 }
 
 enum APIKeyText {
@@ -87,6 +99,14 @@ enum APIKeyWords {
     static func menuLine(_ usd: Double) -> String { "API key · \(money(usd)) this month" }
     static let notAKey = "That doesn't look like a Console API key. It starts with sk-ant-."
     static let couldNotKeep = "The key couldn't be kept in the Keychain."
+    /// A delete the Keychain refused: the key is still there, and the card says so.
+    static let couldNotRemove = "The key couldn't be removed from the Keychain."
+    /// The same, for a profile that is being removed (its card is gone): where the key is, so it can be deleted by hand.
+    static func leftInKeychain(profile: String) -> String {
+        "The key of \(profile) is still in the Keychain, under the name \"cl_quick API key\". You can delete it there."
+    }
+    /// Remove cl_quick data's line for a key that stayed.
+    static func couldNotRemove(profile: String) -> String { "The API key of \(profile) couldn't be removed from the Keychain." }
     static let tag = "API key"
     /// The footer's last piece on an answer that ran on the key.
     static let footer = "API key"
@@ -196,14 +216,20 @@ final class APIKeys: ObservableObject {
         return .added
     }
 
-    /// Deletes the profile's key, what was counted for it and what was known of it.
-    func remove(profile: String) {
-        store.remove(profile: profile)
+    /// Deletes the profile's key, what was counted for it and what was known of it. False when the Keychain wouldn't delete
+    /// it: the key is still there, so its stand-in, its status and its amounts stay as they were (nothing says it is gone).
+    @discardableResult
+    func remove(profile: String) -> Bool {
+        guard store.remove(profile: profile) else { return false }
         epochs[profile, default: 0] += 1
         masks[profile] = nil
         ledger.clear(profile: profile)
         persist(ledger)
+        return true
     }
+
+    /// Deletes the keys of several profiles; the ids of those whose key couldn't be deleted.
+    func removeAll(_ profiles: [String]) -> [String] { profiles.filter { !remove(profile: $0) } }
 
     /// The key itself, for a run that is allowed to use it. Nothing else calls this.
     /// Reads the key off the main thread (the Keychain may stop to ask, and the main thread draws the chat), and tells `done`

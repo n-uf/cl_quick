@@ -119,6 +119,10 @@ public struct QCAPIKeyCard: View {
                     Text(mask).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(face.text)
                     Text(value.status.words).font(.system(size: 11)).foregroundStyle(value.status == .failed ? face.caution : face.muted)
                         .fixedSize(horizontal: false, vertical: true)
+                    // what went wrong with the last Remove (the key is still kept)
+                    if let p = value.problem {
+                        Text(p).font(.system(size: 11)).foregroundStyle(face.caution).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 Button("Remove", action: remove).buttonStyle(.sentenceKey())

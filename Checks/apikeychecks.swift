@@ -58,6 +58,25 @@ func apiKeyChecks() {
         keys.remove(profile: "main")
         ck("a removal puts the epoch up too", keys.epoch("main") == 3)
         ck("a removed key is gone, and the other stays", !keys.has("main") && secret(keys, "main") == nil && store.read(profile: "main") == nil && keys.has("work"))
+        ck("removing a key that isn't there is a success (nothing to delete)", keys.remove(profile: "main"))
+        // a Keychain that refuses to delete: the key is still there, so the stand-in, the status and the amounts stay, and it is said
+        keys.add(sample, profile: "main")
+        keys.addSpent(0.5, profile: "main", now: Date(timeIntervalSince1970: 1_797_336_000))
+        store.refusesRemoval = true
+        let epochBefore = keys.epoch("main")
+        ck("a delete the Keychain refuses: remove says it failed", keys.remove(profile: "main") == false)
+        ck("…and the key stays: its stand-in, its amounts, its epoch", keys.has("main") && keys.mask("main") == "sk-ant-…abcd"
+           && abs(keys.spent("main", now: Date(timeIntervalSince1970: 1_797_336_000)) - 0.5) < 1e-9 && keys.epoch("main") == epochBefore
+           && store.read(profile: "main") == sample)
+        keys.add(sample, profile: "other")
+        ck("Remove cl_quick data: the profiles whose key stayed are named, and their keys are still kept",
+           keys.removeAll(["main", "other"]) == ["main", "other"] && keys.has("main") && keys.has("other"))
+        ck("…its words say plainly what stayed",
+           APIKeyWords.couldNotRemove == "The key couldn't be removed from the Keychain."
+           && APIKeyWords.couldNotRemove(profile: "Work") == "The API key of Work couldn't be removed from the Keychain."
+           && APIKeyWords.leftInKeychain(profile: "Work").contains("still in the Keychain"))
+        store.refusesRemoval = false
+        ck("once the Keychain lets it go, it goes", keys.removeAll(["main", "other"]).isEmpty && !keys.has("main") && !keys.has("other"))
         // nothing the app keeps holds the key: the ledger is the only thing written, and it never has the text
         keys.add(sample, profile: "main")
         keys.addSpent(1.25, profile: "main", now: Date(timeIntervalSince1970: 1_797_336_000))
