@@ -32,15 +32,15 @@
 //                                       the muted line and Reopen cl_quick), noscreenaccess-onreopen, noscreenaccess-reopenchat (a chat under way),
 //                                       noscreenaccess-reopenfailed, noscreenaccess-checking, noscreenaccess-reopening, noscreenaccess-on (Verify
 //                                       found it on)
-//   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, api-key, api-key-refused,
-//                                       api-key-set, api-key-always, api-key-failed (the API key card), accounts-one,
+//   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, accounts-one,
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,
 //                                       accounts-timedout, accounts-declined, accounts-unverified, accounts-failed,
 //                                       accounts-again, accounts-stopped, accounts-signedout, accounts-signing,
 //                                       accounts-other, accounts-forget; Add an account…, no address: accounts-adding (the
 //                                       sign-in under way), accounts-added (a new account), accounts-back (one that was on
 //                                       standby), accounts-added-also (one in use on another profile too), accounts-same
-//                                       (the browser signed in as the account in use)), Add a profile (add, first, add-refused,
+//                                       (the browser signed in as the account in use)), a profile's API key card (api-key, api-key-refused,
+//                                       api-key-set, api-key-always, api-key-failed, api-key-remove-failed), Add a profile (add, first, add-refused,
 //                                       add-empty) and General (general, general-clash, general-off,
 //                                       general-recording, general-taken, general-nbsp (⌥Space and its note), general-kept
 //                                       (a ⌃Space kept from an older version, as Other…), general-fable, general-haiku,

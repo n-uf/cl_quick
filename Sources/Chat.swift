@@ -1568,9 +1568,10 @@ final class QuickChatModel: ObservableObject {
                 appliedModel = cmd.model
             }
             if cmd.effort != appliedEffort { process?.setThinking(cmd.effort); appliedEffort = cmd.effort }
-        } else if useKey, turns.count > 1 {
-            // the chat goes on with the key: the same chat, with its own instructions and web setting. The conversation lives
-            // only in a running `claude` and a key run is a new one, so the earlier turns go to it with this message
+        } else if useKey, turns.count > 1 || wasOnKey {
+            // the chat goes on with the key: the same chat, with its own instructions and web setting (also a chat with only
+            // this message so far, whose first answer the full limit refused). The conversation lives only in a running
+            // `claude` and a key run is a new one, so the earlier turns go to it with this message
             closeProcess()
             history = turns.dropLast().filter { ($0.phase == .done || $0.phase == .stopped) && !$0.answer.isEmpty }
             if let why = launch(cmd, key: key, target: target, keyed: true) { fail(.stopped(detail: why)); return }
@@ -1860,7 +1861,8 @@ final class QuickChatModel: ObservableObject {
                 if let t = target, let u = numbersOwner { authResult(t.profileID, u, false) }      // it signed in fine
                 if processKeyCurrent, let t = target { keys.setStatus(.works, profile: t.profileID) }      // the key was accepted
             }
-            if process?.getUsage() != nil { usageAsked = Date() }    // the limits after this answer (rate_limit_event stays as the fallback)
+            // the limits after this answer (rate_limit_event stays as the fallback); a run on the key has none of the plan's to ask
+            if !processKeyed, process?.getUsage() != nil { usageAsked = Date() }
             // the chat may have ended meanwhile (reporting the level can refresh the profile): nothing more to draw
             guard turns.indices.contains(i) else { return }
             scrollTick += 1

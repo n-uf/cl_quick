@@ -108,6 +108,24 @@ import SwiftUI
         cleanup((c, keys))
     }
 
+    // ── a chat with one message so far moves onto the key: it keeps its own instructions, not Settings' of now ──
+    do {
+        let (c, keys) = chat("key-oneturn", use: .whenFull, mode: "limit", extra: "delay=1.5\n"), m = c.m
+        var s = QuickChatSettings(); s.instructions = "CHATOWNWORDS answer in rhymes."
+        m.defaults = { s }
+        m.newChat()
+        m.field = "only question"; m.send()
+        spinUntil(20) { !c.pid.isEmpty }                                  // the chat's `claude` has started with its own instructions
+        s.instructions = "SETTINGSNEWWORDS answer in haiku."          // Settings change while the chat is open, before the refusal
+        spinUntil(40, settled(m, 1))
+        let r = recorded(c)
+        ck("a one-message chat whose plan answer was refused goes on with the key, in a new process",
+           m.turns.count == 1 && m.turns[0].phase == .done && m.turns[0].onKey && m.onKey && count(r, "ENV KEY=\(sample)") == 1, "\(m.turns.map(\.phase)) \(r)")
+        ck("…with the chat's own instructions, not the ones Settings has now", r.contains("CHATOWNWORDS") && !r.contains("SETTINGSNEWWORDS"), r)
+        ck("…and its instructions are still the chat's", m.instructions == "CHATOWNWORDS answer in rhymes.", m.instructions)
+        cleanup((c, keys))
+    }
+
     // ── "Use the API key" on a chat that has ended: it isn't lost, the new chat is on the key ──
     do {
         let (c, keys) = chat("key-ended", use: .never), m = c.m
@@ -158,6 +176,8 @@ import SwiftUI
         ask(c, "second question", until: settled(m, 2))
         ck("…and the next goes on in the same process, with no second note", m.turns[1].onKey && m.turns[1].keyNote == nil && c.pid == pid && count(recorded(c), "ENV KEY=\(sample)") == 1)
         ck("…and the second message didn't read the Keychain again", (keys.store as? MemoryAPIKeyStore)?.calls.filter { $0.0 == "read" }.count == 1)
+        let ctl = (try? String(contentsOfFile: c.argsFile + ".ctl", encoding: .utf8)) ?? ""
+        ck("…a run on the key is never asked for the plan's limits, at its start or after an answer", ctl.contains("CTRL initialize") && count(ctl, "CTRL get_usage") == 0, ctl)
         ck("…the cost of both is counted, as the process's total grows", abs(keys.spent("key-always", now: dec) - 0.025) < 1e-9, "\(keys.spent("key-always", now: dec))")
         cleanup((c, keys))
     }
