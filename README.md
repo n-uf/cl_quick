@@ -629,9 +629,14 @@ background refresh of old numbers against the stand-in `claude`: one at a time, 
 `claude auth login`: each outcome, a wrong account by id and by address and organisation, Stop and a new sign-in ending
 the login, the lock and the process guard, a folder that isn't ready; first its lint of the Keychain promise: cl_quick reads
 nothing from Claude Code's Keychain items or any sign-in, and the only Keychain item it touches is its own "cl_quick API key"
-entry, one per profile, asked for by its exact name (one file, `Sources/APIKeyStore.swift`, may; every other file that
-cl_quick or the kit compiles may name nothing of the Keychain, and the lint is proved on probe files that break each rule;
-no check binary has any Keychain code: every check uses an in-memory stand-in). `Checks/vendor.sh` runs cl_kit's own checks of the shared modules on the vendored copy cl_quick
+entry, one per profile, asked for by its exact name. One file, `Sources/APIKeyStore.swift`, may touch the Keychain, and
+the lint holds it to that: its one query is made by one function (`item(_:)`: the generic password class, the one service
+and the profile's account), every Keychain call takes a query made from it, a match limit is only ever "one", and it names
+no other service, kind of item, search or sign-in. Every other file that cl_quick compiles (its Sources, the kit's modules,
+`Modules/quick_ui`, `Modules/cl_speech` and the vendored cl_ui) may name nothing of the Keychain. The lint is proved on
+probe files that break each rule (a numeric match limit, a query with no service, one keyed only by its account, a second
+file importing Security). No check ever reaches the real Keychain: every check uses an in-memory stand-in, and only
+`main.swift` installs the real store, for the running app (the lint fails any other file that names it). `Checks/vendor.sh` runs cl_kit's own checks of the shared modules on the vendored copy cl_quick
 compiles. `scripts/vendor.sh --check` (every build runs it: a hash compare, no network) confirms each vendored copy, cl_kit and
 cl_ui, is exactly what its pin recorded, and `--check-remote` (CI and the release) that each is exactly its tag.
 `Checks/real.sh` asks one real question on a throwaway, signed-out folder; with `QC_CONFIG=<folder>` it uses that

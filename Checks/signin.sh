@@ -46,7 +46,7 @@ keychain_allowed=('import Security' 'SecItemAdd' 'SecItemCopyMatching' 'SecItemU
 keychain_forbidden=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecKeychain' 'kSecMatchLimitAll' 'Claude Code-credentials')
 # the allowed file's part of the lint (a function too: the probes below run it on altered copies)
 lint_keychain_file() {
-  local f="$1" args=() p hit bad
+  local f="$1" args=() p hit bad body total inside
   grep -qF "static let service = \"$keychain_service\"" "$f" || fail "$f doesn't name its one service, \"$keychain_service\""
   for p in "${keychain_forbidden[@]}" "${token_names[@]}"; do args+=(-e "$p"); done
   hit="$(grep -n -F "${args[@]}" "$f" | head -3 || true)"
@@ -59,6 +59,23 @@ lint_keychain_file() {
   # the service is only ever its constant: no other service named in a query
   bad="$(grep -n 'kSecAttrService' "$f" | grep -v -F 'kSecAttrService as String: Self.service' | head -3 || true)"
   [ -z "$bad" ] || fail "$f asks for a service other than its own: $bad"
+  # one place makes a query: item(_:). Exactly one kSecClass key, one generic password class and one kSecAttrService in the whole
+  # file, all inside item(_:), so no query is made without its class and its one service
+  body="$(awk '/func item\(/ { on = 1 } on { print } on && /^    }/ { exit }' "$f")"
+  [ -n "$body" ] || fail "$f has no item(_:), the one place a query is made"
+  for p in kSecClass kSecClassGenericPassword kSecAttrService; do
+    total="$(grep -o -w "$p" "$f" | wc -l | tr -d ' ')"; inside="$(printf '%s\n' "$body" | grep -o -w "$p" | wc -l | tr -d ' ')"
+    [ "$total" = 1 ] && [ "$inside" = 1 ] || fail "$f names $p $total times ($inside in item(_:)): exactly once, inside item(_:)"
+  done
+  # a match limit is only ever "one", the one line that sets it
+  bad="$(grep -n -w -E 'kSecMatchLimit[A-Za-z]*' "$f" | grep -v -E '^[0-9]+: *q\[kSecMatchLimit as String\] = kSecMatchLimitOne$' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f sets a match limit other than kSecMatchLimitOne: $bad"
+  # every call takes a query made by item(_:) (the update's changes aside): item(profile) itself, or q and new, which start from it
+  bad="$(grep -n -E 'SecItem(Add|CopyMatching|Update|Delete)\(' "$f" | grep -v -E 'SecItem(Add|CopyMatching|Update|Delete)\((item\(profile\)|q|new) as CFDictionary' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f calls the Keychain with a query that doesn't come from item(profile): $bad"
+  bad="$(grep -n -E '(var|let) (q|new)\b' "$f" | grep -v -E '= item\(profile\)$' | head -3 || true)"
+  [ -z "$bad" ] || fail "$f makes the query q or new from something other than item(profile): $bad"
+  [ "$(grep -c -E 'SecItem(Add|CopyMatching|Update|Delete)\(' "$f" || true)" -ge 1 ] || fail "$f makes no Keychain call (the lint has nothing to read)"
   return 0
 }
 # one file's part of the lint (a function, so the self-checks below can run it on probe files); `allowed`: it is the one file
@@ -87,6 +104,18 @@ for m in Core Run Auth Privacy MenuRows; do
   while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(module_sources $m)
   [ "$n" -gt 0 ] || fail "the vendored kit's $m yields no source files (the lint would read nothing of it)"
 done
+# the app's own modules and the vendored cl_ui are compiled into it too (the UI module, the voice module, the look): the same
+# lint, with no exception, so a second Security importer can't hide there
+for m in "$repo/Modules/quick_ui" "$repo/Modules/cl_speech"; do
+  lintn=$((lintn + 1))
+  n=0
+  for f in "$m"/*.swift; do [ -e "$f" ] || continue; compiled+=("$f"); n=$((n + 1)); done
+  [ "$n" -gt 0 ] || fail "$m yields no source files (the lint would read nothing of it)"
+done
+lintn=$((lintn + 1))
+n=0
+while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(ui_sources)
+[ "$n" -gt 0 ] || fail "the vendored cl_ui yields no source files (the lint would read nothing of it)"
 keychain_seen=0
 for f in "${compiled[@]}"; do
   lintn=$((lintn + 1))
@@ -150,6 +179,22 @@ allowed_probe old-api 'let more = SecKeychainCopyDefault' "using the old Keychai
 allowed_probe internet-item 'let more = kSecClassInternetPassword' "asking for another kind of item"
 allowed_probe other-call 'let more = SecItemCopyAll' "calling another Keychain function"
 allowed_probe token-name 'let more = "claudeAiOauth"' "naming a sign-in's token"
+# the reviewer's reproduction: a query that lists every generic password with a numeric match limit and no service
+allowed_probe numeric-limit 'func grabAll() -> Int { let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecMatchLimit as String: 500, kSecReturnAttributes as String: true]; var out: CFTypeRef?; _ = SecItemCopyMatching(q as CFDictionary, &out); return 0 }' "a query with a numeric match limit and no service"
+allowed_probe no-service-query 'func peek() { var q = [String: Any](); q[kSecReturnData as String] = true; var out: CFTypeRef?; _ = SecItemCopyMatching(q as CFDictionary, &out) }' "a query with no service"
+allowed_probe account-only-query 'func peek2(_ p: String) { var out: CFTypeRef?; _ = SecItemCopyMatching([kSecAttrAccount as String: p] as CFDictionary, &out) }' "a query keyed only by account"
+allowed_probe own-query-from-item 'func peek3() { var out: CFTypeRef?; let q = [kSecAttrAccount as String: "x"]; _ = SecItemCopyMatching(q as CFDictionary, &out) }' "a query that doesn't come from item(profile)"
+allowed_probe second-class-key 'func peek4(_ p: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: p] }' "a second query beside item(_:)"
+allowed_probe limit-all-var 'func peek5() -> [String: Any] { [kSecMatchLimit as String: kSecMatchLimitOne, kSecMatchLimit as String: 10] }' "a second match limit"
+# a second Security importer in the app's own UI module (a file there is compiled into the app and linted like any other:
+# the list of compiled files holds the UI module's, the voice module's and the vendored cl_ui's files)
+for m in "$repo/Modules/quick_ui/APIKeyCard.swift" "$repo/Modules/cl_speech/Listen.swift" "$ui_root/Sources/$(ls "$ui_root/Sources" | head -1)"; do
+  lintn=$((lintn + 1))
+  case " ${compiled[*]} " in *" $m "*) ;; *) fail "the lint doesn't read $m (the app compiles it)";; esac
+done
+printf 'import SwiftUI\nimport Security\n' > "$probe/quick_ui_second.swift"
+lintn=$((lintn + 1))
+[ -n "$(lint_file "$probe/quick_ui_second.swift" 2>&1)" ] || fail "the lint would not catch a second Security importer in Modules/quick_ui"
 printf 'import Security\nimport Foundation\n' > "$probe/noservice.swift"
 lintn=$((lintn + 1))
 [ -n "$(lint_file "$probe/noservice.swift" allowed 2>&1)" ] || fail "the lint would not catch an allowed file with no service of its own"
