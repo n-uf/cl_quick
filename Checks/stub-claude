@@ -10,6 +10,7 @@
 #   mode=slow        half an answer, then it waits for 30 s and doesn't listen (a Claude Code that can't be interrupted)
 #   mode=abort         half an answer, then it waits for an interrupt control request, ends that answer with an
 #                      aborted result, and answers the next message normally (its count of messages goes on)
+#   mode=limit2        the first answer of a process is ok, every later one is the plan's refusal (as `limit`)
 #   mode=limitword     an ordinary answer whose text talks about a rate limit ("…the rate limit reached its cap…")
 #   mode=toolong       Claude Code's refusal when the conversation is longer than the model takes ("Prompt is too long": a
 #                      synthetic message with error invalid_request, then an error result)
@@ -38,6 +39,11 @@
 #                      By default the address in $CLAUDE_CONFIG_DIR/.claude.json as the stand-in started, as Claude Code
 #                      reads it (never the home folder's file: no CLAUDE_CONFIG_DIR, no account)
 #   delay=SECONDS    waits that long, after its first line, before it reads any stdin (a slow or stalled reader)
+#   keymode=MODE     what a run with ANTHROPIC_API_KEY in its environment does, whatever `mode` says (default ok):
+#                    ok (an answer, its result carrying total_cost_usd as Claude Code's does: 0.0125 for each message so far,
+#                    the whole process's), invalid (Claude Code's refusal of a key it doesn't accept: a synthetic message with
+#                    error authentication_failed), billing (credit used up: error billing_error), limit (an API rate limit)
+#                    A run on a key reports no account and (as a real one) still prints a rate_limit_event, which a chat ignores.
 conf="$(cd "$PWD/.." && pwd)/stub.conf"
 mode="$(sed -n 's/^mode=//p' "$conf" 2>/dev/null)"; mode="${mode:-ok}"
 QC_STUB_ARGS="$(sed -n 's/^args=//p' "$conf" 2>/dev/null)"
@@ -51,6 +57,9 @@ if [ -z "$account" ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ -f "$CLAUDE_CONFIG_
   account="$(sed -n 's/.*"emailAddress":"\([^"]*\)".*/\1/p' "$CLAUDE_CONFIG_DIR/.claude.json" | head -1)"
   org="$(sed -n 's/.*"organizationName":"\([^"]*\)".*/\1/p' "$CLAUDE_CONFIG_DIR/.claude.json" | head -1)"
 fi
+keymode="$(sed -n 's/^keymode=//p' "$conf" 2>/dev/null)"
+# a run on an API key (ANTHROPIC_API_KEY set) has no signed-in account to report
+if [ -n "${ANTHROPIC_API_KEY:-}" ]; then account=none; fi
 if [ -z "$account" ] || [ "$account" = none ]; then acct_json=''
 else acct_json=',"account":{"email":"'"$account"'"'"${org:+,\"organization\":\"$org\"}"',"subscriptionType":"Claude Max","apiProvider":"firstParty"}'; fi
 if [ -n "${QC_STUB_ARGS:-}" ]; then
@@ -112,7 +121,18 @@ while IFS= read -r line; do
   [ -n "${QC_STUB_ARGS:-}" ] && printf '%s\n' "$line" >> "$QC_STUB_ARGS.in"     # the message as it came (images included)
   m="$mode"; [ "$mode" = abort ] && [ "$n" -gt 1 ] && m=ok      # abort mode aborts the first answer only
   [ "$mode" = webhold ] && [ "$n" -gt 1 ] && m=web              # so does webhold
+  [ "$mode" = limit2 ] && { if [ "$n" -gt 1 ]; then m=limit; else m=ok; fi; }      # limit2: the first answer, then the plan's limit is full
+  keyed=""; [ -n "${ANTHROPIC_API_KEY:-}" ] && { keyed=1; m="${keymode:-ok}"; }      # a run on a key follows keymode
+  cost=""; [ -n "$keyed" ] && cost=',"total_cost_usd":'"$(awk -v n="$n" 'BEGIN { printf "%.4f", n * 0.0125 }')"
   case "$m" in
+    invalid)
+      echo '{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Invalid API key · Fix external API key"}]},"error":"authentication_failed","session_id":"'$sid'"}'
+      echo '{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Fix external API key","duration_ms":5'"$cost"',"session_id":"'$sid'"}'
+      ;;
+    billing)
+      echo '{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Credit balance is too low"}]},"error":"billing_error","session_id":"'$sid'"}'
+      echo '{"type":"result","subtype":"success","is_error":true,"result":"Credit balance is too low","duration_ms":5'"$cost"',"session_id":"'$sid'"}'
+      ;;
     web|webhold)
       delta "Let me open that page."
       echo '{"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"Let me open that page."}]},"session_id":"'$sid'"}'
@@ -205,7 +225,7 @@ while IFS= read -r line; do
       delta "$n"
       echo '{"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"Answer '$n'"}]},"session_id":"'$sid'"}'
       echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1794776400,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.62,"resetsAt":1794776400,"status":"allowed"}}},"session_id":"'$sid'"}'
-      echo '{"type":"result","subtype":"success","is_error":false,"result":"Answer '$n'","duration_ms":1200,"session_id":"'$sid'"}'
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"Answer '$n'","duration_ms":1200'"$cost"',"session_id":"'$sid'"}'
       ;;
   esac
 done

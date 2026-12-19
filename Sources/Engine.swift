@@ -46,6 +46,10 @@ enum QuickChatEvent: Equatable {
     /// Claude calls a web tool (WebFetch, WebSearch): the short line to show while it runs ("Reading example.com…").
     /// Never what the tool returns: a `tool_result` is ignored.
     case tool(line: String)
+    /// What the process has cost so far (the `result`'s `total_cost_usd`: it counts the whole of one `claude`, so the
+    /// chat adds the difference to the last one it saw), told just before that answer's `done`. Only a run on an API key
+    /// is counted (APIKeyCost).
+    case cost(totalUSD: Double)
     case ignored
 }
 
@@ -81,6 +85,25 @@ enum QuickChatAttachment: Equatable {
 enum QuickChatPart: Equatable {
     case text(String)
     case attachment(QuickChatAttachment)
+}
+
+/// A chat that goes on in another `claude` (the API key's: the key is in a process's environment, which can't change) is
+/// not lost: the earlier turns go to it in the first message, as what was said so far, then the new message. Pictures and
+/// files of the earlier turns go again, in their place. Only in memory, as everything of a chat.
+enum QuickChatHistory {
+    static let lead = "This chat moved to another run. What was said so far (my messages, then your answers) is below, so you can go on from it."
+    static let before = "My new message follows. Answer it, going on from the chat above."
+
+    static func parts(earlier: [(question: [QuickChatPart], answer: String)], then next: [QuickChatPart]) -> [QuickChatPart] {
+        var out: [QuickChatPart] = [.text(lead + "\n\n")]
+        for t in earlier {
+            out.append(.text("My message:\n"))
+            out += t.question
+            out.append(.text("\n\nYour answer:\n" + t.answer + "\n\n"))
+        }
+        out.append(.text(before + "\n\n"))
+        return out + next
+    }
 }
 
 /// One model Claude Code offers: what `--model` and `set_model` take ("claude-fable-5-2", "opus"), its name ("Fable 5.2")
@@ -226,6 +249,11 @@ enum QuickChatParse {
     static func events(_ line: Data) -> [QuickChatEvent] {
         var out: [QuickChatEvent] = []
         let e = event(line)
+        // the cost comes just before the answer's end, so it is counted whatever the end says (an error ends it too)
+        if case .done = e, let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+           let usd = (o["total_cost_usd"] as? NSNumber)?.doubleValue {
+            out.append(.cost(totalUSD: usd))
+        }
         if e != .ignored { out.append(e) }
         if case .message = e,
            let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
@@ -387,6 +415,16 @@ enum QuickChatParse {
             || t.contains("out of extra usage")
     }
 
+    /// Claude Code refused a run on an API key: the key isn't right (an invalid key, one of an organization that has no
+    /// access) or the credit is used up. Its own error field says so ("authentication_failed", "billing_error"), or its words do.
+    /// Only read for a run on a key: on the folder's sign-in these words mean something else (isLimit, notSignedIn).
+    static func isKeyProblem(error: String?, text: String) -> Bool {
+        if let e = error?.lowercased(), e.contains("authentication") || e.contains("billing") || e.contains("permission") { return true }
+        let t = text.lowercased()
+        return t.contains("invalid api key") || t.contains("invalid x-api-key") || t.contains("credit balance is too low")
+            || t.contains("fix external api key") || t.contains("authentication_error") || t.contains("not logged in")
+    }
+
     /// Claude Code's answer when the conversation is longer than the model takes: its own message "Prompt is too long" (an
     /// error message of the synthetic model, and the result's text), or the API's "prompt is too long: N tokens > M
     /// maximum" and "Request too large" when a request is over 32 MB, which Claude Code passes on.
@@ -426,7 +464,7 @@ struct StaleAnswers {
         guard count > 0 else { return .pass }
         switch e {
         case .done: count -= 1; return .endsOne
-        case .limit, .control, .models, .usage, .ignored: return .pass
+        case .limit, .control, .models, .usage, .cost, .ignored: return .pass
         default: return .drop
         }
     }
@@ -547,6 +585,11 @@ struct QuickChatCommand: Equatable {
     /// started, so it is part of what the chat's `claude` is keyed on (`processKey`, Chat.swift).
     var instructions = ""
 
+    /// The profile's Console API key, for a run that is allowed to use it (APIKeys.secret); nil: the run answers on the
+    /// folder's own sign-in, as every run did before. The key goes into the run's environment and nowhere else: never into
+    /// the arguments, a file or a message. Whether the run is on the key is part of what the chat's `claude` is keyed on.
+    var apiKey: String? = nil
+
     /// The tools web links and search lets in: Claude Code's names. `--allowedTools` as well, so print mode never has to
     /// ask for a permission (there is nobody to ask).
     static let webTools = "WebFetch,WebSearch"
@@ -578,8 +621,8 @@ struct QuickChatCommand: Equatable {
     /// trimmed text, so blanks around it make no other chat). The model and thinking aren't part of it: they are changed
     /// in the running one. The text comes last, so no part of it can run into another.
     static func processKey(claude: String, configDir: String, workFolder: String, account: String, web: Bool,
-                           instructions: String) -> String {
-        [claude, configDir, workFolder, account, web ? "web" : "noweb",
+                           instructions: String, onKey: Bool = false) -> String {
+        [claude, configDir, workFolder, account, web ? "web" : "noweb", onKey ? "key" : "plan",
          QuickChatInstructions.trimmed(instructions)].joined(separator: "|")
     }
 
@@ -604,8 +647,15 @@ struct QuickChatCommand: Equatable {
     /// first on the PATH (an npm install needs its `node`; absolute entries only, ClaudeEnvironment.path); Claude Code's
     /// non-essential traffic off. And traceless, as quick chats are incognito to the file: no AGENTS.md session marker in
     /// plugins/store/ and no auto-memory folder in the profile's projects/ (ClaudeEnvironment.traceless).
+    ///
+    /// The kit strips every provider variable, ANTHROPIC_API_KEY among them, and stays as it is (it is shared with cl_audit).
+    /// Here, after it, the key of a run that is on the profile's API key is put in: print mode (`-p`) uses an
+    /// ANTHROPIC_API_KEY it finds in its environment over the folder's sign-in, with no approval to give (Claude Code's
+    /// authentication page: "In non-interactive mode (-p), the key is always used when present"). Any other run has none.
     func environment(_ base: [String: String]) -> [String: String] {
-        ClaudeEnvironment.make(base, claude: claude, configDir: isDefaultDir ? nil : configDir, traceless: true)
+        var env = ClaudeEnvironment.make(base, claude: claude, configDir: isDefaultDir ? nil : configDir, traceless: true)
+        if let apiKey, !apiKey.isEmpty { env["ANTHROPIC_API_KEY"] = apiKey }
+        return env
     }
 
     /// The folder name Claude Code kept this work folder's sessions under, in the profile's folder, before quick chats

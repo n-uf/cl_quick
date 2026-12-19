@@ -110,6 +110,7 @@ for e in events {
     case .models(let list, let who): print("models: \(list.count), account \(who["email"] != nil ? "<address>" : "none")")
     case .usage(let u): print("usage: available \(u.available), 5-hour \(u.fiveHour == nil ? "none" : "given"), week \(u.week == nil ? "none" : "given")")
     case .tool(let line): print("tool: \(line)")
+    case .cost(let usd): print("cost: \(usd)")
     case .ignored: break
     }
 }
