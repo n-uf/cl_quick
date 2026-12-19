@@ -1,7 +1,8 @@
 # Sourced by build.sh and Checks/*.sh (needs $repo): the shared modules cl_quick compiles from source, ProfileCore <- Runs
 # <- ClaudeAuth (with ClaudeSignIn), from the tagged release of n-uf/cl_kit vendored in Vendor/cl_kit-<tag>/ (Vendor/CL_KIT
 # names it; scripts/vendor.sh copies a tag). The build recipe is cl_kit's own (its scripts/modules.sh); this file only
-# points it at the vendored copy. cl_quick never reads the Keychain, and since cl_kit 26.11.10 the kit has no Keychain
+# points it at the vendored copy. cl_quick reads nothing from Claude Code's Keychain items (its only Keychain entry is its own
+# API key: Sources/APIKeyStore.swift, one file, linted in Checks/signin.sh), and since cl_kit 26.11.10 the kit has no Keychain
 # file at all (the Keychain reader and the desktop app's session readers went to cl_audit): there is no build mode to pick.
 #
 # and AddressPrivacy, a fourth, standalone one (cl_kit's Privacy/, vendored: Apple's UI frameworks, no other module of ours;

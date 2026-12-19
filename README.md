@@ -60,6 +60,18 @@ the account in use. A profile's page has:
   browser signed in as the account already in use, the note says so and offers **Try again**. If another profile's sign-in is
   still waiting in the browser, the key asks first, because starting this one stops that one. Accounts are
   read from the folder's own `.claude.json`, never the Keychain.
+- **API key**: a Console API key for this profile, so a chat can run on the API credit (the Ultra plan includes $200 a month
+  for a linked Console organization) when the plan can't. Under Accounts, with no key it is a paste field and **Add key**;
+  with one it shows its stand-in (`sk-ant-…` and the last 4 characters, never more), what is known of it ("Not checked yet",
+  "Checked: works" once a chat has used it, "The key didn't work"), **Remove**, and **Use it**: *Never* (the key is kept; the
+  chat's stop for a full limit gets one more small link, **Use the API key**, which moves that one chat onto it),
+  *When the plan's limit is full* (the default: the chat goes on with the key instead of stopping, asks the same question
+  again on it with the chat so far sent along, and says so once; it stays on the key until it ends) and *Always* (every
+  chat on the profile runs on the key from its first message). A chat on the key shows an "API key" tag in its header and
+  "· API key" in the answer's footer. **Spent on this key through cl_quick** is this month's total of what the chats on
+  it cost (cl_quick can only count its own chats, so the Console's figure can be higher); the menu bar shows it as one
+  line, "API key · $12.40 this month", under the profile's usage. The key is kept in cl_quick's own Keychain entry (see
+  below), is never shown again after Add, and is never written to a file.
 - **In the chat**: Make default (the profile the shortcut opens on), whether the chat's profile picker offers it, and
   **Waiting on you**: one switch that, after a one-time Allow (nothing is added before it), lets cl_quick tell you in the
   chat which Claude Code sessions on this profile wait for you (a permission, a question, a finished turn), with Open on every
@@ -99,8 +111,8 @@ folder… (it must be a signed-in Claude Code folder), or "A new account, in a n
   soon as a new switch begins, so it never contradicts the waiting note. The
   browser's claude.ai session decides which account actually signs in, so cl_quick checks the result: it looks at the
   folder's `.claude.json` every 2 seconds, for at most 10 minutes, and once the login ends (or the file names another
-  account) a short `claude` on the folder says which account it is. It never sees a password or a token and never
-  touches the Keychain. The sign-in is the one shared with cl_audit ([cl_kit](https://github.com/n-uf/cl_kit)'s ClaudeSignIn): one window at a time,
+  account) a short `claude` on the folder says which account it is. It never sees a password or a token and reads nothing
+  from Claude Code's Keychain items. The sign-in is the one shared with cl_audit ([cl_kit](https://github.com/n-uf/cl_kit)'s ClaudeSignIn): one window at a time,
   closed after a sign-in, a wrong account, Stop or the timeout (Stop and the timeout end `claude auth login` too); one
   declined or failed stays open to be read until Return, the next sign-in or Stop.
 - A switch that ends without the account wanted says what happened, in the chat and on the profile's page in Settings,
@@ -181,7 +193,7 @@ switch as the menu bar's row (same guards: not while a sign-in is waited for on 
 is still on standby); Add an account… hides the chat and opens Settings on that profile with the sign-in under way. After the
 line come Settings for the chat's profile and Add a profile…, as before. The numbers are the ones Claude Code last gave cl_quick, shown at
 once; when they are over 5 minutes old, opening the menu asks again in the background: one short-lived `claude` at a
-time is sent `get_usage` and nothing else (no message to a model, no Keychain, no token), at most once every 3
+time is sent `get_usage` and nothing else (no message to a model, no sign-in's token), at most once every 3
 minutes for a profile.
 
 The menu bar icon carries the usage too: the chat bubble fills from the bottom with the fuller limit (the 5-hour window
@@ -509,6 +521,12 @@ cl_quick's data to the Trash.
 - `~/Library/Application Support/cl_quick/`: its profiles (with the addresses and ids of their accounts, never tokens),
   settings, the limits last reported per account, and the work folders Claude Code runs in. Outside it: the login item,
   and any folder "A new account, in a new folder" made (a Claude Code folder, which Remove leaves).
+- An API key (Settings ▸ a profile ▸ API key), if you add one: the key is kept only in cl_quick's own Keychain entry (a
+  generic password named "cl_quick API key", one per profile, found by that exact name; cl_quick never lists or searches the
+  Keychain and never reads Claude Code's own items). It is read only to start a chat that runs on it, and goes to that
+  `claude` as its one extra environment variable, never as an argument, a file, a log or a message. What is written to cl_quick's
+  folder is `api-spend.json`: per profile, whether the key worked and what its chats cost each month (amounts only, the
+  last 12 months). Removing the key, removing its profile, and Remove… (which says so) delete its Keychain entry.
 - Chats: nothing. Claude Code runs with `--no-session-persistence`, so it writes no transcript, and a chat is never
   resumed. Checked on a signed-in folder (Claude Code 2.1.318): no file names the chat's session id or work folder, and
   no folder for it appears under `projects/`. Claude Code's built-in AGENTS.md plugin would note the session's id in
@@ -548,7 +566,8 @@ cl_quick's data to the Trash.
   search is on), no MCP servers, no settings
   files and its non-essential traffic (telemetry, error reports, update checks) off. It gets only an allowlisted part of
   the Mac's environment (who you are, the language, proxies and certificates) and answers on the profile's own sign-in;
-  keys, tokens and other providers' settings from your shell are left out.
+  keys, tokens and other providers' settings from your shell are left out (a chat that runs on the profile's API key gets
+  that one key and nothing else added).
 
 ## With cl_audit
 
@@ -580,7 +599,7 @@ compile the same shared modules from source: a tagged release of [cl_kit](https:
 `Vendor/cl_kit-<tag>/` by `scripts/vendor.sh kit <tag>` and never edited here (a change is a pull request to cl_kit and a new
 tag). The look of the settings window and of the chat's parts (the faces, keys, wells, switches and the rest) comes the same
 way from [cl_ui](https://github.com/n-uf/cl_ui): copied into `Vendor/cl_ui-<tag>/` by `scripts/vendor.sh ui <tag>` and built
-as its own module. Since cl_kit 26.11.10 the kit holds only what both apps need: it has no Keychain reader (that is cl_audit's), and what only
+as its own module. Since cl_kit 26.11.10 the kit holds only what both apps need: it has no Keychain reader (that is cl_audit's; cl_quick's only Keychain entry is its own API key, in cl_quick's source, not the kit's), and what only
 cl_quick uses (the claude finder, the account key and a process's trail, get_usage's reading, the key label) is cl_quick's own
 source. The menu bar menu's standby rows are cl_kit's `MenuRows` (`MenuAccountRowView`).
 On its first run it copies cl_audit's old quick chat settings (the shortcut, model and thinking), if there are any.
@@ -608,8 +627,11 @@ the opener and the mark it leaves for the next read, the script it opens, all ag
 background refresh of old numbers against the stand-in `claude`: one at a time, throttled, only `get_usage` asked.
 `Checks/signin.sh` checks the sign-in (ClaudeSignIn and the switch on it) against a stand-in Terminal and a stand-in
 `claude auth login`: each outcome, a wrong account by id and by address and organisation, Stop and a new sign-in ending
-the login, the lock and the process guard, a folder that isn't ready; first its lint that nothing cl_quick compiles can
-read the Keychain. `Checks/vendor.sh` runs cl_kit's own checks of the shared modules on the vendored copy cl_quick
+the login, the lock and the process guard, a folder that isn't ready; first its lint of the Keychain promise: cl_quick reads
+nothing from Claude Code's Keychain items or any sign-in, and the only Keychain item it touches is its own "cl_quick API key"
+entry, one per profile, asked for by its exact name (one file, `Sources/APIKeyStore.swift`, may; every other file that
+cl_quick or the kit compiles may name nothing of the Keychain, and the lint is proved on probe files that break each rule;
+no check binary has any Keychain code: every check uses an in-memory stand-in). `Checks/vendor.sh` runs cl_kit's own checks of the shared modules on the vendored copy cl_quick
 compiles. `scripts/vendor.sh --check` (every build runs it: a hash compare, no network) confirms each vendored copy, cl_kit and
 cl_ui, is exactly what its pin recorded, and `--check-remote` (CI and the release) that each is exactly its tag.
 `Checks/real.sh` asks one real question on a throwaway, signed-out folder; with `QC_CONFIG=<folder>` it uses that

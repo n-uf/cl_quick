@@ -4,6 +4,24 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A profile can have an API key, so a chat can go on when the plan's limit is full.** Settings ▸ a profile ▸ **API key**
+  (under Accounts): paste a Console key and press **Add key**; the card then shows only its start and last 4 characters
+  (`sk-ant-…4f2a`), whether it has worked ("Not checked yet · it's checked with the first chat that uses it", "Checked:
+  works", "The key didn't work"), **Remove**, and **Use it**: **Never**, **When the plan's limit is full** (the default) or
+  **Always**. When the plan's limit is full, the chat no longer stops: it goes on with the key, asking the same question again
+  with the chat so far sent along, under "Your plan's 5-hour limit is full. This chat goes on with the API key." (or "weekly
+  limit"), and stays on the key until it ends. With **Never** the stop stays and gets one more small key, **Use the API key**,
+  for that one chat. With **Always** every chat on the profile runs on the key from its first message, with "This chat runs on
+  the API key, as set for Main in Settings." above it. A chat on the key has an "API key" tag in its header and "· API key" in
+  each answer's footer. If Claude Code refuses the key the chat says "The API key didn't work. Check it in Settings." and the
+  card says "The key didn't work". The card also shows "Spent on this key through cl_quick: $12.40 this month" (cl_quick
+  counts only its own chats, so the Console's figure can be higher), and the menu bar shows "API key · $12.40 this month"
+  under the profile's usage, only while a key is set. The key is kept in cl_quick's own Keychain entry ("cl_quick API key", one
+  per profile), never in a file, a log or the chat, and goes only to the `claude` of a chat that runs on it; removing the key,
+  the profile, or cl_quick's data deletes it. cl_quick still reads nothing from Claude Code's own Keychain items: the lint now
+  allows exactly one file to touch the Keychain, for exactly that entry, and fails on a second file, another service, a
+  search of the Keychain or the security tool. The shared library (cl_kit) is unchanged, so cl_audit is not affected.
+
 - **A hidden address now shows on a click, not when the pointer is on it.** Resting on it shows nothing but a pointing hand; a
   click shows it, and a second click, the pointer leaving, the window losing focus or closing hides it again. In a key like
   "Switch to <address>…" or "Try again as <address>" a click on the address only shows it, and a click beside it presses the

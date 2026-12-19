@@ -105,7 +105,9 @@ The first notarized release replaces an ad hoc signature (identified by its code
 - **Open at login:** a user who turned it on may see "Background Items Added" again, now with the developer's name. From
   then on, updates signed by the same team don't ask again.
 - **Automation:** no question, cl_quick sends no Apple Events itself.
-- **Keychain:** cl_quick never reads the Keychain; `claude` does that itself.
+- **Keychain:** cl_quick reads nothing from Claude Code's Keychain items (`claude` does that itself). The only item it touches
+  is its own "cl_quick API key" entry (the profile's Console API key, if you add one), asked for by its exact name. A rebuilt
+  or re-signed app may ask once to allow that entry again.
 - **Open Anyway** is no longer needed, and the release notes stop saying so. Update README ▸ Install after the first
   notarized release.
 
