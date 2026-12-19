@@ -108,6 +108,33 @@ import SwiftUI
         cleanup((c, keys))
     }
 
+    // ── "Use the API key" on a chat that has ended: it isn't lost, the new chat is on the key ──
+    do {
+        let (c, keys) = chat("key-ended", use: .never), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: { m.turns.count == 2 && m.turns[1].phase == .failed })
+        m.ended = .closed
+        ck("(set-up) the refused chat has ended, the key is offered", m.ended != nil && m.turns[1].problem == .limitFull && m.canUseKey)
+        m.useKeyForRefusedTurn()
+        spinUntil(40, settled(m, 1))
+        ck("\"Use the API key\" on an ended chat: the refused question is asked in a new chat, on the key",
+           m.ended == nil && m.turns.count == 1 && m.turns[0].question == "second question" && m.turns[0].phase == .done && m.turns[0].onKey && m.onKey
+           && count(recorded(c), "ENV KEY=\(sample)") == 1, "\(m.turns.map(\.phase)) \(m.onKey) \(recorded(c))")
+        ck("…with nothing of the old chat carried over, and its note", !(c.lines.last ?? "").contains("first question")
+           && m.turns[0].keyNote?.text.hasSuffix("This chat goes on with the API key.") == true)
+        cleanup((c, keys))
+        // …and an ended chat with nothing refused: the next message goes on the key
+        let (d, dkeys) = chat("key-ended-idle", use: .never, mode: "ok"), dm = d.m
+        ask(d, "first question", until: settled(dm, 1))
+        dm.ended = .idle
+        dm.useKeyForRefusedTurn()
+        ask(d, "after the end", until: { dm.turns.count == 1 && dm.turns.allSatisfy { !$0.busy } })
+        ck("an ended chat with nothing refused: the choice holds for the next message, a new chat on the key",
+           dm.ended == nil && dm.turns.count == 1 && dm.turns[0].question == "after the end" && dm.turns[0].onKey && dm.turns[0].phase == .done
+           && count(recorded(d), "ENV KEY=\(sample)") == 1, "\(dm.turns.map(\.phase)) \(dm.onKey) \(recorded(d))")
+        cleanup((d, dkeys))
+    }
+
     // ── no key: nothing changes ──
     do {
         let (c, keys) = chat("key-none", use: .whenFull, key: false), m = c.m

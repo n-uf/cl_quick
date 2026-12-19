@@ -589,7 +589,24 @@ final class QuickChatModel: ObservableObject {
     func useKeyForRefusedTurn() {
         guard canUseKey else { return }
         queueHeld = false
-        if let i = turns.indices.last, turns[i].phase == .failed, turns[i].problem == .limitFull, ended == nil {
+        if ended != nil {
+            // the chat has ended (its `claude` is gone, so is what it knew): a new chat begins, on the key. The question the limit
+            // refused is asked in it (as Retry does for a chat that ended); with none, the next message goes on the key
+            let note = QuickChatKeyNote(text: APIKeyWords.fullNote(level?.current().heldBack?.window), above: false)
+            if let i = turns.indices.last, turns[i].phase == .failed, turns[i].problem == .limitFull {
+                let q = turns[i].question, imgs = turns[i].images, fls = turns[i].files
+                turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title)]
+                ended = nil; accountNote = nil
+                takeWebDefault(); takeInstructionsDefault(); takeKeyDefault()
+                keyNoteNext = note; onKey = true
+                scrollTick += 1; followTick += 1
+                ask(q, images: imgs, files: fls)
+            } else {
+                leaveEnded()
+                keyNoteNext = note; onKey = true
+                pumpQueue()
+            }
+        } else if let i = turns.indices.last, turns[i].phase == .failed, turns[i].problem == .limitFull {
             goOnWithKey(turn: i)
         } else {
             keyNoteNext = QuickChatKeyNote(text: APIKeyWords.fullNote(level?.current().heldBack?.window), above: false)
