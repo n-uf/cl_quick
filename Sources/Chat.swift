@@ -1510,7 +1510,9 @@ final class QuickChatModel: ObservableObject {
         }
     }
 
-    private func start(_ q: String, images: [QCImage], files: [QCFile], path: String, target: QuickChatTarget) {
+    /// `keyRead`: the key was read for this start (off the main thread: `secret`, nil when it couldn't be).
+    private func start(_ q: String, images: [QCImage], files: [QCFile], path: String, target: QuickChatTarget,
+                       keyRead: Bool = false, secret: String? = nil) {
         // on the profile's API key? "Always" from the chat's first message; the plan's limit being full when "When the plan's
         // limit is full" is chosen; or the chat already goes on with the key (it stays on it until it ends)
         let use = keyUse(target.profileID)
@@ -1519,19 +1521,28 @@ final class QuickChatModel: ObservableObject {
         let wasOnKey = onKey
         let useKey = APIKeyPolicy.runsOnKey(use: use, hasKey: keys.has(target.profileID), status: keys.status(target.profileID),
                                             sticky: onKey, firstMessage: firstMessage, planFull: planFull)
-        var secret: String?
-        if useKey {
-            // the one place the key is read: into this run's environment (QuickChatCommand.apiKey), nowhere else
-            secret = keys.secret(target.profileID)
-            if secret == nil { fail(.keyFailed(text: APIKeyWords.keyUnreadable + " " + APIKeyWords.checkInSettings)); return }
-        }
         var cmd = QuickChatCommand(claude: path, configDir: target.configDir, isDefaultDir: target.isDefaultDir,
                                    workFolder: target.workFolder, model: resolvedModel.value, effort: effectiveThinking.effort, web: web,
                                    instructions: instructions)
-        cmd.apiKey = secret
         var key = keyFor(path, target, onKey: useKey)
         // (target is the folder as read just now, freshTarget: the process must still be its account)
         let goesOn = process?.isRunning == true && key == processKey && (trail == nil || processOnTarget)
+        if useKey, !goesOn {
+            // a new run on the key: the one place the key is read, into that run's environment (QuickChatCommand.apiKey) and
+            // nowhere else, and off the main thread. A message that goes on in the running run never reads it.
+            guard keyRead else {
+                let gen = generation, id = target.profileID, epoch = keys.epoch(id)
+                keys.readSecret(id) { [weak self] read in
+                    guard let self, gen == self.generation, self.turns.last?.busy == true else { return }      // stopped meanwhile
+                    // the key was replaced or removed while it was read: look again with the key as it is now
+                    if self.keys.epoch(id) != epoch { self.start(q, images: images, files: files, path: path, target: target); return }
+                    self.start(q, images: images, files: files, path: path, target: target, keyRead: true, secret: read)
+                }
+                return
+            }
+            if secret == nil { fail(.keyFailed(text: APIKeyWords.keyUnreadable + " " + APIKeyWords.checkInSettings)); return }
+            cmd.apiKey = secret
+        }
         // what goes along with this message when the chat moves onto the key with turns behind it
         var history: [QuickChatTurn] = []
         if goesOn {

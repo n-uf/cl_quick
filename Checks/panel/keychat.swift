@@ -69,6 +69,9 @@ import SwiftUI
         ck("the chat stays on the key until it ends: the same process answers, with no new note", m.turns[2].phase == .done && m.turns[2].onKey && m.turns[2].keyNote == nil
            && c.pid == pid && count(recorded(c), "ENV KEY=\(sample)") == 1, "\(m.turns.map(\.phase))")
         ck("…and its cost is added to the month's", abs(keys.spent("key-full", now: dec) - 0.025) < 1e-9, "\(keys.spent("key-full", now: dec))")
+        let mem = keys.store as? MemoryAPIKeyStore
+        ck("the key was read once, for the run that started on it, off the main thread; the message that went on in that run read nothing",
+           mem?.calls.filter { $0.0 == "read" }.count == 1 && mem?.readThreads.allSatisfy { !$0 } == true, "\(String(describing: mem?.calls)) \(String(describing: mem?.readThreads))")
         ck("…and the third message carries only itself (the process has the history)", !(c.lines.last ?? "").contains("This chat moved"))
         ck("no part of what the chat shows holds the key", !"\(m.turns)".contains("SAMPLEONLY") && !"\(m.turns)".contains("sk-ant"))
         m.newChat()
@@ -127,6 +130,7 @@ import SwiftUI
         let pid = c.pid
         ask(c, "second question", until: settled(m, 2))
         ck("…and the next goes on in the same process, with no second note", m.turns[1].onKey && m.turns[1].keyNote == nil && c.pid == pid && count(recorded(c), "ENV KEY=\(sample)") == 1)
+        ck("…and the second message didn't read the Keychain again", (keys.store as? MemoryAPIKeyStore)?.calls.filter { $0.0 == "read" }.count == 1)
         ck("…the cost of both is counted, as the process's total grows", abs(keys.spent("key-always", now: dec) - 0.025) < 1e-9, "\(keys.spent("key-always", now: dec))")
         cleanup((c, keys))
     }

@@ -43,13 +43,24 @@ protocol APIKeyStoring: AnyObject {
 /// The stand-in store: keys in memory, never anywhere else.
 final class MemoryAPIKeyStore: APIKeyStoring {
     private var keys: [String: String] = [:]
-    /// What was asked of it, for the checks: ("save"|"read"|"masked"|"remove", profile id).
-    private(set) var calls: [(String, String)] = []
+    private var log: [(String, String)] = []
+    private let lock = NSLock()
+    /// What was asked of it, for the checks: ("save"|"read"|"masked"|"remove", profile id), and from which thread a read came.
+    var calls: [(String, String)] { lock.lock(); defer { lock.unlock() }; return log }
+    private var readsOnMain: [Bool] = []
+    /// Whether each read of the key came on the main thread.
+    var readThreads: [Bool] { lock.lock(); defer { lock.unlock() }; return readsOnMain }
     init() {}
-    func save(_ key: String, profile: String) -> Bool { calls.append(("save", profile)); keys[profile] = key; return true }
-    func read(profile: String) -> String? { calls.append(("read", profile)); return keys[profile] }
-    func masked(profile: String) -> String? { calls.append(("masked", profile)); return keys[profile].map(APIKeyText.mask) }
-    func remove(profile: String) { calls.append(("remove", profile)); keys[profile] = nil }
+    private func note(_ what: String, _ profile: String) { lock.lock(); log.append((what, profile)); lock.unlock() }
+    func save(_ key: String, profile: String) -> Bool { note("save", profile); lock.lock(); keys[profile] = key; lock.unlock(); return true }
+    func read(profile: String) -> String? {
+        note("read", profile)
+        lock.lock(); defer { lock.unlock() }
+        readsOnMain.append(Thread.isMainThread)
+        return keys[profile]
+    }
+    func masked(profile: String) -> String? { note("masked", profile); lock.lock(); defer { lock.unlock() }; return keys[profile].map(APIKeyText.mask) }
+    func remove(profile: String) { note("remove", profile); lock.lock(); keys[profile] = nil; lock.unlock() }
 }
 
 enum APIKeyText {
@@ -195,7 +206,17 @@ final class APIKeys: ObservableObject {
     }
 
     /// The key itself, for a run that is allowed to use it. Nothing else calls this.
-    func secret(_ profile: String) -> String? { has(profile) ? store.read(profile: profile) : nil }
+    /// Reads the key off the main thread (the Keychain may stop to ask, and the main thread draws the chat), and tells `done`
+    /// on the main thread: the key, or nil when there is none or it couldn't be read. Only a chat that starts a new run on the
+    /// key calls this, never one that goes on in the running run.
+    func readSecret(_ profile: String, then done: @escaping (String?) -> Void) {
+        guard has(profile) else { done(nil); return }
+        let store = self.store
+        DispatchQueue.global(qos: .userInitiated).async {
+            let key = store.read(profile: profile)
+            DispatchQueue.main.async { done(key) }
+        }
+    }
 
     func status(_ profile: String) -> APIKeyStatus { ledger.status(profile) }
     func setStatus(_ s: APIKeyStatus, profile: String) {

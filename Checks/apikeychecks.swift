@@ -10,35 +10,43 @@ import ProfileCore
 func apiKeyChecks() {
     func ck(_ name: String, _ ok: Bool, _ got: @autoclosure () -> Any = "") { check("api key: " + name, ok, got()) }
     let sample = "sk-ant-api03-SAMPLEONLYnotarealkeyDONOTUSE0123abcd"
+    /// The key as a run reads it: off the main thread, answered on it (the run loop turns until it has).
+    func secret(_ k: APIKeys, _ id: String) -> String? {
+        var got: String??
+        k.readSecret(id) { got = .some($0) }
+        wait(5) { got != nil }
+        return got ?? nil
+    }
 
     // ── the store seam and the masked stand-in ──
     do {
         let store = MemoryAPIKeyStore()
         var saved: [APIKeyLedger] = []
         let keys = APIKeys(store: store, persist: { saved.append($0) })
-        ck("a new APIKeys has no key", !keys.has("main") && keys.mask("main") == nil && keys.secret("main") == nil)
+        ck("a new APIKeys has no key", !keys.has("main") && keys.mask("main") == nil && secret(keys, "main") == nil)
         ck("a pasted text that isn't a key is refused and nothing is kept",
            keys.add("hello", profile: "main") == .notAKey && keys.add("sk-ant-short", profile: "main") == .notAKey
            && keys.add("sk-ant-api03-with a space inside 0123456789", profile: "main") == .notAKey
            && keys.add("sk-ant-api03-line\nbreak0123456789abcd", profile: "main") == .notAKey
            && keys.add("", profile: "main") == .notAKey && !keys.has("main") && !store.calls.contains { $0.0 == "save" })
-        ck("a key with blanks around it is taken without them", keys.add("  \(sample)\n", profile: "main") == .added && keys.secret("main") == sample)
+        ck("a key with blanks around it is taken without them", keys.add("  \(sample)\n", profile: "main") == .added && secret(keys, "main") == sample)
         ck("its stand-in is the start every key has and the last four characters, nothing more",
            keys.mask("main") == "sk-ant-…abcd" && !(keys.mask("main") ?? "").contains("SAMPLE") && (keys.mask("main") ?? "").count == "sk-ant-…abcd".count,
            keys.mask("main") ?? "")
         ck("the store is asked for exactly the profile's id", store.calls.allSatisfy { $0.1 == "main" }, store.calls)
         ck("the key is read only when a run asks for it", store.calls.filter { $0.0 == "read" }.count == 1, store.calls)
+        ck("…and off the main thread", !store.readThreads.isEmpty && store.readThreads.allSatisfy { !$0 }, "\(store.readThreads)")
         let before = store.calls.count
         _ = keys.has("main"); _ = keys.mask("main"); _ = keys.status("main"); _ = keys.spent("main")
         ck("asking whether there is a key, its stand-in, status or amount reads nothing", store.calls.count == before, store.calls)
         keys.refresh(["main", "work"])
         ck("looking again reads only stand-ins, by id, and never lists", store.calls.dropFirst(before).allSatisfy { $0.0 == "masked" && ["main", "work"].contains($0.1) },
            store.calls)
-        ck("a profile with no key has none", !keys.has("work") && keys.secret("work") == nil)
+        ck("a profile with no key has none", !keys.has("work") && secret(keys, "work") == nil)
         keys.add("sk-ant-api03-SECONDSAMPLEnotarealkeyzzzz9999", profile: "work")
-        ck("two profiles keep two keys", keys.secret("main") == sample && keys.mask("work") == "sk-ant-…9999")
+        ck("two profiles keep two keys", secret(keys, "main") == sample && keys.mask("work") == "sk-ant-…9999")
         keys.add("sk-ant-api03-REPLACEDSAMPLEnotarealkey00000wxyz", profile: "main")
-        ck("a replaced key is the new one", keys.mask("main") == "sk-ant-…wxyz" && keys.secret("main")?.hasSuffix("wxyz") == true)
+        ck("a replaced key is the new one", keys.mask("main") == "sk-ant-…wxyz" && secret(keys, "main")?.hasSuffix("wxyz") == true)
         ck("every add or replace puts the profile's key epoch up, and not another profile's", keys.epoch("main") == 2 && keys.epoch("work") == 1 && keys.epoch("none") == 0,
            "\(keys.epoch("main")) \(keys.epoch("work"))")
         ck("a refused paste doesn't change the epoch", { _ = keys.add("nope", profile: "main"); return keys.epoch("main") == 2 }())
@@ -49,7 +57,7 @@ func apiKeyChecks() {
            == QuickChatCommand.processKey(claude: "c", configDir: "d", workFolder: "w", account: "a", web: false, instructions: "", onKey: true, keyEpoch: 2))
         keys.remove(profile: "main")
         ck("a removal puts the epoch up too", keys.epoch("main") == 3)
-        ck("a removed key is gone, and the other stays", !keys.has("main") && keys.secret("main") == nil && store.read(profile: "main") == nil && keys.has("work"))
+        ck("a removed key is gone, and the other stays", !keys.has("main") && secret(keys, "main") == nil && store.read(profile: "main") == nil && keys.has("work"))
         // nothing the app keeps holds the key: the ledger is the only thing written, and it never has the text
         keys.add(sample, profile: "main")
         keys.addSpent(1.25, profile: "main", now: Date(timeIntervalSince1970: 1_797_336_000))
