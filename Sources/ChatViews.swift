@@ -963,7 +963,7 @@ struct QCProblemView: View {
                 QCButton(title: "Switch to ", address: s.email, after: "…", ghost: model.offer != nil) { model.switchTo(s) }
             }
             // the profile has an API key: this one chat can go on with it (one more small link, only because a key is set)
-            if model.canUseKey { QCButton(title: APIKeyWords.useLink, ghost: model.offer != nil || model.switchOffer != nil) { model.useKeyForRefusedTurn() } }
+            if model.canUseKey { QCButton(title: APIKeyWords.useLink, ghost: model.offer != nil || (model.switchOffer != nil && model.switchNotice == nil)) { model.useKeyForRefusedTurn() } }
         }
     }
 

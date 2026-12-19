@@ -126,6 +126,48 @@ import SwiftUI
         cleanup((c, keys))
     }
 
+    // ── the offer goes away while the plan is still full: the stop stays (no Retry that would run on the key unasked) ──
+    do {
+        let (c, keys) = chat("key-free-gone", use: .whenFull), m = c.m
+        let ask1 = QuickChatOffer(profileID: "other", name: "Work", used: 20)
+        m.offersNow = { _ in (ask1, nil) }
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: { m.turns.count == 2 && m.turns[1].phase == .failed })
+        ck("(set-up) the offered profile gives the stop its Ask on …", m.shownProblem(m.turns[1]) == .limitFull && m.freeOption && !m.retryAfterLimit(m.turns[1]))
+        m.update(target: m.target, level: m.level, offer: nil, switchOffer: nil)          // the offered profile filled up too
+        ck("the offer gone while this plan is still full: the stop stays, with the key to choose", m.shownProblem(m.turns[1]) == .limitFull
+           && !m.retryAfterLimit(m.turns[1]) && m.canUseKey && !m.freeOption)
+        ck("…and nothing ran on the key by itself", !m.onKey && !recorded(c).contains("SAMPLEONLY") && c.lines.count == 2)
+        m.useKeyForRefusedTurn()
+        spinUntil(40, settled(m, 2))
+        ck("…\"Use the API key\" is the user's choice then", m.turns[1].phase == .done && m.turns[1].onKey && count(recorded(c), "ENV KEY=\(sample)") == 1)
+        cleanup((c, keys))
+        // the plan having room again is still Retry (the refused question asks the plan again)
+        let (d, dkeys) = chat("key-free-room", use: .whenFull, key: false), dm = d.m
+        ask(d, "first question", until: settled(dm, 1))
+        ask(d, "second question", until: { dm.turns.count == 2 && dm.turns[1].phase == .failed })
+        ck("(set-up) no key: the stop shows while the plan is full", dm.shownProblem(dm.turns[1]) == .limitFull)
+        dm.level = nil
+        ck("…and with room again the refused turn offers Retry and the stop is gone", dm.shownProblem(dm.turns[1]) == nil && dm.retryAfterLimit(dm.turns[1]))
+        cleanup((d, dkeys))
+    }
+
+    // ── a Switch to … that the switch's own notice hides is no free way on: the chat goes on with the key ──
+    do {
+        let (c, keys) = chat("key-free-hidden", use: .whenFull), m = c.m
+        let sw = QuickChatSwitchOffer(key: AccountKey(account: "u2"), email: "ultra-2@example.com")
+        m.offersNow = { _ in (nil, sw) }
+        m.switchNotice = .waiting(wanted: "ultra-2@example.com")          // its sign-in is open: the stop draws no Switch to …
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: settled(m, 2))
+        ck("the offer hidden by a switch notice doesn't hold the chat back: the refusal goes on with the key",
+           m.turns[1].phase == .done && m.turns[1].onKey && m.onKey && !m.freeOption, "\(m.turns.map(\.phase)) \(m.onKey) \(m.freeOption)")
+        m.switchNotice = nil
+        m.switchOffer = sw
+        ck("…and without the notice the same offer counts", m.freeOption)
+        cleanup((c, keys))
+    }
+
     // ── Never: the stop stays, with one more small link that moves this one chat onto the key ──
     do {
         let (c, keys) = chat("key-never", use: .never), m = c.m

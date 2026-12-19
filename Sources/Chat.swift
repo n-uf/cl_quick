@@ -528,7 +528,11 @@ final class QuickChatModel: ObservableObject {
     }
     /// A free way on is offered while the limit is full: Ask on … (a profile with room) or Switch to … (the standby account).
     /// The stop shows it; "When the plan's limit is full" then leaves the chat on the plan's stop, with "Use the API key" beside.
-    var freeOption: Bool { offer != nil || switchOffer != nil }
+    /// Only an offer whose key is showing counts: a Switch to … that a switch's own notice hides (switchNotice) is not one the
+    /// user can take (the limit-full stop's buttons, ChatViews, draw it only with no notice).
+    var freeOption: Bool { offer != nil || (switchOffer != nil && switchNotice == nil) }
+    /// The plan's limit is full now (what the stop says), whether or not the key would take a message on.
+    var planHeld: Bool { level?.current().heldBack != nil }
 
     // MARK: the API key
 
@@ -1303,13 +1307,15 @@ final class QuickChatModel: ObservableObject {
     /// the limit fills again.
     func shownProblem(_ t: QuickChatTurn) -> QuickChatProblem? {
         guard t.phase == .failed, let p = t.problem else { return nil }
-        if p == .limitFull, !blocked || t.id != turns.last?.id { return nil }
+        // (the stop stays while the plan is full, also when no free way on is left and the key could take a new message: it
+        // doesn't turn into Retry, which would run on the key without the user having chosen it; "Use the API key" is there)
+        if p == .limitFull, !planHeld || t.id != turns.last?.id { return nil }
         return p
     }
 
     /// The latest turn was refused on a full limit and the level shows room now: it offers Retry (asks it again).
     func retryAfterLimit(_ t: QuickChatTurn) -> Bool {
-        t.phase == .failed && t.problem == .limitFull && !blocked && t.id == turns.last?.id && ended == nil
+        t.phase == .failed && t.problem == .limitFull && !planHeld && t.id == turns.last?.id && ended == nil
     }
 
     /// A new chat: the process goes and the old chat with it (nothing was saved), the model and thinking go back to the defaults.
@@ -1859,7 +1865,7 @@ final class QuickChatModel: ObservableObject {
                    keyUse(t.profileID) == .whenFull, keys.has(t.profileID), keys.status(t.profileID) != .failed {
                     // the offers as the profiles are now (the level just reported reaches the model a moment later)
                     let now = offersNow?(t.profileID) ?? (offer, switchOffer)
-                    if now.0 != nil || now.1 != nil {
+                    if now.0 != nil || (now.1 != nil && switchNotice == nil) {
                         offer = now.0; switchOffer = now.1          // the stop shows them
                     } else {
                         goOnWithKey(turn: i)
