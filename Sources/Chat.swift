@@ -1879,6 +1879,9 @@ final class QuickChatModel: ObservableObject {
                 if let t = target, let u = numbersOwner { authResult(t.profileID, u, false) }      // it signed in fine
                 if processKeyCurrent, let t = target { keys.setStatus(.works, profile: t.profileID) }      // the key was accepted
             }
+            // a run on a key that was replaced or removed while it answered ends with that answer: a removed key doesn't stay in
+            // a running `claude`'s environment (a replaced one is another run: the next message starts it on the new key)
+            if processKeyed, !processKeyCurrent { closeProcess() }
             // the limits after this answer (rate_limit_event stays as the fallback); a run on the key has none of the plan's to ask
             if !processKeyed, process?.getUsage() != nil { usageAsked = Date() }
             // the chat may have ended meanwhile (reporting the level can refresh the profile): nothing more to draw

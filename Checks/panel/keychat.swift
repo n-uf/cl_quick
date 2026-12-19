@@ -253,6 +253,20 @@ import SwiftUI
            dm.turns[0].phase == .done && dkeys.spent("key-replace-busy", now: dec) == 0 && dkeys.status("key-replace-busy") == .notChecked,
            "\(dm.turns[0].phase) \(dkeys.spent("key-replace-busy", now: dec)) \(dkeys.status("key-replace-busy"))")
         cleanup((d, dkeys))
+        // a key removed while its run answers: once the answer is done that run is closed, so the removed key isn't left in a
+        // running `claude`'s environment
+        let (g, gkeys) = chat("key-remove-busy", use: .always, mode: "ok", keymode: "ok", extra: "answerdelay=1.5\n"), gm = g.m
+        gm.field = "slow one"; gm.send()
+        spinUntil(10) { gm.turns.count == 1 && gm.turns[0].busy && g.lines.count == 1 }
+        let gpid = Int32(g.pid) ?? 0
+        ck("(set-up) the key run is answering, and alive", gm.turns[0].busy && gpid > 0 && kill(gpid, 0) == 0)
+        gkeys.remove(profile: "key-remove-busy")
+        gm.keysChanged()
+        spinUntil(40, settled(gm, 1))
+        spinUntil(10) { kill(gpid, 0) != 0 }
+        ck("a key removed while a run answers: the run finishes its answer and is closed after it (its environment held the key)",
+           gm.turns[0].phase == .done && gpid > 0 && kill(gpid, 0) != 0 && !gm.onKey, "\(gm.turns[0].phase) \(gpid)")
+        cleanup((g, gkeys))
         // …and an old run's refusal is not the new key's
         let (e, ekeys) = chat("key-replace-bad", use: .always, mode: "ok", keymode: "invalid", extra: "answerdelay=1.5\n"), em = e.m
         em.field = "slow one"; em.send()
