@@ -121,6 +121,8 @@ struct QCMenuProfile: Equatable {
     /// reset doesn't clear it). Never with no numbers, signed out or a sign-in problem. cl_quick knows no count of resets:
     /// Claude Code does (QCLimitReset).
     var offersReset = false
+    /// "API key · $12.40 this month": the last line of the block, only while the profile has an API key (nil: none).
+    var keyLine: String? = nil
 
     static let noUsageWords = "No usage yet"
     /// Said while QCMenuUsageRefresher asks Claude Code for this profile's numbers (it starts as the menu opens).
@@ -154,6 +156,7 @@ struct QCMenuProfile: Equatable {
         l += rowWords
         if let updated { l.append(updated) }
         if let failedLine { l.append(failedLine) }
+        if let keyLine { l.append(keyLine) }
         return l
     }
 
@@ -163,13 +166,15 @@ struct QCMenuProfile: Equatable {
     /// What sets the block's height (see QCMenuUsageBlock.height): a live update that changes it waits for the next time
     /// the menu opens (but for the reading words: `notReading`; and a failed-try line that goes: `fits`). The header note doesn't
     /// (but its width does: QCMenuUsageBlock.reload).
-    var shape: [Int] { [rows.count, noUsage ? 1 : 0, updated == nil ? 0 : 1, failedLine == nil ? 0 : 1] }
+    /// (the API key's line, when there is one, adds a last entry: a key added or removed while the menu is open waits too)
+    var shape: [Int] { [rows.count, noUsage ? 1 : 0, updated == nil ? 0 : 1, failedLine == nil ? 0 : 1] + (keyLine == nil ? [] : [1]) }
 
     /// Whether this block can take the place of `current` in an open menu, which can't change a row's height: the same shape, or
     /// the same but for the failed-try line, which went (a fresh answer): the block then keeps its height, with the line's room
     /// left blank.
     func fits(in current: QCMenuProfile) -> Bool {
-        shape == current.shape || (shape.dropLast() == current.shape.dropLast() && failedLine == nil && current.failedLine != nil)
+        shape == current.shape || ((keyLine == nil) == (current.keyLine == nil) && Array(shape.prefix(3)) == Array(current.shape.prefix(3))
+                                   && failedLine == nil && current.failedLine != nil)
     }
 
     /// Whether it says fresh numbers are being read.
@@ -198,8 +203,16 @@ struct QCMenuProfile: Equatable {
     /// The block for a profile: `address` is the account in use (nil: signed out), `problem` what is wrong with its sign-in,
     /// `level` its numbers as last reported (nil: none yet), `reading` whether fresh ones are being asked for now, `failedAt`
     /// when the last try to read them ended with no answer (QCMenuUsageRefresher.lastFailure; nil: none known).
+    /// `apiSpent`: what the profile's API key has cost through cl_quick this month (nil: the profile has no key, no line).
     static func make(profile p: Profile, level: QuickChatLevel?, address: String?, problem: SignInProblem?, reading: Bool = false,
-                     failedAt: Date? = nil, now: Date = Date()) -> QCMenuProfile {
+                     failedAt: Date? = nil, apiSpent: Double? = nil, now: Date = Date()) -> QCMenuProfile {
+        var m = usage(profile: p, level: level, address: address, problem: problem, reading: reading, failedAt: failedAt, now: now)
+        m.keyLine = apiSpent.map(APIKeyWords.menuLine)
+        return m
+    }
+
+    private static func usage(profile p: Profile, level: QuickChatLevel?, address: String?, problem: SignInProblem?, reading: Bool,
+                              failedAt: Date?, now: Date) -> QCMenuProfile {
         guard let address, problem != .signedOut else {
             return QCMenuProfile(id: p.id, title: title(p.name), dotP: nil, fullNote: nil, account: .problem(words: SignInProblem.signedOut.words),
                                  rows: [], noUsage: false, updated: nil)
@@ -365,18 +378,25 @@ final class QCMenuUsageBlock: NSView {
         let amber = amberPieces(m).reduce(CGFloat(0)) { $0 + w($1.text, $1.font) }
         let note = max(m.updated.map { m.old ? padX + textGap + amber + padX : padX + w($0, resetFont) + padX } ?? 0,
                        m.failedLine.map { padX + w($0, resetFont) + padX } ?? 0,
+                       m.keyLine.map { padX + w($0, resetFont) + padX } ?? 0,
                        m.noUsage ? padX + w(m.noUsageText, accountFont) + padX : 0)
         return max(minWidth, head, account, rows, note)
     }
 
     /// `joined`: standby rows follow the block in its group, which then ends a little closer to them.
     static func height(_ m: QCMenuProfile, joined: Bool = false) -> CGFloat {
+        content(m) + (joined ? joinedBottom : bottom)
+    }
+
+    /// The block's height without its bottom margin: where its last line ends.
+    private static func content(_ m: QCMenuProfile) -> CGFloat {
         var h = top + headH + accountH
         if m.noUsage { h += rowGap + rowH }
         if !m.rows.isEmpty { h += 4 + CGFloat(m.rows.count) * rowH + CGFloat(m.rows.count - 1) * rowGap }
         if m.updated != nil { h += 3 + noteH }
         if m.failedLine != nil { h += noteH }
-        return h + (joined ? joinedBottom : bottom)
+        if m.keyLine != nil { h += (m.updated == nil && m.rows.isEmpty ? rowGap : 0) + noteH }
+        return h
     }
 
     // MARK: where things are
@@ -556,6 +576,10 @@ final class QCMenuUsageBlock: NSView {
             else { text(updated, Self.resetFont, NSColor.labelColor.withAlphaComponent(0.4), x: x0, midY: mid) }
             if let failed = m.failedLine { text(failed, Self.resetFont, NSColor.labelColor.withAlphaComponent(0.62), x: x0, midY: mid + Self.noteH) }
         }
+        // the last line: what the profile's API key has cost through cl_quick this month (only while the profile has a key)
+        if let key = m.keyLine {
+            text(key, Self.resetFont, NSColor.labelColor.withAlphaComponent(0.4), x: x0, midY: Self.content(m) - Self.noteH / 2)
+        }
     }
 
     // (the blurred stand-in is made once per colour by `ink`, and made again if the appearance changes: its colour is the system's)
@@ -579,15 +603,17 @@ enum QCStatusMenu {
         /// The seats signed in before and not in use now, the most recently seen first (one row each: a personal plan
         /// and a Team seat on one address are two).
         let standby: [KnownAccount]
+        /// What the profile's API key has cost through cl_quick this month; nil: the profile has no key (no line).
+        var apiSpent: Double? = nil
     }
 
     /// Every profile as the store has it now: the account in use and its numbers (a standby account's never).
     static func infos(_ store: ProfileStore = .shared) -> [Info] {
         store.profiles.map { info($0, store) }
     }
-    static func info(_ p: Profile, _ store: ProfileStore = .shared) -> Info {
+    static func info(_ p: Profile, _ store: ProfileStore = .shared, keys: APIKeys = .shared) -> Info {
         Info(profile: p, level: store.level(of: p), address: ClaudeFolder.account(p.path)?.email, problem: store.signInProblem(p),
-             standby: store.standby(p))
+             standby: store.standby(p), apiSpent: keys.has(p.id) ? keys.spent(p.id) : nil)
     }
 
     /// Whether a click on a standby row may start the switch now: the account is still a standby one of the profile (a
@@ -695,7 +721,7 @@ enum QCStatusMenu {
             if n > 0 { items.append(.separator()) }
             let p = i.profile
             let model = QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem, reading: reading(p),
-                                          failedAt: failed(p), now: now)
+                                          failedAt: failed(p), apiSpent: i.apiSpent, now: now)
             // (the numbers are asked first: the profile's config file is looked at only when the numbers say it is time)
             let resets = useReset != nil && model.offersReset && QCResetGate.isOn(p)
             let block = QCMenuUsageBlock(model, joined: resets || (switchTo != nil && !i.standby.isEmpty) || addAccount != nil) { pick(p.id) }
@@ -703,7 +729,7 @@ enum QCStatusMenu {
                 block.provider = {
                     let j = live(p)
                     return QCMenuProfile.make(profile: j.profile, level: j.level, address: j.address, problem: j.problem, reading: reading(j.profile),
-                                              failedAt: failed(j.profile))
+                                              failedAt: failed(j.profile), apiSpent: j.apiSpent)
                 }
             }
             blocks.append(block)

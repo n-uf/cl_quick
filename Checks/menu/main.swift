@@ -1790,6 +1790,43 @@ do {
           told.count == 1 && told[0].contains("isn't there") && terminals.isEmpty && !FileManager.default.fileExists(atPath: home + "/.claude-not-there"), "\(told)")
 }
 
+// ── the API key's line: what the profile's key has cost this month, under its usage lines, only while a key is set ──
+do {
+    let lv = level(five: 13, week: 40)
+    func keyed(_ l: QuickChatLevel?, _ spent: Double?, address: String? = mainAddress, problem: SignInProblem? = nil) -> QCMenuProfile {
+        QCMenuProfile.make(profile: main, level: l, address: address, problem: problem, apiSpent: spent, now: now)
+    }
+    let plain = keyed(lv, nil), withKey = keyed(lv, 12.4)
+    check("api key line: no key, no line", plain.keyLine == nil && !plain.lines.joined().contains("API key") && plain == make(lv))
+    check("api key line: a key adds one line, the month's amount", withKey.keyLine == "API key · $12.40 this month" && withKey.lines.last == "API key · $12.40 this month", "\(withKey.lines)")
+    check("api key line: …below the usage lines, which are as they were", Array(withKey.lines.dropLast()) == plain.lines, "\(withKey.lines)")
+    check("api key line: a key that has cost nothing yet still shows its line", keyed(lv, 0).keyLine == "API key · $0.00 this month")
+    check("api key line: the block is one line taller, and drawn as tall as it says",
+          QCMenuUsageBlock.height(withKey) == QCMenuUsageBlock.height(plain) + QCMenuUsageBlock.noteH
+          && QCMenuUsageBlock(withKey, pick: {}).frame.height == QCMenuUsageBlock.height(withKey))
+    check("api key line: …and wide enough for its words", QCMenuUsageBlock.width(withKey) >= QCMenuUsageBlock.width(plain))
+    check("api key line: a block with a key is not the same shape (a live update that adds one waits for the next open)",
+          withKey.shape != plain.shape && !withKey.fits(in: plain) && withKey.fits(in: withKey))
+    for (name, l, address, problem) in [("no numbers yet", nil as QuickChatLevel?, mainAddress as String?, nil as SignInProblem?), ("signed out", nil, nil, .signedOut)] {
+        let a = keyed(l, nil, address: address, problem: problem), b = keyed(l, 3.5, address: address, problem: problem)
+        check("api key line: \(name): the line is there only with a key, and the block grows by it",
+              a.keyLine == nil && b.keyLine == "API key · $3.50 this month" && QCMenuUsageBlock.height(b) > QCMenuUsageBlock.height(a), "\(b.lines)")
+    }
+    // through the menu's items: a profile's info carries what its key has cost (nil: no key)
+    let infoNone = QCStatusMenu.Info(profile: main, level: lv, address: mainAddress, problem: nil, standby: [])
+    let infoKey = QCStatusMenu.Info(profile: main, level: lv, address: mainAddress, problem: nil, standby: [], apiSpent: 7.25)
+    let noneBlock = QCStatusMenu.items([infoNone], now: now) { _ in }.compactMap { $0.view as? QCMenuUsageBlock }.first
+    let keyBlock = QCStatusMenu.items([infoKey], now: now) { _ in }.compactMap { $0.view as? QCMenuUsageBlock }.first
+    check("api key line: the menu's block has the line only for a profile with a key", noneBlock?.model.keyLine == nil && keyBlock?.model.keyLine == "API key · $7.25 this month",
+          "\(String(describing: keyBlock?.model.lines))")
+    // the info is built from the app's keys: none for a profile without one, the month's amount for one with
+    let keys = APIKeys(store: MemoryAPIKeyStore())
+    check("api key line: a profile without a key has no amount in its info", QCStatusMenu.info(main, store, keys: keys).apiSpent == nil)
+    keys.add("sk-ant-api03-SAMPLEONLYnotarealkeyDONOTUSE0123abcd", profile: main.id); keys.addSpent(2.5, profile: main.id)
+    check("api key line: …and the month's amount for one with a key", QCStatusMenu.info(main, store, keys: keys).apiSpent == 2.5)
+    check("api key line: nothing in the line is the key", !(keyBlock?.model.lines.joined() ?? "").contains("sk-ant"))
+}
+
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
 // a changed count is only a NOTE
 let clipboardCounts = "change count \(clipboardAtStart) → \(NSPasteboard.general.changeCount)"
