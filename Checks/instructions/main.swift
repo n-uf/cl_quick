@@ -538,7 +538,9 @@ if #available(macOS 14, *) {
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("ins-renders")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var heights: [String: CGFloat] = [:]
-    let pages = ["general", "profile", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "speech", "speech-voice-off", "speech-voice-ru",
+    // ("profile" is the real page, with its API key card (the compact row while there is no key); "profile-nocard" is the page as it
+    // was before the key, the page the 666 pt rule was set on)
+    let pages = ["general", "profile-nocard", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "speech", "speech-voice-off", "speech-voice-ru",
                  "speech-voice-mic", "speech-voice-none", "speech-voice-uk", "speech-voice-gb", "speech-voice-uk-narrow", "speech-voice-gb-narrow"]
     for page in pages {
         let path = dir.appendingPathComponent(page + ".png").path
@@ -557,14 +559,39 @@ if #available(macOS 14, *) {
     // didn't work; the last two at the window's least width): each draws, and the card makes the page taller than the page
     // without it (the window scrolls, as General's long pages do; the 666 pt rule above is for the page without a key's card)
     var keyHeights: [String: CGFloat] = [:]
-    for page in ["api-key", "api-key-refused", "api-key-set", "api-key-always", "api-key-failed", "api-key-set-narrow", "api-key-failed-narrow", "api-key-remove-failed"] {
+    // the real page, with the card as it is with no key: it grows by the compact row only (a page with nothing else changed)
+    do {
+        let path = dir.appendingPathComponent("profile.png").path
+        MainActor.assumeIsolated { SettingsRender.write(to: path, page: "profile") }
+        if let rep = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) { heights["profile"] = CGFloat(rep.pixelsHigh) / 2 }
+        let real = heights["profile"] ?? .infinity, bare = heights["profile-nocard"] ?? 0
+        check("height: the real profile page (two accounts, the compact API key row with no key) is the page without the card plus the row, at most 70 pt",
+              real > bare && real - bare <= 70, "\(real) \(bare)")
+        print("NOTE profile page: \(real) pt with the compact API key row, \(bare) pt without (General's rule: \(oldGeneralHeight) pt)")
+    }
+    let keyPages = ["accounts-one", "api-key", "api-key-narrow", "api-key-open", "api-key-open-narrow", "api-key-refused", "api-key-set", "api-key-always",
+                    "api-key-failed", "api-key-set-narrow", "api-key-failed-narrow", "api-key-remove-failed"]
+    for page in keyPages {
         let path = dir.appendingPathComponent(page + ".png").path
         MainActor.assumeIsolated { SettingsRender.write(to: path, page: page) }
         if let rep = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) { keyHeights[page] = CGFloat(rep.pixelsHigh) / 2 }
     }
-    check("api key card: every state draws, and is taller than the page without it (an empty card is the shortest)",
-          keyHeights.count == 8 && keyHeights.values.allSatisfy { $0 > (heights["profile"] ?? .infinity) }
-          && keyHeights["api-key"] ?? .infinity <= keyHeights["api-key-set"] ?? 0, "\(keyHeights) \(heights["profile"] ?? 0)")
+    // (accounts-one is the same one-account page with no card at all: the baseline for what each state of the card adds)
+    let base = keyHeights["accounts-one"] ?? .infinity
+    check("api key card: every state draws; with no key it is one compact row, and only a profile with a key (or the paste field open) is taller than that",
+          keyHeights.count == keyPages.count && keyHeights["api-key"] ?? 0 > base
+          && ["api-key-open", "api-key-refused", "api-key-set", "api-key-always", "api-key-failed"].allSatisfy { (keyHeights[$0] ?? 0) > (keyHeights["api-key"] ?? .infinity) }
+          && keyHeights["api-key-set"] ?? 0 > keyHeights["api-key-open"] ?? .infinity, "\(keyHeights)")
+    // the compact row adds what one row of the card does: a title, one short line and the key (about 50 pt with its card's padding)
+    check("api key card: the row with no key adds at most 70 pt to the page (the page without a card is the baseline)",
+          (keyHeights["api-key"] ?? .infinity) - base <= 70, "\((keyHeights["api-key"] ?? 0) - base) pt")
+    // nothing is cut off at the window's least width: every line wraps and grows its card (a clipped one would leave the page as
+    // tall as the wide one), and the row with no key is no more than one extra line taller there
+    check("api key card: at the least width each state wraps rather than cuts: no page is shorter than its wide twin, and the compact row grows by at most two lines",
+          (keyHeights["api-key-narrow"] ?? 0) >= (keyHeights["api-key"] ?? .infinity) && (keyHeights["api-key-narrow"] ?? .infinity) - (keyHeights["api-key"] ?? 0) <= 30
+          && (keyHeights["api-key-open-narrow"] ?? 0) >= (keyHeights["api-key-open"] ?? .infinity)
+          && (keyHeights["api-key-set-narrow"] ?? 0) >= (keyHeights["api-key-set"] ?? .infinity)
+          && (keyHeights["api-key-failed-narrow"] ?? 0) >= (keyHeights["api-key-failed"] ?? .infinity), "\(keyHeights)")
     check("api key card: a key that couldn't be removed says so, on a line of its own, so its page is taller than the same page without it",
           (keyHeights["api-key-remove-failed"] ?? 0) > (keyHeights["api-key-set"] ?? .infinity), "\(keyHeights["api-key-remove-failed"] ?? 0) \(keyHeights["api-key-set"] ?? 0)")
     print("NOTE heights with the API key card (pt): \(keyHeights.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")

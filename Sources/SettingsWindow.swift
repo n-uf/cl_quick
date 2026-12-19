@@ -1545,17 +1545,24 @@ enum SettingsRender {
             var a = alex; a.inUse = false; a.plan = nil; a.level = nil; a.lastSeen = now.addingTimeInterval(-30)
             return ([k, a], .init(id: "main", name: "Main", sub: "default · kim@example.org", lamp: .ok))
         }
-        let main = ProfileModel(name: "Main", path: "~/.claude", entries: [alex, kim], isDefault: true)
+        // (the profile's page as the app draws it: with its API key card, the compact row while there is no key)
+        let main = ProfileModel(name: "Main", path: "~/.claude", entries: [alex, kim], isDefault: true,
+                                apiKey: QCAPIKeyValue(profile: "Main", mask: nil))
         switch page {
         case "profile", "accounts":
             view = profile(main)
-        case "api-key", "api-key-set", "api-key-failed", "api-key-refused", "api-key-always", "api-key-remove-failed":
+        case "profile-nocard":
+            // the same page with no API key card at all (what the page was before the key: the height rule's baseline)
+            var bare = main; bare.apiKey = nil
+            view = profile(bare)
+        case "api-key", "api-key-open", "api-key-set", "api-key-failed", "api-key-refused", "api-key-always", "api-key-remove-failed":
             // the API key card under Accounts (the key is a made-up sample; the card never has more than its stand-in):
             // none yet, one added and not yet used, one that works (spent this month), one that didn't, a paste that wasn't a key
             let mask = "sk-ant-…4f2a"
             let value: QCAPIKeyValue
             switch page {
-            case "api-key": value = QCAPIKeyValue(profile: "Main", mask: nil)
+            case "api-key": value = QCAPIKeyValue(profile: "Main", mask: nil)          // the compact row
+            case "api-key-open": value = QCAPIKeyValue(profile: "Main", mask: nil, fieldOpen: true)          // Add key clicked: the paste field
             case "api-key-refused": value = QCAPIKeyValue(profile: "Main", mask: nil, problem: APIKeyWords.notAKey)
             case "api-key-set": value = QCAPIKeyValue(profile: "Main", mask: mask, status: .works, use: .whenFull, spent: APIKeyWords.money(12.4))
             case "api-key-always": value = QCAPIKeyValue(profile: "Main", mask: mask, status: .notChecked, use: .always, spent: APIKeyWords.money(0))

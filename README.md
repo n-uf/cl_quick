@@ -61,7 +61,8 @@ the account in use. A profile's page has:
   still waiting in the browser, the key asks first, because starting this one stops that one. Accounts are
   read from the folder's own `.claude.json`, never the Keychain.
 - **API key**: a Console API key for this profile, so a chat can run on the API credit (the Ultra plan includes $200 a month
-  for a linked Console organization) when the plan can't. Under Accounts, with no key it is a paste field and **Add key**;
+  for a linked Console organization) when the plan can't. Under Accounts, with no key it is one compact row ("API key", a short line and **Add key**, which
+  opens the paste field in place);
   with one it shows its stand-in (`sk-ant-…` and the last 4 characters, never more), what is known of it ("Not checked yet",
   "Checked: works" once a chat has used it, "The key didn't work"), **Remove**, and **Use it**: *Never* (the key is kept; the
   chat's stop for a full limit gets one more small link, **Use the API key**, which moves that one chat onto it),

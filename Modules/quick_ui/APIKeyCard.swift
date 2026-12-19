@@ -55,9 +55,12 @@ public struct QCAPIKeyValue: Equatable {
     public var spent: String
     /// A plain remark under the paste field (the last Add didn't take): nil when there is none.
     public var problem: String?
+    /// With no key, the paste field is open from the start (a render of that state; in the app Add key opens it).
+    public var fieldOpen: Bool
 
-    public init(profile: String, mask: String?, status: QCKeyStatus = .notChecked, use: QCKeyUse = .whenFull, spent: String = "$0.00", problem: String? = nil) {
-        self.profile = profile; self.mask = mask; self.status = status; self.use = use; self.spent = spent; self.problem = problem
+    public init(profile: String, mask: String?, status: QCKeyStatus = .notChecked, use: QCKeyUse = .whenFull, spent: String = "$0.00", problem: String? = nil,
+                fieldOpen: Bool = false) {
+        self.profile = profile; self.mask = mask; self.status = status; self.use = use; self.spent = spent; self.problem = problem; self.fieldOpen = fieldOpen
     }
 }
 
@@ -66,6 +69,8 @@ public enum QCAPIKeyWords {
     public static func intro(profile: String, hasKey: Bool) -> String {
         "Lets chats on \(profile) run on the API credit when the plan can't." + (hasKey ? "" : " Paste a key from the Console.")
     }
+    /// The compact row's line, with no key.
+    public static let short = "Lets chats go on the API credit when the plan can't."
     public static let kept = "The key is kept in cl_quick's own Keychain entry, never in a file."
     public static let spentTitle = "Spent on this key through cl_quick"
     public static let spentNote = "cl_quick can only add up what its own chats cost. Use of the same key elsewhere (other tools, the Console) isn't counted here, so the Console's figure can be higher."
@@ -77,6 +82,8 @@ public struct QCAPIKeyCard: View {
     let remove: () -> Void
     let setUse: (QCKeyUse) -> Void
     @State private var pasted = ""
+    /// The paste field is open (Add key in the compact row opens it).
+    @State private var opened = false
     @Environment(\.face) private var face
 
     public init(value: QCAPIKeyValue, add: @escaping (String) -> Void, remove: @escaping () -> Void, setUse: @escaping (QCKeyUse) -> Void) {
@@ -84,18 +91,37 @@ public struct QCAPIKeyCard: View {
     }
 
     public var body: some View {
-        SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: value.mask != nil)) {
-            if let mask = value.mask { keyed(mask) } else { empty }
+        if let mask = value.mask {
+            SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: true)) { keyed(mask) }
+        } else if opened || value.problem != nil || value.fieldOpen {
+            SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: false)) { empty }
+        } else {
+            // no key: one compact row (the page keeps the height it has without a key's card); Add key opens the paste field in place
+            SCard(title: "") { compact }
         }
     }
 
-    /// No key yet: the paste field and Add key, and where the key will be kept.
+    /// No key yet, the paste field closed: "API key", a short line, and Add key.
+    private var compact: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("API key").font(.system(size: 12.5)).foregroundStyle(face.text)
+                Text(QCAPIKeyWords.short).font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Add key") { opened = true }.buttonStyle(.sentenceKey()).fixedSize()          // never squeezed by the line beside it
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// The paste field, opened in place: Add key, Cancel (it closes again, the field empty), and where the key will be kept.
     private var empty: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 SWellField(placeholder: APIKeyPlaceholder.text, text: $pasted, secure: true, onCommit: commit)
                 Button("Add key", action: commit).buttonStyle(.sentenceKey(next: true))
                     .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel") { pasted = ""; opened = false }.buttonStyle(.sentenceKey())
             }
             if let p = value.problem {
                 Text(p).font(.system(size: 11)).foregroundStyle(face.caution).fixedSize(horizontal: false, vertical: true)

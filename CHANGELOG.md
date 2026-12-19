@@ -5,7 +5,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 ## Unreleased
 
 - **A profile can have an API key, so a chat can go on when the plan's limit is full.** Settings ▸ a profile ▸ **API key**
-  (under Accounts): paste a Console key and press **Add key**; the card then shows only its start and last 4 characters
+  (under Accounts): with no key it is one compact row, and **Add key** opens the paste field in place; paste a Console key and
+  press **Add key**; the card then shows only its start and last 4 characters
   (`sk-ant-…4f2a`), whether it has worked ("Not checked yet · it's checked with the first chat that uses it", "Checked:
   works", "The key didn't work"), **Remove**, and **Use it**: **Never**, **When the plan's limit is full** (the default) or
   **Always**. When the plan's limit is full and no other profile or standby account can take the chat (no Ask on … and no
