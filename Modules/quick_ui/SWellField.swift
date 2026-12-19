@@ -12,22 +12,27 @@ public struct SWellField: View {
     var width: CGFloat? = nil
     var size: CGFloat = 13
     var weight: Font.Weight = .regular
+    /// What is typed is drawn as dots (a key being pasted).
+    var secure = false
     var onCommit: () -> Void = {}
     @Environment(\.face) private var face
     /// Set while a picture of the settings is drawn.
     public static var drawing = false
 
     public init(placeholder: String, text: Binding<String>, width: CGFloat? = nil, size: CGFloat = 13,
-                weight: Font.Weight = .regular, onCommit: @escaping () -> Void = {}) {
+                weight: Font.Weight = .regular, secure: Bool = false, onCommit: @escaping () -> Void = {}) {
         self.placeholder = placeholder; self._text = text; self.width = width; self.size = size; self.weight = weight
-        self.onCommit = onCommit
+        self.secure = secure; self.onCommit = onCommit
     }
 
     public var body: some View {
         Group {
             if Self.drawing {
-                Text(text.isEmpty ? placeholder : text).foregroundStyle(text.isEmpty ? face.muted : face.text)
+                Text(text.isEmpty ? placeholder : secure ? String(repeating: "•", count: text.count) : text)
+                    .foregroundStyle(text.isEmpty ? face.muted : face.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else if secure {
+                SecureField(placeholder, text: $text, onCommit: onCommit).textFieldStyle(.plain)
             } else {
                 TextField(placeholder, text: $text, onCommit: onCommit).textFieldStyle(.plain)
             }

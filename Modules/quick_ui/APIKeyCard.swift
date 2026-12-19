@@ -1,0 +1,146 @@
+// The UI module (Modules/quick_ui): Settings ▸ a profile ▸ the "API key" card, directly under Accounts (the picked layout A of
+// docs/design/api-key-sketch.html). With no key: a paste field and "Add key". With a key: its masked stand-in (the start every
+// key has and its last 4 characters, never more), what is known of it, Remove, the "Use it" choice, and what has been spent on it
+// through cl_quick this month. The pasted text lives in this card's field until Add; it is never drawn again in full, never
+// logged and never kept. Values and closures only: the app keeps the key (APIKeyStore.swift) and hands in the words' inputs.
+
+import cl_ui
+import SwiftUI
+
+/// When a profile's chats use its key.
+public enum QCKeyUse: String, CaseIterable, Equatable {
+    case never, whenFull, always
+
+    public var title: String {
+        switch self {
+        case .never: return "Never"
+        case .whenFull: return "When the plan's limit is full"
+        case .always: return "Always"
+        }
+    }
+
+    /// The line under the choice: what the current choice means.
+    public func line(profile: String) -> String {
+        switch self {
+        case .never: return "Chats on \(profile) don't use the key by themselves. A full limit offers \"Use the API key\" for the chat it stops."
+        case .whenFull: return "When the plan's limit is full: the default. A chat goes on with the key once the 5-hour or week limit has no room left."
+        case .always: return "Always: every chat on \(profile) uses the key."
+        }
+    }
+}
+
+/// What is known of the key.
+public enum QCKeyStatus: Equatable {
+    case notChecked, works, failed
+
+    public var words: String {
+        switch self {
+        case .notChecked: return "Not checked yet · it's checked with the first chat that uses it"
+        case .works: return "Checked: works"
+        case .failed: return "The key didn't work"
+        }
+    }
+}
+
+/// What the card shows.
+public struct QCAPIKeyValue: Equatable {
+    /// The profile's name ("Work").
+    public var profile: String
+    /// The masked stand-in of the key ("sk-ant-…4f2a"); nil: there is no key yet.
+    public var mask: String?
+    public var status: QCKeyStatus
+    public var use: QCKeyUse
+    /// "$12.40": what the key has cost through cl_quick this month.
+    public var spent: String
+    /// A plain remark under the paste field (the last Add didn't take): nil when there is none.
+    public var problem: String?
+
+    public init(profile: String, mask: String?, status: QCKeyStatus = .notChecked, use: QCKeyUse = .whenFull, spent: String = "$0.00", problem: String? = nil) {
+        self.profile = profile; self.mask = mask; self.status = status; self.use = use; self.spent = spent; self.problem = problem
+    }
+}
+
+/// The words of the card, apart from the key's own states.
+public enum QCAPIKeyWords {
+    public static func intro(profile: String, hasKey: Bool) -> String {
+        "Lets chats on \(profile) run on the API credit when the plan can't." + (hasKey ? "" : " Paste a key from the Console.")
+    }
+    public static let kept = "The key is kept in cl_quick's own Keychain entry, never in a file."
+    public static let spentTitle = "Spent on this key through cl_quick"
+    public static let spentNote = "cl_quick can only add up what its own chats cost. Use of the same key elsewhere (other tools, the Console) isn't counted here, so the Console's figure can be higher."
+}
+
+public struct QCAPIKeyCard: View {
+    let value: QCAPIKeyValue
+    let add: (String) -> Void
+    let remove: () -> Void
+    let setUse: (QCKeyUse) -> Void
+    @State private var pasted = ""
+    @Environment(\.face) private var face
+
+    public init(value: QCAPIKeyValue, add: @escaping (String) -> Void, remove: @escaping () -> Void, setUse: @escaping (QCKeyUse) -> Void) {
+        self.value = value; self.add = add; self.remove = remove; self.setUse = setUse
+    }
+
+    public var body: some View {
+        SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: value.mask != nil)) {
+            if let mask = value.mask { keyed(mask) } else { empty }
+        }
+    }
+
+    /// No key yet: the paste field and Add key, and where the key will be kept.
+    private var empty: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SWellField(placeholder: APIKeyPlaceholder.text, text: $pasted, secure: true, onCommit: commit)
+                Button("Add key", action: commit).buttonStyle(.sentenceKey(next: true))
+                    .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let p = value.problem {
+                Text(p).font(.system(size: 11)).foregroundStyle(face.caution).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(QCAPIKeyWords.kept).font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 2)
+    }
+
+    private func commit() {
+        let text = pasted
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pasted = ""           // what was pasted is gone from the field at once: never shown again, never kept here
+        add(text)
+    }
+
+    /// A key: its stand-in, what is known of it, Remove; Use it; what it has cost.
+    private func keyed(_ mask: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(mask).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(face.text)
+                    Text(value.status.words).font(.system(size: 11)).foregroundStyle(value.status == .failed ? face.caution : face.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button("Remove", action: remove).buttonStyle(.sentenceKey())
+            }
+            .padding(.vertical, 6)
+            SRow(label: "Use it", stacked: true) {
+                SSegments(options: QCKeyUse.allCases, selection: Binding(get: { value.use }, set: setUse), title: \.title)
+            }
+            SRowLine(text: value.use.line(profile: value.profile))
+            VStack(alignment: .leading, spacing: 3) {
+                EngravedRule().padding(.bottom, 4)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(QCAPIKeyWords.spentTitle + ":").font(.system(size: 12.5)).foregroundStyle(face.soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(value.spent + " this month").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
+                }
+                Text(QCAPIKeyWords.spentNote).font(.system(size: 10.5)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 2).padding(.bottom, 2)
+        }
+    }
+}
+
+/// What the empty paste field says (the start every key has).
+enum APIKeyPlaceholder { static let text = "sk-ant-" }

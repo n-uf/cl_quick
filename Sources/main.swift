@@ -32,7 +32,8 @@
 //                                       the muted line and Reopen cl_quick), noscreenaccess-onreopen, noscreenaccess-reopenchat (a chat under way),
 //                                       noscreenaccess-reopenfailed, noscreenaccess-checking, noscreenaccess-reopening, noscreenaccess-on (Verify
 //                                       found it on)
-//   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, accounts-one,
+//   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, api-key, api-key-refused,
+//                                       api-key-set, api-key-always, api-key-failed (the API key card), accounts-one,
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,
 //                                       accounts-timedout, accounts-declined, accounts-unverified, accounts-failed,
 //                                       accounts-again, accounts-stopped, accounts-signedout, accounts-signing,
@@ -144,6 +145,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         chat.openSettings = { id in SettingsWindow.shared.show(profile: id) }
         chat.openAddAccount = { id in SettingsWindow.shared.show(profile: id, addAccount: true) }
+        // the API keys' own Keychain entry (APIKeyStore.swift): only the running app installs it, so no check ever reaches
+        // the Keychain; what it looks at here is which profiles have a key (the masked stand-in, never a key)
+        APIKeys.shared.use(KeychainAPIKeyStore(), forProfiles: store.profiles.map(\.id))
         chat.start()
         // "Waiting on you": for each profile that has it on, the sessions that wait for you and the permission requests (the
         // listener runs only while a profile's switch is on, and the app runs)

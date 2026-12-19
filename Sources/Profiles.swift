@@ -2,8 +2,8 @@
 // its week as Claude Code last reported it. cl_quick reads only each folder's own .claude.json for the account (through
 // the kit's FolderRecordReader, Accounts.swift); it never touches the Keychain and reads no usage of its own.
 //
-// Its files, all in ~/Library/Application Support/cl_quick/: profiles.json, settings.json, levels.json, and work/<id>/
-// (the folders Claude Code runs the chats in).
+// Its files, all in ~/Library/Application Support/cl_quick/: profiles.json, settings.json, levels.json, api-spend.json (what
+// each profile's API key has cost, never the key: APIKey.swift), and work/<id>/ (the folders Claude Code runs the chats in).
 
 import ClaudeAuth
 import Foundation
@@ -28,9 +28,12 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
     var inPicker = true
     /// Every account cl_quick has seen signed in to the folder, the one in use among them.
     var accounts: [KnownAccount] = []
+    /// When this profile's chats run on its API key, if it has one (Settings ▸ the profile ▸ API key). The key itself is in the
+    /// Keychain (APIKeyStore.swift); this is only the choice.
+    var apiKeyUse: APIKeyUse = .whenFull
 
-    init(id: String, name: String, folder: String, inPicker: Bool = true, accounts: [KnownAccount] = []) {
-        self.id = id; self.name = name; self.folder = folder; self.inPicker = inPicker; self.accounts = accounts
+    init(id: String, name: String, folder: String, inPicker: Bool = true, accounts: [KnownAccount] = [], apiKeyUse: APIKeyUse = .whenFull) {
+        self.id = id; self.name = name; self.folder = folder; self.inPicker = inPicker; self.accounts = accounts; self.apiKeyUse = apiKeyUse
     }
     /// Tolerant: a field added later never makes older profiles.json files unreadable.
     init(from decoder: Decoder) throws {
@@ -40,6 +43,7 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ClaudeFolder.suggestedName(folder)
         inPicker = (try? c.decodeIfPresent(Bool.self, forKey: .inPicker)) ?? true
         accounts = (try? c.decodeIfPresent([KnownAccount].self, forKey: .accounts)) ?? []
+        apiKeyUse = (try? c.decodeIfPresent(APIKeyUse.self, forKey: .apiKeyUse)) ?? .whenFull
     }
 
     var path: String { expand(folder) }

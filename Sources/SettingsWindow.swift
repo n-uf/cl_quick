@@ -653,6 +653,8 @@ struct ProfileModel {
     var inPicker = true
     /// "Waiting on you" for this profile (WaitingModel); nil: the page has no such row (pictures, the checks' sample pages).
     var waitOnYou: WaitingProfileRow? = nil
+    /// The "API key" card under Accounts (APIKeys); nil: the page has no such card (pictures that don't show it).
+    var apiKey: QCAPIKeyValue? = nil
     /// A sign-in is being waited for: switching and adding wait.
     var busy: Bool { waiting != nil || folderSigning }
 }
@@ -675,6 +677,10 @@ struct ProfileActions {
     var setWaiting: (Bool) -> Void = { _ in }
     var cancelWaiting: () -> Void = {}
     var allowWaiting: () -> Void = {}
+    /// The API key card: Add key (the pasted text, handed over once), Remove, and the "Use it" choice.
+    var addKey: (String) -> Void = { _ in }
+    var removeKey: () -> Void = {}
+    var setKeyUse: (QCKeyUse) -> Void = { _ in }
     var remove: () -> Void = {}
 }
 
@@ -721,6 +727,7 @@ struct ProfileContent<Name: View>: View {
                 }
                 .padding(.bottom, 4)
             }
+            if let k = model.apiKey { QCAPIKeyCard(value: k, add: actions.addKey, remove: actions.removeKey, setUse: actions.setKeyUse) }
             SCard(title: "In the chat") {
                 LineRow(title: "The shortcut opens on \(model.name)", sub: "One profile is the default; the chat can change it for one chat.", first: true) {
                     if model.isDefault { DisplayWindow(text: "Default", tone: .ok, height: 20, size: 9) }
@@ -806,6 +813,10 @@ struct ProfilePage: View {
     @ObservedObject var state: SettingsState
     @ObservedObject var store: ProfileStore
     @ObservedObject private var waitingModel = WaitingModel.shared
+    /// The profile's API key (the card shows its stand-in, its status and what it has cost; never the key).
+    @ObservedObject private var keys = APIKeys.shared
+    /// The last Add that didn't take, in words (kept until the next Add or another page).
+    @State private var keyProblem: String?
     let profile: Profile
     @State private var name = ""
     @Environment(\.face) private var face
@@ -822,7 +833,8 @@ struct ProfilePage: View {
             waiting: waiting, ended: switcher.ended[profile.id], signedAgain: switcher.signedAgain[profile.id],
             added: switcher.added[profile.id],
             isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
-            waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()))
+            waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()),
+            apiKey: APIKeyWords.card(profile: profile, keys: keys, problem: keyProblem))
     }
 
     var body: some View {
@@ -850,6 +862,15 @@ struct ProfilePage: View {
             setWaiting: { on in WaitingModel.shared.setSwitch(on, profile.id) },
             cancelWaiting: { WaitingModel.shared.cancelTurnOn(profile.id) },
             allowWaiting: { WaitingModel.shared.allowTurnOn(profile.id) },
+            addKey: { text in
+                switch keys.add(text, profile: profile.id) {
+                case .added: keyProblem = nil
+                case .notAKey: keyProblem = APIKeyWords.notAKey
+                case .couldNotKeep: keyProblem = APIKeyWords.couldNotKeep
+                }
+            },
+            removeKey: { keys.remove(profile: profile.id); keyProblem = nil },
+            setKeyUse: { use in var p = profile; p.apiKeyUse = use.use; store.update(p) },
             remove: { confirmRemove() })
     }
 
@@ -905,6 +926,7 @@ struct ProfilePage: View {
         switcher.drop(profile.id)
         switcher.stop(folder: profile.path)          // a sign-in of the signed-out folder too
         WaitingModel.shared.turnOff(profile.id)          // Waiting on you first (it is queued before the profile list changes); another profile on the same folder keeps its own
+        APIKeys.shared.remove(profile: profile.id)          // the profile's API key goes with it (cl_quick's own Keychain entry)
         store.remove(profile.id)
         QuickChat.shared.refresh()          // a chat on the removed profile ends with its claude
         state.signingIn.remove(profile.path)
@@ -1373,8 +1395,11 @@ struct GeneralPage: View {
         a.messageText = "Move cl_quick's data to the Trash?"
         let old = n == 0 ? "" : "\(n == 1 ? "1 old quick chat" : "\(n) old quick chats") saved by earlier versions and "
         a.informativeText = "This moves \(old)cl_quick's profiles, settings (your custom instructions too) and work folders to the Trash. Open at login turns off and cl_quick quits. Your Claude Code folders, their sign-ins and their other sessions stay; you can bring these back from the Trash."
+            + (store.profiles.contains { APIKeys.shared.has($0.id) } ? " API keys added here are deleted from the Keychain, not moved, so they can't be brought back." : "")
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        // the API keys first: cl_quick's own Keychain entries, one per profile, by their exact names (nothing else is touched)
+        for p in store.profiles { APIKeys.shared.remove(profile: p.id) }
         QuickChat.shared.closeForRemoval()
         state.dataRemoved()         // the custom instructions go with the rest (the window's own copy, never saved again)
         try? SMAppService.mainApp.unregister()
@@ -1518,6 +1543,19 @@ enum SettingsRender {
         switch page {
         case "profile", "accounts":
             view = profile(main)
+        case "api-key", "api-key-set", "api-key-failed", "api-key-refused", "api-key-always":
+            // the API key card under Accounts (the key is a made-up sample; the card never has more than its stand-in):
+            // none yet, one added and not yet used, one that works (spent this month), one that didn't, a paste that wasn't a key
+            let mask = "sk-ant-…4f2a"
+            let value: QCAPIKeyValue
+            switch page {
+            case "api-key": value = QCAPIKeyValue(profile: "Main", mask: nil)
+            case "api-key-refused": value = QCAPIKeyValue(profile: "Main", mask: nil, problem: APIKeyWords.notAKey)
+            case "api-key-set": value = QCAPIKeyValue(profile: "Main", mask: mask, status: .works, use: .whenFull, spent: APIKeyWords.money(12.4))
+            case "api-key-always": value = QCAPIKeyValue(profile: "Main", mask: mask, status: .notChecked, use: .always, spent: APIKeyWords.money(0))
+            default: value = QCAPIKeyValue(profile: "Main", mask: mask, status: .failed, use: .never, spent: APIKeyWords.money(3.5))
+            }
+            view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex], isDefault: true, apiKey: value))
         case "accounts-one":
             // one account only
             view = profile(ProfileModel(name: "Main", path: "~/.claude", entries: [alex], isDefault: true))
