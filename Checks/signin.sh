@@ -116,12 +116,21 @@ for m in Core Run Auth Privacy MenuRows; do
 done
 # the app's own modules and the vendored cl_ui are compiled into it too (the UI module, the voice module, the look): the same
 # lint, with no exception, so a second Security importer can't hide there
-for m in "$repo/Modules/quick_ui" "$repo/Modules/cl_speech"; do
+for m in "$repo"/Modules/*/; do          # every module there is (a new one is read without a line here)
+  m="${m%/}"
   lintn=$((lintn + 1))
   n=0
   for f in "$m"/*.swift; do [ -e "$f" ] || continue; compiled+=("$f"); n=$((n + 1)); done
   [ "$n" -gt 0 ] || fail "$m yields no source files (the lint would read nothing of it)"
 done
+# …and the lint reads every Swift file under Modules/, whatever its depth (a module with a subfolder, a file the glob missed)
+lintn=$((lintn + 1))
+modules_seen=0
+while IFS= read -r f; do
+  modules_seen=$((modules_seen + 1))
+  case " ${compiled[*]} " in *" $f "*) ;; *) fail "the lint doesn't read $f (it is under Modules/)";; esac
+done < <(find "$repo/Modules" -name '*.swift' -type f | LC_ALL=C sort)
+[ "$modules_seen" -ge 2 ] || fail "Modules/ yields too few Swift files ($modules_seen): the lint would read nothing of them"
 lintn=$((lintn + 1))
 n=0
 while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(ui_sources)
