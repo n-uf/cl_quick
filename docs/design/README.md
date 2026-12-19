@@ -7,6 +7,12 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## Current
 
+- [api-key-sketch.html](api-key-sketch.html): an API key on a profile, so quick chats can also run on the Console's API credit
+  (the Ultra plan includes $200 a month for a linked Console organization). Where it lives in Settings (A: its own card under
+  Accounts; B: a row in the Accounts list), the chat window (the "API key" tag, the one quiet note, "Use the API key" on the
+  limit-full stop), the menu bar line ("API key · $12.40 this month") and what changes. Proposed 2026-12-15, picked: layout A. The key
+  is kept in cl_quick's own Keychain entry, never in a file; the shared library is unchanged (cl_quick adds the key itself
+  after the library has made the run's environment), so cl_audit is not affected.
 - [usage-pace-harmonize-sketch.html](usage-pace-harmonize-sketch.html): make the usage menu look and behave like cl_audit's
   (the operator thinks cl_audit's double bar is better). At real size, dark, on sample states. Today (build 890) against
   H (recommended: cl_audit's pace look in the menu: the chip right after the name in cl_audit's shape and colours, the 3 pt
