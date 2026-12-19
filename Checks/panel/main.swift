@@ -5885,6 +5885,8 @@ quickActionChecks()
 
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 sendQueueChecks()
+// the API key in a chat: each "Use it" setting at a full limit, the history going along, notes, cost, a refused key (Checks/panel/keychat.swift; not named apikey.swift: on a case-insensitive disk its object would replace Sources/APIKey.swift's)
+MainActor.assumeIsolated { apiKeyChatChecks() }
 waitingLogicChecks()
 appSessionsChecks()
 waitingAskLogicChecks()

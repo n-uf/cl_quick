@@ -286,6 +286,8 @@ struct QCHeader: View {
         // middle the window's to move, and in the corner New chat and Hide together in one darker capsule, 9 pt in from
         // the top and the right, its corners following the window's; 46 pt high, all centred on one line
         HStack(spacing: 8) {
+            // the chat runs on the profile's API key: the meters beside it are the plan's, which this chat isn't using
+            if model.onKey { QCKeyTag(text: APIKeyWords.tag) }
             QCHeaderInfo(level: model.level, meterHover: $meterHover, state: $line)
             HStack(spacing: 2) {
                 QCCornerButton(symbol: "plus", help: "New chat (⌘N)", key: "new") { model.newChat() }
@@ -540,6 +542,8 @@ struct QCTurnView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // the chat began on the API key: said once, before its first message
+            if let n = turn.keyNote, n.above { QCKeyNote(text: n.text).padding(.bottom, 10) }
             HStack {
                 Spacer(minLength: 56)        // a bubble is at most about 82% of the chat's width
                 VStack(alignment: .trailing, spacing: 6) {
@@ -564,6 +568,8 @@ struct QCTurnView: View {
             .background(anchor(.question))
             // after the previous turn's actions row: about 32 pt between an answer and the next question
             .padding(.top, first ? 0 : 4)
+            // the plan's limit was full and this question went on with the API key: said once, under it
+            if let n = turn.keyNote, !n.above { QCKeyNote(text: n.text).padding(.top, 10) }
             if turn.thinkingTitle != nil { QCThought(turn: turn).padding(.top, 12) }
             if !turn.answer.isEmpty {
                 QCAnswer(text: turn.answer, marks: marks).equatable().background(anchor(.answer))
@@ -642,6 +648,7 @@ struct QCTurnView: View {
         var parts = [who]
         if let th = turn.thinkingTitle { parts.append(th.lowercased()) }
         if let sec = turn.seconds { parts.append(QCFormat.seconds(sec)) }
+        if turn.onKey { parts.append(APIKeyWords.footer) }
         return parts.joined(separator: " · ")
     }
 }
@@ -887,6 +894,7 @@ struct QCProblemView: View {
         case .refused(let text): return text
         case .noProfile: return "There's no profile to chat on yet."
         case .noScreenAccess: return "Screenshots need Screen Recording permission."
+        case .keyFailed(let text): return text
         case .limitFull:
             // the window that is full, as the header shows it (never "week" by default)
             return HeldBack.sentence(model.level?.current().heldBack, who: model.target?.name ?? "This profile")
@@ -907,6 +915,7 @@ struct QCProblemView: View {
         case .stopped: return QCWords(answered ? "What arrived is kept above." : "")
         case .refused: return QCWords()
         case .noProfile: return QCWords("Pick a Claude Code folder in Settings.")
+        case .keyFailed: return QCWords()
         case .noScreenAccess:
             return QCWords("In Privacy & Security ▸ Screen & System Audio Recording, turn on cl_quick. If it isn't in the list, click + below the list and choose cl_quick in Applications. If it's on already, remove it with − and add it again with +. Then click Verify.")
         case .limitFull:
@@ -944,12 +953,17 @@ struct QCProblemView: View {
             QCButton(title: "Open System Settings") { model.openScreenSettings() }
             QCButton(title: model.verifyingScreenAccess ? "Checking…" : "Verify", ghost: true) { model.verifyScreenAccess() }
                 .disabled(model.verifyingScreenAccess).opacity(model.verifyingScreenAccess ? 0.55 : 1)
+        case .keyFailed:
+            if let id = model.target?.profileID { QCButton(title: "Open Settings") { model.openSettings(id) } }
+            if last { QCButton(title: "Try again", ghost: true) { retry() } }
         case .limitFull:
             if let o = model.offer { QCButton(title: "Ask on \(o.name)") { model.askOnOffer() } }
             if let s = model.switchOffer, model.switchNotice == nil {
                 // the address blurred at rest, sharp after a click on it (a click beside it switches)
                 QCButton(title: "Switch to ", address: s.email, after: "…", ghost: model.offer != nil) { model.switchTo(s) }
             }
+            // the profile has an API key: this one chat can go on with it (one more small link, only because a key is set)
+            if model.canUseKey { QCButton(title: APIKeyWords.useLink, ghost: model.offer != nil || model.switchOffer != nil) { model.useKeyForRefusedTurn() } }
         }
     }
 

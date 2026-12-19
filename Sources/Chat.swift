@@ -165,9 +165,20 @@ enum QuickChatProblem: Equatable {
     case noProfile
     /// A limit of the profile's account is full (the level says which and until when; the offer, where to ask instead).
     case limitFull
+    /// A run on the profile's API key was refused (the key isn't accepted, or its credit is used up), or the key couldn't
+    /// be read: the words say which, in plain language. Settings ▸ the profile ▸ API key is where it is put right.
+    case keyFailed(text: String)
     /// The camera key was pressed without Screen Recording permission. Only drawn through `screenAccessNote`, never a
     /// bar problem or a turn's.
     case noScreenAccess
+}
+
+/// The one quiet line a chat says about running on the API key ("This chat runs on the API key, as set for Work in Settings.",
+/// "Your plan's 5-hour limit is full. This chat goes on with the API key."): above the question that began the chat, or
+/// under the question that the plan's limit refused.
+struct QuickChatKeyNote: Equatable {
+    var text: String
+    var above: Bool
 }
 
 struct QuickChatTurn: Identifiable, Equatable {
@@ -195,6 +206,10 @@ struct QuickChatTurn: Identifiable, Equatable {
     /// While Claude runs a web tool: the short line that says so ("Reading example.com…"). It goes when text resumes
     /// or the answer ends; never what the tool returned.
     var activity: String? = nil
+    /// This turn ran (or runs) on the profile's API key: its footer says so.
+    var onKey = false
+    /// The quiet line about the API key that belongs to this turn, if any.
+    var keyNote: QuickChatKeyNote? = nil
 
     var busy: Bool { phase == .waiting || phase == .streaming }
 }
@@ -503,8 +518,77 @@ final class QuickChatModel: ObservableObject {
     /// An answer is on its way, or messages wait to be asked: the chat is not idle (its `claude` is kept, nothing switches).
     var working: Bool { busy || !queued.isEmpty }
     var modelTitle: String { resolvedModel.entry.map(QuickChatModels.title) ?? knownModels[choice] ?? choice.title }
-    /// A limit holds the account back: nothing is sent until it resets or another profile is picked.
-    var blocked: Bool { level?.current().heldBack != nil }
+    /// A limit holds the account back: nothing is sent until it resets or another profile is picked. Not when the profile's
+    /// API key takes the chat on instead (it goes on with the key: `keyTakesFullPlan`), or the chat already runs on it.
+    var blocked: Bool {
+        guard level?.current().heldBack != nil else { return false }
+        guard let t = target else { return true }
+        return !APIKeyPolicy.keyTakesFullPlan(use: keyUse(t.profileID), hasKey: keys.has(t.profileID), status: keys.status(t.profileID), sticky: onKey)
+    }
+
+    // MARK: the API key
+
+    /// The profiles' API keys (APIKeys.shared in the app; a check hands its own, on the in-memory stand-in).
+    var keys: APIKeys = .shared
+    /// When a profile's chats use its key (Settings): the profile's own choice.
+    var keyUse: (String) -> APIKeyUse = { ProfileStore.shared.profile($0)?.apiKeyUse ?? .whenFull }
+    /// This chat goes on with the profile's API key, until it ends: set when it began under "Always", when the plan's limit
+    /// was full and the key took over, or by "Use the API key". The header says so.
+    @Published private(set) var onKey = false
+    /// The line the next run on the key says about it (set where the chat moves onto the key; start() puts it on the turn).
+    private var keyNoteNext: QuickChatKeyNote?
+    /// The running `claude` is on the key: it has no plan numbers to ask for or keep, and no account it reports.
+    private var processKeyed = false
+    /// What the running key run has cost so far, so each answer adds only its own part (APIKeyCost).
+    private var keyCost = APIKeyCost()
+
+    /// "Use the API key" is offered: the profile has a key and this chat isn't on it yet.
+    var canUseKey: Bool {
+        guard let t = target else { return false }
+        return keys.has(t.profileID) && !onKey
+    }
+
+    /// A new chat starts on the plan again (Always applies to its first message).
+    private func takeKeyDefault() { onKey = false; keyNoteNext = nil }
+
+    /// A key was added, replaced or removed (Settings): the chat looks again at what it may use. A key that is gone is no
+    /// longer in the running `claude` once it is idle.
+    func keysChanged() {
+        if onKey, let t = target, !keys.has(t.profileID) {
+            onKey = false
+            if processKeyed, !busy { closeProcess() }
+        }
+        objectWillChange.send()
+        pumpQueue()
+    }
+
+    /// The plan's limit is full and the question it refused goes on with the key, in this chat: its turn starts again on a new
+    /// `claude` that carries the chat so far (the conversation lives only in a running `claude`, so the earlier turns are sent
+    /// along with it; start() does that for any chat that moves onto the key with turns behind it).
+    private func goOnWithKey(turn i: Int) {
+        keyNoteNext = QuickChatKeyNote(text: APIKeyWords.fullNote(level?.current().heldBack?.window), above: false)
+        onKey = true
+        turns[i].answer = ""; turns[i].thinking = ""; turns[i].problem = nil; turns[i].phase = .waiting
+        turns[i].activity = nil; turns[i].started = Date(); turns[i].seconds = nil; turns[i].keyNote = nil
+        pending = ""; pendingThinking = ""; toolBreak = false; thinkBreak = false
+        closeProcess()
+        scrollTick += 1; followTick += 1
+        ask(turns[i].question, images: turns[i].images, files: turns[i].files)
+    }
+
+    /// The full-limit stop's "Use the API key": this one chat goes on with the key. The question the limit refused is asked
+    /// again on it; with none (the limit filled since the last answer) the next message goes on the key.
+    func useKeyForRefusedTurn() {
+        guard canUseKey else { return }
+        queueHeld = false
+        if let i = turns.indices.last, turns[i].phase == .failed, turns[i].problem == .limitFull, ended == nil {
+            goOnWithKey(turn: i)
+        } else {
+            keyNoteNext = QuickChatKeyNote(text: APIKeyWords.fullNote(level?.current().heldBack?.window), above: false)
+            onKey = true
+            pumpQueue()
+        }
+    }
 
     // COPY: an answer goes to the pasteboard as plain text, its Markdown source (what Claude wrote: code blocks, lists and
     // links stay as written, which is what pastes well into a note, a commit or another chat). Nothing is kept anywhere else.
@@ -847,7 +931,7 @@ final class QuickChatModel: ObservableObject {
         guard !queueHeld, let next = queued.first, next.isReady, !busy, !blocked, target != nil else { return }
         barProblem = nil
         // the chat on screen ended: this message starts a new one, with nothing from the old one
-        if ended != nil { turns = []; ended = nil; accountNote = nil; takeWebDefault(); takeInstructionsDefault() }
+        if ended != nil { turns = []; ended = nil; accountNote = nil; takeWebDefault(); takeInstructionsDefault(); takeKeyDefault() }
         turns.append(QuickChatTurn(question: next.question, images: next.images, files: next.files,
                                    thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title))
         queued.removeFirst()
@@ -861,7 +945,7 @@ final class QuickChatModel: ObservableObject {
     private func holdQueueAfter(_ p: QuickChatProblem?) {
         guard let p, !queued.isEmpty else { return }
         switch p {
-        case .notInstalled, .notSignedIn, .noProfile, .limitFull: queueHeld = true
+        case .notInstalled, .notSignedIn, .noProfile, .limitFull, .keyFailed: queueHeld = true
         case .stopped, .refused, .noScreenAccess: break
         }
     }
@@ -1141,7 +1225,7 @@ final class QuickChatModel: ObservableObject {
             let q = turns[i].question, imgs = turns[i].images, fls = turns[i].files
             turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title)]
             ended = nil; accountNote = nil
-            takeWebDefault(); takeInstructionsDefault()
+            takeWebDefault(); takeInstructionsDefault(); takeKeyDefault()
             scrollTick += 1; followTick += 1
             ask(q, images: imgs, files: fls)
             return
@@ -1175,7 +1259,7 @@ final class QuickChatModel: ObservableObject {
         if let q = waitingQuestion { field = QCAnchorText.restored(q, images: waitingImages); images = waitingImages; files = waitingFiles }
         turns = []
         QCSentText.forgetChips()          // the old chat's chip pictures (they hold thumbnails) go with its turns
-        takeWebDefault(); takeInstructionsDefault()
+        takeWebDefault(); takeInstructionsDefault(); takeKeyDefault()
         accountNote = nil
         barProblem = nil; screenAccessNote = false
         scrollTick += 1; followTick += 1
@@ -1235,6 +1319,7 @@ final class QuickChatModel: ObservableObject {
         if dropsSwitch { dropSwitch() }
         let d = defaults()
         choice = d.model; thinking = d.thinking; web = d.webLinks; wantedWeb = nil; instructions = d.instructions
+        takeKeyDefault()
         focusTick += 1
     }
 
@@ -1418,39 +1503,83 @@ final class QuickChatModel: ObservableObject {
     }
 
     private func start(_ q: String, images: [QCImage], files: [QCFile], path: String, target: QuickChatTarget) {
+        // on the profile's API key? "Always" from the chat's first message; the plan's limit being full when "When the plan's
+        // limit is full" is chosen; or the chat already goes on with the key (it stays on it until it ends)
+        let use = keyUse(target.profileID)
+        let firstMessage = turns.count <= 1
+        let planFull = level?.current().heldBack != nil
+        let wasOnKey = onKey
+        let useKey = APIKeyPolicy.runsOnKey(use: use, hasKey: keys.has(target.profileID), status: keys.status(target.profileID),
+                                            sticky: onKey, firstMessage: firstMessage, planFull: planFull)
+        var secret: String?
+        if useKey {
+            // the one place the key is read: into this run's environment (QuickChatCommand.apiKey), nowhere else
+            secret = keys.secret(target.profileID)
+            if secret == nil { fail(.keyFailed(text: APIKeyWords.keyUnreadable + " " + APIKeyWords.checkInSettings)); return }
+        }
         var cmd = QuickChatCommand(claude: path, configDir: target.configDir, isDefaultDir: target.isDefaultDir,
                                    workFolder: target.workFolder, model: resolvedModel.value, effort: effectiveThinking.effort, web: web,
                                    instructions: instructions)
-        var key = keyFor(path, target)
+        cmd.apiKey = secret
+        var key = keyFor(path, target, onKey: useKey)
         // (target is the folder as read just now, freshTarget: the process must still be its account)
         let goesOn = process?.isRunning == true && key == processKey && (trail == nil || processOnTarget)
+        // what goes along with this message when the chat moves onto the key with turns behind it
+        var history: [QuickChatTurn] = []
         if goesOn {
             if cmd.model != appliedModel {
                 if let id = process?.setModel(cmd.model) { modelRequests[id] = cmd.model }
                 appliedModel = cmd.model
             }
             if cmd.effort != appliedEffort { process?.setThinking(cmd.effort); appliedEffort = cmd.effort }
+        } else if useKey, turns.count > 1 {
+            // the chat goes on with the key: the same chat, with its own instructions and web setting. The conversation lives
+            // only in a running `claude` and a key run is a new one, so the earlier turns go to it with this message
+            closeProcess()
+            history = turns.dropLast().filter { ($0.phase == .done || $0.phase == .stopped) && !$0.answer.isEmpty }
+            if let why = launch(cmd, key: key, target: target, keyed: true) { fail(.stopped(detail: why)); return }
         } else {
             // another account, folder or `claude`, or none running: a new chat begins, so nothing said before is on
             // screen as if the new `claude` knew it. It starts from the custom instructions as Settings has them now
             // (a chat that goes on never does: it keeps the text it started with)
             takeInstructionsDefault()
-            cmd.instructions = instructions; key = keyFor(path, target)
+            cmd.instructions = instructions; key = keyFor(path, target, onKey: useKey)
             closeProcess()
             if turns.count > 1, let last = turns.last {
                 turns = [last]
                 accountNote = (accountNote.map { $0 + .text(" ") } ?? QCWords()) + .text("New chat; nothing from the last one was carried over.")
             }
-            if let why = launch(cmd, key: key, target: target) { fail(.stopped(detail: why)); return }
+            if let why = launch(cmd, key: key, target: target, keyed: useKey) { fail(.stopped(detail: why)); return }
         }
+        // the turn says whether it runs on the key (its footer and the header's tag), and the one line about it when the chat
+        // moves onto the key or begins on it
+        onKey = useKey
+        if let i = turns.indices.last {
+            turns[i].onKey = useKey
+            if !useKey { turns[i].keyNote = nil }
+            else if turns[i].keyNote == nil {
+                if let n = keyNoteNext { turns[i].keyNote = n }
+                else if !wasOnKey, use == .always, firstMessage {
+                    turns[i].keyNote = QuickChatKeyNote(text: APIKeyWords.startNote(profile: target.name), above: true)
+                } else if !wasOnKey, planFull {
+                    turns[i].keyNote = QuickChatKeyNote(text: APIKeyWords.fullNote(level?.current().heldBack?.window), above: false)
+                }
+            }
+        }
+        keyNoteNext = nil
         idleTimer?.invalidate()
         // queued: the line is written off the main thread; a write that then fails comes back through onSendFailed
         // the words and the pictures in the order written: a picture with a chip in the text sits where its chip is
-        messageSent = process?.send(parts: QCAnchorText.parts(q, images: images, files: files)) == true
+        var parts = QCAnchorText.parts(q, images: images, files: files)
+        if !history.isEmpty {
+            parts = QuickChatHistory.parts(earlier: history.map { (QCAnchorText.parts($0.question, images: $0.images, files: $0.files), $0.answer) }, then: parts)
+        }
+        messageSent = process?.send(parts: parts) == true
         if messageSent {
-            sentImageBytes += images.reduce(0) { $0 + $1.base64Size } + files.reduce(0) { $0 + $1.size }
-            sentPages += files.reduce(0) { $0 + ($1.pages ?? 0) }
-            sentText += files.reduce(0) { $0 + $1.textBytes }
+            let held = history.reduce(0) { $0 + $1.images.reduce(0) { $0 + $1.base64Size } + $1.files.reduce(0) { $0 + $1.size } }
+            sentImageBytes += held + images.reduce(0) { $0 + $1.base64Size } + files.reduce(0) { $0 + $1.size }
+            sentPages += history.reduce(0) { $0 + $1.files.reduce(0) { $0 + ($1.pages ?? 0) } } + files.reduce(0) { $0 + ($1.pages ?? 0) }
+            sentText += history.reduce(0) { $0 + $1.files.reduce(0) { $0 + $1.textBytes } } + files.reduce(0) { $0 + $1.textBytes }
         }
         else { fail(.stopped(detail: "Claude Code didn't take the message.")) }
     }
@@ -1463,14 +1592,16 @@ final class QuickChatModel: ObservableObject {
     /// fixed when `claude` starts, so a message in a chat whose setting differs from its process starts a new chat. So are
     /// the custom instructions, which sit in its system prompt (QuickChatCommand.processKey); they differ from the process's
     /// only for a bar with nothing on screen, since an open chat keeps its own.
-    private func keyFor(_ path: String, _ target: QuickChatTarget) -> String {
+    private func keyFor(_ path: String, _ target: QuickChatTarget, onKey: Bool = false) -> String {
         QuickChatCommand.processKey(claude: path, configDir: target.configDir, workFolder: target.workFolder,
-                                    account: AccountBook.processAccount(target.account) ?? target.email ?? "", web: web, instructions: instructions)
+                                    account: AccountBook.processAccount(target.account) ?? target.email ?? "", web: web, instructions: instructions,
+                                    onKey: onKey)
     }
 
-    /// A new `claude` for the target, asked at once for the account's models and limits (nothing goes to a model).
+    /// A new `claude` for the target, asked at once for the account's models and limits (nothing goes to a model). One on the
+    /// API key (`keyed`) is asked for no limits (a key has none of the plan's) and has no account to track.
     /// Why it couldn't start, or nil.
-    private func launch(_ cmd: QuickChatCommand, key: String, target: QuickChatTarget) -> String? {
+    private func launch(_ cmd: QuickChatCommand, key: String, target: QuickChatTarget, keyed: Bool = false) -> String? {
         let p = QuickChatProcess(cmd)
         p.onEvent = { [weak self, weak p] e in guard let self, let p, p === self.process else { return }; self.handle(e) }
         p.onExit = { [weak self, weak p] status, tail in
@@ -1493,15 +1624,18 @@ final class QuickChatModel: ObservableObject {
         }
         do { try p.start() } catch { return "Claude Code couldn't start: \(error.localizedDescription)" }
         process = p
+        processKeyed = keyed
+        keyCost.reset()
         p.initialize()          // the account's models, for the model and thinking bars (nothing goes to a model)
-        p.getUsage()            // its limits now, before anything is asked
+        if !keyed { p.getUsage() }            // its limits now, before anything is asked
         usageAsked = Date()
         processKey = key
         appliedModel = cmd.model
         confirmedModel = cmd.model
         appliedEffort = cmd.effort
-        // the record as the process starts (read again now), until it says who it is (initialize)
-        trail = ProcessTrail(launchedOn: ClaudeFolder.account(target.configDir))
+        // the record as the process starts (read again now), until it says who it is (initialize); a run on the key is no
+        // account's: what it reports is never put on the folder's account
+        trail = keyed ? nil : ProcessTrail(launchedOn: ClaudeFolder.account(target.configDir))
         return nil
     }
 
@@ -1511,6 +1645,8 @@ final class QuickChatModel: ObservableObject {
     /// (--strict-mcp-config, no setting sources); a `claude` that can't start says so only when a message is sent.
     func warm() {
         if let p = process, p.isRunning {
+            // a run on the API key has no plan numbers to ask for
+            if processKeyed { return }
             // one still on the account the folder had before (it was answering when the switch landed): its numbers
             // aren't this account's, so it goes and a new one starts below (the chat couldn't go on there anyway)
             if !working, !processOnTarget { closeProcess() }
@@ -1535,6 +1671,8 @@ final class QuickChatModel: ObservableObject {
         // about the account, not an answer: taken with or without a chat on screen (a `claude` started as the bar opened)
         switch e {
         case .models(let list, let who):
+            // a run on the API key is no account's: its models and limits are never put on the profile's account
+            if processKeyed { objectWillChange.send(); return }
             // who this `claude` is, in its own word: what it reports from now on is that account's
             trail?.said(SignedInAccount.process(who))
             // its models (the next message asks for the newest of the family), kept for the seat they are
@@ -1555,6 +1693,15 @@ final class QuickChatModel: ObservableObject {
             // `rate_limits` null, changes nothing and leaves the old ones as old as they were)
             if l.apply(usage: u) { reportLevel(l) }
             return
+        case .cost(let total):
+            // what a run on the key has cost: this answer's part of the process's total goes into the month's amount (what an
+            // answer on the plan costs is not counted: it costs nothing here)
+            guard processKeyed, let t = target else { return }
+            let part = keyCost.added(by: total)
+            if part > 0 { keys.addSpent(part, profile: t.profileID) }
+            return
+        case .limit where processKeyed:
+            return          // a key has none of the plan's limits
         default: break
         }
         guard let i = turns.indices.last else { return }
@@ -1612,10 +1759,14 @@ final class QuickChatModel: ObservableObject {
                 // model: noted whatever its error field or the result's is_error say, and the answer ends the chat
                 sawTooLong = true
                 if turns[i].answer.isEmpty, pending.isEmpty { turns[i].problem = .refused(text: text) }
-            } else if error == "authentication_failed", let target {
+            } else if processKeyed, error != nil || model.hasPrefix("<"), QuickChatParse.isKeyProblem(error: error, text: text) {
+                // the key was refused (not accepted, or its credit is used up): the key is the one at fault, never the
+                // folder's sign-in
+                turns[i].problem = .keyFailed(text: APIKeyWords.keyDidNotWork + " " + APIKeyWords.checkInSettings)
+            } else if error == "authentication_failed", let target, !processKeyed {
                 turns[i].problem = .notSignedIn(profile: target.name, id: target.profileID)
                 if let u = numbersOwner { authResult(target.profileID, u, true) }
-            } else if error != nil || model.hasPrefix("<"), QuickChatParse.isLimit(error: error, text: text) {
+            } else if !processKeyed, error != nil || model.hasPrefix("<"), QuickChatParse.isLimit(error: error, text: text) {
                 // only an error message (or Claude Code's own, "<synthetic>") is read for limit words: an answer that
                 // merely talks about a rate limit, a page summary say, is not one
                 turns[i].problem = .limitFull
@@ -1633,7 +1784,10 @@ final class QuickChatModel: ObservableObject {
             messageSent = false
             toolBreak = false; thinkBreak = false; turns[i].activity = nil
             turns[i].seconds = ms > 0 ? Double(ms) / 1000 : Date().timeIntervalSince(turns[i].started)
-            if isError, turns[i].problem == nil, QuickChatParse.isLimit(error: nil, text: text) { turns[i].problem = .limitFull }
+            if isError, turns[i].problem == nil, processKeyed, QuickChatParse.isKeyProblem(error: nil, text: text) {
+                turns[i].problem = .keyFailed(text: APIKeyWords.keyDidNotWork + " " + APIKeyWords.checkInSettings)
+            }
+            if isError, turns[i].problem == nil, !processKeyed, QuickChatParse.isLimit(error: nil, text: text) { turns[i].problem = .limitFull }
             // too long: Claude Code's own synthetic message said so (sawTooLong), or the result is an error with those words
             // (the words of an answer that succeeded are never read: a page summary may talk about long prompts)
             let tooLong = sawTooLong || (isError && QuickChatParse.isTooLong(text))
@@ -1648,10 +1802,25 @@ final class QuickChatModel: ObservableObject {
                     l.at = Date()
                     reportLevel(l)
                 }
+                // the plan's limit is full and the profile has a key to go on with ("When the plan's limit is full"): the
+                // question that was refused goes on with the key, in this chat, instead of the stop
+                if turns[i].problem == .limitFull, let t = target, onKey == false,
+                   keyUse(t.profileID) == .whenFull, keys.has(t.profileID), keys.status(t.profileID) != .failed {
+                    goOnWithKey(turn: i)
+                    return
+                }
+                if case .keyFailed? = turns[i].problem, let t = target {
+                    keys.setStatus(.failed, profile: t.profileID)
+                    // the key is in this `claude`'s environment: a new one reads the key as Settings has it after it is put right.
+                    // The chat is off the key until then (Try again goes by the setting again; a full plan then stops it as usual)
+                    onKey = false
+                    closeProcess()
+                }
             } else {
                 if turns[i].answer.isEmpty { turns[i].answer = text }
                 turns[i].phase = .done
                 if let t = target, let u = numbersOwner { authResult(t.profileID, u, false) }      // it signed in fine
+                if processKeyed, let t = target { keys.setStatus(.works, profile: t.profileID) }      // the key was accepted
             }
             if process?.getUsage() != nil { usageAsked = Date() }    // the limits after this answer (rate_limit_event stays as the fallback)
             // the chat may have ended meanwhile (reporting the level can refresh the profile): nothing more to draw
@@ -1671,7 +1840,7 @@ final class QuickChatModel: ObservableObject {
                 if error == nil { confirmedModel = asked }
                 else if appliedModel == asked { appliedModel = confirmedModel }
             }
-        case .models, .usage, .ignored:
+        case .models, .usage, .cost, .ignored:
             break
         }
     }
@@ -1806,6 +1975,8 @@ final class QuickChatModel: ObservableObject {
         process = nil
         processKey = ""
         trail = nil
+        processKeyed = false
+        keyCost.reset()
         pending = ""; pendingThinking = ""; toolBreak = false; thinkBreak = false
     }
 
@@ -1853,6 +2024,8 @@ final class QuickChat {
     private var placed = false
     private weak var host: QuickChatHostingView?
     private var modeWatch: AnyCancellable?
+    /// A key added, replaced or removed in Settings: the chat looks again at what it may use.
+    private var keyWatch: AnyCancellable?
     /// The chat's height as the user left it (for this run, like the place and the width). nil: the first height.
     private var chatHeight: CGFloat?
     /// The panel's top edge as it was when the bar turned into the chat (or back): fit() puts it back.
@@ -1908,6 +2081,7 @@ final class QuickChat {
             self.panel?.makeKey()
         }
         model.defaults = { [weak self] in self?.settings ?? .init() }
+        keyWatch = model.keys.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.model.keysChanged() } }
         model.pickable = { [weak self] in
             guard let self else { return [] }
             return self.store.profiles.filter(\.inPicker).map { ($0, self.store.shownLevel(of: $0)) }

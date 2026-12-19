@@ -1,0 +1,186 @@
+// The API key in a chat (Sources/Chat.swift, APIKey.swift): each "Use it" setting at a turn where the plan's limit is full
+// (Never, When the plan's limit is full, Always, and no key at all), the chat's history going along to the run on the key, the
+// notes, the tag's state and the footer, the cost counted per month, a key Claude Code refuses, and what the profile and the menu
+// say. Every chat runs on the stand-in `claude` (Checks/stub-claude, mode limit2: one answer, then the plan's refusal; the run on
+// the key follows keymode) with the in-memory store of a sample, made-up key: nothing is in the Keychain, no real call is made.
+//   (called from Checks/panel/main.swift, after the send queue's checks; the file isn't named apikey.swift because, on a
+//   case-insensitive disk, swiftc's object for it would replace the one of Sources/APIKey.swift)
+
+import AppKit
+import Foundation
+import ProfileCore
+import quick_ui
+import SwiftUI
+
+@MainActor func apiKeyChatChecks() {
+    let passedBefore = passed, failedBefore = failed
+    func ck(_ name: String, _ ok: Bool, _ got: @autoclosure () -> String = "") { check("api key chat: " + name, ok, got()) }
+    let sample = "sk-ant-api03-SAMPLEONLYnotarealkeyDONOTUSE0123abcd"
+
+    /// A chat on the stand-in with a key of its own store and a "Use it" setting; the key's run follows `keymode`.
+    func chat(_ name: String, use: APIKeyUse, key: Bool = true, mode: String = "limit2", keymode: String = "ok") -> (c: ImageFixChat, keys: APIKeys) {
+        let c = imageFixChat(name, conf: "keymode=\(keymode)\n", mode: mode)
+        let keys = APIKeys(store: MemoryAPIKeyStore())
+        if key { keys.add(sample, profile: name) }
+        c.m.keys = keys
+        c.m.keyUse = { _ in use }
+        return (c, keys)
+    }
+    func ask(_ c: ImageFixChat, _ q: String, until: () -> Bool) {
+        c.m.field = q; c.m.send()
+        spinUntil(40, until)
+    }
+    func settled(_ m: QuickChatModel, _ n: Int) -> () -> Bool { { m.turns.count == n && m.turns.allSatisfy { !$0.busy } } }
+    func recorded(_ c: ImageFixChat) -> String { (try? String(contentsOfFile: c.argsFile, encoding: .utf8)) ?? "" }
+    func count(_ s: String, _ of: String) -> Int { s.components(separatedBy: of).count - 1 }
+    func cleanup(_ x: (c: ImageFixChat, keys: APIKeys)...) { for y in x { y.c.m.shutdown(); try? FileManager.default.removeItem(at: y.c.dir) } }
+    let dec = Date()
+
+    // ── When the plan's limit is full (the default): the chat goes on with the key, history kept ──
+    do {
+        let (c, keys) = chat("key-full", use: .whenFull), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        check("api key chat: (set-up) the first answer is the plan's", m.turns.count == 1 && m.turns[0].phase == .done && !m.turns[0].onKey && !m.onKey, "\(m.turns.map(\.phase))")
+        ck("a chat on the plan: no key in its process, no tag, no note", recorded(c).contains("ENV KEY=<unset>") && !recorded(c).contains("SAMPLEONLY") && m.turns[0].keyNote == nil)
+        let firstPID = c.pid
+        ask(c, "second question", until: settled(m, 2))
+        ck("the plan's refusal goes on with the key instead of the stop", m.turns.count == 2 && m.turns[1].phase == .done && m.turns[1].problem == nil,
+           "\(m.turns.map(\.phase)) \(String(describing: m.turns.last?.problem))")
+        ck("…the chat is on the key, the turn says so, the first turn is as it was", m.onKey && m.turns[1].onKey && !m.turns[0].onKey && m.turns[0].answer == "Answer 1")
+        ck("…with one quiet note under that question, the full window in its words", {
+            guard let n = m.turns[1].keyNote else { return false }
+            return !n.above && n.text.hasPrefix("Your plan's") && n.text.hasSuffix("is full. This chat goes on with the API key.") }(), "\(String(describing: m.turns[1].keyNote))")
+        ck("…the question was asked again, on the key (the refused one left no answer)", m.turns[1].answer == "Answer 1" && m.turns[1].question == "second question", m.turns[1].answer)
+        let r = recorded(c)
+        // (the stand-in's record is its latest process's: the first one's, with no key, was checked above)
+        ck("…the key is in the new process, a different one from the plan's", count(r, "ENV KEY=\(sample)") == 1 && count(r, "ENV KEY=<unset>") == 0 && c.pid != firstPID, r)
+        ck("…and nowhere in the arguments", !r.split(separator: "\n").filter { $0.hasPrefix("ARG ") }.joined().contains("SAMPLEONLY"))
+        ck("the stand-in read three messages: the first, the refused one, and the one on the key", c.lines.count == 3, "\(c.lines.count)")
+        let sent = c.lines.last ?? ""
+        ck("…the one on the key holds the chat so far (both of its parts, in order) and the new question",
+           sent.contains("first question") && sent.contains("Answer 1") && sent.contains("second question")
+           && (sent.range(of: "first question")?.lowerBound ?? sent.endIndex) < (sent.range(of: "second question")?.lowerBound ?? sent.startIndex), sent)
+        ck("…and says it is the same chat", sent.contains("This chat moved to another run"))
+        ck("the cost the key's run reported is counted for this month", abs(keys.spent("key-full", now: dec) - 0.0125) < 1e-9, "\(keys.spent("key-full", now: dec))")
+        ck("the key was seen to work", keys.status("key-full") == .works)
+        ck("the footer's ingredients: only the key's turn says it is on the key", m.turns[1].onKey && !m.turns[0].onKey)
+        let pid = c.pid
+        ask(c, "third question", until: settled(m, 3))
+        ck("the chat stays on the key until it ends: the same process answers, with no new note", m.turns[2].phase == .done && m.turns[2].onKey && m.turns[2].keyNote == nil
+           && c.pid == pid && count(recorded(c), "ENV KEY=\(sample)") == 1, "\(m.turns.map(\.phase))")
+        ck("…and its cost is added to the month's", abs(keys.spent("key-full", now: dec) - 0.025) < 1e-9, "\(keys.spent("key-full", now: dec))")
+        ck("…and the third message carries only itself (the process has the history)", !(c.lines.last ?? "").contains("This chat moved"))
+        ck("no part of what the chat shows holds the key", !"\(m.turns)".contains("SAMPLEONLY") && !"\(m.turns)".contains("sk-ant"))
+        m.newChat()
+        ck("a new chat is back on the plan: nothing is on the key until its first message says", !m.onKey && m.turns.isEmpty)
+        // the plan is still known to be full: the new chat's first message goes on the key from its start, with no history, and says why
+        ask(c, "fresh question", until: settled(m, 1))
+        ck("…while the plan is known to be full, its first message runs on the key, with no earlier turns sent along and its note",
+           m.turns[0].phase == .done && m.turns[0].onKey && m.turns[0].keyNote?.text.hasSuffix("This chat goes on with the API key.") == true
+           && !(c.lines.last ?? "").contains("This chat moved") && count(recorded(c), "ENV KEY=\(sample)") == 1, recorded(c))
+        // once the plan has room again, a new chat is on the plan: no key in its process
+        m.newChat()
+        m.level = nil
+        ask(c, "plan question", until: settled(m, 1))
+        ck("…and with room on the plan, the next new chat's first message runs without the key", m.turns[0].phase == .done && !m.turns[0].onKey && m.turns[0].keyNote == nil
+           && count(recorded(c), "ENV KEY=<unset>") == 1 && count(recorded(c), "ENV KEY=\(sample)") == 0, recorded(c))
+        cleanup((c, keys))
+    }
+
+    // ── Never: the stop stays, with one more small link that moves this one chat onto the key ──
+    do {
+        let (c, keys) = chat("key-never", use: .never), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: { m.turns.count == 2 && m.turns[1].phase == .failed })
+        ck("the plan's refusal stops the chat as it always did", m.turns[1].phase == .failed && m.turns[1].problem == .limitFull && !m.onKey, "\(String(describing: m.turns[1].problem))")
+        ck("…no run used the key", !recorded(c).contains("SAMPLEONLY") && c.lines.count == 2)
+        ck("…the account is held back, and the key is offered for this chat", m.blocked && m.canUseKey)
+        m.useKeyForRefusedTurn()
+        spinUntil(40, settled(m, 2))
+        ck("\"Use the API key\" moves this chat onto the key: the refused question is asked again there, history kept",
+           m.turns.count == 2 && m.turns[1].phase == .done && m.turns[1].onKey && m.onKey && (c.lines.last ?? "").contains("first question")
+           && (c.lines.last ?? "").contains("Answer 1") && count(recorded(c), "ENV KEY=\(sample)") == 1, "\(m.turns.map(\.phase)) \(c.lines.count)")
+        ck("…with its note, and the chat no longer held back", m.turns[1].keyNote?.text.hasSuffix("This chat goes on with the API key.") == true && !m.blocked && !m.canUseKey)
+        ck("…and the cost is counted", abs(keys.spent("key-never", now: dec) - 0.0125) < 1e-9)
+        cleanup((c, keys))
+    }
+
+    // ── no key: nothing changes ──
+    do {
+        let (c, keys) = chat("key-none", use: .whenFull, key: false), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: { m.turns.count == 2 && m.turns[1].phase == .failed })
+        ck("with no key the full plan stops the chat as before", m.turns[1].problem == .limitFull && !m.onKey && m.blocked && !m.canUseKey && !recorded(c).contains("SAMPLEONLY"))
+        ck("…and no turn carries a key mark", m.turns.allSatisfy { !$0.onKey && $0.keyNote == nil })
+        cleanup((c, keys))
+    }
+
+    // ── Always: every chat on the key from its first message, a tag and one note at the start ──
+    do {
+        let (c, keys) = chat("key-always", use: .always, mode: "ok"), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        ck("the first message runs on the key", m.turns[0].phase == .done && m.turns[0].onKey && m.onKey && count(recorded(c), "ENV KEY=\(sample)") == 1 && count(recorded(c), "ENV KEY=<unset>") == 0,
+           recorded(c))
+        ck("…with the one note above it, in the chat's own words and the profile's name", m.turns[0].keyNote == QuickChatKeyNote(text: "This chat runs on the API key, as set for Main in Settings.", above: true),
+           "\(String(describing: m.turns[0].keyNote))")
+        ck("…its first message carries no history", !(c.lines.first ?? "").contains("This chat moved"))
+        let pid = c.pid
+        ask(c, "second question", until: settled(m, 2))
+        ck("…and the next goes on in the same process, with no second note", m.turns[1].onKey && m.turns[1].keyNote == nil && c.pid == pid && count(recorded(c), "ENV KEY=\(sample)") == 1)
+        ck("…the cost of both is counted, as the process's total grows", abs(keys.spent("key-always", now: dec) - 0.025) < 1e-9, "\(keys.spent("key-always", now: dec))")
+        cleanup((c, keys))
+    }
+
+    // ── a key Claude Code doesn't accept: said plainly, the status says so, nothing about signing in ──
+    do {
+        let (c, keys) = chat("key-bad", use: .always, mode: "ok", keymode: "invalid"), m = c.m
+        ask(c, "first question", until: { m.turns.count == 1 && m.turns[0].phase == .failed })
+        let words = "The API key didn't work. Check it in Settings."
+        ck("the turn stops with the key's own problem, in plain words", m.turns[0].problem == .keyFailed(text: words), "\(String(describing: m.turns[0].problem))")
+        ck("…the key's status becomes \"didn't work\"", keys.status("key-bad") == .failed)
+        ck("…it is no sign-in problem, and the chat is off the key until the user looks", {
+            if case .notSignedIn? = m.turns[0].problem { return false }
+            return !m.onKey }())
+        ck("…nothing in the words is plumbing", !words.lowercased().contains("anthropic") && !words.contains("_"))
+        keys.add("sk-ant-api03-REPLACEDSAMPLEnotarealkey00000wxyz", profile: "key-bad")
+        ck("putting a new key in starts its status over", keys.status("key-bad") == .notChecked && keys.has("key-bad"))
+        cleanup((c, keys))
+        // credit used up: the same
+        let (c2, keys2) = chat("key-credit", use: .always, mode: "ok", keymode: "billing"), m2 = c2.m
+        ask(c2, "first question", until: { m2.turns.count == 1 && m2.turns[0].phase == .failed })
+        ck("a key with no credit left is a key problem too", m2.turns[0].problem == .keyFailed(text: words) && keys2.status("key-credit") == .failed, "\(String(describing: m2.turns[0].problem))")
+        cleanup((c2, keys2))
+    }
+
+    // ── a full plan whose key failed: the chat is stopped as usual, the key isn't tried again by itself ──
+    do {
+        let (c, keys) = chat("key-failed-full", use: .whenFull, keymode: "invalid"), m = c.m
+        ask(c, "first question", until: settled(m, 1))
+        ask(c, "second question", until: { m.turns.count == 2 && m.turns[1].phase == .failed })
+        ck("the plan is full and the key is tried once: it fails and says so", {
+            if case .keyFailed? = m.turns[1].problem { return true }; return false }(), "\(String(describing: m.turns[1].problem))")
+        ck("…the key is marked, and the next message holds back with the plan's stop instead of trying it again",
+           keys.status("key-failed-full") == .failed && m.blocked && !m.onKey)
+        cleanup((c, keys))
+    }
+
+    // ── the profile's choice, and the settings page's card ──
+    do {
+        ck("a profile's choice is When the plan's limit is full unless set", Profile(id: "p", name: "P", folder: "/x").apiKeyUse == .whenFull)
+        var p = Profile(id: "p", name: "P", folder: "/x"); p.apiKeyUse = .always
+        let data = (try? JSONEncoder().encode(p)) ?? Data()
+        ck("the choice is kept with the profile", (try? JSONDecoder().decode(Profile.self, from: data))?.apiKeyUse == .always)
+        ck("a profile saved before keys existed reads as the default", (try? JSONDecoder().decode(Profile.self, from: Data(#"{"id":"p","name":"P","folder":"/x"}"#.utf8)))?.apiKeyUse == .whenFull)
+        let keys = APIKeys(store: MemoryAPIKeyStore())
+        let none = APIKeyWords.card(profile: p, keys: keys, problem: nil)
+        ck("the card with no key has none to show", none.mask == nil && none.profile == "P" && none.use == .always && none.spent == "$0.00")
+        keys.add(sample, profile: "p"); keys.addSpent(12.4, profile: "p"); keys.setStatus(.works, profile: "p")
+        let some = APIKeyWords.card(profile: p, keys: keys, problem: nil)
+        ck("the card with a key shows its stand-in, status, choice and the month's amount, never the key",
+           some.mask == "sk-ant-…abcd" && some.status == .works && some.use == .always && some.spent == "$12.40" && !"\(some)".contains("SAMPLEONLY"), "\(some)")
+        ck("a status's words", QCKeyStatus.notChecked.words == "Not checked yet · it's checked with the first chat that uses it" && QCKeyStatus.works.words == "Checked: works"
+           && QCKeyStatus.failed.words == "The key didn't work")
+    }
+
+    print("  api key chats: \(passed - passedBefore) of \(passed + failed - passedBefore - failedBefore) checks passed")
+}
