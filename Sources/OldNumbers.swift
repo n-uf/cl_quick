@@ -2,10 +2,42 @@
 // "Updated 14:02 · 12 min ago" while they are recent, and once they are old (more than 30 minutes: QuickChatLevel.ages) the
 // amber "43 min old" in the header, "Numbers from 14:02 · the last read failed" under the bars and the menu bar icon's "43m".
 // Words only (no view, no clock of its own: the time comes in as `now`), so the menu, the icon and their checks say them the same
-// way. cl_audit's words for why a read failed (busy, no internet, the next try) are left out: cl_quick doesn't know why, and has
-// no timer to name a next try (docs/design/usage-pace-harmonize-sketch.html, S).
+// way. cl_audit's words for why a read failed (busy, no internet, the next try) are left out: cl_quick names only what it
+// saw (QCReadFailure: Anthropic sent no numbers, Claude Code gave no answer in time, anything else) and has no timer to name
+// a next try (docs/design/usage-pace-harmonize-sketch.html, S).
 
 import Foundation
+
+/// Why the last background read of a profile's numbers ended with no numbers, as the menu says it in plain words (never the
+/// names of Claude Code's requests or answers). Kept in memory only, beside the time of the failure
+/// (QCMenuUsageRefresher.lastFailureWhy).
+enum QCReadFailure: Equatable {
+    /// Claude Code answered, but with no numbers (its usage answer was empty or had no limits): Anthropic's usage service
+    /// sent nothing.
+    case noNumbers
+    /// Claude Code gave no answer before the time ran out (the refresher gave up).
+    case noAnswer
+    /// Anything else: Claude Code couldn't run or reported an error (not signed in, the process failed), none was found.
+    case other
+
+    /// The tail of the amber line for old numbers, after "Numbers from 14:02 · ".
+    var old: String {
+        switch self {
+        case .noNumbers: return "Anthropic sent no new numbers"
+        case .noAnswer: return "no answer from Claude Code"
+        case .other: return "the last read failed"
+        }
+    }
+
+    /// The muted line under "Updated 14:02 · 12 min ago" while the numbers are still recent.
+    var recent: String {
+        switch self {
+        case .noNumbers: return "Anthropic sent no new numbers"
+        case .noAnswer: return "No answer from Claude Code"
+        case .other: return "Last refresh failed"
+        }
+    }
+}
 
 enum QCOldNumbers {
     /// A span in minutes as every age reads it: "43 min", "2 h 10 min"; from 10 hours the hours alone ("14 h"), from a day the days
@@ -43,15 +75,20 @@ enum QCOldNumbers {
         "Updated " + time(at, now: now, calendar: calendar) + " · " + ago(at, now: now)
     }
 
-    /// The muted line that says the last try ended with no answer, while the numbers are still recent.
-    static let failedLine = "Last refresh failed"
+    /// The muted line that says the last try ended with no answer, while the numbers are still recent ("Last refresh failed"
+    /// when the cause isn't one of the named ones: `failedLine(_:)`).
+    static let failedLine = QCReadFailure.other.recent
 
-    /// The amber line for old numbers: "Numbers from 14:02 · the last read failed", "Numbers from 14:02 · reading now…", or
+    /// The same for the reason the last try failed (QCReadFailure): "Anthropic sent no new numbers", "No answer from Claude Code".
+    static func failedLine(_ why: QCReadFailure) -> String { why.recent }
+
+    /// The amber line for old numbers: "Numbers from 14:02 · the last read failed" (or the reason's words, QCReadFailure:
+    /// "· Anthropic sent no new numbers", "· no answer from Claude Code"), "Numbers from 14:02 · reading now…", or
     /// "Numbers from 14:02" when it isn't known whether the last try failed (after a restart). `at` nil (numbers kept before their
     /// report time was): "Last known numbers".
-    static func line(from at: Date?, failed: Bool, reading: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {
+    static func line(from at: Date?, failed: Bool, why: QCReadFailure = .other, reading: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {
         let head = at.map { "Numbers from " + time($0, now: now, calendar: calendar) } ?? "Last known numbers"
-        return head + (reading ? " · " + readingTail : failed ? " · the last read failed" : "")
+        return head + (reading ? " · " + readingTail : failed ? " · " + why.old : "")
     }
 
     /// What the amber line says while a read runs.

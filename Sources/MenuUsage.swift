@@ -11,8 +11,11 @@
 // answer (QCMenuUsageRefresher.lastFailure), "Last refresh failed". Older ones are old: the bars hatched, the shares dimmed,
 // no time bar and no chip, the age in amber at the header's right ("43 min old"; "Week full · 2 h 10 min old" for a full limit)
 // and one amber line under the bars, "Numbers from 14:02 · the last read failed", or "· reading now…" while
-// QCMenuUsageRefresher asks for fresh ones (it starts as the menu opens). cl_quick does not know why a read failed, so it names
-// no reason and no next try. A window whose reset has passed since shows "–" (its old number says nothing now). A saved full
+// QCMenuUsageRefresher asks for fresh ones (it starts as the menu opens). The refresher keeps why the last read failed
+// (QCReadFailure, in memory only) and the words say it when it is one of three things: Claude Code answered with no numbers
+// ("· Anthropic sent no new numbers", "Anthropic sent no new numbers" under recent numbers), gave no answer in time
+// ("· no answer from Claude Code", "No answer from Claude Code"), or anything else ("the last read failed", "Last refresh
+// failed"); no next try is named. A window whose reset has passed since shows "–" (its old number says nothing now). A saved full
 // limit (Week or 5-hour at 100%, or a refusal) whose reset is still ahead stays until that reset, its row at 100% with
 // "back …". A refusal that names no window puts its end in the note. The block has the shape of a fresh one (the line under
 // the bars is always there), so a fresh answer replaces it live while the menu is open. It
@@ -115,6 +118,8 @@ struct QCMenuProfile: Equatable {
     /// `idleUpdated` is made from (`readEnded` makes it again).
     var readAt: Date? = nil
     var failed = false
+    /// Why the last try failed, when it did (QCReadFailure): the amber line and "Last refresh failed" say it in its words.
+    var why: QCReadFailure = .other
     /// The menu gives this profile "Use a week reset…" under its bars: the account in use is signed in and the numbers
     /// shown (last known ones too) say what the kit's WeekReset.wanted says: the week at 95% or more (as shown, rounded), or
     /// a limit on the week (or one that names no window) holds the account back; a 5-hour limit alone doesn't count (a weekly
@@ -183,18 +188,19 @@ struct QCMenuProfile: Equatable {
     /// The same block, no longer saying a read is under way: "Reading now…" back to "No usage yet", "Numbers from 14:02 · reading
     /// now…" back to what it says otherwise. What an open menu shows when the read ended with an answer that changes the block's
     /// height (the numbers then wait for the next time it opens; the words mustn't say it is still reading).
-    var notReading: QCMenuProfile { readEnded(failed: failed) }
+    var notReading: QCMenuProfile { readEnded(failed: failed, why: why) }
 
-    /// `notReading`, saying of the last try what is known now (`failed`: it ended with no answer): the amber line is made again
-    /// from the time the numbers were read, so a read that ended with an answer doesn't leave "the last read failed" showing
-    /// from the try before.
-    func readEnded(failed now: Bool) -> QCMenuProfile {
+    /// `notReading`, saying of the last try what is known now (`failed`: it ended with no answer, `why` for what reason): the
+    /// amber line is made again from the time the numbers were read, so a read that ended with an answer doesn't leave "the last
+    /// read failed" showing from the try before.
+    func readEnded(failed now: Bool, why reason: QCReadFailure = .other) -> QCMenuProfile {
         var m = self
         if m.noUsageText == Self.readingWords { m.noUsageText = Self.noUsageWords }
         if m.reading {
             m.reading = false
             m.failed = now
-            m.updated = QCOldNumbers.line(from: m.readAt, failed: now, reading: false)
+            m.why = reason
+            m.updated = QCOldNumbers.line(from: m.readAt, failed: now, why: reason, reading: false)
             m.idleUpdated = m.updated
         }
         return m
@@ -202,17 +208,18 @@ struct QCMenuProfile: Equatable {
 
     /// The block for a profile: `address` is the account in use (nil: signed out), `problem` what is wrong with its sign-in,
     /// `level` its numbers as last reported (nil: none yet), `reading` whether fresh ones are being asked for now, `failedAt`
-    /// when the last try to read them ended with no answer (QCMenuUsageRefresher.lastFailure; nil: none known).
+    /// when the last try to read them ended with no answer (QCMenuUsageRefresher.lastFailure; nil: none known), `why` for what
+    /// reason (QCMenuUsageRefresher.lastFailureWhy).
     /// `apiSpent`: what the profile's API key has cost through cl_quick this month (nil: the profile has no key, no line).
     static func make(profile p: Profile, level: QuickChatLevel?, address: String?, problem: SignInProblem?, reading: Bool = false,
-                     failedAt: Date? = nil, apiSpent: Double? = nil, now: Date = Date()) -> QCMenuProfile {
-        var m = usage(profile: p, level: level, address: address, problem: problem, reading: reading, failedAt: failedAt, now: now)
+                     failedAt: Date? = nil, why: QCReadFailure = .other, apiSpent: Double? = nil, now: Date = Date()) -> QCMenuProfile {
+        var m = usage(profile: p, level: level, address: address, problem: problem, reading: reading, failedAt: failedAt, why: why, now: now)
         m.keyLine = apiSpent.map(APIKeyWords.menuLine)
         return m
     }
 
     private static func usage(profile p: Profile, level: QuickChatLevel?, address: String?, problem: SignInProblem?, reading: Bool,
-                              failedAt: Date?, now: Date) -> QCMenuProfile {
+                              failedAt: Date?, why: QCReadFailure, now: Date) -> QCMenuProfile {
         guard let address, problem != .signedOut else {
             return QCMenuProfile(id: p.id, title: title(p.name), dotP: nil, fullNote: nil, account: .problem(words: SignInProblem.signedOut.words),
                                  rows: [], noUsage: false, updated: nil)
@@ -261,12 +268,13 @@ struct QCMenuProfile: Equatable {
         let shown = !rows.isEmpty
         // the line under the bars is always there with numbers, so a fresh answer replaces it live (the block keeps its height):
         // not old: the muted "Updated 14:02 · 12 min ago", and under it "Last refresh failed" when the last try ended with no
-        // answer after these numbers were read; old: one amber line, "Numbers from 14:02 · the last read failed", "· reading
-        // now…" while a read runs, the time alone when it isn't known (numbers kept before their report time was: no time)
+        // answer after these numbers were read (or "Anthropic sent no new numbers" and the like: QCReadFailure); old: one amber
+        // line, "Numbers from 14:02 · the last read failed" (the same words), "· reading now…" while a read runs, the time alone
+        // when it isn't known (numbers kept before their report time was: no time)
         let failed = failedAt.map { f in readAt.map { $0 < f } ?? true } ?? false
         var idle: String? = nil
-        if shown { idle = old ? QCOldNumbers.line(from: readAt, failed: failed, reading: false, now: now) : readAt.map { QCOldNumbers.updatedAgo($0, now: now) } }
-        let updated: String? = shown && old && reading ? QCOldNumbers.line(from: readAt, failed: failed, reading: true, now: now) : idle
+        if shown { idle = old ? QCOldNumbers.line(from: readAt, failed: failed, why: why, reading: false, now: now) : readAt.map { QCOldNumbers.updatedAgo($0, now: now) } }
+        let updated: String? = shown && old && reading ? QCOldNumbers.line(from: readAt, failed: failed, why: why, reading: true, now: now) : idle
         let noUsageText = reading ? readingWords : noUsageWords
         // the reset item: the kit's rule (WeekReset.wanted) on the week's shown share (the Week row, a full limit's 100
         // included) and what holds the account back; fresh or last known alike, never with nothing to show (the sign-in
@@ -278,8 +286,8 @@ struct QCMenuProfile: Equatable {
                              noUsageText: noUsageText, old: isOld,
                              oldAge: isOld ? readAt.map { QCOldNumbers.age($0, now: now) } : nil,
                              updatedTime: isOld ? readAt.map { QCOldNumbers.time($0, now: now) } : nil,
-                             failedLine: shown && !old && failed && updated != nil ? QCOldNumbers.failedLine : nil,
-                             reading: isOld && reading, idleUpdated: idle, readAt: readAt, failed: failed, offersReset: offersReset)
+                             failedLine: shown && !old && failed && updated != nil ? QCOldNumbers.failedLine(why) : nil,
+                             reading: isOld && reading, idleUpdated: idle, readAt: readAt, failed: failed, why: why, offersReset: offersReset)
     }
 }
 
@@ -465,7 +473,7 @@ final class QCMenuUsageBlock: NSView {
     /// answer that arrived clears "the last read failed". The same when the new block is too wide for the menu.
     func reload(_ m: QCMenuProfile) {
         let takes = m.fits(in: model) && Self.width(m) <= frame.width
-        let next = takes ? m : m.isReading ? model : model.readEnded(failed: m.failed)
+        let next = takes ? m : m.isReading ? model : model.readEnded(failed: m.failed, why: m.why)
         guard next != model, Self.width(next) <= frame.width else { return }
         model = next
         needsDisplay = true
@@ -711,6 +719,7 @@ enum QCStatusMenu {
     static func items(_ infos: [Info], now: Date = Date(), live: ((Profile) -> Info)? = nil,
                       reading: @escaping (Profile) -> Bool = { _ in false },
                       failed: @escaping (Profile) -> Date? = { _ in nil },
+                      why: @escaping (Profile) -> QCReadFailure = { _ in .other },
                       switching: (Profile) -> Bool = { _ in false }, switchTo: ((Profile, KnownAccount) -> Void)? = nil,
                       addAccount: ((Profile) -> Void)? = nil, useReset: ((Profile) -> Void)? = nil,
                       pick: @escaping (String) -> Void) -> [NSMenuItem] {
@@ -721,7 +730,7 @@ enum QCStatusMenu {
             if n > 0 { items.append(.separator()) }
             let p = i.profile
             let model = QCMenuProfile.make(profile: p, level: i.level, address: i.address, problem: i.problem, reading: reading(p),
-                                          failedAt: failed(p), apiSpent: i.apiSpent, now: now)
+                                          failedAt: failed(p), why: why(p), apiSpent: i.apiSpent, now: now)
             // (the numbers are asked first: the profile's config file is looked at only when the numbers say it is time)
             let resets = useReset != nil && model.offersReset && QCResetGate.isOn(p)
             let block = QCMenuUsageBlock(model, joined: resets || (switchTo != nil && !i.standby.isEmpty) || addAccount != nil) { pick(p.id) }
@@ -729,7 +738,7 @@ enum QCStatusMenu {
                 block.provider = {
                     let j = live(p)
                     return QCMenuProfile.make(profile: j.profile, level: j.level, address: j.address, problem: j.problem, reading: reading(j.profile),
-                                              failedAt: failed(j.profile), apiSpent: j.apiSpent)
+                                              failedAt: failed(j.profile), why: why(j.profile), apiSpent: j.apiSpent)
                 }
             }
             blocks.append(block)
@@ -763,14 +772,17 @@ enum QCStatusMenu {
 /// none), cl_kit's short ask (ClaudeAsk: a `claude` on that folder with nothing kept or loaded) is asked `initialize` and
 /// `get_usage` (Claude Code's own sign-in; nothing goes to a model; no Keychain, no token) and stopped as soon as it has
 /// answered (its input closed, then SIGTERM, then SIGKILL). One at a time, at most one try per profile every few
-/// minutes, so opening the menu again and again starts nothing more. A profile with no account signed in, or whose
+/// minutes (3, and up to 15 after tries that got no numbers: `wait`), so opening the menu again and again starts nothing more. A profile with no account signed in, or whose
 /// sign-in is broken, is left alone. The answer is kept as a report after a chat answer is (ProfileStore.record).
 final class QCMenuUsageRefresher {
     static let shared = QCMenuUsageRefresher()
-    /// A profile is tried at most this often, answered or not.
+    /// A profile is tried at most this often, answered or not (longer after tries that got no numbers: `wait`).
     static let retryAfter: TimeInterval = 3 * 60
-    /// A `claude` that hasn't answered by then is ended.
-    static var giveUp: TimeInterval = 25      // (var: the checks shorten it)
+    /// The longest wait between tries after tries that got no numbers or no answer in time.
+    static let retryMax: TimeInterval = 15 * 60
+    /// A `claude` that hasn't answered by then is ended. Claude Code's usage answer can take 20 to 25 seconds when Anthropic's
+    /// usage service is slow, so a good but slow one is waited for.
+    static var giveUp: TimeInterval = 40      // (var: the checks shorten it)
 
     /// Where `claude` is (looked for off the main thread, kept once found). The checks replace it.
     var findClaude: (@escaping (String?) -> Void) -> Void = { done in
@@ -786,12 +798,17 @@ final class QCMenuUsageRefresher {
     private var running: String?
     private var claudePath: String?
     private var lastTried: [String: Date] = [:]
-    /// When a profile's last try ended with no answer (kept in memory only: after a restart it is not known). The menu says "Last
-    /// refresh failed" (numbers still recent) or "· the last read failed" (old ones) from it; why it failed is not known here (an
-    /// error answer, none, no `claude` found), so nothing but the fact is kept. A try that ends with an answer clears it.
+    /// When a profile's last try ended with no numbers (kept in memory only: after a restart it is not known). The menu says "Last
+    /// refresh failed" (numbers still recent) or "· the last read failed" (old ones) from it, or the reason's words (`reasons`).
+    /// A try that ends with numbers clears it.
     /// (stamped with when the try started, not when it ended: numbers that a chat answer brought while it ran are newer than the
     /// failure and don't read "Last refresh failed".)
     private var failures: [String: Date] = [:]
+    /// Why the last try failed (QCReadFailure), beside `failures` and cleared with it: Claude Code answered with no numbers, no
+    /// answer in time, or anything else (an error answer, no sign-in, `claude` ended or wasn't found). Memory only.
+    private var reasons: [String: QCReadFailure] = [:]
+    /// How many tries in a row ended with no numbers or no answer in time (Anthropic's usage service slow or empty); numbers clear it.
+    private var slow: [String: Int] = [:]
     /// When the try now running began.
     private var startedAt: [String: Date] = [:]
     /// Profiles to read at every menu open for a while whatever their numbers' age, by the time Use a week reset… was clicked.
@@ -823,12 +840,24 @@ final class QCMenuUsageRefresher {
     /// When the profile's last try (that began then) ended with no answer; nil: it ended with one, or none has ended since cl_quick started.
     func lastFailure(_ id: String) -> Date? { failures[id] }
 
+    /// Why that try failed; nil with no failure on record.
+    func lastFailureWhy(_ id: String) -> QCReadFailure? { failures[id] == nil ? nil : reasons[id] ?? .other }
+
+    /// How long after a try the next one may start: `retryAfter`, doubled for each try in a row that got no numbers or no answer
+    /// in time (3, 6, 12, then 15 minutes), so a slow or empty usage service isn't asked again and again; numbers bring it back
+    /// to `retryAfter`. Only the menu opening starts a read (nothing runs on a timer), so this is the least gap between two reads
+    /// the menu starts for one profile (Use a week reset… reads at every open for 10 minutes whatever it says).
+    func wait(_ id: String) -> TimeInterval {
+        guard let n = slow[id], n > 0 else { return Self.retryAfter }
+        return min(Self.retryMax, Self.retryAfter * pow(2, Double(min(n, 8))))
+    }
+
     /// Whether a profile's numbers are worth asking for now.
     func needs(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
         guard ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { return false }
         guard running != p.id, !queue.contains(p.id) else { return false }
         if readsAgain(p.id, now: now) { return true }      // a reset may have been used meanwhile: asked for whatever the numbers' age
-        if let t = lastTried[p.id], now.timeIntervalSince(t) < Self.retryAfter { return false }
+        if let t = lastTried[p.id], now.timeIntervalSince(t) < wait(p.id) { return false }
         // none yet, or no longer fresh (QuickChatLevel.ages): asked for again
         return store.level(of: p)?.age(now) != .fresh
     }
@@ -878,21 +907,36 @@ final class QCMenuUsageRefresher {
                 trail.said(SignedInAccount.process(answer.account.map { $0 as [String: Any] }))
                 // kept for the account the numbers belong to (the kit's numbersBelongTo with the process's trail): an
                 // answer that comes after the folder moved to another account stays that account's, never the new one's.
-                // An error answer, or none, keeps nothing (and the try ended with no answer: `failures`).
+                // An error answer, or none, keeps nothing (and the try ended with no answer: `failures`, with its reason).
                 var kept = false
+                var why = Self.why(end: answer.end, reply: answer.replies["get_usage"], limits: limits)
                 if let u = limits, let owner = AccountBook.numbersOwner(record: ClaudeFolder.account(p.path), trail: trail) {
                     var l = store.base(p.id, for: owner) ?? QuickChatLevel()
                     if l.apply(usage: u) { store.record(p.id, account: owner, l); kept = true }
+                } else if limits != nil {
+                    why = .other        // numbers came for an account that is no longer the folder's: nothing to say about Anthropic
                 }
-                self.finish(p.id, store, answered: kept)
+                self.finish(p.id, store, answered: kept, why: why)
             }
         }
     }
 
-    /// `answered`: numbers came back and were kept; otherwise the try failed, whatever the cause.
-    private func finish(_ id: String, _ store: ProfileStore, answered: Bool) {
+    /// What an ask that ended with no numbers kept says went wrong (QCReadFailure): an answer to `get_usage` that came but
+    /// held no limits (`limits` parsed, though nothing was kept from it): Anthropic sent nothing; no answer at all when the
+    /// time ran out; anything else (an error answer, `claude` ended or couldn't start) the general one.
+    static func why(end: ClaudeAsk.End, reply: ClaudeAsk.Reply?, limits: ClaudeAsk.Limits?) -> QCReadFailure {
+        if limits != nil { return .noNumbers }
+        if case .error? = reply { return .other }
+        return end == .timedOut ? .noAnswer : .other
+    }
+
+    /// `answered`: numbers came back and were kept; otherwise the try failed, for `why`. Numbers reset the wait before the next
+    /// try; no numbers or no answer in time double it (`wait`).
+    private func finish(_ id: String, _ store: ProfileStore, answered: Bool, why: QCReadFailure = .other) {
         guard running == id else { return }
         failures[id] = answered ? nil : startedAt[id] ?? Date()
+        reasons[id] = answered ? nil : why
+        if answered { slow[id] = nil } else if why == .noNumbers || why == .noAnswer { slow[id] = (slow[id] ?? 0) + 1 }
         startedAt[id] = nil
         running = nil
         onEnd(id)

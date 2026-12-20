@@ -7,6 +7,7 @@ import ClaudeAuth
 import Combine
 import MenuRows
 import ProfileCore
+import Runs
 import cl_ui
 import quick_ui
 
@@ -40,13 +41,13 @@ func level(five: Double?, fiveIn: TimeInterval = 65 * 60, week: Double?, weekIn:
     return l
 }
 func make(_ l: QuickChatLevel?, address: String? = mainAddress, problem: SignInProblem? = nil, profile: Profile = main, reading: Bool = false,
-          failedAt: Date? = nil) -> QCMenuProfile {
-    QCMenuProfile.make(profile: profile, level: l, address: address, problem: problem, reading: reading, failedAt: failedAt, now: now)
+          failedAt: Date? = nil, why: QCReadFailure = .other) -> QCMenuProfile {
+    QCMenuProfile.make(profile: profile, level: l, address: address, problem: problem, reading: reading, failedAt: failedAt, why: why, now: now)
 }
 /// The muted line for numbers read `ago` seconds ago, and the amber one (the clock's words are QCOldNumbers', checked on their own).
 func upd(_ ago: TimeInterval) -> String { QCOldNumbers.updatedAgo(now.addingTimeInterval(-ago), now: now) }
-func from(_ ago: TimeInterval, failed: Bool = false, reading: Bool = false) -> String {
-    QCOldNumbers.line(from: now.addingTimeInterval(-ago), failed: failed, reading: reading, now: now)
+func from(_ ago: TimeInterval, failed: Bool = false, why: QCReadFailure = .other, reading: Bool = false) -> String {
+    QCOldNumbers.line(from: now.addingTimeInterval(-ago), failed: failed, why: why, reading: reading, now: now)
 }
 func ageWords(_ ago: TimeInterval) -> String { QCOldNumbers.age(now.addingTimeInterval(-ago), now: now) }
 /// A failed try a moment ago (after the numbers were read).
@@ -598,6 +599,49 @@ let wideModel = make(old43, profile: wideProfile)
 liveWide.reload(wideModel)
 check("live: a block too wide for the menu is not taken, but 'reading now…' still goes (and what is known of the last try is said)",
       QCMenuUsageBlock.width(wideModel) > liveWide.frame.width && liveWide.model.title == o43.title && !liveWide.model.reading && liveWide.model.updated == from(43 * 60), "\(liveWide.model.lines)")
+// ── why the last read failed: three reasons, each in plain words ───────────────────────────────────────
+let whys: [(QCReadFailure, old: String, recent: String)] = [
+    (.noNumbers, "Anthropic sent no new numbers", "Anthropic sent no new numbers"),
+    (.noAnswer, "no answer from Claude Code", "No answer from Claude Code"),
+    (.other, "the last read failed", "Last refresh failed")]
+check("failed why: the amber line says each reason in its own words, after the time",
+      whys.allSatisfy { w in from(43 * 60, failed: true, why: w.0) == from(43 * 60) + " · " + w.old }
+      && from(43 * 60, failed: true, why: .noNumbers).hasSuffix("· Anthropic sent no new numbers")
+      && from(43 * 60, failed: true, why: .noAnswer).hasSuffix("· no answer from Claude Code"), "\(whys.map { from(43 * 60, failed: true, why: $0.0) })")
+check("failed why: with no failure, or while reading, no reason shows (reading wins; the time alone otherwise)",
+      whys.allSatisfy { from(43 * 60, failed: false, why: $0.0) == from(43 * 60) && from(43 * 60, failed: true, why: $0.0, reading: true) == from(43 * 60, reading: true) })
+check("failed why: the muted line says each reason; the plain failure is still 'Last refresh failed'",
+      whys.allSatisfy { QCOldNumbers.failedLine($0.0) == $0.recent } && QCOldNumbers.failedLine == "Last refresh failed" && QCReadFailure.other.old == "the last read failed")
+let plumbing = ["get_usage", "rate_limits", "null", "API", "endpoint", "usage service", "request", "control"]
+check("failed why: no plumbing in any of the words",
+      whys.allSatisfy { w in plumbing.allSatisfy { !w.old.contains($0) && !w.recent.contains($0) } })
+for (why, oldWords, recentWords) in whys {
+    let o = make(old43, failedAt: justFailed, why: why), r = make(level(five: 13, week: 88, ago: 12 * 60), failedAt: justFailed, why: why)
+    check("failed why \(why): old numbers' amber line ends '· \(oldWords)', in the header's age and the shape as before",
+          o.old && o.updated == from(43 * 60, failed: true, why: why) && o.updated?.hasSuffix(" · " + oldWords) == true && o.why == why && o.headNote == "43 min old"
+          && o.shape == o43.shape && o.failedLine == nil, "\(o.lines)")
+    check("failed why \(why): recent numbers' muted line under 'Updated …' says '\(recentWords)'",
+          r.failedLine == recentWords && r.updated == upd(12 * 60) && Array(r.lines.suffix(2)) == [upd(12 * 60), recentWords] && r.shape == recentFailed.shape, "\(r.lines)")
+    // the menu is no wider than with today's words, and every height is the same
+    check("failed why \(why): the block is no wider than with 'the last read failed' and no taller (nothing is cut)",
+          QCMenuUsageBlock.width(o) <= QCMenuUsageBlock.width(o43) && QCMenuUsageBlock.width(r) <= QCMenuUsageBlock.width(recentFailed)
+          && QCMenuUsageBlock.height(o) == QCMenuUsageBlock.height(o43) && QCMenuUsageBlock.height(r) == QCMenuUsageBlock.height(recentFailed),
+          "\(QCMenuUsageBlock.width(o)) vs \(QCMenuUsageBlock.width(o43)); \(QCMenuUsageBlock.width(r)) vs \(QCMenuUsageBlock.width(recentFailed))")
+    let blockOld = QCMenuUsageBlock(o) {}
+    check("failed why \(why): the block built as the menu builds it is wide enough for the whole line", blockOld.frame.width >= QCMenuUsageBlock.width(o)
+          && blockOld.frame.height == QCMenuUsageBlock.height(o))
+    // an open menu: a read that ends for that reason replaces 'reading now…' in place
+    let liveWhy = QCMenuUsageBlock(make(old43, reading: true, failedAt: justFailed, why: .other)) {}
+    liveWhy.reload(o)
+    check("live \(why): a read that ends for this reason says it in place of 'reading now…', the same height",
+          liveWhy.model.updated == o.updated && !liveWhy.model.reading && liveWhy.frame.height == QCMenuUsageBlock.height(o43), "\(liveWhy.model.lines)")
+    // the answer that changes the height: the line made again from what is known now keeps the reason of the last try
+    let liveWhyGone = QCMenuUsageBlock(make(old43, reading: true, failedAt: justFailed, why: .other)) {}
+    liveWhyGone.reload(make(level(five: nil, week: 20, ago: 1)))
+    check("live \(why): an answer that changes the height says nothing of the earlier try", liveWhyGone.model.updated == from(43 * 60), "\(liveWhyGone.model.lines)")
+    let readEnded = make(old43, reading: true, failedAt: justFailed, why: why).readEnded(failed: true, why: why)
+    check("live \(why): readEnded makes the line again with the reason", readEnded.updated == o.updated && readEnded.why == why && !readEnded.reading)
+}
 // the amber line's time is measured as it is drawn: semibold
 let pieces = QCMenuUsageBlock.amberPieces(o43)
 let piecesWidth: CGFloat = pieces.map { (p: (text: String, font: NSFont, isTime: Bool)) -> CGFloat in (p.text as NSString).size(withAttributes: [.font: p.font]).width }.reduce(0, +)
@@ -1263,6 +1307,8 @@ lost.refresh(store: store)
 spin(0.3)
 check("refresh: no claude found, nothing started", lostStarted == 0)
 check("refresh: …and that try ended with no answer: on record as a failure, with the time", lost.lastFailure("alpha").map { abs($0.timeIntervalSinceNow) < 30 } == true, "\(String(describing: lost.lastFailure("alpha")))")
+check("refresh: …for the general reason (Claude Code couldn't be run), and a profile with no failure has none", lost.lastFailureWhy("alpha") == .other && QCMenuUsageRefresher().lastFailureWhy("alpha") == nil)
+check("refresh: the wait for Claude Code is 40 s, the retry 3 min, and the longest wait 15 min", QCMenuUsageRefresher.giveUp == 40 && QCMenuUsageRefresher.retryAfter == 3 * 60 && QCMenuUsageRefresher.retryMax == 15 * 60)
 
 // an error answer to get_usage ends the refresh at once, not after the 25 s wait
 do {
@@ -1279,13 +1325,15 @@ do {
     check("refresh: an error answer to get_usage ends the refresh at once", refusedEnded == ["alpha"] && took < 5, "\(refusedEnded) after \(took) s")
     check("refresh: an error answer is a try that ended with no answer: on record, only for that profile",
           refused.lastFailure("alpha").map { abs($0.timeIntervalSinceNow) < 30 } == true && refused.lastFailure("beta") == nil, "\(String(describing: refused.lastFailure("alpha")))")
+    check("refresh: …for the general reason (an error answer is neither no numbers nor no answer in time), which doesn't slow the next try",
+          refused.lastFailureWhy("alpha") == .other && refused.lastFailureWhy("beta") == nil && refused.wait("alpha") == QCMenuUsageRefresher.retryAfter)
     // the next try answers: the failure is gone
     try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
     refusedEnded = []
     refused.readAgain("alpha")
     refused.refresh(store: store)
     spin(until: { !refusedEnded.isEmpty })
-    check("refresh: a later try that is answered clears it", refusedEnded == ["alpha"] && refused.lastFailure("alpha") == nil, "\(refusedEnded) \(String(describing: refused.lastFailure("alpha")))")
+    check("refresh: a later try that is answered clears it, and its reason", refusedEnded == ["alpha"] && refused.lastFailure("alpha") == nil && refused.lastFailureWhy("alpha") == nil, "\(refusedEnded) \(String(describing: refused.lastFailure("alpha")))")
     store.record("alpha", account: owner("ua1", "alpha-1@example.com"), old)         // old again, for the checks that follow
 }
 
@@ -1307,11 +1355,82 @@ do {
     QCMenuUsageRefresher.giveUp = saved
     check("refresh: a claude that never answers is let go after the wait, also while a menu is open", waitEnded == ["alpha"], "\(waitEnded) after \(Date().timeIntervalSince(t0)) s")
     check("refresh: …and that try is on record as one that ended with no answer", waiting.lastFailure("alpha") != nil)
+    check("refresh: …for the reason 'no answer in time' (which slows the next try: 6 min)", waiting.lastFailureWhy("alpha") == .noAnswer && waiting.wait("alpha") == 2 * QCMenuUsageRefresher.retryAfter,
+          "\(String(describing: waiting.lastFailureWhy("alpha")))")
     // stamped with when the try began (about 1 s before it ended), so numbers a chat answer brought meanwhile are newer than it
     let waitedFailure = waiting.lastFailure("alpha")
     check("refresh: …stamped with the try's start, not its end (a chat answer during it is newer than the failure)",
           waitedFailure.map { $0 >= t0 && Date().timeIntervalSince($0) >= 0.9 } == true, "\(String(describing: waitedFailure.map { $0.timeIntervalSince(t0) }))")
     try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+}
+
+// a slow but good answer, inside the wait, is kept (not cut off: no failure)
+do {
+    try? "mode=ok\nusagedelay=1.5\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    let slowGood = QCMenuUsageRefresher()
+    slowGood.findClaude = refresher.findClaude
+    slowGood.workFolder = refresher.workFolder
+    let saved = QCMenuUsageRefresher.giveUp
+    QCMenuUsageRefresher.giveUp = 4
+    slowGood.refresh(store: store)
+    spin(until: { !slowGood.reading("alpha") && !slowGood.reading("beta") }, max: 15)
+    QCMenuUsageRefresher.giveUp = saved
+    check("refresh: a slow answer that comes inside the wait is kept: no failure, no reason, the numbers fresh",
+          slowGood.lastFailure("alpha") == nil && slowGood.lastFailureWhy("alpha") == nil && store.level(of: pa)?.age(Date()) == .fresh, "\(String(describing: slowGood.lastFailureWhy("alpha")))")
+    try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    store.record("alpha", account: owner("ua1", "alpha-1@example.com"), old)         // old again, for the checks that follow
+}
+
+// Claude Code answers with no numbers: that is the reason, and the next tries wait longer (3, 6, 12, 15, 15 min), until numbers come
+do {
+    try? "mode=ok\nusage=null\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    let nulls = QCMenuUsageRefresher()
+    nulls.findClaude = refresher.findClaude
+    nulls.workFolder = refresher.workFolder
+    var allStarts: [String] = []
+    var nullStarts: [String] { allStarts.filter { $0 == "alpha" } }      // (beta's numbers are older than the menu's `now` too: read alongside)
+    nulls.onStart = { allStarts.append($0) }
+    let t0 = Date()
+    func readNow(_ at: Date) {
+        nulls.refresh(store: store, now: at)
+        spin(until: { !nulls.reading("alpha") && !nulls.reading("beta") })
+    }
+    check("backoff: before any read the wait is the usual 3 min", nulls.wait("alpha") == 3 * 60 && nulls.needs(pa, store: store, now: t0))
+    readNow(t0)
+    check("backoff: an answer with no numbers is on record, with the reason 'no numbers' and the time", nulls.lastFailureWhy("alpha") == .noNumbers
+          && nulls.lastFailure("alpha").map { abs($0.timeIntervalSinceNow) < 30 } == true && nullStarts == ["alpha"], "\(String(describing: nulls.lastFailureWhy("alpha"))) \(nullStarts)")
+    check("backoff: it kept nothing (the numbers are as old as before)", store.level(of: pa)?.age(Date()) != .fresh)
+    check("backoff: the next read waits twice as long: not after 5 min, after 6", nulls.wait("alpha") == 6 * 60
+          && !nulls.needs(pa, store: store, now: t0.addingTimeInterval(5 * 60)) && nulls.needs(pa, store: store, now: t0.addingTimeInterval(6 * 60 + 1)))
+    nulls.refresh(store: store, now: t0.addingTimeInterval(2 * 60))         // the menu opened again: nothing starts
+    spin(0.3)
+    check("backoff: opening the menu again within the wait starts nothing", nullStarts == ["alpha"], "\(nullStarts)")
+    var t = t0.addingTimeInterval(7 * 60)
+    readNow(t)
+    check("backoff: after the second answer with no numbers the wait is 12 min", nulls.wait("alpha") == 12 * 60 && nullStarts.count == 2
+          && !nulls.needs(pa, store: store, now: t.addingTimeInterval(11 * 60)) && nulls.needs(pa, store: store, now: t.addingTimeInterval(12 * 60 + 1)), "\(nulls.wait("alpha")) \(nullStarts)")
+    t = t.addingTimeInterval(13 * 60)
+    readNow(t)
+    check("backoff: …then 15 min, the longest", nulls.wait("alpha") == 15 * 60 && nullStarts.count == 3)
+    t = t.addingTimeInterval(16 * 60)
+    readNow(t)
+    check("backoff: …and it stays at 15 min", nulls.wait("alpha") == 15 * 60 && nullStarts.count == 4 && nulls.lastFailureWhy("alpha") == .noNumbers
+          && !nulls.needs(pa, store: store, now: t.addingTimeInterval(14 * 60)) && nulls.needs(pa, store: store, now: t.addingTimeInterval(15 * 60 + 1)))
+    check("backoff: 'Use a week reset…' still reads at the next open whatever the wait", { nulls.readAgain("alpha"); return nulls.needs(pa, store: store) }())
+    // numbers come: the wait is 3 min again and the failure is gone
+    try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    t = t.addingTimeInterval(20 * 60)
+    readNow(t)
+    check("backoff: a read with numbers brings the wait back to 3 min and clears the failure and its reason",
+          nulls.wait("alpha") == 3 * 60 && nulls.lastFailure("alpha") == nil && nulls.lastFailureWhy("alpha") == nil && store.level(of: pa)?.age(Date()) == .fresh)
+    check("backoff: …a missing `rate_limits` answer is the same reason as a null one (words: only the limits' absence)",
+          ClaudeAsk.limits(["rate_limits_available": true]).fiveHour == nil
+          && QCMenuUsageRefresher.why(end: .answered, reply: .response(Data(#"{"rate_limits_available":true}"#.utf8)), limits: ClaudeAsk.limits(["rate_limits_available": true])) == .noNumbers)
+    check("backoff: the reasons the kit's answer ends decide: an error answer or an ended claude is the general one, a time-out is 'no answer'",
+          QCMenuUsageRefresher.why(end: .answered, reply: .error("x"), limits: nil) == .other && QCMenuUsageRefresher.why(end: .exited, reply: nil, limits: nil) == .other
+          && QCMenuUsageRefresher.why(end: .couldNotStart, reply: nil, limits: nil) == .other && QCMenuUsageRefresher.why(end: .timedOut, reply: nil, limits: nil) == .noAnswer)
+    try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    store.record("alpha", account: owner("ua1", "alpha-1@example.com"), old)         // old again, for the checks that follow
 }
 
 // ── the account changed outside cl_quick (sample accounts, example.com) ────────────────────────────────
