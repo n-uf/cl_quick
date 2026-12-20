@@ -156,15 +156,18 @@ amber and red by level, each with its share and the time to its reset ("13% in 1
 chip says whether you are ahead of pace ("ahead of pace" red, "on pace" grey, "room to spare" green, as in cl_audit), over a
 thin bar that shows how much of the window has passed; a limit with no known reset time, or old numbers, has neither.
 A muted line says when the numbers were read ("Updated 14:02 · 12 min ago"), with "Last refresh failed" when the last try
-got no answer. Numbers count as the account's state for 5 minutes (the chat acts only on those) and look as they are until
+got no answer ("Anthropic sent no new numbers" when Claude Code answered with none, "No answer from Claude Code" when it
+didn't answer within 40 seconds). Numbers count as the account's state for 5 minutes (the chat acts only on those) and look as they are until
 they are **old**, more than 30 minutes: then the header shows their age in amber ("43 min old", "14 h old", "1 d old"),
 the bars are hatched with dimmed percentages (no pace bar or chip), and one amber line says "Numbers from 14:02 · the last
-read failed" or "· reading now…" (with the day when it isn't today). Old numbers never show a full limit as full now, except
+read failed", "· Anthropic sent no new numbers", "· no answer from Claude Code" or "· reading now…" (with the day when it
+isn't today). Old numbers never show a full limit as full now, except
 one whose reset is still ahead ("Week full · 2 h 10 min old"), and a window that has reset since shows "–". Settings'
 limit bars lose their colours at the same 30 minutes.
 As the menu opens, cl_quick asks Claude Code for fresh ones (its `get_usage`; nothing goes to a model), and meanwhile
 the amber line says "reading now…"; the answer replaces the numbers while the menu is open, and the menu keeps its height.
-The chat acts only on fresh ones (no full-limit notice, Ask on … or switch offer on numbers over 5 minutes old). A click on a block opens the quick chat on that profile. Only the account in use shows usage;
+A profile is read at most every 3 minutes; after reads that brought no numbers (or no answer within 40 seconds) the wait
+doubles, up to 15 minutes, and numbers bring it back to 3. The chat acts only on fresh ones (no full-limit notice, Ask on … or switch offer on numbers over 5 minutes old). A click on a block opens the quick chat on that profile. Only the account in use shows usage;
 a profile with no numbers yet says "No usage yet" ("Reading now…" while they are asked for). A profile's standby accounts are rows in its group, under the
 account in use and its bars: dimmed, with a hollow lamp, the address (blurred until the row is highlighted) and
 "· standby", and no usage. Point at one and it is highlighted, the address turns sharp and a quiet **Switch…** shows at

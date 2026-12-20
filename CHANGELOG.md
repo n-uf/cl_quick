@@ -4,6 +4,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **The menu says why a usage read got no numbers, and waits longer when Anthropic sends none.** Old numbers read "Numbers
+  from 21:11 · Anthropic sent no new numbers" when Claude Code answered with no numbers (Anthropic's usage service sent
+  nothing), "· no answer from Claude Code" when it gave none in time, and still "· the last read failed" for anything else
+  (not signed in, Claude Code failed). Under numbers that are still recent the muted line says the same ("Anthropic sent no
+  new numbers", "No answer from Claude Code", "Last refresh failed"). The reason is kept in memory only. A read waits 40
+  seconds for Claude Code (was 25), so a slow but good answer is no longer cut off, and after reads that bring no numbers or
+  no answer in time the next read for that profile waits longer: 3, 6, 12, then 15 minutes, back to 3 as soon as numbers come.
+
 - **A profile can have an API key, so a chat can go on when the plan's limit is full.** Settings ▸ a profile ▸ **API key**
   (under Accounts): with no key it is one compact row, and **Add key** opens the paste field in place; paste a Console key and
   press **Add key**; the card then shows only its start and last 4 characters

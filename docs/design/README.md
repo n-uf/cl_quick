@@ -24,7 +24,7 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   cases (just reset, no reset time, 100%, old numbers). Second section: old numbers, S (recommended: cl_audit's way, hatched
   bars, dim numbers, the amber age in the header, one amber "Numbers from 14:02 · the last read failed" line, the muted
   "Updated 14:02 · 12 min ago" line, and the amber triangle with the age on the menu bar icon), with what cl_quick can and
-  cannot say (it does not know why a refresh failed). A table of the rules both apps share and which side moves. Ends with
+  cannot say (it did not know why a refresh failed; it now says three reasons: no new numbers from Anthropic, no answer from Claude Code, or the general failure). A table of the rules both apps share and which side moves. Ends with
   the exact reply words (Harmonize H, Harmonize H2, Keep 890, Stale S, Keep old grey). Proposed 2026-12-06, not approved
   yet.
 - [usage-pace-sketch.html](usage-pace-sketch.html): pace in the usage menu. Each limit (5-hour, Week) shows the share used
