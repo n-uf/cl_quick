@@ -1544,15 +1544,17 @@ do {
     let due = QCBackgroundDue.isDue
     let n0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
     let t1 = n0.addingTimeInterval(3600)
-    check("background: due when the numbers are 13 minutes old, not at 12 or at 12:59 (so not at 15, which is old)",
-          QCBackgroundDue.after == 13 * 60 && due(n0, nil, n0.addingTimeInterval(13 * 60)) && !due(n0, nil, n0.addingTimeInterval(12 * 60))
-          && !due(n0, nil, n0.addingTimeInterval(13 * 60 - 1)) && QCBackgroundDue.after < (QuickChatLevel.ages.greyAfter ?? 0))
+    func at(_ d: Date, _ seconds: TimeInterval) -> Date { d.addingTimeInterval(seconds) }
+    let m: TimeInterval = 60
+    let c1: Bool = due(n0, nil, at(n0, 13 * m)), c2: Bool = !due(n0, nil, at(n0, 12 * m)), c3: Bool = !due(n0, nil, at(n0, 13 * m - 1))
+    let c4: Bool = QCBackgroundDue.after == 13 * m, c5: Bool = QCBackgroundDue.after < (QuickChatLevel.ages.greyAfter ?? 0)
+    check("background: due when the numbers are 13 minutes old, not at 12 or at 12:59 (so not at 15, which is old)", c1 && c2 && c3 && c4 && c5)
     check("background: no numbers and no try on record: due", due(nil, nil, n0))
-    check("background: numbers a chat answer or a menu read brought 2 minutes ago suppress a read, however old a try on record is",
-          !due(t1.addingTimeInterval(-2 * 60), nil, t1) && !due(t1.addingTimeInterval(-2 * 60), t1.addingTimeInterval(-40 * 60), t1))
-    check("background: after a try that brought no numbers it is due 13 minutes after that try STARTED (not 5, and not later)",
-          !due(t1.addingTimeInterval(-20 * 60), t1.addingTimeInterval(-5 * 60), t1) && due(t1.addingTimeInterval(-20 * 60), t1.addingTimeInterval(-13 * 60), t1)
-          && !due(nil, t1.addingTimeInterval(-5 * 60), t1) && due(nil, t1.addingTimeInterval(-13 * 60), t1))
+    let s1: Bool = !due(at(t1, -2 * m), nil, t1), s2: Bool = !due(at(t1, -2 * m), at(t1, -40 * m), t1)
+    check("background: numbers a chat answer or a menu read brought 2 minutes ago suppress a read, however old a try on record is", s1 && s2)
+    let r1: Bool = !due(at(t1, -20 * m), at(t1, -5 * m), t1), r2: Bool = due(at(t1, -20 * m), at(t1, -13 * m), t1)
+    let r3: Bool = !due(nil, at(t1, -5 * m), t1), r4: Bool = due(nil, at(t1, -13 * m), t1)
+    check("background: after a try that brought no numbers it is due 13 minutes after that try STARTED (not 5, and not later)", r1 && r2 && r3 && r4)
 
     // when a check may run
     var clock = QCBackgroundClock(launchedAt: n0)
@@ -1666,8 +1668,9 @@ do {
     }
     check("background: the gap between background tries stays 13 minutes after several no-number tries in a row (never longer)",
           zip(tries, tries.dropFirst()).allSatisfy { $1.timeIntervalSince($0) == 13 * 60 })
+    let expectedWaits: [TimeInterval] = [360, 720, 900, 900, 900]
     check("background: the menu-open wait is as it was: 6, 12, then 15 minutes at most (3 min base)",
-          menuWaits == [6 * 60, 12 * 60, 15 * 60, 15 * 60, 15 * 60] && QCMenuUsageRefresher.retryAfter == 3 * 60 && QCMenuUsageRefresher.retryMax == 15 * 60, "\(menuWaits)")
+          menuWaits == expectedWaits && QCMenuUsageRefresher.retryAfter == 3 * 60 && QCMenuUsageRefresher.retryMax == 15 * 60, "\(menuWaits)")
     let last = tries.last!
     check("background: at 13 minutes the menu's 15-minute wait does not read yet, and does not hold the background read back",
           !bg.needs(pa, store: store, now: last.addingTimeInterval(13 * 60)) && bg.backgroundDue(pa, store: store, now: last.addingTimeInterval(13 * 60)))
