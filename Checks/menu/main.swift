@@ -1538,6 +1538,149 @@ do {
     store.record("alpha", account: owner("ua1", "alpha-1@example.com"), old)         // old again, for the checks that follow
 }
 
+// ── background reads (Sources/BackgroundReads.swift): the rule is a pure function, the timer only calls it ─────────
+// (no real waiting: `now` is passed in; no timer is started here, and the reads go to the stand-in `claude`)
+do {
+    let due = QCBackgroundDue.isDue
+    let n0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    let t1 = n0.addingTimeInterval(3600)
+    check("background: due when the numbers are 13 minutes old, not at 12 or at 12:59 (so not at 15, which is old)",
+          QCBackgroundDue.after == 13 * 60 && due(n0, nil, n0.addingTimeInterval(13 * 60)) && !due(n0, nil, n0.addingTimeInterval(12 * 60))
+          && !due(n0, nil, n0.addingTimeInterval(13 * 60 - 1)) && QCBackgroundDue.after < (QuickChatLevel.ages.greyAfter ?? 0))
+    check("background: no numbers and no try on record: due", due(nil, nil, n0))
+    check("background: numbers a chat answer or a menu read brought 2 minutes ago suppress a read, however old a try on record is",
+          !due(t1.addingTimeInterval(-2 * 60), nil, t1) && !due(t1.addingTimeInterval(-2 * 60), t1.addingTimeInterval(-40 * 60), t1))
+    check("background: after a try that brought no numbers it is due 13 minutes after that try STARTED (not 5, and not later)",
+          !due(t1.addingTimeInterval(-20 * 60), t1.addingTimeInterval(-5 * 60), t1) && due(t1.addingTimeInterval(-20 * 60), t1.addingTimeInterval(-13 * 60), t1)
+          && !due(nil, t1.addingTimeInterval(-5 * 60), t1) && due(nil, t1.addingTimeInterval(-13 * 60), t1))
+
+    // when a check may run
+    var clock = QCBackgroundClock(launchedAt: n0)
+    check("clock: the first check is about a minute after launch, not at launch", !clock.mayCheck(n0) && !clock.mayCheck(n0.addingTimeInterval(59)) && clock.mayCheck(n0.addingTimeInterval(60)))
+    clock.slept()
+    check("clock: none while the Mac sleeps", !clock.mayCheck(n0.addingTimeInterval(3600)))
+    let wake = n0.addingTimeInterval(3 * 3600)
+    clock.woke(at: wake)
+    check("clock: after a wake it waits 30 s for the network, then checks", !clock.mayCheck(wake) && !clock.mayCheck(wake.addingTimeInterval(29)) && clock.mayCheck(wake.addingTimeInterval(30)))
+    // the reader: a timer's tick and the wake notifications only call the clock and the check
+    var checkedAt: [Date] = []
+    var tickNow = n0
+    let reader = QCBackgroundReader(launchedAt: n0)
+    reader.now = { tickNow }
+    reader.check = { checkedAt.append($0) }
+    tickNow = n0.addingTimeInterval(30); reader.tick()
+    check("reader: a tick in the first minute checks nothing", checkedAt.isEmpty)
+    tickNow = n0.addingTimeInterval(60); reader.tick()
+    check("reader: the first tick from a minute on checks once, with that time", checkedAt == [n0.addingTimeInterval(60)])
+    reader.willSleep()
+    for s in stride(from: 75, through: 3 * 3600, by: 900) { tickNow = n0.addingTimeInterval(Double(s)); reader.tick() }
+    check("reader: ticks that come while the Mac sleeps check nothing", checkedAt.count == 1)
+    tickNow = wake; reader.didWake(); reader.tick()
+    tickNow = wake.addingTimeInterval(20); reader.tick()
+    check("reader: a wake gives no check at once, nor 20 s after it", checkedAt.count == 1)
+    tickNow = wake.addingTimeInterval(31); reader.tick()
+    check("reader: …one check after the 30 s (no burst of catch-up checks for the hours asleep)", checkedAt == [n0.addingTimeInterval(60), wake.addingTimeInterval(31)], "\(checkedAt.count)")
+    check("reader: no timer runs in a check build (only the app starts it)", !reader.started && !QCBackgroundReader.shared.started
+          && QCBackgroundReader.interval + QCBackgroundReader.tolerance <= 20)
+
+    // the timer's cycle, simulated: the oldest the numbers get with the timer's worst lateness (tick + tolerance each time)
+    func simulate(profiles n: Int, took: TimeInterval, succeed: Bool, hours: Double = 6) -> (oldest: TimeInterval, starts: [[Date]], ageAtEnd: TimeInterval) {
+        let step = QCBackgroundReader.interval + QCBackgroundReader.tolerance, end = n0.addingTimeInterval(hours * 3600)
+        var numbers = Array(repeating: n0, count: n), lastTry = [Date?](repeating: nil, count: n)
+        var queue: [Int] = [], busyUntil = n0, pending: [(Date, Int)] = []
+        var starts = [[Date]](repeating: [], count: n)
+        var oldest: TimeInterval = 0, t = n0
+        while t < end {
+            for (e, i) in pending where e <= t {
+                oldest = max(oldest, e.timeIntervalSince(numbers[i]))
+                if succeed { numbers[i] = e }
+            }
+            pending.removeAll { $0.0 <= t }
+            for i in 0..<n where !queue.contains(i) && !pending.contains(where: { $0.1 == i }) && due(numbers[i], lastTry[i], t) { queue.append(i); lastTry[i] = t }
+            while !queue.isEmpty {
+                let i = queue.removeFirst(), s = max(t, busyUntil)
+                starts[i].append(s); busyUntil = s.addingTimeInterval(took); pending.append((busyUntil, i))
+            }
+            t = t.addingTimeInterval(step)
+        }
+        return (oldest, starts, end.timeIntervalSince(numbers.min()!))
+    }
+    let amber: TimeInterval = QuickChatLevel.ages.greyAfter ?? 0
+    let one = simulate(profiles: 1, took: 40, succeed: true)
+    check("cycle: one profile, a read that takes the whole 40 s and succeeds, 6 hours: the numbers never reach 15 minutes (oldest \(Int(one.oldest)) s)",
+          one.oldest < amber && one.oldest > QCBackgroundDue.after)
+    let two = simulate(profiles: 2, took: 40, succeed: true), four = simulate(profiles: 4, took: 25, succeed: true), six = simulate(profiles: 6, took: 15, succeed: true)
+    check("cycle: 2 profiles at 40 s each, 4 at 25 s and 6 at 15 s read one after the other and stay under 15 minutes (\(Int(two.oldest)) / \(Int(four.oldest)) / \(Int(six.oldest)) s)",
+          two.oldest < amber && four.oldest < amber && six.oldest < amber)
+    check("cycle: three profiles that all take the whole 40 s do not fit (the last one's numbers touch \(Int(simulate(profiles: 3, took: 40, succeed: true).oldest)) s)",
+          simulate(profiles: 3, took: 40, succeed: true).oldest >= amber)
+    let failing = simulate(profiles: 1, took: 40, succeed: false)
+    let gaps = zip(failing.starts[0], failing.starts[0].dropFirst()).map { $1.timeIntervalSince($0) }
+    check("cycle: reads that fail are tried again 13 minutes after the last try began, never later than 15, and the numbers turn amber and stay so",
+          gaps.count > 20 && gaps.allSatisfy { $0 >= 13 * 60 && $0 <= 15 * 60 } && failing.ageAtEnd > amber, "\(gaps.min() ?? 0) \(gaps.max() ?? 0) \(failing.ageAtEnd)")
+
+    // the real refresher, against the stand-in claude: due profiles are queued one after the other; the menu-open wait is untouched
+    let alphaBefore = store.levels[lk("alpha", "ua1")], betaBefore = store.levels[lk("beta", "ub1")]
+    func numbersAged(_ minutes: Double, from base: Date) {
+        for (p, id, email) in [(pa, "ua1", "alpha-1@example.com"), (pb, "ub1", "beta-1@example.com")] {
+            var l = store.levels[lk(p.id, id)] ?? QuickChatLevel()
+            l.fiveHour = 44; l.week = 12; l.at = base.addingTimeInterval(-minutes * 60)
+            store.record(p.id, account: owner(id, email), l)
+        }
+    }
+    try? "mode=ok\nusage=null\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    let bg = QCMenuUsageRefresher()
+    bg.findClaude = refresher.findClaude
+    bg.workFolder = refresher.workFolder
+    var bgStarts: [String] = [], bgAtOnce = 0, bgMost = 0
+    bg.onStart = { bgStarts.append($0); bgAtOnce += 1; bgMost = max(bgMost, bgAtOnce) }
+    bg.onEnd = { _ in bgAtOnce -= 1 }
+    func bgRead(_ at: Date) {
+        bg.backgroundCheck(store: store, now: at)
+        spin(until: { !bg.reading("alpha") && !bg.reading("beta") })
+    }
+    let b0 = Date()
+    numbersAged(12, from: b0)
+    check("background: numbers 12 minutes old are not due", !bg.backgroundDue(pa, store: store, now: b0) && !bg.backgroundDue(pb, store: store, now: b0))
+    bgRead(b0); spin(0.2)
+    check("background: …and a check reads nothing", bgStarts.isEmpty && !bg.reading("alpha"))
+    numbersAged(13.5, from: b0)
+    check("background: numbers 13½ minutes old are due, for a profile with an account signed in; one with none, or a broken sign-in, is left alone",
+          bg.backgroundDue(pa, store: store, now: b0) && bg.backgroundDue(pb, store: store, now: b0)
+          && !bg.backgroundDue(Profile(id: "gone", name: "Gone", folder: home + "/.claude-nowhere"), store: store, now: b0))
+    bgRead(b0)
+    check("background: both profiles are read, one after the other (never two claude at once), in the store's order", bgStarts == ["alpha", "beta"] && bgMost == 1, "\(bgStarts) \(bgMost)")
+    bg.backgroundCheck(store: store, now: b0.addingTimeInterval(1)); spin(0.3)
+    check("background: a check a second later reads nothing more (the last try began a second ago)", bgStarts.count == 2 && !bg.reading("alpha"), "\(bgStarts)")
+    // tries that bring no numbers in a row: the menu-open wait doubles (6, 12, 15, 15 min), the background gap stays 13 minutes
+    var tries: [Date] = [b0]
+    var menuWaits: [TimeInterval] = [bg.wait("alpha")]
+    for k in 1...4 {
+        let at = b0.addingTimeInterval(Double(k) * 13 * 60)
+        let before = bgStarts.count
+        let menuWouldRead = bg.needs(pa, store: store, now: at)
+        bgRead(at)
+        check("background: try \(k + 1) in a row, 13 minutes after the last began: both profiles are read" + (menuWouldRead ? "" : " although the menu's own wait would not read yet"),
+              bgStarts.count == before + 2, "\(bgStarts.count - before)")
+        tries.append(at); menuWaits.append(bg.wait("alpha"))
+    }
+    check("background: the gap between background tries stays 13 minutes after several no-number tries in a row (never longer)",
+          zip(tries, tries.dropFirst()).allSatisfy { $1.timeIntervalSince($0) == 13 * 60 })
+    check("background: the menu-open wait is as it was: 6, 12, then 15 minutes at most (3 min base)",
+          menuWaits == [6 * 60, 12 * 60, 15 * 60, 15 * 60, 15 * 60] && QCMenuUsageRefresher.retryAfter == 3 * 60 && QCMenuUsageRefresher.retryMax == 15 * 60, "\(menuWaits)")
+    let last = tries.last!
+    check("background: at 13 minutes the menu's 15-minute wait does not read yet, and does not hold the background read back",
+          !bg.needs(pa, store: store, now: last.addingTimeInterval(13 * 60)) && bg.backgroundDue(pa, store: store, now: last.addingTimeInterval(13 * 60)))
+    check("background: the failures are on record with their reason, as a menu read's are", bg.lastFailureWhy("alpha") == .noNumbers && bg.lastFailure("alpha") != nil)
+    // numbers come: the menu-open wait is back to 3 minutes
+    try? "mode=ok\nargs=\(argsFile)\n".write(toFile: conf, atomically: true, encoding: .utf8)
+    bgRead(last.addingTimeInterval(13 * 60))
+    check("background: a read with numbers brings the menu-open wait back to 3 minutes and clears the failure",
+          bg.wait("alpha") == 3 * 60 && bg.lastFailure("alpha") == nil && store.level(of: pa)?.fiveHour == 44 && bgStarts.count == 12, "\(bgStarts.count)")
+    if let a = alphaBefore { store.record("alpha", account: owner("ua1", "alpha-1@example.com"), a) }
+    if let b = betaBefore { store.record("beta", account: owner("ub1", "beta-1@example.com"), b) }
+}
+
 // ── the account changed outside cl_quick (sample accounts, example.com) ────────────────────────────────
 // the folder went from A to B (claude auth login, /login, cl_audit), with A's full week recorded: the menu shows B, with
 // no numbers until B's own come, and the refresh asks for B's and keeps them under B
