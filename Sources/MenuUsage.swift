@@ -795,7 +795,7 @@ enum QCStatusMenu {
 // MARK: - Fresh numbers
 
 /// Keeps the menu's numbers from going stale: when the menu opens and a profile's numbers are no longer fresh (or it has
-/// none), cl_kit's short ask (ClaudeAsk: a `claude` on that folder with nothing kept or loaded) is asked `initialize` and
+/// none), and every 13 minutes in the background while cl_quick runs (`backgroundCheck`, called by QCBackgroundReader's timer), cl_kit's short ask (ClaudeAsk: a `claude` on that folder with nothing kept or loaded) is asked `initialize` and
 /// `get_usage` (Claude Code's own sign-in; nothing goes to a model; no Keychain, no token) and stopped as soon as it has
 /// answered (its input closed, then SIGTERM, then SIGKILL). One at a time, at most one try per profile every few
 /// minutes (3, and up to 15 after tries that got no numbers: `wait`), so opening the menu again and again starts nothing more. A profile with no account signed in, or whose
@@ -847,7 +847,7 @@ final class QCMenuUsageRefresher {
 
     /// Each menu open in the next 10 minutes reads this profile's numbers again (once per open), even if they are under 5
     /// minutes old and it was tried a minute ago: a reset used in Claude Code's window changes them, and when it is used (the
-    /// Yes may come minutes after the click) is only known by asking. Nothing is read now and nothing on a timer; a profile
+    /// Yes may come minutes after the click) is only known by asking. Nothing is read now (the background read goes by its own rule); a profile
     /// with no account signed in, or a broken sign-in, is still left alone. After the 10 minutes the mark is dropped.
     func readAgain(_ id: String, now: Date = Date()) {
         again[id] = now
@@ -871,8 +871,10 @@ final class QCMenuUsageRefresher {
 
     /// How long after a try the next one may start: `retryAfter`, doubled for each try in a row that got no numbers or no answer
     /// in time (3, 6, 12, then 15 minutes), so a slow or empty usage service isn't asked again and again; numbers bring it back
-    /// to `retryAfter`. Only the menu opening starts a read (nothing runs on a timer), so this is the least gap between two reads
-    /// the menu starts for one profile (Use a week reset… reads at every open for 10 minutes whatever it says).
+    /// to `retryAfter`. This is the menu's own wait: the least gap between two reads the menu starts for one profile (Use a week
+    /// reset… reads at every open for 10 minutes whatever it says). The background read (`backgroundCheck`, every 13 minutes
+    /// of the numbers' age or of the last try's start) ignores it, so opening the menu can still try sooner than it, and it
+    /// never holds a background read back.
     func wait(_ id: String) -> TimeInterval {
         guard let n = slow[id], n > 0 else { return Self.retryAfter }
         return min(Self.retryMax, Self.retryAfter * pow(2, Double(min(n, 8))))
@@ -886,6 +888,28 @@ final class QCMenuUsageRefresher {
         if let t = lastTried[p.id], now.timeIntervalSince(t) < wait(p.id) { return false }
         // none yet, or no longer fresh (QuickChatLevel.ages): asked for again
         return store.level(of: p)?.age(now) != .fresh
+    }
+
+    /// Whether a read in the background is due for a profile (BackgroundReads.swift): its numbers are 13 minutes old or more
+    /// (or it has none), counted from the later of the numbers' time and the start of the last try (the menu's or a
+    /// background one), whatever the last tries brought; never the menu-open wait (`wait`), which is the menu's own. Nothing
+    /// for a profile being read or waiting its turn, with no account signed in, or whose sign-in is broken.
+    func backgroundDue(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
+        guard running != p.id, !queue.contains(p.id) else { return false }
+        // (the cheap test first: the account is looked up in the profile's file only for one that is due)
+        guard QCBackgroundDue.isDue(numbersAt: store.level(of: p)?.at, lastTryStartedAt: lastTried[p.id], now: now) else { return false }
+        return ClaudeFolder.account(p.path) != nil && store.signInProblem(p) == nil
+    }
+
+    /// The timer's look (QCBackgroundReader): every due profile is queued and read one after the other, as after a menu
+    /// open (the same ask, the same give-up, the same account rules), and the icon and an open menu follow as they follow
+    /// that read. A profile that was removed leaves the schedule with its mark.
+    func backgroundCheck(store: ProfileStore = .shared, now: Date = Date()) {
+        let ids = Set(store.profiles.map(\.id))
+        lastTried = lastTried.filter { ids.contains($0.key) }
+        var queued = false
+        for p in store.profiles where backgroundDue(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now; queued = true }
+        if queued { pump(store) }
     }
 
     /// The menu opened: ask for the numbers that are old, in the background, one profile at a time.

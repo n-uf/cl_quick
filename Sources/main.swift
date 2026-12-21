@@ -165,6 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         it.menu = menu
         item = it
         UpdateChecker.shared.start()    // a newer release: a line in the menu (nothing at all while Updates is off)
+        // usage read in the background every 13 minutes (first look a minute from now), so the icon's numbers stay under 15
+        // minutes old; only here: no picture and no check starts it (BackgroundReads.swift)
+        QCBackgroundReader.shared.start()
         if firstRun { SettingsWindow.shared.show(profile: nil, firstRun: true) }
         chatStarted = true              // the cl-quick:// URLs that launched the app, now the chat is ready for them
         let waiting = pendingURLs
@@ -173,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
+        QCBackgroundReader.shared.stop()               // no new read; one under way ends as a menu-started one does when the app quits
         AccountSwitcher.shared.stopForQuit()          // a sign-in under way: its login and its window end with cl_quick
         WaitingModel.shared.stop()          // no one listens from here on: Claude Code's own prompt stays
         chat.shutdown()
