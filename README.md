@@ -165,11 +165,18 @@ the bars are hatched with dimmed percentages (no pace bar or chip), and one ambe
 read failed", "· Anthropic sent no new numbers", "· no answer from Claude Code" or "· reading now…" (with the day when it
 isn't today). Old numbers never show a full limit as full now, except
 one whose reset is still ahead ("Week full · 2 h 10 min old"), and a window that has reset since shows "–". Settings'
-limit bars lose their colours at the same 30 minutes.
-As the menu opens, cl_quick asks Claude Code for fresh ones (its `get_usage`; nothing goes to a model), and meanwhile
+limit bars lose their colours at the same 15 minutes.
+While cl_quick runs it keeps the numbers from getting old: about every 13 minutes (a timer looks every 15 seconds) it asks
+Claude Code for the numbers of each signed-in profile whose numbers are 13 minutes old or more, or missing, one profile after
+the other, so they stay under 15 minutes and turn amber only when reads fail. Numbers a chat answer or a menu read brought
+count (no read then), and after a read that brought none the next one is 13 minutes after that try began, whatever the last
+tries ended with. The first look is a minute after launch; nothing is read while the Mac sleeps, and after a wake it waits
+30 seconds for the network and looks once (no catch-up reads). An open menu and the icon follow it as they follow a read the
+menu started, and the menu keeps its height. There is no setting for it.
+As the menu opens, cl_quick asks Claude Code for fresh ones too (its `get_usage`; nothing goes to a model), and meanwhile
 the amber line says "reading now…"; the answer replaces the numbers while the menu is open, and the menu keeps its height.
-A profile is read at most every 3 minutes; after reads that brought no numbers (or no answer within 40 seconds) the wait
-doubles, up to 15 minutes, and numbers bring it back to 3. The chat acts only on fresh ones (no full-limit notice, Ask on … or switch offer on numbers over 5 minutes old). A click on a block opens the quick chat on that profile. Only the account in use shows usage;
+A menu open reads a profile at most every 3 minutes; after reads that brought no numbers (or no answer within 40 seconds) the wait
+doubles, up to 15 minutes, and numbers bring it back to 3 (this wait is the menu's: it never holds back the 13-minute background read). The chat acts only on fresh ones (no full-limit notice, Ask on … or switch offer on numbers over 5 minutes old). A click on a block opens the quick chat on that profile. Only the account in use shows usage;
 a profile with no numbers yet says "No usage yet" ("Reading now…" while they are asked for). A profile's standby accounts are rows in its group, under the
 account in use and its bars: dimmed, with a hollow lamp, the address (blurred until the row is highlighted) and
 "· standby", and no usage. Point at one and it is highlighted, the address turns sharp and a quiet **Switch…** shows at

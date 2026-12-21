@@ -4,6 +4,21 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **The numbers refresh in the background, about every 13 minutes, so the icon stays out of amber.** Until now a read started
+  only when you opened the menu (or a chat answered), so after half an hour without either the icon turned amber with old
+  numbers even though reads work. While cl_quick runs, each signed-in profile whose numbers are 13 minutes old or more (or
+  missing) is read in the background, one profile after the other, through the same short `claude` ask as the menu's (40
+  seconds' wait, `get_usage` only, nothing to a model). Numbers a chat answer or a menu read brought count, so no read then.
+  After a read that brought no numbers the next one is 13 minutes after that try began, whatever the last tries ended with
+  (the menu's own wait after such reads, 3 to 15 minutes, is as before and never holds a background read back). The first look is
+  a minute after launch; nothing is read while the Mac sleeps, and after a wake it waits 30 seconds for the network and
+  looks once. The icon and an open menu follow it as they follow a menu-started read, and the menu does not change size.
+  No setting, no new words.
+
+- **Numbers count as old, and turn amber, after 15 minutes, not 30.** The menu's amber age and hatched bars, the menu bar
+  icon's triangle, Settings' uncoloured limit bars and the chat's old look all follow that one value. What the chat acts on
+  (5 minutes) is unchanged.
+
 - **The menu says why a usage read got no numbers, and waits longer when Anthropic sends none.** Old numbers read "Numbers
   from 21:11 · Anthropic sent no new numbers" when Claude Code answered with no numbers (Anthropic's usage service sent
   nothing), "· no answer from Claude Code" when it gave none in time, and still "· the last read failed" for anything else
