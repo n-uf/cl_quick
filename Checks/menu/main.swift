@@ -73,10 +73,10 @@ check("countdown: minutes, hours, days", [TimeWords.countdown(now.addingTimeInte
 check("updated: just now, with the time it was read", make(level(five: 13, week: 88, ago: 20)).updated == upd(20) && upd(20).hasSuffix(" · just now") && upd(20).hasPrefix("Updated "), upd(20))
 check("updated: 3 min ago, still fresh, in colour", make(level(five: 13, week: 88, ago: 3 * 60)).updated == upd(3 * 60) && upd(3 * 60).hasSuffix(" · 3 min ago")
       && make(level(five: 13, week: 88, ago: 3 * 60)).rows[1].colour == LevelInk.red)
-// numbers over 5 minutes old are what Claude Code said last, not the account now (they don't act), but until they are old (30 minutes)
+// numbers over 5 minutes old are what Claude Code said last, not the account now (they don't act), but until they are old (15 minutes)
 // they are drawn as fresh ones: their colours, the dot, the time bar and the chip, with the muted line under them
 let lastKnown = make(level(five: 13, week: 88, ago: 12 * 60))
-check("recent: 12 min old numbers (over 5, under 30) look as fresh ones: their colours, the dot, the time bar and the chip, 'Updated … · 12 min ago', nothing amber",
+check("recent: 12 min old numbers (over 5, under 15) look as fresh ones: their colours, the dot, the time bar and the chip, 'Updated … · 12 min ago', nothing amber",
       lastKnown.updated == upd(12 * 60) && upd(12 * 60).hasSuffix(" · 12 min ago") && !lastKnown.old && lastKnown.oldAge == nil && lastKnown.headNote == nil
       && lastKnown.rows.map(\.colour) == [LevelInk.green, LevelInk.red] && lastKnown.dotP == 88 && lastKnown.failedLine == nil
       && lastKnown.rows.allSatisfy { !$0.stale && $0.elapsed != nil } && lastKnown.rows.allSatisfy { $0.pace != nil },
@@ -119,15 +119,15 @@ let oldRefusalBlock = make(oldRefusal)
 check("saved full: the same refusal 3 h old with 5-hour 30% and week 40%: those numbers hatched as old, same note",
       oldRefusalBlock.fullNote == refusalBlock.fullNote && oldRefusalBlock.rows.map(\.share) == ["30%", "40%"] && oldRefusalBlock.rows.allSatisfy { $0.stale && $0.colour == LevelInk.grey }
       && oldRefusalBlock.shape == rich.shape, "\(oldRefusalBlock.lines)")
-// a dateless 100% (no reset given) read 20 minutes ago: not old yet, so drawn as a fresh one, at 100% with no reset words; it
+// a dateless 100% (no reset given) read 12 minutes ago: not old yet, so drawn as a fresh one, at 100% with no reset words; it
 // never acts, so no full note, and the chat isn't held back by it (ProfileStore.shownLevel takes only fresh numbers, and its
 // display holds nothing back)
 var undatedFull = QuickChatLevel()
-undatedFull.fiveHour = 30; undatedFull.fiveHourResets = now.addingTimeInterval(65 * 60); undatedFull.week = 100; undatedFull.at = now.addingTimeInterval(-20 * 60)
+undatedFull.fiveHour = 30; undatedFull.fiveHourResets = now.addingTimeInterval(65 * 60); undatedFull.week = 100; undatedFull.at = now.addingTimeInterval(-12 * 60)
 let undatedBlock = make(undatedFull)
-check("dateless full: a 100% with no reset, 20 min old, shows at 100% in its colour with no reset words and no full note, as fresh numbers do",
+check("dateless full: a 100% with no reset, 12 min old, shows at 100% in its colour with no reset words and no full note, as fresh numbers do",
       undatedBlock.rows.map(\.share) == ["30%", "100%"] && undatedBlock.rows[1].resets == "" && !undatedBlock.old && undatedBlock.rows.map(\.colour) == [LevelInk.green, LevelInk.crimson]
-      && undatedBlock.fullNote == nil && undatedBlock.updated == upd(20 * 60),
+      && undatedBlock.fullNote == nil && undatedBlock.updated == upd(12 * 60),
       "\(undatedBlock.lines)")
 check("dateless full: the chat isn't held back by it (not fresh for shownLevel, nothing held back)",
       undatedFull.age(now) != .fresh && undatedFull.display(now).heldBack == nil && undatedFull.display(now).full == nil)
@@ -232,11 +232,12 @@ check("icon: 2 h old numbers still count (88), old, aged \"2h\", said as \"2 h 0
 let iconOld43 = icon(level(five: 40, week: 20, ago: 43 * 60))
 check("icon: 43 min old: old, aged \"43m\", said as \"43 min old\"; the age is three characters at most",
       iconOld43.old && iconOld43.age == "43m" && iconOld43.spoken.hasSuffix("43 min old"), "\(iconOld43)")
-let icon30 = icon(level(five: 40, week: 20, ago: 30 * 60))
+let icon15 = icon(level(five: 40, week: 20, ago: 15 * 60))
 let icon12 = icon(level(five: 40, week: 20, ago: 12 * 60))
-let icon31 = icon(level(five: 40, week: 20, ago: 31 * 60))
-check("icon: 30 min on the dot, and 12 min, are still the fresh look (no triangle, no age); 31 min is old",
-      !icon30.old && !icon12.old && icon12.age == nil && icon31.old)
+let icon1459 = icon(level(five: 40, week: 20, ago: 14 * 60 + 59))
+let icon1501 = icon(level(five: 40, week: 20, ago: 15 * 60 + 1))
+check("icon: 14:59, 15 min on the dot, and 12 min, are still the fresh look (no triangle, no age); 15:01 is old",
+      !icon1459.old && !icon15.old && !icon12.old && icon12.age == nil && icon1501.old && icon1501.age != nil)
 let iconAges: [TimeInterval] = [40 * 60, 59 * 60, 3 * 3600, 23 * 3600, 5 * 86400, 40 * 86400]
 let iconAgeWords: [String] = iconAges.map { (a: TimeInterval) -> String in icon(level(five: 40, week: 20, ago: a)).age ?? "" }
 let iconAge3h: String? = icon(level(five: 40, week: 20, ago: 3 * 3600)).age
@@ -255,14 +256,19 @@ check("icon: plain ones are template images (the menu bar's own colour); amber a
       QCStatusIconImage.image(icon(level(five: 13, week: 46))).isTemplate && QCStatusIconImage.image(icon(nil)).isTemplate
       && !QCStatusIconImage.image(icon(level(five: 88, week: 10))).isTemplate && !QCStatusIconImage.image(iconFull).isTemplate)
 
-// ── Settings' limit bars follow the menu's 30 minutes ────────────────────────────────────────────────
+// ── Settings' limit bars follow the menu's 15 minutes ────────────────────────────────────────────────
 let settings12: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 12 * 60), now: now)
-let settings30: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 30 * 60), now: now)
+let settings15: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 15 * 60), now: now)
+let settings1459: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 14 * 60 + 59), now: now)
+let settings1501: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 15 * 60 + 1), now: now)
 let settings43: Bool = LimitBars.greyed(level(five: 40, week: 20, ago: 43 * 60), now: now)
 let menu12: Bool = make(level(five: 40, week: 20, ago: 12 * 60)).old
+let menu1459: Bool = make(level(five: 40, week: 20, ago: 14 * 60 + 59)).old
+let menu1501: Bool = make(level(five: 40, week: 20, ago: 15 * 60 + 1)).old
 let menu43: Bool = make(level(five: 40, week: 20, ago: 43 * 60)).old
-check("settings: the limit bars keep their colours at 12 min (and 30), lose them at 43 min, as the menu does (old at 43 min only)",
-      !settings12 && !settings30 && settings43 && !menu12 && menu43, "\(settings12) \(settings30) \(settings43) \(menu12) \(menu43)")
+check("settings: the limit bars keep their colours at 12 min, 14:59 and 15:00, lose them from 15:01 on, as the menu does",
+      !settings12 && !settings1459 && !settings15 && settings1501 && settings43 && !menu12 && !menu1459 && menu1501 && menu43,
+      "\(settings12) \(settings1459) \(settings15) \(settings1501) \(settings43) \(menu12) \(menu1459) \(menu1501) \(menu43)")
 
 // ── the view: the address is blurred until the pointer is on it ─────────────────────────────────────
 var picked: [String] = []
@@ -533,17 +539,18 @@ check("the amber line: the time, then 'the last read failed' or 'reading now…'
       && !["busy", "internet", "next try", "sign-in"].contains { QCOldNumbers.line(from: minsAgo(58), failed: true, reading: false, now: oldNoon, calendar: oldUTC).contains($0) })
 check("the failed line: 'Last refresh failed', no reason and no next try", QCOldNumbers.failedLine == "Last refresh failed")
 
-// ── S: old numbers the cl_audit way: the 30 minutes, the failed-try line, the amber age and line, the full limit, the height ─────
-check("30 minutes: the kit's greyAfter is 30 min and the 5 minutes for acting stay", QuickChatLevel.ages.greyAfter == 30 * 60 && QuickChatLevel.ages.freshFor == 5 * 60)
-check("30 minutes: up to 5 min the numbers act; from 5 to 30 they don't but are not old; past 30 they are old",
+// ── S: old numbers the cl_audit way: the 15 minutes, the failed-try line, the amber age and line, the full limit, the height ─────
+check("15 minutes: the kit's greyAfter is 15 min and the 5 minutes for acting stay", QuickChatLevel.ages.greyAfter == 15 * 60 && QuickChatLevel.ages.freshFor == 5 * 60)
+check("15 minutes: up to 5 min the numbers act; from 5 to 15 they don't but are not old; past 15 they are old (14:59 is not, 15:01 is)",
       level(five: 40, week: 88, ago: 5 * 60).display(now).tier == .fresh && level(five: 40, week: 88, ago: 5 * 60 + 1).display(now).tier == .lastKnown
-      && level(five: 40, week: 88, ago: 30 * 60).display(now).tier == .lastKnown && level(five: 40, week: 88, ago: 30 * 60 + 1).display(now).tier == .stale
-      && level(five: 40, week: 88, ago: 6 * 60).age(now) != .fresh && level(five: 40, week: 88, ago: 29 * 60).age(now) != .fresh)
-let atEdge = make(level(five: 40, week: 88, ago: 30 * 60)), pastEdge = make(level(five: 40, week: 88, ago: 30 * 60 + 1))
-check("30 minutes: at 30 min the block looks fresh (colours, time bars, chips, the muted line); a second past it is old: hatched, no time bar, no chip, '30 min old'",
-      !atEdge.old && atEdge.headNote == nil && atEdge.updated == upd(30 * 60) && atEdge.rows.allSatisfy { !$0.stale && $0.elapsed != nil && $0.pace != nil } && atEdge.dotP == 88
-      && pastEdge.old && pastEdge.headNote == "30 min old" && pastEdge.dotP == nil && pastEdge.rows.allSatisfy { $0.stale && $0.elapsed == nil && $0.pace == nil }
-      && pastEdge.updated == from(30 * 60 + 1), "\(atEdge.lines) \(pastEdge.lines)")
+      && level(five: 40, week: 88, ago: 14 * 60 + 59).display(now).tier == .lastKnown
+      && level(five: 40, week: 88, ago: 15 * 60).display(now).tier == .lastKnown && level(five: 40, week: 88, ago: 15 * 60 + 1).display(now).tier == .stale
+      && level(five: 40, week: 88, ago: 6 * 60).age(now) != .fresh && level(five: 40, week: 88, ago: 14 * 60).age(now) != .fresh)
+let atEdge = make(level(five: 40, week: 88, ago: 15 * 60)), pastEdge = make(level(five: 40, week: 88, ago: 15 * 60 + 1))
+check("15 minutes: at 15 min the block looks fresh (colours, time bars, chips, the muted line); a second past it is old: hatched, no time bar, no chip, '15 min old'",
+      !atEdge.old && atEdge.headNote == nil && atEdge.updated == upd(15 * 60) && atEdge.rows.allSatisfy { !$0.stale && $0.elapsed != nil && $0.pace != nil } && atEdge.dotP == 88
+      && pastEdge.old && pastEdge.headNote == "15 min old" && pastEdge.dotP == nil && pastEdge.rows.allSatisfy { $0.stale && $0.elapsed == nil && $0.pace == nil }
+      && pastEdge.updated == from(15 * 60 + 1), "\(atEdge.lines) \(pastEdge.lines)")
 // the failed-try line, while the numbers are still recent
 let recentFailed = make(level(five: 13, week: 88, ago: 12 * 60), failedAt: justFailed)
 check("failed try, recent numbers: 'Updated … · 12 min ago' and under it 'Last refresh failed', nothing amber, the numbers as fresh ones",
