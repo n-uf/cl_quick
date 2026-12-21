@@ -160,7 +160,7 @@ thin bar that shows how much of the window has passed; a limit with no known res
 A muted line says when the numbers were read ("Updated 14:02 · 12 min ago"), with "Last refresh failed" when the last try
 got no answer ("Anthropic sent no new numbers" when Claude Code answered with none, "No answer from Claude Code" when it
 didn't answer within 40 seconds). Numbers count as the account's state for 5 minutes (the chat acts only on those) and look as they are until
-they are **old**, more than 30 minutes: then the header shows their age in amber ("43 min old", "14 h old", "1 d old"),
+they are **old**, more than 15 minutes: then the header shows their age in amber ("43 min old", "14 h old", "1 d old"),
 the bars are hatched with dimmed percentages (no pace bar or chip), and one amber line says "Numbers from 14:02 · the last
 read failed", "· Anthropic sent no new numbers", "· no answer from Claude Code" or "· reading now…" (with the day when it
 isn't today). Old numbers never show a full limit as full now, except
@@ -209,7 +209,7 @@ or the week, whichever is closer to full) of the account in use on the default p
 default), in the menu bar's own colour, so the amount reads from its height. It turns amber from 80%, and crimson and
 full while a limit holds the account back, with the time to its reset beside it ("1h 42m"). With no numbers (none yet,
 signed out, or every window reset since) it is a dashed outline. It shows the same numbers as the menu and reads nothing
-of its own. When they are more than 30 minutes old (the menu's rule) an amber warning triangle takes the bubble's place,
+of its own. When they are more than 15 minutes old (the menu's rule) an amber warning triangle takes the bubble's place,
 with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old").
 
 ## The chat
