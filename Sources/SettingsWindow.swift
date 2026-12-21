@@ -358,7 +358,7 @@ struct LimitBars: View {
     var now = Date()
     @Environment(\.face) private var face
 
-    /// Drawn without its colours: the numbers are old, more than 30 minutes (the menu's rule, QuickChatLevel.ages' greyAfter).
+    /// Drawn without its colours: the numbers are old, more than 15 minutes (the menu's rule, QuickChatLevel.ages' greyAfter).
     /// Up to then they show as they were read, in colour; the caption says when.
     static func greyed(_ level: QuickChatLevel, now: Date = Date()) -> Bool { level.display(now).tier == .stale }
 
@@ -477,7 +477,7 @@ struct InUseBox: View {
                 }
             }
             if let level = entry.level, level.at != nil {
-                // what Claude Code said last (the caption says when): in colour until the numbers are old (30 minutes, as in the menu),
+                // what Claude Code said last (the caption says when): in colour until the numbers are old (15 minutes, as in the menu),
                 // then without its colours
                 LimitBars(level: level).saturation(broken || LimitBars.greyed(level) ? 0 : 1).opacity(broken ? 0.6 : 1)
             } else {

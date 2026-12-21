@@ -30,7 +30,7 @@ struct QCStatusIconState: Equatable {
     var full = false
     /// "1h 42m" to the reset while full; nil when it isn't known.
     var countdown: String?
-    /// The numbers are old (more than 30 minutes: QuickChatLevel.ages' greyAfter): an amber warning triangle in place of the
+    /// The numbers are old (more than 15 minutes: QuickChatLevel.ages' greyAfter): an amber warning triangle in place of the
     /// bubble, with `age` beside it (a full limit's `countdown` takes that place).
     var old = false
     /// "43m", "3h", "2d": how old the numbers are, at most three characters (QCOldNumbers.tiny); nil: not old, or no read time was kept.
@@ -45,7 +45,7 @@ struct QCStatusIconState: Equatable {
     static func make(name: String?, level: QuickChatLevel?, signedIn: Bool, now: Date = Date()) -> QCStatusIconState {
         let who = name.map { "cl_quick, \($0)" } ?? "cl_quick"
         guard signedIn, let d = level?.display(now) else { return QCStatusIconState(spoken: who + ": no usage numbers") }
-        // old numbers (the same 30 minutes as the menu): the age, for the eyes ("43m") and for VoiceOver ("43 min old"); until then
+        // old numbers (the same 15 minutes as the menu): the age, for the eyes ("43m") and for VoiceOver ("43 min old"); until then
         // they look as fresh ones
         let old = d.tier == .stale
         let at = level?.at

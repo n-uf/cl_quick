@@ -107,13 +107,13 @@ struct QuickChatLevel: Codable, Equatable {
     /// cl_quick's ages, by ProfileCore's rules (its Core/README): numbers count as the account's state now for 5 minutes
     /// after Claude Code gave them (fresh: they act). Older ones are only what it said last (the plan may have changed
     /// since, or another account been in use): nothing is drawn full, refused or offered elsewhere on them, and the menu
-    /// shows them as they are, in colour, with when they were read, until they are old: more than 30 minutes (`greyAfter`,
-    /// cl_audit's three missed reads). Then the menu draws them hatched and dimmed with their age in amber (QCMenuProfile),
+    /// shows them as they are, in colour, with when they were read, until they are old: more than 15 minutes (`greyAfter`;
+    /// the background read, every 13 minutes, keeps them under it while reads work). Then the menu draws them hatched and dimmed with their age in amber (QCMenuProfile),
     /// the menu bar icon shows an amber triangle with the age (QCStatusIconState), and Settings draws its limit bars without
     /// their colours (LimitBars.greyed); a window whose reset has passed since shows no number. A full limit or a refusal
     /// whose known end is still ahead stays until then (`datedFullStays`). Nothing acts on numbers more than 5 minutes old:
     /// the 5 minutes for acting stay as they are.
-    static let ages = Headline.Ages(freshFor: 5 * 60, hiddenAfter: nil, datedFullStays: true, greyAfter: 30 * 60)
+    static let ages = Headline.Ages(freshFor: 5 * 60, hiddenAfter: nil, datedFullStays: true, greyAfter: 15 * 60)
 
     /// The numbers as ProfileCore reads them (no report time: as old as can be).
     var usage: Usage {

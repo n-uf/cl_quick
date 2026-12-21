@@ -1,5 +1,5 @@
 // QCOldNumbers: when the numbers were read, said as cl_audit says it (its StatusRecord.swift, OldNumbers): the muted
-// "Updated 14:02 · 12 min ago" while they are recent, and once they are old (more than 30 minutes: QuickChatLevel.ages) the
+// "Updated 14:02 · 12 min ago" while they are recent, and once they are old (more than 15 minutes: QuickChatLevel.ages) the
 // amber "43 min old" in the header, "Numbers from 14:02 · the last read failed" under the bars and the menu bar icon's "43m".
 // Words only (no view, no clock of its own: the time comes in as `now`), so the menu, the icon and their checks say them the same
 // way. cl_audit's words for why a read failed (busy, no internet, the next try) are left out: cl_quick names only what it

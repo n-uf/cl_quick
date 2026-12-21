@@ -6,7 +6,7 @@
 // numbers are. Only the account in use shows usage; a standby account shows none.
 //
 // The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`); the menu shows them at
-// once when it opens, as cl_audit's menu says how old they are (QCOldNumbers): numbers up to 30 minutes old look fresh (their
+// once when it opens, as cl_audit's menu says how old they are (QCOldNumbers): numbers up to 15 minutes old look fresh (their
 // colours, the time bar, the chip), under them the muted "Updated 14:02 · 12 min ago" and, when the last try ended with no
 // answer (QCMenuUsageRefresher.lastFailure), "Last refresh failed". Older ones are old: the bars hatched, the shares dimmed,
 // no time bar and no chip, the age in amber at the header's right ("43 min old"; "Week full · 2 h 10 min old" for a full limit)
@@ -63,7 +63,7 @@ struct QCMenuProfile: Equatable {
         let share: String
         /// "in 1h 5m", "back at 15:28", or "".
         let resets: String
-        /// Old numbers (more than 30 minutes: QuickChatLevel.ages' greyAfter): the bar is hatched and the share dimmed, with no time
+        /// Old numbers (more than 15 minutes: QuickChatLevel.ages' greyAfter): the bar is hatched and the share dimmed, with no time
         /// bar and no chip.
         var stale = false
         /// How much of the limit's window has gone (0–100, Pace.elapsed) when the menu was built; nil: no reset time known,
@@ -102,7 +102,7 @@ struct QCMenuProfile: Equatable {
     var updated: String?
     /// The muted line when `noUsage`: "No usage yet", or "Reading now…" while numbers are being asked for.
     var noUsageText = Self.noUsageWords
-    /// The numbers are old (more than 30 minutes): hatched bars, dimmed shares, the age in amber at the header's right, the
+    /// The numbers are old (more than 15 minutes): hatched bars, dimmed shares, the age in amber at the header's right, the
     /// amber line under the bars; no time bar and no chip.
     var old = false
     /// "43 min old": at the header's right in amber while the numbers are old (nil: not old, or no read time was kept).
@@ -230,7 +230,8 @@ struct QCMenuProfile: Equatable {
         }
         // how old the numbers are (ProfileCore's display value by cl_quick's ages, QuickChatLevel.ages): fresh ones act (5
         // minutes); older ones are what Claude Code said last, and drawn as they are, as fresh ones, until they are old (more than
-        // 30 minutes), when they are hatched and dimmed with their age in amber (the refresh asks again as the menu opens); a
+        // 15 minutes), when they are hatched and dimmed with their age in amber (the refresh asks again as the menu opens, and the
+        // background read every 13 minutes: BackgroundReads.swift); a
         // window whose reset has passed since shows "–"; a full limit whose reset is still ahead stays until the reset
         let d = level?.display(now)
         let acts = d?.tier == .fresh
