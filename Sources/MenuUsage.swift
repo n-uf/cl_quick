@@ -1,6 +1,6 @@
 // MenuUsage: the menu bar item's menu, with each profile's usage drawn as cl_audit's menu draws it: the profile's name
 // and a dot in the colour of its fuller limit, the account in use with a green lamp (its address blurred until the
-// pointer is on it, as in the profile menu: MenuRow.swift), two bars ("5-hour", "Week") with their share and the time
+// click shows it, as in the profile menu: MenuRow.swift), two bars ("5-hour", "Week") with their share and the time
 // to the reset, a thin time bar above each used bar (how much of the limit's window has gone) and right after the limit's name
 // a pace chip (ahead of pace, on pace, room to spare: ProfileCore's Pace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
 // numbers are. Only the account in use shows usage; a standby account shows none.
@@ -46,7 +46,7 @@ import quick_ui
 /// One profile's block in the menu, as words and numbers (the view draws it; the checks read it).
 struct QCMenuProfile: Equatable {
     enum Account: Equatable {
-        /// The account in use, by its address (drawn blurred until the pointer is on it).
+        /// The account in use, by its address (drawn blurred until a click on it).
         case inUse(address: String)
         /// No account is signed in to the folder, or its sign-in stopped working: the line says so, no lamp, no usage.
         case problem(words: String)
@@ -299,7 +299,7 @@ extension Pace.Verdict {
 // MARK: - The view
 
 /// A profile's block in the menu: drawn by hand (like the profile menu's row, QCProfileMenuRow), so the address can be
-/// blurred until the pointer is on it. A click anywhere opens the quick chat on that profile (what the profile's line in
+/// blurred until a click on it (the pointer on it shows nothing). A click anywhere else, or on the address once it reads, opens the quick chat on that profile (what the profile's line in
 /// this menu always did). While the menu is open the numbers follow the store (a refresh that finishes), when that
 /// doesn't change the block's height.
 final class QCMenuUsageBlock: NSView {
@@ -307,9 +307,10 @@ final class QCMenuUsageBlock: NSView {
     /// Reads the block again (the store's numbers now); nil: it never changes.
     var provider: (() -> QCMenuProfile)?
     let pick: () -> Void
-    /// The pointer is on the address: it is drawn readable.
-    private(set) var revealed = false
-    /// The address is drawn readable: the pointer is on it, or addresses are not blurred (AddressPrivacy).
+    /// A click has shown the address (it blurs again when the pointer leaves it, the menu closes or the pointer is cut off).
+    var revealed: Bool { reveal.on }
+    private var reveal = AddressClickReveal(counter: QCProfileMenuRow.hoverCount)
+    /// The address is drawn readable: a click has shown it, or addresses are not blurred (AddressPrivacy).
     var sharp: Bool { revealed || !AddressPrivacy.shared.blur }
     private var watch: AnyCancellable?
 
@@ -437,16 +438,34 @@ final class QCMenuUsageBlock: NSView {
     override func mouseMoved(with e: NSEvent) { hover(at: convert(e.locationInWindow, from: nil)) }
     override func mouseExited(with e: NSEvent) { hover(at: nil) }
 
-    /// The pointer at a point of the block (nil: it left): only on the address (with a 3 pt margin) is it readable.
+    /// Whether a point is on the address (with a 3 pt margin).
+    func onAddress(_ p: NSPoint) -> Bool { addressWidth > 0 && addressRect.insetBy(dx: -3, dy: -3).contains(p) }
+
+    /// The pointer at a point of the block (nil: it left). Resting on the address shows nothing but the pointing hand;
+    /// leaving the address ends a click's reveal.
     func hover(at p: NSPoint?) {
-        let r = addressWidth > 0 && p.map { addressRect.insetBy(dx: -3, dy: -3).contains($0) } == true
-        guard r != revealed else { return }
-        revealed = r
-        needsDisplay = true
+        let over = p.map(onAddress) ?? false
+        let ended = reveal.pointer(over: over)
+        reveal.hand(over && AddressPrivacy.shared.blur && !revealed)
+        if ended { needsDisplay = true }
     }
 
     /// A click is a release on the block: one released outside it (the press was on it) does nothing.
-    override func mouseUp(with e: NSEvent) { if releasedOn(e) { press() } }
+    override func mouseUp(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        if bounds.contains(p) { click(at: p) }
+    }
+
+    /// A click at a point of the block: on a blurred address that is not shown yet it shows it (the menu stays open);
+    /// anywhere else, or on the address once it reads, it is the block's click (`press`).
+    func click(at p: NSPoint) {
+        if reveal.click(onAddress: onAddress(p), blurred: AddressPrivacy.shared.blur) {
+            reveal.hand(false)
+            needsDisplay = true
+            return
+        }
+        press()
+    }
 
     /// A click: the menu closes and the quick chat opens on the profile.
     func press() { closeMenuThen(pick) }
@@ -457,6 +476,8 @@ final class QCMenuUsageBlock: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // the menu closed (a menu item's view has a window only while the menu shows): a click's reveal ends
+        if window == nil { reveal.reset(); reveal.hand(false); needsDisplay = true }
         guard window != nil, let provider else { watch = nil; return }
         // the store says it will change before it has: read it once it has. A read that ends with no answer changes no
         // numbers, only "Reading now…" / "· reading now…" back to what the block said before, and perhaps "the last read failed": the refresher says so.
@@ -540,7 +561,7 @@ final class QCMenuUsageBlock: NSView {
         if let note = m.headNote {
             textRight(note, Self.noteFont, m.old ? QCOldLook.amber(dark: QCMenuLook.dark) : LevelInk.crimson, right: bounds.width - Self.padX, midY: headMid)
         }
-        // the account in use: a green lamp, the address (blurred until the pointer is on it), "· in use"
+        // the account in use: a green lamp, the address (blurred until a click on it), "· in use"
         let accMid = accountY + Self.accountH / 2
         switch m.account {
         case .inUse(let address):
@@ -635,23 +656,27 @@ enum QCStatusMenu {
 
     /// A standby account as cl_kit's MenuRows says it: dimmed, a hollow lamp, "<address> · standby" and a quiet "Switch…" at
     /// the right while it is lit. It shows no usage. Off (`waiting`) while a sign-in for the profile is waited for: never lit,
-    /// does nothing. The address is MenuRows': its stand-in blurred until the pointer is on the row (never the real text).
+    /// does nothing. The address is MenuRows': its stand-in blurred until a click on it shows it (ClickRevealAccountRow; never
+    /// the real text, and never because of the pointer or the arrow keys).
     static func standbyRow(address: String, waiting: Bool) -> MenuAccountRow {
         MenuAccountRow(address: address, inUse: false, tag: " · standby", hint: "Switch…", enabled: !waiting, dimmed: true, marker: .hollowLamp,
                        waiting: waiting)
     }
 
-    /// A standby account's row (MenuRows' MenuAccountRowView), in its profile's group: a click anywhere on it asks the switch
+    /// A standby account's row (MenuRows' MenuAccountRowView inside quick_ui's ClickRevealAccountRow), in its profile's group: a
+    /// click on its blurred address shows the address and keeps the menu open; a click anywhere else on it (or on the address once
+    /// it reads) asks the switch
     /// question (AccountSwitcher.confirmAndSwitch: what it moves, then Claude Code's sign-in in Terminal). Nothing new happens
     /// here: it is the path the chat's and Settings' Switch… take. Off while a sign-in for the profile is waited for.
     /// The item's title and action stay for VoiceOver, the menu's type-ahead and Return (the title has the address masked).
     static func standbyItem(_ p: Profile, _ a: KnownAccount, waiting: Bool, columns: MenuRowColumns = .bar,
-                            switchTo: @escaping (Profile, KnownAccount) -> Void) -> (NSMenuItem, MenuAccountRowView) {
+                            switchTo: @escaping (Profile, KnownAccount) -> Void) -> (NSMenuItem, ClickRevealAccountRow) {
         // the menu was built some time ago: the question is asked only if the account is still on standby
-        let item = MenuAccountRowView.item(standbyRow(address: a.email, waiting: waiting), columns: columns, addressFont: MenuAccountRowView.quickAddressFont) {
+        let item = ClickRevealAccountRow.item(standbyRow(address: a.email, waiting: waiting), columns: columns,
+                                              addressFont: MenuAccountRowView.quickAddressFont, counter: QCProfileMenuRow.hoverCount) {
             if allowSwitch(p, a) { switchTo(p, a) }
         }
-        return (item, item.view as! MenuAccountRowView)
+        return (item, item.view as! ClickRevealAccountRow)
     }
 
     /// Whether a click on Add an account… may open it now: the profile is still there (it may have been removed since the
@@ -948,12 +973,12 @@ final class QCMenuUsageRefresher {
 // MARK: - A picture
 
 /// `--render-menu OUT.png STATE [light|dark]`: the menu's profile blocks in a drawn menu, with sample names and example.com
-/// addresses. STATE: menu (three profiles: plenty left, fuller, no numbers yet), address (the pointer on the first
+/// addresses. STATE: menu (three profiles: plenty left, fuller, no numbers yet), address (a click on the first
 /// profile's address), full (a full 5-hour limit), one (a single profile in use), signedout, reading (3 h old numbers,
 /// hatched, "Numbers from … · reading now…"), lastknown (the same after a read with no answer), recent (12 min old, the last
 /// refresh failed), old43 (43 min old), oldday (a day old), oldfull (a full week, 2 h 10 min old). With standby accounts:
-/// standby (one profile and one standby row, at rest), standby-lit (the same, the row highlighted: sharp address and
-/// "Switch…"), standby-waiting (a sign-in waited for: the row dimmed further), standby2 (two profiles: Main with two
+/// standby (one profile and one standby row, at rest), standby-lit (the same, the row highlighted: the address still blurred,
+/// and "Switch…"), standby-clicked (the same after a click on the address: it reads), standby-waiting (a sign-in waited for: the row dimmed further), standby2 (two profiles: Main with two
 /// standby rows, the first highlighted, and Work with none and no numbers). With Add an account… after the
 /// standby rows: add (one profile, one standby row), add-lit (Add an account… highlighted), add-waiting (a sign-in waited
 /// for: both rows dimmed), add2 (Main with two standby rows, Work with none: Add an account… alone). reset: the week at 88%,
@@ -976,10 +1001,12 @@ enum QCMenuRender {
                                                        failedAt: failed ? now.addingTimeInterval(-10) : nil, now: now),
                                     joined: joined) {}
         }
-        func standby(_ address: String, waiting: Bool = false, lit: Bool = false) -> MenuAccountRowView {
-            let r = MenuAccountRowView(row: QCStatusMenu.standbyRow(address: address, waiting: waiting), columns: .bar,
-                                       addressFont: MenuAccountRowView.quickAddressFont) {}
-            r.highlighted = lit
+        func standby(_ address: String, waiting: Bool = false, lit: Bool = false, clicked: Bool = false) -> ClickRevealAccountRow {
+            let r = ClickRevealAccountRow(row: QCStatusMenu.standbyRow(address: address, waiting: waiting), columns: .bar,
+                                          addressFont: MenuAccountRowView.quickAddressFont, counter: QCProfileMenuRow.hoverCount) {}
+            r.litStandIn = lit
+            // a click on the address (the menu stays open): the address reads while the row is lit
+            if clicked { r.click(at: NSPoint(x: r.addressRect.midX, y: r.addressRect.midY)) }
             return r
         }
         func addRow(waiting: Bool = false, lit: Bool = false) -> MenuAccountRowView {
@@ -1008,9 +1035,10 @@ enum QCMenuRender {
             // two profiles: Main with two standby rows, Work with none (Add an account… alone)
             blocks = [block("main", "Main", level(42, 68), "alex@example.com", joined: true), block("work", "Work", level(nil, nil, ago: 2 * 3600), "kim.work@example.org", joined: true)]
             standbyRows = [[standby("alex.studio@example.com"), standby("alex.old@example.org"), addRow()], [addRow()]]
-        case "standby", "standby-lit", "standby-waiting":
+        case "standby", "standby-lit", "standby-clicked", "standby-waiting":
             blocks = [block("main", "Main", level(42, 68), "alex@example.com", joined: true)]
-            standbyRows = [[standby("alex.studio@example.com", waiting: state == "standby-waiting", lit: state == "standby-lit")]]
+            standbyRows = [[standby("alex.studio@example.com", waiting: state == "standby-waiting", lit: state == "standby-lit" || state == "standby-clicked",
+                                    clicked: state == "standby-clicked")]]
         case "standby2":
             blocks = [block("main", "Main", level(42, 68), "alex@example.com", joined: true), block("work", "Work", level(nil, nil, ago: 2 * 3600), "kim.work@example.org")]
             standbyRows = [[standby("alex.studio@example.com", lit: true), standby("alex.old@example.org")], []]
@@ -1040,7 +1068,8 @@ enum QCMenuRender {
         }
         QCStatusMenu.fit(blocks: blocks, rows: standbyRows.flatMap { $0 })
         let w = max(blocks.map(\.frame.width).max() ?? 0, 300)
-        if state == "address", let b = blocks.first { b.hover(at: NSPoint(x: b.addressRect.midX, y: b.addressRect.midY)) }
+        // (a click on the address shows it: the pointer on it shows nothing)
+        if state == "address", let b = blocks.first { b.click(at: NSPoint(x: b.addressRect.midX, y: b.addressRect.midY)) }
 
         // a drawn menu around them: Quick chat, the blocks, Settings…, Quit
         let font = NSFont.menuFont(ofSize: 0)

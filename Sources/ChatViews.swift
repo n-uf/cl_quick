@@ -1896,8 +1896,8 @@ struct QCChip: View {
 }
 
 /// The profile menu: macOS's own, at the pointer. A heading, the profiles (a dot in the level's colour, the week and its
-/// reset in grey under the name, and the address of its account in use, blurred until the pointer is on it: a row of
-/// its own, QCProfileMenuRow), under each its standby accounts (cl_kit's MenuAccountRowView, "<address> · standby", Switch… at the
+/// reset in grey under the name, and the address of its account in use, blurred until a click on it: a row of
+/// its own, QCProfileMenuRow), under each its standby accounts (cl_kit's MenuAccountRowView in ClickRevealAccountRow, "<address> · standby", Switch… at the
 /// right) and Add an account… (MenuAccountRow.add), the same rows and flow as the menu bar's menu (QCStatusMenu); then a
 /// line and Settings for the chat's profile, Add a profile…. No footer: what it used to say is the picker's tooltip.
 enum QCMenu {
@@ -2813,7 +2813,7 @@ enum QuickChatRender {
         }
         // the profile menu as drawn by its rows (the menu's own window can't be drawn to a picture: its frame, heading,
         // line and Add a profile… are drawn here like it): profilemenu (at rest, the addresses blurred),
-        // profilemenu-address (the pointer on Main's address: readable, the copy glyph beside it), profilemenu-copied
+        // profilemenu-address (a click on Main's address: readable, the copy glyph beside it), profilemenu-copied
         // (just after a click on the copy glyph), profilemenu-highlight (Main highlighted, the pointer elsewhere on it)
         if state.hasPrefix("profilemenu") {
             var main = QuickChatLevel(); main.week = 35; main.weekResets = Date().addingTimeInterval(3 * 86400)
@@ -2822,7 +2822,8 @@ enum QuickChatRender {
                                                      (Profile(id: "work", name: "Work", folder: "~/.claude-work"), work)]
             let mails = ["main": "ultra-1@example.com", "work": "kim.sample@example.org"]
             // profilemenu-accounts: with each profile's standby accounts and Add an account… (Main two standby accounts, Work
-            // none); -lit: the first standby row highlighted (sharp address, Switch…); -waiting: a switch waited for on Main
+            // none); -lit: the first standby row highlighted (the address still blurred, Switch…); -clicked: the same after a click on
+            // its address (readable); -waiting: a switch waited for on Main
             // (its rows dimmed) and the waiting note hidden (the row that brings it back)
             let accounts = state.contains("accounts")
             let standbyOf: [String: [KnownAccount]] = ["main": [KnownAccount(uuid: "u2", email: "alex.studio@example.com"),
@@ -2856,15 +2857,19 @@ enum QuickChatRender {
                 l.sizeToFit()
                 l.frame.origin = NSPoint(x: x, y: y + (22 - l.frame.height) / 2); box.addSubview(l); y += 22
             }
-            var standbyRows: [MenuAccountRowView] = []
+            var standbyRows: [ClickRevealAccountRow] = []
             for it in menu.items {
                 if it.view is QCProfileMenuRow, let r = nextRow.next() {
                     r.frame = NSRect(x: 0, y: y, width: w, height: QCProfileMenuRow.height); box.addSubview(r); y += QCProfileMenuRow.height
-                } else if let s = it.view as? MenuAccountRowView {
+                } else if let s = it.view as? ClickRevealAccountRow {
                     // a standby row, fresh like the profile rows (a view an item holds is kept in place by the item)
+                    let c = ClickRevealAccountRow(row: s.row, columns: s.columns, addressFont: s.addressFont, counter: QCProfileMenuRow.hoverCount, pick: {})
+                    c.frame = NSRect(x: 0, y: y, width: w, height: c.inner.height); box.addSubview(c); y += c.inner.height
+                    standbyRows.append(c)
+                } else if let s = it.view as? MenuAccountRowView {
+                    // Add an account…
                     let c = MenuAccountRowView(row: s.row, columns: s.columns, addressFont: s.addressFont, pick: {})
                     c.frame = NSRect(x: 0, y: y, width: w, height: c.height); box.addSubview(c); y += c.height
-                    if !s.row.isAdd { standbyRows.append(c) }
                 } else if it.isSeparatorItem {
                     let line = NSBox(frame: NSRect(x: 14, y: y + 5, width: w - 28, height: 1)); line.boxType = .separator; box.addSubview(line); y += 11
                 } else if !it.isEnabled || it.title == "Profile" {
@@ -2873,11 +2878,13 @@ enum QuickChatRender {
                     words(it.title, NSFont.menuFont(ofSize: 0), .labelColor, x: QCProfileMenuRow.textX, attributed: it.attributedTitle)
                 }
             }
-            if state.contains("lit") { standbyRows.first?.highlighted = true }
+            if state.contains("lit") || state.contains("clicked") { standbyRows.first?.litStandIn = true }
+            if state.contains("clicked"), let s = standbyRows.first { s.click(at: NSPoint(x: s.addressRect.midX, y: s.addressRect.midY)) }
             box.frame.size.height = y + 5
             page.frame.size.height = y + 50
             if let r = rows.first {
-                if state.contains("address") { r.hover(at: NSPoint(x: r.addressRect.midX, y: r.addressRect.midY)) }
+                // (a click on the address shows it; the pointer on it shows nothing)
+                if state.contains("address") { r.press(at: NSPoint(x: r.addressRect.midX, y: r.addressRect.midY)) }
                 if state.contains("copied") { r.hover(at: NSPoint(x: r.copyRect.midX, y: r.copyRect.midY)); r.showCopiedForPicture() }
                 if state.contains("highlight") { r.highlighted = true; r.hover(at: NSPoint(x: QCProfileMenuRow.textX + 4, y: 20)) }
             }

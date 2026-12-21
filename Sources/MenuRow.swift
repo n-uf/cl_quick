@@ -1,17 +1,20 @@
 // QCProfileMenuRow: a profile's row in the profile menu (QCMenu.profiles), a view of its own so it can hold the address
-// of the profile's account in use, blurred at rest and readable only while the pointer is on it. It draws what a native
-// item draws (the check mark, the level's dot, the name with its week under it, the menu's own highlight) and leaves the
-// rest to the menu: the arrow keys highlight it, Return picks it (the item's action), a click picks it.
+// of the profile's account in use, blurred at rest and readable only after a click on it (the pointer on it, or the arrow
+// keys lighting the row, show nothing). It draws what a native item draws (the check mark, the level's dot, the name with
+// its week under it, the menu's own highlight) and leaves the rest to the menu: the arrow keys highlight it, Return picks it
+// (the item's action), a click picks it, except a click on the blurred address, which shows it and keeps the menu open.
 //
 // The rule for addresses: blurred on screen everywhere, masked only as words (VoiceOver, an item's title, the checks).
 // This file draws them blurred in the chat's profile menu (QCProfileMenuRow); the menu bar menu's standby rows are cl_kit's
-// MenuRows (MenuAccountRowView, built in QCStatusMenu.standbyItem). What is blurred is a fixed stand-in, never
-// the address (the AddressPrivacy module: AddressInk draws it, AddressLabel is the one in an alert's accessory view); the
-// chat's views do it in AddressViews.swift.
+// MenuRows (MenuAccountRowView inside quick_ui's ClickRevealAccountRow, built in QCStatusMenu.standbyItem). What is blurred
+// is a fixed stand-in, never the address (the AddressPrivacy module: AddressInk draws it, AddressLabel is the one in an
+// alert's accessory view); the chat's views do it in AddressViews.swift. The click rule is the kit's AddressRevealGate
+// (quick_ui's AddressClickReveal).
 
 import AddressPrivacy
 import AppKit
 import MenuRows
+import quick_ui
 
 extension MenuRowColumns {
     /// Where a standby row's lamp and address sit in the menu bar's menu: the usage block's address x (27), the lamp 13 pt
@@ -35,9 +38,12 @@ final class QCProfileMenuRow: NSView {
     let address: String?
     let pick: () -> Void
 
-    /// The pointer is on the address: it is drawn readable.
-    private(set) var revealed = false
-    /// The address is drawn readable: the pointer is on it, or addresses are not blurred (AddressPrivacy).
+    /// A click has shown the address (it blurs again when the pointer leaves it, the menu closes or the pointer is cut off).
+    var revealed: Bool { reveal.on }
+    private var reveal = AddressClickReveal(counter: QCProfileMenuRow.hoverCount)
+    /// AddressPrivacy's count of cut-off pointers, which ends a click's reveal.
+    static let hoverCount: () -> Int = { AddressPrivacy.shared.hoverEnded }
+    /// The address is drawn readable: a click has shown it, or addresses are not blurred (AddressPrivacy).
     var sharp: Bool { revealed || !AddressPrivacy.shared.blur }
     /// The pointer is on the row: the copy glyph shows after the address.
     private(set) var rowHover = false
@@ -110,13 +116,19 @@ final class QCProfileMenuRow: NSView {
     override func mouseMoved(with e: NSEvent) { hover(at: convert(e.locationInWindow, from: nil)) }
     override func mouseExited(with e: NSEvent) { hover(at: nil); needsDisplay = true }
 
-    /// The pointer at a point of the row (nil: it left): only on the address (with a 3 pt margin) is it readable.
+    /// Whether a point is on the address (with a 3 pt margin).
+    func onAddress(_ p: NSPoint) -> Bool { address != nil && addressRect.insetBy(dx: -3, dy: -3).contains(p) }
+
+    /// The pointer at a point of the row (nil: it left). Resting on the address shows nothing but the pointing hand (the
+    /// copy glyph lights and the row's highlight follows); leaving the address ends a click's reveal.
     func hover(at p: NSPoint?) {
-        let r = address != nil && p.map { addressRect.insetBy(dx: -3, dy: -3).contains($0) } == true
+        let over = p.map(onAddress) ?? false
         let c = address != nil && p.map { copyRect.insetBy(dx: -3, dy: -3).contains($0) } == true
         let h = p != nil
-        guard r != revealed || c != copyHover || h != rowHover else { return }
-        revealed = r; copyHover = c; rowHover = h
+        let ended = reveal.pointer(over: over)
+        reveal.hand(over && AddressPrivacy.shared.blur && !revealed)
+        guard ended || c != copyHover || h != rowHover else { return }
+        copyHover = c; rowHover = h
         needsDisplay = true
     }
 
@@ -127,9 +139,22 @@ final class QCProfileMenuRow: NSView {
         press(at: p)
     }
 
-    /// A click at a point of the row: on the copy glyph it copies the address and says "Copied" (the menu stays open);
-    /// anywhere else it closes the menu and picks the profile.
+    /// The menu closed or the row left its window: a click's reveal ends.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { reveal.reset(); reveal.hand(false); needsDisplay = true }
+    }
+
+    /// A click at a point of the row: on the copy glyph it copies the address and says "Copied" (the menu stays open, the
+    /// address stays as it was); on a blurred address that is not shown yet it shows it (the menu stays open); anywhere else
+    /// (or on the address once it reads) it closes the menu and picks the profile.
     func press(at p: NSPoint) {
+        if address != nil, !copyRect.insetBy(dx: -3, dy: -3).contains(p),
+           reveal.click(onAddress: onAddress(p), blurred: AddressPrivacy.shared.blur) {
+            reveal.hand(false)
+            needsDisplay = true
+            return
+        }
         if let a = address, copyRect.insetBy(dx: -3, dy: -3).contains(p) {
             guard Self.copy(a, to: pasteboard) else { return }
             let until = Date().addingTimeInterval(Self.copiedFor)

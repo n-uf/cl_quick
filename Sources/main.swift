@@ -53,10 +53,10 @@
 //                                       speech-voice-none, speech-voice-uk, speech-voice-gb, and speech-voice-uk-narrow /
 //                                       speech-voice-gb-narrow)
 //   --render-menu OUT.png STATE [dark]  the menu bar menu's profile blocks in a drawn menu, light or dark (STATE: menu,
-//                                       address (the pointer on the first profile's address), full, one, signedout,
+//                                       address (a click on the first profile's address), full, one, signedout,
 //                                       reading, lastknown (3 h old numbers, hatched, while read again / after), recent
 //                                       (12 min old), old43 (43 min old), oldday (a day old), oldfull (a full week 2 h old);
-//                                       with standby rows: standby, standby-lit, standby-waiting, standby2; with Add an
+//                                       with standby rows: standby, standby-lit, standby-clicked, standby-waiting, standby2; with Add an
 //                                       account… after them: add, add-lit, add-waiting, add2; reset: the week at 88% with
 //                                       Use a week reset… under the bars)
 //   --render-icon OUT.png               the menu bar icon at each fill (none, 12%, 46%, 68%, 88%, full with its

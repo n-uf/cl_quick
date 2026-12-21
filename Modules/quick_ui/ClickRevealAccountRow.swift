@@ -92,9 +92,9 @@ public final class ClickRevealAccountRow: NSView {
     /// A click has shown the address (and it is blurred by the setting): what the kit's row is told.
     public var revealed: Bool { inner.blurred && reveal.on }
     /// The address is drawn readable now: the blur is off, or the row is lit and a click has shown it.
-    public var sharp: Bool { inner.sharp }
+    public var sharp: Bool { sync(); return inner.sharp }
     /// The text drawn for the address now: its own while sharp, else the stand-in (never any part of it).
-    public var drawnAddress: String { inner.drawnAddress }
+    public var drawnAddress: String { sync(); return inner.drawnAddress }
     /// The pointing hand is over the address.
     public var handShown: Bool { reveal.handShown }
 
