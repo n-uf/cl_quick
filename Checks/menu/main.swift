@@ -268,14 +268,41 @@ check("settings: the limit bars keep their colours at 12 min (and 30), lose them
 var picked: [String] = []
 let block = QCMenuUsageBlock(rich) { picked.append("main") }
 check("the block is as wide as it needs (min 300) and as tall as its lines", block.frame.width >= 300 && block.frame.height == QCMenuUsageBlock.height(rich))
-check("the address is blurred at rest", !block.revealed)
-block.hover(at: NSPoint(x: block.addressRect.midX, y: block.addressRect.midY))
-check("the address reads while the pointer is on it", block.revealed)
+AddressPrivacy.shared.apply(blur: true)
+let blockOnAddress = NSPoint(x: block.addressRect.midX, y: block.addressRect.midY)
+check("the address is blurred at rest", !block.revealed && block.drawnAddress == AddressText.standIn)
+block.hover(at: blockOnAddress)
+check("the pointer on the address shows nothing (a pointing hand at most), and the block is not picked", !block.revealed && block.drawnAddress == AddressText.standIn && picked.isEmpty)
+block.click(at: blockOnAddress); spin(0.1)
+check("a click on the blurred address shows it, and does not open the chat (the menu stays open)", block.revealed && block.drawnAddress == mainAddress && picked.isEmpty, "\(picked)")
+block.hover(at: NSPoint(x: block.addressRect.midX + 1, y: block.addressRect.midY))
+check("the pointer moving on the address keeps it shown", block.revealed)
 block.hover(at: NSPoint(x: block.addressRect.midX, y: 4))
-check("the pointer leaving the address blurs it again", !block.revealed)
-block.hover(at: NSPoint(x: block.addressRect.midX, y: block.addressRect.midY)); block.hover(at: nil)
+check("the pointer leaving the address blurs it again", !block.revealed && block.drawnAddress == AddressText.standIn)
+block.click(at: blockOnAddress); block.hover(at: nil)
 check("the pointer leaving the block blurs it", !block.revealed)
+block.click(at: blockOnAddress); AddressPrivacy.shared.endHover()
+check("a pointer cut off (a menu opening, the app losing focus) blurs it, and it stays blurred", !block.revealed)
+block.click(at: blockOnAddress)
+check("a click shows it again after that", block.revealed)
+block.click(at: blockOnAddress); spin(0.1)
+check("a second click on the shown address is the block's click: it opens the chat on the profile", picked == ["main"], "\(picked)")
+picked = []
+block.hover(at: nil)
+block.hover(at: blockOnAddress); block.click(at: blockOnAddress); block.hover(at: NSPoint(x: 5, y: 4))
+block.click(at: NSPoint(x: 5, y: 4)); spin(0.1)
+check("a click elsewhere on the block opens the chat, whatever the address is doing", picked == ["main"], "\(picked)")
+picked = []
+block.click(at: blockOnAddress)       // shown again, then the menu closes
+let blockHost = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)   // never shown
+blockHost.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 200))
+blockHost.contentView?.addSubview(block)
+block.removeFromSuperview()
+check("the menu closing (the block leaving its window) blurs it", !block.revealed)
+block.hover(at: nil)
 check("the VoiceOver label has the masked address only", (block.accessibilityLabel() ?? "").contains(AddressText.mask(mainAddress)) && !(block.accessibilityLabel() ?? "").contains(mainAddress))
+check("VoiceOver's press opens the chat, never shows the address", { block.hover(at: nil); _ = block.accessibilityPerformPress(); spin(0.1); return picked == ["main"] && !block.revealed }(), "\(picked)")
+picked = []
 block.press(); spin(0.1)
 check("a click opens the chat on the profile", picked == ["main"])
 let longName = make(level(five: 13, week: 88), profile: Profile(id: "x", name: String(repeating: "Wide name ", count: 5), folder: "~/.claude-x"))
@@ -707,11 +734,18 @@ func standbyMenu(_ infos: [QCStatusMenu.Info], switching: @escaping (Profile) ->
 }
 /// The menu's shape in one string: B a profile's block, R a standby row, A Add an account…, - a separator.
 func shape(_ items: [NSMenuItem]) -> String {
-    items.map { $0.isSeparatorItem ? "-" : $0.view is QCMenuUsageBlock ? "B" : $0.view is MenuAccountRowView ? ($0.view as! MenuAccountRowView).row.isAdd ? "A" : "R" : "?" }.joined()
+    items.map { $0.isSeparatorItem ? "-" : $0.view is QCMenuUsageBlock ? "B" : kitRow($0.view) != nil ? kitRow($0.view)!.row.isAdd ? "A" : "R" : "?" }.joined()
 }
-/// A standby row as the menu builds it (cl_kit's MenuRows, QCStatusMenu.standbyRow), for an address.
+/// The kit's row inside a menu item's view: a standby row is quick_ui's ClickRevealAccountRow around it; Add an account… is the kit's row itself.
+func kitRow(_ v: NSView?) -> MenuAccountRowView? { (v as? ClickRevealAccountRow)?.inner ?? v as? MenuAccountRowView }
+/// A kit row on its own (the look and the size as the kit draws them, before the click rule): a standby row for an address.
 func standbyView(_ address: String, enabled: Bool = true, pick: @escaping () -> Void = {}) -> MenuAccountRowView {
     MenuAccountRowView(row: QCStatusMenu.standbyRow(address: address, waiting: !enabled), columns: .bar, addressFont: MenuAccountRowView.quickAddressFont, pick: pick)
+}
+/// A standby row as the menu builds it (ClickRevealAccountRow around the kit's row), for an address.
+func standbyWrap(_ address: String, enabled: Bool = true, pick: @escaping () -> Void = {}) -> ClickRevealAccountRow {
+    ClickRevealAccountRow(row: QCStatusMenu.standbyRow(address: address, waiting: !enabled), columns: .bar,
+                          addressFont: MenuAccountRowView.quickAddressFont, counter: QCProfileMenuRow.hoverCount, pick: pick)
 }
 let mainOne = QCStatusMenu.Info(profile: main, level: level(five: 13, week: 88), address: mainAddress, problem: nil, standby: [KnownAccount(uuid: "u9", email: zedAddress)])
 let mainTwo = QCStatusMenu.Info(profile: main, level: level(five: 13, week: 88), address: mainAddress, problem: nil, standby: [KnownAccount(uuid: "u9", email: zedAddress), yan])
@@ -724,7 +758,7 @@ check("order: a profile with no standby account has just its block", shape(withR
 let twoProfiles = standbyMenu([mainTwo, workNone])
 check("order: two profiles, 2 standby + none: the block and both rows, a line, the other block", shape(twoProfiles) == "BRR-B", shape(twoProfiles))
 check("order: standby accounts are in the store's order (most recently seen first as given)",
-      (twoProfiles[1].view as? MenuAccountRowView)?.row.address == zedAddress && (twoProfiles[2].view as? MenuAccountRowView)?.row.address == yan.email)
+      kitRow(twoProfiles[1].view)?.row.address == zedAddress && kitRow(twoProfiles[2].view)?.row.address == yan.email)
 check("grouping: lines go between profiles only, never between a block and its rows or between rows",
       shape(standbyMenu([mainTwo, workOne])) == "BRR-BR" && shape(standbyMenu([workNone, mainOne, workNone])) == "B-BR-B")
 check("grouping: the menu's own items have no Switch account item and no submenu",
@@ -739,20 +773,21 @@ check("grouping: a block with rows after it ends closer to them than one with no
 check("live: a block follows the store while the menu is open (a provider) only when the menu is given a live source",
       (standbyMenu([mainOne], live: { _ in mainOne })[0].view as? QCMenuUsageBlock)?.provider != nil && (oneProfile[0].view as? QCMenuUsageBlock)?.provider == nil)
 check("live: a standby row has nothing to follow: no provider, built once for the menu that opened",
-      (oneProfile[1].view as? MenuAccountRowView) != nil && (standbyMenu([mainOne], live: { _ in mainOne })[1].view as? MenuAccountRowView)?.row.address == zedAddress)
+      (oneProfile[1].view as? ClickRevealAccountRow) != nil && (standbyMenu([mainOne], live: { _ in mainOne })[1].view as? ClickRevealAccountRow)?.row.address == zedAddress)
 
 // each row is a drawn view (cl_kit's MenuRows) that holds the whole address for drawing; its words, title and VoiceOver label hold it masked
-let rows = twoProfiles.compactMap { $0.view as? MenuAccountRowView }
+let rows = twoProfiles.compactMap { kitRow($0.view) }
 check("words: the row holds the standby account's whole address for drawing", rows.map(\.row.address) == [zedAddress, yan.email])
-let zedItem = oneProfile[1], zedRow = oneProfile[1].view as! MenuAccountRowView
+let zedItem = oneProfile[1], zedWrap = oneProfile[1].view as! ClickRevealAccountRow, zedRow = zedWrap.inner
 check("words: its title and VoiceOver label are the address masked and 'standby', never in full; 'Switch…' is VoiceOver's help",
-      zedItem.title == zedMasked + " · standby" && zedRow.accessibilityLabel() == zedMasked + " · standby" && zedRow.accessibilityHelp() == "Switch…"
-      && !zedItem.title.contains("zed") && !(zedRow.accessibilityLabel() ?? "").contains("zed"), "\(zedItem.title) / \(String(describing: zedRow.accessibilityLabel()))")
+      zedItem.title == zedMasked + " · standby" && zedWrap.accessibilityLabel() == zedMasked + " · standby" && zedWrap.accessibilityHelp() == "Switch…"
+      && !zedItem.title.contains("zed") && !(zedWrap.accessibilityLabel() ?? "").contains("zed"), "\(zedItem.title) / \(String(describing: zedWrap.accessibilityLabel()))")
 check("words: the row is a standby row as the kit says it (dimmed, a hollow lamp, ' · standby', 'Switch…', no usage, no note, not the account in use)",
       zedRow.row == QCStatusMenu.standbyRow(address: zedAddress, waiting: false) && zedRow.row.dimmed && zedRow.row.marker == .hollowLamp && zedRow.row.tag == " · standby"
       && zedRow.row.hint == "Switch…" && zedRow.row.note == nil && !zedRow.row.inUse && zedItem.state == .off)
 check("words: the row is a menu item for VoiceOver, enabled; the item takes Return and type-ahead (a title, an action)",
-      zedRow.accessibilityRole() == .menuItem && zedRow.isAccessibilityEnabled() && zedItem.isEnabled && zedItem.action != nil && !zedItem.title.isEmpty)
+      zedWrap.accessibilityRole() == .menuItem && zedWrap.isAccessibilityEnabled() && zedWrap.isAccessibilityElement() && !zedRow.isAccessibilityElement()
+      && zedItem.isEnabled && zedItem.action != nil && !zedItem.title.isEmpty)
 check("words: a row shows no usage (no number, no bar) and the menu text names no standby address", !zedItem.title.contains("%") && !menuText.contains("zed"))
 
 // widths and places: every block and row as wide as the widest, laid out as the block's account line is
@@ -780,24 +815,43 @@ check("places: the row is as tall as the whole blurred picture of the address, s
       blurPicture != nil && blurPicture!.size.height <= zedRow.lineH && zedRow.lineH >= MenuAccountRowView.highlightH
       && zedRow.frame.height == zedRow.lineH, "\(String(describing: blurPicture?.size)) in \(zedRow.lineH)")
 
+// the row a menu holds is the same size and place as the kit's own row drawn alone (the look is the kit's: nothing moved)
 do {
-    let row = zedRow
-    row.frame = NSRect(x: 0, y: 0, width: max(row.frame.width, 340), height: row.lineH)
+    let alone = standbyView(zedAddress)
+    check("geometry: the menu's standby row is exactly the kit's row's size, with the kit's row filling it from the origin (same height, width, lamp and address columns)",
+          zedWrap.frame.height == alone.frame.height && zedWrap.frame.width >= alone.frame.width && zedRow.frame == zedWrap.bounds
+          && zedWrap.inner.height == alone.height && zedWrap.inner.naturalWidth == alone.naturalWidth
+          && zedWrap.inner.room == alone.room && zedWrap.inner.addressX == alone.addressX && zedWrap.inner.columns == alone.columns && zedWrap.intrinsicContentSize == alone.intrinsicContentSize,
+          "\(zedWrap.frame) \(alone.frame)")
+    check("geometry: the hit area of the address is the address's room on the row's first line, from the kit's own column",
+          zedWrap.addressRect == NSRect(x: alone.addressX, y: 0, width: alone.room, height: alone.lineH) && zedWrap.autoresizingMask == [.width] && zedWrap.isFlipped)
+    // the same size in a menu of other rows: widened as the block's width says, and the kit's row follows it
+    let widened = standbyWrap(zedAddress)
+    widened.setFrameSize(NSSize(width: 400, height: widened.frame.height))
+    check("geometry: widened with its menu, the kit's row follows (it keeps the height)", widened.inner.frame == widened.bounds && widened.frame.height == alone.frame.height)
+}
+
+do {
+    let row = zedWrap
+    let kit = zedRow
+    row.frame = NSRect(x: 0, y: 0, width: max(row.frame.width, 340), height: kit.lineH)
     check("light: at rest the row is not lit", !row.lit)
-    row.highlighted = true
-    check("light: highlighted, the row is lit", row.lit)
-    row.highlighted = false
-    check("light: highlight gone, it is not lit", !row.lit)
-    func picture(lit: Bool) -> NSBitmapImageRep? {
-        row.highlighted = lit
-        defer { row.highlighted = false }
+    row.litStandIn = true
+    check("light: lit by the menu (the pointer or the arrow keys), the row is lit", row.lit && kit.lit)
+    row.litStandIn = nil
+    check("light: the light gone, it is not lit", !row.lit && !kit.lit)
+    func picture(lit: Bool, clicked: Bool = false) -> NSBitmapImageRep? {
+        row.litStandIn = lit
+        AddressPrivacy.shared.endHover()                    // nothing left over from an earlier reveal
+        if clicked { row.click(at: NSPoint(x: row.addressRect.midX, y: row.addressRect.midY)) }
+        defer { row.litStandIn = nil; AddressPrivacy.shared.endHover() }
         guard let rep = row.bitmapImageRepForCachingDisplay(in: row.bounds) else { return nil }
         row.cacheDisplay(in: row.bounds, to: rep)
         return rep
     }
-    // what is drawn where the address is: blurred at rest (every neighbouring pixel pair close), sharp lit (a hard step)
-    func steepest(lit: Bool) -> (steep: Double, ink: Double) {
-        guard let rep = picture(lit: lit) else { return (0, 0) }
+    // what is drawn where the address is: blurred at rest and when only lit (every neighbouring pixel pair close), sharp after a click (a hard step)
+    func steepest(lit: Bool, clicked: Bool = false) -> (steep: Double, ink: Double) {
+        guard let rep = picture(lit: lit, clicked: clicked) else { return (0, 0) }
         let scale = Double(rep.pixelsWide) / Double(row.bounds.width)
         let x0 = Int(Double(MenuRowColumns.bar.addressX) * scale) + 2
         let x1 = Int(Double(MenuRowColumns.bar.addressX + ceil((zedAddress as NSString).size(withAttributes: [.font: QCProfileMenuRow.addressFont]).width)) * scale) - 2
@@ -815,10 +869,12 @@ do {
         } }
         return (steep, ink)
     }
-    let restLook = steepest(lit: false), litLook = steepest(lit: true)
+    let restLook = steepest(lit: false), litLook = steepest(lit: true), clickedLook = steepest(lit: true, clicked: true)
     check("blur: at rest the address region holds blurred ink only (no hard edge), and some ink", restLook.ink > 0 && restLook.steep < 0.2, "\(restLook)")
-    check("blur: lit, the same region holds the address sharp (a hard edge between the letters and the highlight)",
-          litLook.steep > 2 * restLook.steep && litLook.steep > 0.3, "rest \(restLook) lit \(litLook)")
+    check("blur: lit by the menu (the pointer or the arrow keys) the region is still blurred: a highlight reveals nothing",
+          litLook.ink > 0 && litLook.steep < 0.2 && row.drawnAddress == AddressText.standIn, "rest \(restLook) lit \(litLook)")
+    check("blur: after a click on the address the same region holds it sharp (a hard edge between the letters and the highlight)",
+          clickedLook.steep > 2 * litLook.steep && clickedLook.steep > 0.3, "lit \(litLook) clicked \(clickedLook)")
     // "Switch…" shows at the right only while the row is lit: the pixels there differ from the highlight's own, and at rest there are none
     func marks(in rep: NSBitmapImageRep?, from x0: CGFloat, to x1: CGFloat) -> Int {
         guard let rep else { return -1 }
@@ -858,37 +914,76 @@ do {
         check("click: a release outside the row picks nothing", switched.isEmpty, "\(switched)")
     } else { check("click: mouse events for the release checks", false) }
     // anywhere on the row: on the lamp, the address, the tag, the empty middle, the hint's place
-    for (name, x) in [("the lamp", 17.0), ("the address", MenuRowColumns.bar.addressX + 30), ("the empty middle", row.bounds.maxX - 90), ("the hint's place", row.bounds.maxX - 20), ("the left edge", 3.0)] {
+    for (name, x) in [("the lamp", 17.0), ("the tag", row.addressRect.maxX + 14), ("the empty middle", row.bounds.maxX - 90), ("the hint's place", row.bounds.maxX - 20), ("the left edge", 3.0)] {
         switched = []
         if let inside = release(atRow: NSPoint(x: x, y: row.bounds.midY)) {
             row.mouseUp(with: inside); spin(0.1)
-            check("click: a release on \(name) picks the account, once, with its profile (after the menu closes)", switched == ["main:u9"], "\(switched) at \(x) in \(row.bounds)")
+            check("click: a release on \(name) picks the account, once, with its profile (after the menu closes)", switched == ["main:u9"] && !row.revealed, "\(switched) at \(x) in \(row.bounds)")
         } else { check("click: mouse event for \(name)", false) }
     }
+    // the address: the pointer on it shows nothing; a click shows it and picks nothing; a second click picks
+    AddressPrivacy.shared.apply(blur: true)
+    AddressPrivacy.shared.endHover()
+    let addressSpot = NSPoint(x: row.addressRect.midX, y: row.bounds.midY)
+    row.litStandIn = true                          // the menu lights the row the pointer is on
+    row.hover(at: addressSpot)
+    check("address: the pointer (and the light) on the blurred address show nothing, and the hand is over it",
+          !row.revealed && !row.sharp && row.drawnAddress == AddressText.standIn && row.handShown)
+    switched = []
+    if let on = release(atRow: addressSpot) {
+        row.mouseUp(with: on); spin(0.1)
+        check("address: a click on the blurred address shows it, picks nothing, and the hand goes",
+              switched.isEmpty && row.revealed && row.sharp && row.drawnAddress == zedAddress && !row.handShown, "\(switched)")
+        row.mouseUp(with: on); spin(0.1)
+        check("address: a second click on the shown address is the row's click: it picks the account", switched == ["main:u9"], "\(switched)")
+        switched = []
+        row.hover(at: NSPoint(x: row.addressRect.midX + 2, y: row.bounds.midY))
+        check("address: the pointer moving on the shown address keeps it", row.revealed)
+        row.hover(at: NSPoint(x: 17, y: row.bounds.midY))
+        check("address: the pointer leaving the address blurs it again", !row.revealed && !row.sharp && row.drawnAddress == AddressText.standIn)
+        row.mouseUp(with: on); row.hover(at: nil)
+        check("address: the pointer leaving the row blurs it", !row.revealed)
+        row.mouseUp(with: on); AddressPrivacy.shared.endHover()
+        check("address: a cut-off pointer (a menu opening, the app losing focus) blurs it, and it stays blurred", !row.revealed && !row.sharp)
+        row.mouseUp(with: on); row.litStandIn = false
+        check("address: the menu lighting another row (arrowing away) leaves it blurred", row.revealed && !row.sharp && row.drawnAddress == AddressText.standIn)
+        row.litStandIn = true
+        spin(0.05); switched = []
+        row.mouseUp(with: on)              // (it is shown: this click is the row's)
+        spin(0.1)
+        check("address: …and once lit again, a click on the shown address picks", switched == ["main:u9"], "\(switched)")
+        switched = []
+        row.hover(at: nil); row.mouseUp(with: on); check("address: shown once more", row.revealed)
+    } else { check("address: mouse event for the address", false) }
     row.removeFromSuperview()
+    check("address: the menu closing (the row leaving its window) blurs it and the hand goes", !row.revealed && !row.handShown)
+    row.litStandIn = nil
 }
 switched = []
 if let t = zedItem.target, let a = zedItem.action { _ = t.perform(a, with: zedItem) }
 check("click: the item's own action (Return) goes to the switch path with that profile and account", switched == ["main:u9"], "\(switched)")
 switched = []
-_ = zedRow.accessibilityPerformPress(); spin(0.1)
-check("click: VoiceOver's press does the same", switched == ["main:u9"], "\(switched)")
+_ = zedWrap.accessibilityPerformPress(); spin(0.1)
+check("click: VoiceOver's press does the same", switched == ["main:u9"] && !zedWrap.revealed, "\(switched)")
 switched = []
-(twoProfiles[2].view as? MenuAccountRowView)?.press(); spin(0.1)
+(twoProfiles[2].view as? ClickRevealAccountRow)?.press(); spin(0.1)
 check("click: the second row picks its own account", switched == ["main:u8"], "\(switched)")
 
 // while a sign-in for a profile is waited for, its rows are dimmed further and inert; another profile's are not
 do {
     let waitingMenu = standbyMenu([mainOne, workOne], switching: { $0.id == "main" })
     let waitMain = waitingMenu[1], waitWork = waitingMenu[4]
-    let wRow = waitMain.view as! MenuAccountRowView, oRow = waitWork.view as! MenuAccountRowView
+    let wRow = waitMain.view as! ClickRevealAccountRow, oRow = waitWork.view as! ClickRevealAccountRow
     check("waiting: the waiting profile's rows are off (the item too) and the other profile's are on", !waitMain.isEnabled && !wRow.row.enabled && waitWork.isEnabled && oRow.row.enabled)
-    wRow.highlighted = true; oRow.highlighted = true
+    wRow.litStandIn = true; oRow.litStandIn = true
     switched = []
-    wRow.press(); _ = wRow.accessibilityPerformPress(); spin(0.1)
+    wRow.press(); _ = wRow.accessibilityPerformPress()
+    // a click on a waiting row's address reveals nothing and does nothing either
+    wRow.click(at: NSPoint(x: wRow.addressRect.midX, y: wRow.addressRect.midY)); spin(0.1)
+    check("waiting: a click on a dimmed row's address shows nothing", !wRow.revealed && !wRow.sharp && wRow.drawnAddress == AddressText.standIn)
     check("waiting: a dimmed row is never lit, does nothing on a click or a VoiceOver press, and is disabled for VoiceOver",
           !wRow.lit && oRow.lit && switched.isEmpty && !wRow.isAccessibilityEnabled() && oRow.isAccessibilityEnabled(), "\(switched)")
-    wRow.highlighted = false; oRow.highlighted = false
+    wRow.litStandIn = nil; oRow.litStandIn = nil
     wRow.frame.size.width = 340
     func ink(_ v: NSView) -> Double {
         guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return 0 }
@@ -942,8 +1037,8 @@ do {
           && addRow.row.isAdd && addRow.row.marker == .plus && addRow.row.dimmed && addRow.drawnAddress == "" && addRow.room == 0)
     check("add: every block and row of the menu is as wide as the widest", Set(two.compactMap { $0.view?.frame.width }).count == 1, "\(two.compactMap { $0.view?.frame.width })")
     check("add: the columns are the standby row's (lamp and words where its lamp and address are), and its height and font are the standby row's too",
-          addRow.columns == .bar && addRow.columns == (two[1].view as! MenuAccountRowView).columns && addRow.frame.height == (two[1].view as! MenuAccountRowView).frame.height
-          && addRow.addressFont === (two[1].view as! MenuAccountRowView).addressFont)
+          addRow.columns == .bar && addRow.columns == (two[1].view as! ClickRevealAccountRow).columns && addRow.frame.height == (two[1].view as! ClickRevealAccountRow).frame.height
+          && addRow.addressFont === (two[1].view as! ClickRevealAccountRow).addressFont)
     // a click, Return and VoiceOver's press open it on that profile (once each, after the menu closes)
     added = []; addRow.press(); spin(0.1)
     check("add: a click opens Add an account… for its own profile (the one its group is of)", added == ["main"], "\(added)")
@@ -1072,7 +1167,9 @@ do {
     check("stand-in: the block draws the stand-in at rest, nothing of the address", b1.drawnAddress == AddressText.standIn && !leaks(b1.drawnAddress ?? "", one))
     check("stand-in: the same for a different (and a much shorter) address", b1.drawnAddress == b2.drawnAddress)
     b1.hover(at: NSPoint(x: b1.addressRect.midX, y: b1.addressRect.midY))
-    check("stand-in: with the pointer on the address the block draws the address itself", b1.drawnAddress == one)
+    check("stand-in: with the pointer on the address the block still draws the stand-in", b1.drawnAddress == AddressText.standIn)
+    b1.click(at: NSPoint(x: b1.addressRect.midX, y: b1.addressRect.midY))
+    check("stand-in: after a click on the address the block draws the address itself", b1.drawnAddress == one)
     b1.hover(at: nil)
     check("stand-in: and the stand-in again when it leaves", b1.drawnAddress == AddressText.standIn)
     check("stand-in: the block is as wide for either address (a usual address moves nothing, and says nothing)",
@@ -1083,49 +1180,50 @@ do {
     check("stand-in: a very long address leaves its neighbours where a short one does (the block, the address's room, what follows it)",
           bLong.frame.width == b1.frame.width && bLong.addressRect == b1.addressRect && standbyView(longAddress).room == standbyView(one).room
           && standbyView(longAddress).frame.width == standbyView(one).frame.width)
-    bLong.hover(at: NSPoint(x: bLong.addressRect.midX, y: bLong.addressRect.midY))
+    bLong.click(at: NSPoint(x: bLong.addressRect.midX, y: bLong.addressRect.midY))
     check("stand-in: …revealed, its frame and room are the same (it is cut to the room, never wider)", bLong.drawnAddress == longAddress && bLong.addressRect == b1.addressRect && bLong.frame.width == b1.frame.width)
     // the standby row
-    let r1 = standbyView(one), r2 = standbyView(two)
+    let r1 = standbyWrap(one), r2 = standbyWrap(two)
     check("stand-in: the standby row draws the stand-in at rest, nothing of the address, the same for another address",
           r1.drawnAddress == AddressText.standIn && r2.drawnAddress == AddressText.standIn && !leaks(r1.drawnAddress, one))
-    r1.highlighted = true
-    check("stand-in: lit, the standby row draws the address", r1.drawnAddress == one)
-    r1.highlighted = false
+    r1.litStandIn = true
+    check("stand-in: lit by the menu, the standby row still draws the stand-in", r1.lit && r1.drawnAddress == AddressText.standIn && !leaks(r1.drawnAddress, one))
+    r1.click(at: NSPoint(x: r1.addressRect.midX, y: r1.addressRect.midY))
+    check("stand-in: a click on its address draws the address", r1.drawnAddress == one)
+    r1.litStandIn = nil
+    AddressPrivacy.shared.endHover()
     check("stand-in: the standby row is as wide for both addresses, so a reveal moves nothing", r1.frame.width == r2.frame.width)
-    // the pointer-only reveal (MenuRows: worked out when drawn, never remembered), with the kit's stand-ins for the mouse
-    // (`pointer(_:)`) and for the menu's keyboard highlight (`standInMenuLit(_:)`); the real mouse is the hub's try.
+    // the click-only reveal, with the row's own stand-in for the menu's light (`litStandIn`); the real mouse and menu are the hub's try
     let pointerMenu = NSMenu()
     let (pointerItem, pointerRow) = QCStatusMenu.standbyItem(main, KnownAccount(uuid: "p1", email: one), waiting: false) { _, _ in }
     pointerMenu.addItem(pointerItem)
-    pointerRow.pointer(true)
+    let onIt = NSPoint(x: pointerRow.addressRect.midX, y: pointerRow.addressRect.midY)
+    pointerRow.hover(at: onIt)
     check("pointer: the pointer on a row the menu does not light reveals nothing (the stand-in, never the address)",
-          !pointerRow.lit && !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn && pointerRow.pointerStandIn == true)
-    pointerRow.highlighted = true
-    check("pointer: highlighted for a picture (the kit's override: lit with the pointer on it), the address shows", pointerRow.sharp && pointerRow.drawnAddress == one)
-    pointerRow.highlighted = false
-    check("pointer: when the light goes it is the stand-in at once (worked out at draw time, nothing kept)", !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
+          !pointerRow.lit && !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
+    pointerRow.litStandIn = true
+    pointerRow.hover(at: onIt)
+    check("pointer: the pointer on the lit row's address reveals nothing either (only a click does)", pointerRow.lit && !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
     // the keyboard: the menu lights the row (the arrow keys), the pointer is elsewhere
-    pointerRow.pointer(false)
-    pointerRow.standInMenuLit(true)
+    pointerRow.hover(at: nil)
     check("keyboard: lit by the arrow keys alone the row is lit but the address stays the stand-in", pointerRow.lit && !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
-    pointerRow.standInMenuLit(false)
+    pointerRow.litStandIn = false
     check("keyboard: arrowing away unlights it", !pointerRow.lit && !pointerRow.sharp)
-    pointerRow.standInMenuLit(true)
-    check("keyboard: arrowing back lights it again and still reveals nothing (no pointer)", pointerRow.lit && !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
-    pointerRow.pointer(true)
-    check("keyboard: with the pointer on the lit row the address shows (the pointer alone reveals)", pointerRow.sharp && pointerRow.drawnAddress == one)
-    pointerRow.pointer(false)
-    check("keyboard: and the pointer gone, it hides at once", pointerRow.lit && !pointerRow.sharp)
-    pointerRow.standInMenuLit(nil)
-    pointerRow.pointer(true)
+    pointerRow.litStandIn = true
+    check("keyboard: arrowing back lights it again and still reveals nothing", pointerRow.lit && !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
+    pointerRow.click(at: onIt)
+    check("keyboard: a click on the lit row's address shows it", pointerRow.sharp && pointerRow.drawnAddress == one)
+    pointerRow.litStandIn = false
+    check("keyboard: the light gone, it hides at once (worked out at draw time)", !pointerRow.sharp && pointerRow.drawnAddress == AddressText.standIn)
+    pointerRow.litStandIn = true
+    check("keyboard: …and the click's reveal is still there when the row is lit again (the pointer never left)", pointerRow.sharp)
     NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: NSMenu()); spin(0.05)
-    check("pointer: another menu closing changes nothing", pointerRow.pointerStandIn == true)
+    check("pointer: another menu closing changes nothing", pointerRow.revealed)
     NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: pointerMenu); spin(0.05)
-    check("pointer: its own menu closing leaves nothing behind (the pointer stand-in is dropped)", pointerRow.pointerStandIn == nil && !pointerRow.sharp)
-    let reopened = standbyMenu([mainOne]).compactMap { $0.view as? MenuAccountRowView }
-    check("pointer: a menu opened again has its rows at rest (a new row, the stand-in, no pointer, not lit)",
-          reopened.count == 1 && reopened[0] !== pointerRow && reopened[0].pointerStandIn == nil && !reopened[0].lit && !reopened[0].sharp
+    check("pointer: its own menu closing leaves nothing behind (the click's reveal is dropped)", !pointerRow.revealed && !pointerRow.sharp)
+    let reopened = standbyMenu([mainOne]).compactMap { $0.view as? ClickRevealAccountRow }
+    check("pointer: a menu opened again has its rows at rest (a new row, the stand-in, not lit, nothing shown)",
+          reopened.count == 1 && reopened[0] !== pointerRow && !reopened[0].lit && !reopened[0].sharp && !reopened[0].revealed
           && reopened[0].drawnAddress == AddressText.standIn)
     // blur off: the address
     var offS = QuickChatSettings(); offS.blurAddresses = false
@@ -1142,11 +1240,11 @@ do {
         v.cacheDisplay(in: v.bounds, to: rep)
         return rep.tiffRepresentation
     }
-    func build() -> (block: QCMenuUsageBlock, row: MenuAccountRowView?, item: NSMenuItem?) {
+    func build() -> (block: QCMenuUsageBlock, row: ClickRevealAccountRow?, item: NSMenuItem?) {
         let its = QCStatusMenu.items(infos, now: now, switchTo: { _, _ in }) { _ in }
         let b = its.compactMap { $0.view as? QCMenuUsageBlock }.first!
-        let line = its.first { $0.view is MenuAccountRowView }
-        return (b, line?.view as? MenuAccountRowView, line)
+        let line = its.first { $0.view is ClickRevealAccountRow }
+        return (b, line?.view as? ClickRevealAccountRow, line)
     }
     check("blur setting: on by default (the shared state and a settings file with no such key)",
           AddressPrivacy.shared.blur && QuickChatSettings().blurAddresses)
@@ -1557,7 +1655,7 @@ do {
     check("seats: the in-use row shows the personal plan's own week, never the Team seat's",
           info.level?.week == 20 && store.levels[lk("seats", "uw-1", org: "org-team")]?.week == 95, "\(String(describing: info.level))")
     let rows = QCStatusMenu.items([info], now: now, switching: { _ in false }, switchTo: { _, _ in }) { _ in }
-    let standbyRows = rows.compactMap { $0.view as? MenuAccountRowView }
+    let standbyRows = rows.compactMap { $0.view as? ClickRevealAccountRow }
     check("seats: the menu draws the Team seat as its own standby row", standbyRows.count == 1 && standbyRows.first?.row.address == "wu@example.com",
           "\(standbyRows.map(\.row.address))")
     on("org-team", "Sample Team")                 // the Team seat signed in (no reload asked: the next look sees it)
@@ -1694,7 +1792,7 @@ do {
     /// B a block, U Use a week reset…, R a standby row, A Add an account…, - a line.
     func rshape(_ items: [NSMenuItem]) -> String {
         items.map { $0.isSeparatorItem ? "-" : $0.view is QCMenuUsageBlock ? "B" : $0.title == QCStatusMenu.resetTitle && $0.view == nil ? "U"
-            : ($0.view as? MenuAccountRowView).map { $0.row.isAdd ? "A" : "R" } ?? "?" }.joined()
+            : kitRow($0.view).map { $0.row.isAdd ? "A" : "R" } ?? "?" }.joined()
     }
     let zed = KnownAccount(uuid: "u9", email: zedAddress)
     let hot = info(main, level(five: 13, week: 96), standby: [zed]), cool = info(work2, level(five: 20, week: 94), address: "ultra-2@example.com")

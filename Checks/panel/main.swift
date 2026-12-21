@@ -906,17 +906,37 @@ do {
         check("menu: at rest the address is blurred", !r.revealed)
         r.hover(at: NSPoint(x: 50, y: 12))
         check("menu: the pointer on the name leaves it blurred, and shows the copy glyph", !r.revealed && r.rowHover)
-        r.hover(at: NSPoint(x: r.addressRect.midX, y: r.addressRect.midY))
-        check("menu: the pointer on the address makes it readable", r.revealed)
+        let onAddress = NSPoint(x: r.addressRect.midX, y: r.addressRect.midY)
+        r.hover(at: onAddress)
+        check("menu: the pointer on the address shows nothing (a pointing hand at most)", !r.revealed && !r.sharp && r.drawnAddress == AddressText.standIn)
+        r.highlighted = true
+        check("menu: the row lit by the menu (pointer or arrow keys) leaves it blurred", !r.revealed && !r.sharp && r.drawnAddress == AddressText.standIn)
+        r.highlighted = false
+        r.press(at: onAddress); spin(0.1)
+        check("menu: a click on the blurred address makes it readable and picks nothing (the menu stays open)", r.revealed && r.drawnAddress == "ultra-1@example.com" && picked.isEmpty, "\(picked)")
+        r.hover(at: NSPoint(x: onAddress.x + 2, y: onAddress.y))
+        check("menu: the pointer moving on the shown address keeps it", r.revealed)
+        r.hover(at: NSPoint(x: 50, y: 12))
+        check("menu: the pointer leaving the address blurs it again", !r.revealed && r.drawnAddress == AddressText.standIn)
+        r.press(at: onAddress)
         r.hover(at: nil)
         check("menu: the pointer gone, blurred again", !r.revealed && !r.rowHover)
+        r.press(at: onAddress); AddressPrivacy.shared.endHover()
+        check("menu: a pointer cut off (another menu, the app losing focus) blurs it, and it stays blurred", !r.revealed)
+        r.press(at: onAddress)
         pb.clearContents(); pb.setString("before", forType: .string)
         r.press(at: NSPoint(x: r.copyRect.midX, y: r.copyRect.midY))
-        check("menu: a click on the copy glyph copies the address, says Copied and picks nothing",
-              pb.string(forType: .string) == "ultra-1@example.com" && r.copiedUntil != nil && picked.isEmpty)
+        check("menu: a click on the copy glyph copies the address, says Copied, picks nothing and leaves the address as it was",
+              pb.string(forType: .string) == "ultra-1@example.com" && r.copiedUntil != nil && picked.isEmpty && r.revealed)
+        r.hover(at: nil)
+        r.press(at: NSPoint(x: r.copyRect.midX, y: r.copyRect.midY))
+        check("menu: the copy glyph does not reveal a blurred address", !r.revealed && picked.isEmpty)
+        r.press(at: onAddress); r.press(at: onAddress); spin(0.1)
+        check("menu: a second click on the shown address picks the profile", picked == ["main"], "\(picked)")
+        picked = []
+        r.hover(at: nil)
         r.press(at: NSPoint(x: 50, y: 12)); spin(0.1)
-        check("menu: a click elsewhere on the row picks the profile (after the menu closes)", picked == ["main"], "\(picked)")
-    }
+        check("menu: a click elsewhere on the row picks the profile (after the menu closes)", picked == ["main"], "\(picked)")    }
     // a click is a release on the row: one released outside it picks nothing
     do {
         var pickedHere = 0
@@ -958,9 +978,11 @@ do {
                             addAccount: add ? { addedFor.append($0.id) } : nil,
                             showWaiting: showWaiting ? { shown += 1 } : nil, pick: { _ in }, add: {})
         }
+        /// The kit's row inside a menu item's view (a standby row is quick_ui's ClickRevealAccountRow around it; Add an account… is the kit's row).
+        func kitRow(_ v: NSView?) -> MenuAccountRowView? { (v as? ClickRevealAccountRow)?.inner ?? v as? MenuAccountRowView }
         /// t a title only, P a profile row, R a standby row, A Add an account…, - a line.
         func shape(_ m: NSMenu) -> String {
-            m.items.map { $0.isSeparatorItem ? "-" : $0.view is QCProfileMenuRow ? "P" : $0.view is MenuAccountRowView ? ($0.view as! MenuAccountRowView).row.isAdd ? "A" : "R" : "t" }.joined()
+            m.items.map { $0.isSeparatorItem ? "-" : $0.view is QCProfileMenuRow ? "P" : kitRow($0.view) != nil ? kitRow($0.view)!.row.isAdd ? "A" : "R" : "t" }.joined()
         }
         let acc = accounts()
         check("accounts: under each profile its standby accounts, then Add an account…; after the line Settings and Add a profile…",
@@ -971,19 +993,22 @@ do {
               acc.items.suffix(2).map(\.title) == ["Settings for Main…", "Add a profile…"] && acc.items[acc.items.count - 3].isSeparatorItem)
         let views = acc.items.compactMap(\.view)
         check("accounts: every row of the menu is as wide as the widest", Set(views.map(\.frame.width)).count == 1, "\(views.map(\.frame.width))")
-        let srows = acc.items.compactMap { $0.view as? MenuAccountRowView }.filter { !$0.row.isAdd }
+        let srows = acc.items.compactMap { $0.view as? ClickRevealAccountRow }
         check("accounts: the standby rows are the menu bar's (address, '· standby', Switch…), in the chat's columns under the in-use row's name",
               srows.map(\.row.address) == ["alex.studio@example.com", "alex.old@example.org"] && srows.allSatisfy { $0.columns == .chat }
               && MenuRowColumns.chat.addressX == QCProfileMenuRow.textX, "\(srows.map(\.row.address))")
         check("accounts: at rest an address is blurred and the row is not lit; the title and label hold it masked, never in full",
-              srows.allSatisfy { !$0.sharp && !$0.lit } && acc.items.filter { ($0.view as? MenuAccountRowView)?.row.isAdd == false }.allSatisfy { !$0.title.contains("alex.") && $0.title.hasSuffix(" · standby") }
+              srows.allSatisfy { !$0.sharp && !$0.lit } && acc.items.filter { kitRow($0.view)?.row.isAdd == false }.allSatisfy { !$0.title.contains("alex.") && $0.title.hasSuffix(" · standby") }
               && srows[0].accessibilityLabel() == AddressText.mask("alex.studio@example.com") + " · standby")
-        srows[0].highlighted = true
-        check("accounts: lit by the menu (the pointer on it) the address is clear, and the other is not", srows[0].sharp && srows[0].lit && !srows[1].sharp)
-        srows[0].highlighted = false
-        check("accounts: unlit it is blurred again", !srows[0].sharp)
+        srows[0].litStandIn = true
+        check("accounts: lit by the menu (the pointer or the arrow keys on it) the address stays blurred", srows[0].lit && !srows[0].sharp && srows[0].drawnAddress == AddressText.standIn)
+        srows[0].click(at: NSPoint(x: srows[0].addressRect.midX, y: srows[0].addressRect.midY))
+        check("accounts: a click on the lit row's address makes it clear, and the other is not", srows[0].sharp && srows[0].lit && !srows[1].sharp)
+        srows[0].litStandIn = nil
+        AddressPrivacy.shared.endHover()
+        check("accounts: unlit, and the reveal cut off, it is blurred again", !srows[0].sharp)
         // choosing one goes the menu bar's way: the same guard, then the switch path given
-        let items = acc.items.filter { ($0.view as? MenuAccountRowView)?.row.isAdd == false }
+        let items = acc.items.filter { kitRow($0.view)?.row.isAdd == false }
         switchedTo = []; srows[1].press(); spin(0.1)
         check("accounts: a click on a standby row starts that profile's switch to that account (once)", switchedTo == ["main:u3"], "\(switchedTo)")
         switchedTo = []
@@ -1081,12 +1106,12 @@ do {
         }
         // while a switch is waited for on the profile its rows are off, the other profile's are on
         let wait = accounts(waiting: ["main"])
-        let wRows = wait.items.compactMap { $0.view as? MenuAccountRowView }.filter { !$0.row.isAdd }
+        let wRows = wait.items.compactMap { $0.view as? ClickRevealAccountRow }
         let wAdds = wait.items.compactMap { $0.view as? MenuAccountRowView }.filter { $0.row.isAdd }
         check("accounts waiting: Main's standby rows and Add an account… are off (items too), Work's is on",
               wRows.allSatisfy { !$0.row.enabled } && !wAdds[0].row.enabled && wAdds[1].row.enabled
-              && wait.items.filter { $0.view is MenuAccountRowView && $0.view !== wAdds[1] }.allSatisfy { !$0.isEnabled } && wait.items.first { $0.view === wAdds[1] }?.isEnabled == true)
-        wRows[0].highlighted = true; wAdds[0].highlighted = true
+              && wait.items.filter { kitRow($0.view) != nil && $0.view !== wAdds[1] }.allSatisfy { !$0.isEnabled } && wait.items.first { $0.view === wAdds[1] }?.isEnabled == true)
+        wRows[0].litStandIn = true; wAdds[0].highlighted = true
         switchedTo = []; addedFor = []
         wRows[0].press(); wAdds[0].press(); _ = wRows[0].accessibilityPerformPress(); _ = wAdds[0].accessibilityPerformPress(); spin(0.1)
         check("accounts waiting: a dimmed row is never lit and does nothing, by click or VoiceOver", !wRows[0].lit && !wAdds[0].lit && switchedTo.isEmpty && addedFor.isEmpty, "\(switchedTo) \(addedFor)")
