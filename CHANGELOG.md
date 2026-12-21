@@ -36,8 +36,16 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 - **A hidden address now shows on a click, not when the pointer is on it.** Resting on it shows nothing but a pointing hand; a
   click shows it, and a second click, the pointer leaving, the window losing focus or closing hides it again. In a key like
   "Switch to <address>…" or "Try again as <address>" a click on the address only shows it, and a click beside it presses the
-  key. The switch question's address works the same way. The menus' rows are as before (the address shows while the row is
-  highlighted). Settings ▸ General ▸ App says "Account addresses stay blurred until you click one (in the menus, until you point at it)." (cl_kit 26.12.4.)
+  key. The switch question's address works the same way, and so do the menus' rows (below). Settings ▸ General ▸ App says
+  "Account addresses stay blurred until you click one." (cl_kit 26.12.4.)
+
+- **In the menus too, a hidden address shows on a click, not when you point at it or highlight its row.** In the menu bar menu
+  (the account in use and each standby row) and the chat's profile menu, pointing at a blurred address, or moving to its row
+  with the arrow keys, shows nothing (the pointing hand over the address, where the menu allows it). A click on the address
+  shows it and the menu stays open; it blurs again when the pointer leaves the address or the menu closes. A click on an
+  address that already reads, or anywhere else on the row, does what it did (opens the quick chat; asks to switch the
+  account), and so do Return and VoiceOver's press. The copy button next to the account in use's address copies without
+  showing it. The standby rows look, size and sound as before. With Blur addresses off nothing changes.
 
 - **Switching to or adding the Team seat of an account no longer loses its personal plan from standby, Try again on an add asks
   before it stops another profile's sign-in (and about any sign-in that began while it asked), and Sign in again stays a

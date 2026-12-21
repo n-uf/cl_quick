@@ -87,8 +87,10 @@ the account in use. A profile's page has:
 **Forget…** asks first, then drops a standby account from the profile's list. Nothing is signed out and no session is
 touched; the account comes back if it signs in on that folder again.
 
-Account addresses are shown in full in Settings. Everywhere else they are blurred until you click one (in the menus, until you point at it: their rows are AppKit's, and
-show the address while the row is highlighted); the words VoiceOver reads and an item's title say "hidden address" (nothing of the address: no first letter, length or domain). What is blurred is not the address: it is one fixed stand-in
+Account addresses are shown in full in Settings. Everywhere else they are blurred until you click one, in the menus too (pointing at an address or highlighting its row with the
+arrow keys shows nothing but a pointing hand where the menu allows it; a click on the blurred address shows it and the menu stays
+open, and it blurs again when the pointer leaves it or the menu closes; a click on a readable address, or anywhere else on the
+row, does what the row does); the words VoiceOver reads and an item's title say "hidden address" (nothing of the address: no first letter, length or domain). What is blurred is not the address: it is one fixed stand-in
 (`abcdefghijkl@mnopqrst.com`), the same for every address, so a screenshot of the blur gives nothing back (a blur over the
 real text keeps its length and letter shapes); the real address is drawn only after a click on it. This is the
 `AddressPrivacy` module, shared with cl_audit in [cl_kit](https://github.com/n-uf/cl_kit) (`Privacy/`, README there).
@@ -138,8 +140,8 @@ folder… (it must be a signed-in Claude Code folder), or "A new account, in a n
 - Addresses are in full in Settings' account rows, and blurred in its switch notes. Everywhere else they are blurred until you click one (the switch question's
   alert holds it under its words, in an accessory view); the words VoiceOver reads say "hidden address". In
   the chat's header there is none; the profile menu's rows have the address of the account in use, with a copy button
-  beside it, and under each, in the same rows as the menu bar's menu, the profile's standby accounts (blurred at rest, clear
-  while the pointer is on the row), and the chat's notes about an account change blur it too. The switch question's address
+  beside it, and under each, in the same rows as the menu bar's menu, the profile's standby accounts (blurred until a click on
+  the address), and the chat's notes about an account change blur it too. The switch question's address
   is clear after a click inside the alert as well. In a key ("Switch to <address>…", "Try again as <address>") a click on
   the address only shows it; a click beside it presses the key. A blurred address is the fixed stand-in blurred, never the address
   (`Checks/addressprivacy.sh` and the menu and panel suites assert it on what each piece draws); an address is given the
@@ -151,7 +153,7 @@ folder… (it must be a signed-in Claude Code folder), or "A new account, in a n
 
 Besides Quick chat, Settings… and Quit, the menu bar icon's menu has a block for each profile, drawn as cl_audit's menu
 draws it: the profile's name with a dot in the colour of its fuller limit, the account in use with a green lamp
-(`<address> · in use`, the address blurred until the pointer is on it), two bars, **5-hour** and **Week**, in green,
+(`<address> · in use`, the address blurred until you click it), two bars, **5-hour** and **Week**, in green,
 amber and red by level, each with its share and the time to its reset ("13% in 1h 5m"). Right after a limit's name a
 chip says whether you are ahead of pace ("ahead of pace" red, "on pace" grey, "room to spare" green, as in cl_audit), over a
 thin bar that shows how much of the window has passed; a limit with no known reset time, or old numbers, has neither.
@@ -332,7 +334,7 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
     fuller), two thin stacked bars (the 5-hour window over the week) and the share of the fuller window, such as
     "5h ▬ 78%" ("full" when a limit is full). On a narrow bar it drops the share, then the label.
 - The profile is a key in that row (a dot in the colour of its fuller limit, and its name). It opens a menu with each
-  profile, its week under the name, and its account in use's address, blurred until the pointer is on it, with a copy
+  profile, its week under the name, and its account in use's address, blurred until you click it, with a copy
   button beside it (the copy shows "Copied" for a moment); below, **Settings for <profile>…** and **Add a profile…**.
   The address is nowhere else in the chat.
 - Voice input (trial): on macOS 26 and later the mic button first tries Apple's on-device speech-to-text (SpeechTranscriber) for
@@ -627,8 +629,8 @@ is never restarted, and Remove… clearing it; `Checks/run.sh` has the prompt's 
 each bar's centre picks that bar, a click on a label's right or left half goes round forward or back, the scroll wheel
 steps, the keys button opens and closes its list (a click elsewhere or Esc closes it), and the bar's usage indicator
 shows the limit closest to full with its label before the bars on that window's row.
-`Checks/menu.sh` checks the menu bar menu's profile blocks (their words, level colours, the address blurred until the
-pointer is on it, no usage for a standby account, "No usage yet", the standby rows and Add an account… in each profile's
+`Checks/menu.sh` checks the menu bar menu's profile blocks (their words, level colours, the address blurred until a click
+on it, no usage for a standby account, "No usage yet", the standby rows and Add an account… in each profile's
 group and what choosing them does), Use a week reset… (when it is offered, the Claude Code feature gate against stand-in config files, its place, per profile, what the click hands
 the opener and the mark it leaves for the next read, the script it opens, all against stand-ins: no Terminal) and the
 background refresh of old numbers against the stand-in `claude`: one at a time, throttled, only `get_usage` asked.
