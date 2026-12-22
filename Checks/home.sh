@@ -15,8 +15,8 @@
 #   check_run_named_account FOLDER BIN [VAR=value…]
 #                               ask.sh and real.sh only, and only for a folder the person named on the command line: the
 #                               real-account run, outside all of the above
-#   home_lint CHECKS_DIR        every suite there that builds an app binary goes through this file (Checks/silence.sh runs
-#                               it beside the silencer's lint; Checks/homeguard.sh proves it catches a suite that doesn't)
+#   home_lint CHECKS_DIR        every suite there that compiles Swift goes through this file (Checks/silence.sh runs it
+#                               beside the silencer's lint; Checks/homeguard.sh proves it catches a suite that doesn't)
 #
 # QC_COMPILE_ONLY=1 builds a suite and does not run it (it ends with 75, never green).
 
@@ -201,92 +201,168 @@ check_run_named_account() {
   env "$@" "QC_REAL_ACCOUNT=$folder" "$bin"
 }
 
-# A suite that builds an app binary (it compiles files of Sources/) must: source this file, compile Checks/home.swift (and
-# homeapp.swift when it takes the whole app), make the home, run the binary only through check_run, and have the refusal as
-# the first line of code of its main.swift.
+# the files of Checks/ that home_lint lets off, each with why; every other one that compiles Swift is held to it
+check_lint_exempt() {
+  case "$1" in
+    home.sh) echo "this file: it is sourced, and only writes probe suites" ;;
+    silence.sh) echo "the silencer's own check: no code of the app, the kit or a module is in its binary" ;;
+    *) return 1 ;;
+  esac
+}
+
+# A suite that compiles Swift must: source this file; compile Checks/home.swift with it (and homeapp.swift when it takes the
+# whole app); make the home; run the binary only through check_run; and have the refusal as the first line of code of each
+# main.swift it compiles. Commented lines count for nothing.
 # (no pipe here ends early, head or grep -q: under pipefail that would end the caller or read a match as none)
 home_lint() {
-  local checks="$1" f n main first out bin bad=0 count=0 whole want compile others
+  local checks="$1" f n why code compile line mains main path first text bin others whole want bad=0 count=0
   _lint_fail() { echo "FAIL home lint: $1"; bad=1; }
   for f in "$checks"/*.sh; do
     n="$(basename "$f")"
-    grep -q '^ *swiftc ' "$f" || continue
-    grep -q 'Sources' "$f" || continue          # no app code in the binary: nothing of the app to keep from the real home
+    # the script without its comments, its continued lines joined
+    code="$(sed -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]#[[:space:]].*$//' "$f" \
+            | sed -e ':a' -e '/\\$/{' -e 'N' -e 's/\\\n//' -e 'ba' -e '}')"
+    compile="$(grep -E '(^|[^A-Za-z0-9_])swiftc([^A-Za-z0-9_]|$)' <<<"$code" || true)"
+    [ -n "$compile" ] || continue
+    if why="$(check_lint_exempt "$n")"; then echo "home lint: $n is let off: $why"; continue; fi
     count=$((count + 1))
-    grep -q '^\. "\$here/home\.sh"' "$f" || _lint_fail "$n doesn't source Checks/home.sh"
-    grep -q '"\$here/home\.swift"' "$f" || _lint_fail "$n doesn't compile Checks/home.swift"
-    whole=0; grep -q '"\$repo"/Sources/\*\.swift' "$f" && whole=1
+    grep -q -E '^[[:space:]]*(\.|source) "\$here/home\.sh"' <<<"$code" || _lint_fail "$n doesn't source Checks/home.sh"
+    whole=0; grep -q -E 'Sources"?/"?\*\.swift' <<<"$code" && whole=1
     want='CheckHome.require('
-    if [ "$whole" = 1 ]; then
-      want='CheckHome.require(app: CheckHomeApp.folders'
-      grep -q '"\$here/homeapp\.swift"' "$f" || _lint_fail "$n takes the whole app and doesn't compile Checks/homeapp.swift"
-    fi
-    # the swiftc command whole (its continued lines joined): the main.swift it compiles
-    compile="$(sed -e ':a' -e '/\\$/{' -e 'N' -e 's/\\\n//' -e 'ba' -e '}' "$f" | grep '^ *swiftc ' || true)"
-    main="$(grep -o -E '"\$here/([A-Za-z0-9_]+/)?main\.swift"' <<<"$compile" | sed -n -e '1{' -e 's/^"\$here\///' -e 's/"$//' -e 'p' -e '}' || true)"
-    if [ -z "$main" ] || [ ! -f "$checks/$main" ]; then
-      _lint_fail "$n: no main.swift of its own found"
-    else
-      first="$(grep -m 1 -v -E '^[[:space:]]*($|//|import |@testable import )' "$checks/$main" || true)"
-      case "$first" in "$want"*) ;; *) _lint_fail "$n: the first line of code of $main isn't ${want}…)" ;; esac
-      case "$n" in ask.sh|real.sh) ;; *)
-        grep -q 'namedAccount' "$checks/$main" && _lint_fail "$n: only ask.sh and real.sh may take a named account ($main)" ;;
-      esac
-    fi
+    [ "$whole" = 0 ] || want='CheckHome.require(app: CheckHomeApp.folders'
     case "$n" in ask.sh|real.sh) ;; *)
-      grep -q 'check_run_named_account' "$f" && _lint_fail "$n: check_run_named_account is for ask.sh and real.sh only" ;;
+      grep -q 'check_run_named_account' <<<"$code" && _lint_fail "$n: check_run_named_account is for ask.sh and real.sh only" ;;
     esac
-    # the guard's own check also starts its binary the wrong ways, to see it refuse
-    [ "$n" = homeguard.sh ] && continue
-    out="$(grep -o -E -- '-o "\$out/[A-Za-z0-9_-]+"' "$f" | sed -e 's/^-o "\$out\///' -e 's/"$//')"
-    [ -n "$out" ] || _lint_fail "$n: the binary it builds isn't -o \"\$out/<name>\""
-    for bin in $out; do
-      grep -q -E "(^|[;&|] *)[[:space:]]*check_home \"\\\$out/$bin\"" "$f" || _lint_fail "$n doesn't call check_home \"\$out/$bin\""
-      grep -q -E "check_run \"\\\$out/$bin\"" "$f" || _lint_fail "$n doesn't run $bin through check_run"
-      # any other mention of the binary (a way to start it beside the helper)
-      others="$(grep -v -E -e "^[[:space:]]*#" -e "-o \"\\\$out/$bin\"" -e "check_home \"\\\$out/$bin\"" -e "check_run \"\\\$out/$bin\"" \
-                          -e "check_run_named_account \"[^\"]*\" \"\\\$out/$bin\"" "$f" || true)"
-      if grep -q -E "(\\\$out|\\\$\{out\}|build/checks)/$bin([^A-Za-z0-9_.-]|\$)" <<<"$others"; then
+    while IFS= read -r line; do          # each compile command
+      grep -q -E '\$\{?here\}?/home\.swift' <<<"$line" || _lint_fail "$n doesn't compile Checks/home.swift"
+      if [ "$whole" = 1 ]; then
+        grep -q -E '\$\{?here\}?/homeapp\.swift' <<<"$line" || _lint_fail "$n takes the whole app and doesn't compile Checks/homeapp.swift"
+      fi
+      mains="$(grep -o -E '[^[:space:]]*main\.swift"?' <<<"$line" || true)"
+      [ -n "$mains" ] || _lint_fail "$n: a compile command with no main.swift of its own"
+      while IFS= read -r main; do          # every main.swift it compiles
+        [ -n "$main" ] || continue
+        path="${main//\"/}"
+        case "$path" in
+          '$here/'*|'${here}/'*) path="$checks/${path#*/}" ;;
+          '$repo/Checks/'*|'${repo}/Checks/'*) path="$checks/${path#*/Checks/}" ;;
+          *) path="" ;;
+        esac
+        [ -n "$path" ] && [ -f "$path" ] || { _lint_fail "$n: $main is no main.swift under Checks/"; continue; }
+        first="$(grep -m 1 -v -E '^[[:space:]]*($|//|import |@testable import )' "$path" || true)"
+        case "$first" in "$want"*) ;; *) _lint_fail "$n: the first line of code of ${path#"$checks"/} isn't ${want}…)" ;; esac
+        case "$n" in ask.sh|real.sh) ;; *)
+          text="$(grep -v -E '^[[:space:]]*//' "$path" || true)"
+          grep -q 'namedAccount' <<<"$text" && _lint_fail "$n: only ask.sh and real.sh may take a named account" ;;
+        esac
+      done <<<"$mains"
+      # the guard's own check also starts its binary the wrong ways, to see it refuse
+      [ "$n" = homeguard.sh ] && continue
+      bin="$(grep -o -E -- '-o "\$out/[A-Za-z0-9_.-]+"' <<<"$line" | sed -e 's/^-o "\$out\///' -e 's/"$//' || true)"
+      [ -n "$bin" ] || { _lint_fail "$n: a binary it builds isn't -o \"\$out/<name>\""; continue; }
+      grep -q -E "check_home \"\\\$out/$bin\"" <<<"$code" || _lint_fail "$n doesn't call check_home \"\$out/$bin\""
+      grep -q -E "check_run \"\\\$out/$bin\"" <<<"$code" || _lint_fail "$n doesn't run $bin through check_run"
+      # any other mention of the binary (a way to start it beside the helper), once the allowed ones are taken out
+      others="$(sed -E -e "s#-o \"\\\$out/$bin\"##g" -e "s#check_home \"\\\$out/$bin\"##g" -e "s#check_run \"\\\$out/$bin\"##g" \
+                       -e "s#check_run_named_account \"[^\"]*\" \"\\\$out/$bin\"##g" <<<"$code")"
+      if grep -q -E "(\\\$out\"?|\\\$\{out\}\"?|build/checks)/$bin([^A-Za-z0-9_.-]|\$)" <<<"$others"; then
         _lint_fail "$n names $bin outside check_home and check_run"
       fi
-    done
+    done <<<"$compile"
   done
-  [ "$count" -gt 0 ] || _lint_fail "no suite found that builds an app binary"
-  [ "$bad" = 0 ] && echo "home lint: all $count suites that build an app binary run it in a throwaway home and refuse first"
+  [ "$count" -gt 0 ] || _lint_fail "no suite found that compiles Swift"
+  [ "$bad" = 0 ] && echo "home lint: all $count suites that compile Swift run it in a throwaway home and refuse first"
   return "$bad"
 }
 
 # home_lint_selftest DIR: the lint passes a suite that does it right and fails each way of forgetting, on probe suites
-# written under DIR (Checks/homeguard.sh; emptied first and removed after)
+# written under DIR (Checks/homeguard.sh; emptied first and removed after). DIR must be inside a build/checks folder. Each
+# probe stands beside a good suite, and the lint runs as a script of its own with `set -euo pipefail`, so ending without a
+# word doesn't count as catching it.
 home_lint_selftest() {
-  local dir="$1" bad=0
-  local q='"' d='$'
-  local out_bin="${q}${d}out/probe${q}" main_arg="${q}${d}here/probe/main.swift${q}" home_arg="${q}${d}here/home.swift${q}"
-  local app_one="${q}${d}repo/Sources/Files.swift${q}" app_all="${q}${d}repo${q}/Sources/*.swift"
-  local source_line=". ${q}${d}here/home.sh${q}"
-  # _probe NAME EXPECT SOURCE_LINE APP_SOURCES HOME_LINE RUN_LINES MAIN_FIRST_LINE
+  local dir="$1" bad=0 self="${BASH_SOURCE[0]}" parent name
+  name="${dir##*/}"
+  parent="$(cd "$(dirname "$dir")" 2> /dev/null && pwd -P)" || parent=""
+  case "$name" in ""|.|..|*[!A-Za-z0-9_.-]*) parent="" ;; esac
+  case "$parent" in
+    */build/checks|*/build/checks/*) ;;
+    *) echo "refusing: the lint's selftest writes and deletes only inside a build/checks folder" >&2; return 2 ;;
+  esac
+  dir="$parent/$name"
+  # the probe suites' lines (the compiler's name through $cc: Checks/silence.sh reads this file too)
+  local cc=swiftc
+  local source_line='. "$here/home.sh"'
+  local build="$cc"' -o "$out/probe" "$repo/Sources/Files.swift" "$here/home.swift" "$here/probe/main.swift"'
+  local build_second="$cc"' -o "$out/probe" "$repo/Sources/Files.swift" "$here/home.swift" "$here/second/main.swift"'
+  local build_elsewhere="$cc"' -o "$repo/build/x" "$repo/Sources/Files.swift" "$here/home.swift" "$here/probe/main.swift"'
+  local run='check_home "$out/probe"
+check_run "$out/probe"'
+  local good="$source_line
+$build
+$run"
+  local m='CheckHome.require()'
+  local whole='CheckHome.require(app: CheckHomeApp.folders)'
+  # _probe NAME pass|fail SCRIPT [MAIN [SECOND_MAIN [FILE]]]
   _probe() {
-    rm -rf "$dir"; mkdir -p "$dir/probe"
-    { printf '%s\n' "$3"; printf 'swiftc -o %s %s %s %s\n' "$out_bin" "$4" "$home_arg" "$main_arg"; printf '%s\n' "$5" "$6"; } > "$dir/probe.sh"
-    printf '// a probe\nimport Foundation\n%s\n' "$7" > "$dir/probe/main.swift"
-    local got=pass
-    home_lint "$dir" > /dev/null 2>&1 || got=fail
-    if [ "$got" = "$2" ]; then echo "PASS home lint: $1"; else echo "FAIL home lint: $1 (the lint said $got)"; bad=1; fi
+    rm -rf "$dir"; mkdir -p "$dir/good" "$dir/probe" "$dir/second"
+    local file="${6:-probe.sh}" said rc=0 ok=0
+    printf '%s\n' "${good//probe/good}" > "$dir/good.sh"
+    printf 'import Foundation\n%s\n' "$m" > "$dir/good/main.swift"
+    printf '%s\n' "$3" > "$dir/$file"
+    printf '// a probe\nimport Foundation\n%s\n' "${4:-$m}" > "$dir/probe/main.swift"
+    printf 'import Foundation\n%s\n' "${5:-$m}" > "$dir/second/main.swift"
+    said="$(/bin/bash -c 'set -euo pipefail; . "$1"; home_lint "$2"' lint "$self" "$dir" 2>&1)" || rc=$?
+    if [ "$2" = pass ]; then [ "$rc" = 0 ] && ok=1
+    else [ "$rc" != 0 ] && grep -q "FAIL home lint: $file" <<<"$said" && ok=1; fi
+    if [ "$ok" = 1 ]; then echo "PASS home lint: $1"; else echo "FAIL home lint: $1 (ended $rc: ${said:-no word})"; bad=1; fi
   }
-  local h="check_home $out_bin" r="check_run $out_bin" m="CheckHome.require()"
-  _probe "a suite that does it right passes"              pass "$source_line" "$app_one" "$h" "$r" "$m"
-  _probe "a suite without the helper fails"               fail ""             "$app_one" "$h" "$r" "$m"
-  _probe "a suite that starts its binary itself fails"    fail "$source_line" "$app_one" "$h" "$out_bin" "$m"
-  _probe "…also beside a run through the helper"          fail "$source_line" "$app_one" "$h" "$r
-QC_X=1 $out_bin" "$m"
-  _probe "a suite that makes no throwaway home fails"     fail "$source_line" "$app_one" ""   "$r" "$m"
-  _probe "a main that doesn't refuse fails"               fail "$source_line" "$app_one" "$h" "$r" "print(1)"
-  _probe "a main that refuses only later fails"           fail "$source_line" "$app_one" "$h" "$r" "print(1)
+  _probe "a suite that does it right passes"                pass "$good"
+  _probe "a suite without the helper fails"                 fail "$build
+$run"
+  _probe "a suite that starts its binary itself fails"      fail "$source_line
+$build
+check_home \"\$out/probe\"
+\"\$out/probe\""
+  _probe "…also beside a run through the helper"            fail "$good
+QC_X=1 \"\$out/probe\""
+  _probe "…also on the same line as that run"               fail "$source_line
+$build
+check_home \"\$out/probe\"
+check_run \"\$out/probe\"; \"\$out/probe\""
+  _probe "a suite that makes no throwaway home fails"       fail "$source_line
+$build
+check_run \"\$out/probe\""
+  _probe "a run through the helper only in a comment fails" fail "$source_line
+$build
+check_home \"\$out/probe\"
+# check_run \"\$out/probe\""
+  _probe "a helper sourced only in a comment fails"         fail "# $source_line
+$build
+$run"
+  _probe "a comment that names the binary passes"           pass "$good
+# \"\$out/probe\" is never started by hand"
+  _probe "a main that doesn't refuse fails"                 fail "$good" "print(1)"
+  _probe "a main that refuses only later fails"             fail "$good" "print(1)
 $m"
-  _probe "the whole app without its folders fails"        fail "$source_line" "$app_all" "$h" "$r" "$m"
-  _probe "a named account outside ask and real fails"     fail "$source_line" "$app_one" "$h" "$r" "CheckHome.require(namedAccount: true)"
-  _probe "a named-account run outside ask and real fails" fail "$source_line" "$app_one" "$h" "$r
-check_run_named_account x $out_bin" "$m"
+  _probe "a second binary's main that doesn't refuse fails" fail "$good
+$build_second" "" "print(1)"
+  _probe "a second main that refuses passes"                pass "$good
+$build_second"
+  _probe "a suite of a module only, without the helper"     fail "$cc"' -o "$out/probe" "$repo/Modules/quick_ui/Parts.swift" "$here/probe/main.swift"
+"$out/probe"'
+  _probe "a suite of the vendored kit only, bare"           fail "locked xcrun $cc"' -o "$out/probe" "$kit/Core/Limits.swift" "$here/probe/main.swift"
+"$out/probe"'
+  _probe "a binary built elsewhere is reported"             fail "$source_line
+$build_elsewhere"
+  local form
+  for form in '"$repo"/Sources/*.swift' '"$repo/Sources/"*.swift' '"${repo}/Sources"/*.swift'; do
+    _probe "the whole app as $form without its folders"     fail "${good/\"\$repo\/Sources\/Files.swift\"/$form}" "$whole"
+  done
+  _probe "a named account outside ask and real fails"       fail "$good" "CheckHome.require(namedAccount: true)"
+  _probe "a named-account run outside ask and real fails"   fail "$good
+check_run_named_account x \"\$out/probe\""
+  _probe "a file that is let off is left alone"             pass "$build
+\"\$out/probe\"" "print(1)" "" silence.sh
   unset -f _probe
   rm -rf "$dir"
   return "$bad"
