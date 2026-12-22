@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # The sound wrapper's checks (scripts/quiet-suite.sh), with stand-ins only: a copy of the script in a made-up worktree
-# under build/, stand-in suites there, a stand-in for `log stream` and for `logger` (they talk through a file), and
-# sleeping processes under the suite binary's name. Covered: quiet and passing or failing; beeped (the binary is killed,
-# no other one); a reader that never starts, never delivers or dies midway; the heavy queue; Ctrl-C; a name that is no
-# suite. No compile, no app, no sound, no system log, nothing outside build/.
+# under build/ (with a space in its path), stand-in suites there, a stand-in for `log stream` and for `logger` (they talk
+# through a file), and sleeping processes under the suite binary's name. Covered: which suites it takes; quiet and passing
+# or failing; beeped (only its own binary is killed), also a line logged just after the suite; a reader that never
+# starts, never delivers, dies or goes deaf midway, or won't end; the heavy queue; Ctrl-C. After every run: no temporary
+# file, no reader, no watcher left. No compile, no app, no sound, no system log, nothing outside build/.
 #   Checks/quietsuite.sh
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 work="$repo/build/checks/quietsuite-work"
-wt="$work/wt"
-rm -rf "$work"; mkdir -p "$wt/scripts" "$wt/Checks" "$work/bin" "$work/home" "$work/tmp"
+wt="$work/a worktree"
+rm -rf "$work"; mkdir -p "$wt/scripts" "$wt/Checks" "$work/bin" "$work/home" "$work/tmp" "$work/bystander"
 cp "$repo/scripts/quiet-suite.sh" "$wt/scripts/"
 fails=0
 pass() { echo "PASS $1"; }
@@ -20,13 +21,19 @@ fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 cat > "$work/bin/log" <<'EOF'
 #!/usr/bin/env bash
 [ "$QS_READER" = nostart ] && { echo "log: stand-in cannot run" >&2; exit 1; }
+[ "$QS_READER" = stubborn ] && trap '' TERM
 echo "$$" > "$QS_WORK/reader.pid"
+# something that keeps the reader's pipe open after the reader has gone
+[ "$QS_READER" = holder ] && { sleep 30 & echo $! > "$QS_WORK/holder.pid"; }
 echo "Filtering the log data using: $*"
 exec 3< "$QS_WORK/channel"
+deaf=""
+[ "$QS_READER" = deaf ] && deaf=1
 while :; do
   if IFS= read -r line <&3; then
     [ "$line" = DIE ] && exit 1
-    [ "$QS_READER" = deaf ] || echo "stand-in $line"
+    [ "$line" = DEAF ] && deaf=1
+    [ -n "$deaf" ] || echo "stand-in $line"
   else
     sleep 0.05
   fi
@@ -37,48 +44,88 @@ cat > "$work/bin/logger" <<'EOF'
 echo "logger: $*" >> "$QS_WORK/channel"
 EOF
 
-# the stand-in suites; each leaves `ran` behind, to tell whether it was started
-suite() { # name, body
-  printf '#!/usr/bin/env bash\ntouch "$QS_WORK/ran"\n%s\n' "$2" > "$wt/Checks/$1.sh"
+# the stand-in suites. Each has a compile line for the wrapper to read the binary's name from (never run), and leaves
+# `ran` behind, to tell whether it was started
+suite() { # name, binary's name, body
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nif false; then\nswiftc -swift-version 5 -o "$out/%s" x.swift\nfi\ntouch "$QS_WORK/ran"\n%s\n' "$2" "$3" > "$wt/Checks/$1.sh"
 }
-suite good 'echo "the suite ran"'
-suite bad 'echo "the suite failed"; exit 7'
-# $1 (in the body): the binary's name. Its own stand-in binary, one of another worktree and one with a longer name; then
-# the sound server's line
-beeping='bin() { exec -a "$1" /bin/sleep "$2"; }
+# a sound server's line for one request, in the form it logs
+say='say() { echo "SSServerImp.cpp:740 -> Incoming Request : actionID 1, inClientPID $1($2), inBehavior 0" >> "$QS_WORK/channel"; }'
+suite good good 'echo "the suite ran"'
+suite bad bad 'echo "the suite failed"; exit 7'
+# its own stand-in binary, one of another worktree and one with a longer name; then the server's line about its own
+beeping="$say"'
+bin() { exec -a "$1" /bin/sleep "$2"; }
 bin "$PWD/build/checks/$me" 20 & own=$!
 bin "$QS_WORK/elsewhere/build/checks/$me" 20 & other=$!
 bin "$PWD/build/checks/$me-more" 20 & longer=$!
 sleep 0.3
-echo "systemsoundserverd: play requested by pid $own($me)" >> "$QS_WORK/channel"
+say "$own" "$me"
 wait "$own"; echo "own binary ended with $?"
 kill "$other" 2>/dev/null && echo "other worktree alive"
 kill "$longer" 2>/dev/null && echo "longer name alive"'
-suite beep "me=beep
+suite beep beep "me=beep
 $beeping"
-suite run "me=checks
+suite run checks "me=checks
 $beeping"
-suite dies 'echo DIE >> "$QS_WORK/channel"; sleep 0.5; echo "the suite ran"'
-suite diesbad 'echo DIE >> "$QS_WORK/channel"; sleep 0.5; exit 7'
-suite long 'sleep 20'
+# a line about a process that is not this worktree's binary: counted (it can't be told once it is gone), never killed
+suite foreign foreign "$say"'
+(exec -a "$QS_WORK/elsewhere/build/checks/foreign" /bin/sleep 20) & other=$!
+sleep 0.3
+say "$other" foreign
+sleep 0.5
+kill "$other" 2>/dev/null && echo "other worktree alive"'
+# lines that are no request of this binary
+suite other other "$say"'
+say 1 other-more
+echo "connection (other) closed" >> "$QS_WORK/channel"'
+suite late late "$say"'
+( sleep 0.5; say 999999 late ) > /dev/null 2>&1 &'
+suite dies dies 'echo DIE >> "$QS_WORK/channel"; sleep 0.5; echo "the suite ran"'
+suite diesbad diesbad 'echo DIE >> "$QS_WORK/channel"; sleep 0.5; exit 7'
+suite deafens deafens 'echo DEAF >> "$QS_WORK/channel"; sleep 0.3; echo "the suite ran"'
+suite long long 'sleep 20'
+printf '#!/usr/bin/env bash\ntouch "$QS_WORK/ran"\n' > "$wt/Checks/nobinary.sh"
 chmod +x "$work/bin/log" "$work/bin/logger" "$wt"/Checks/*.sh
 
-# one run of the copied wrapper; sets out, rc
+# another reader of the same kind, not the wrapper's: it has to live through every run
+: > "$work/bystander/channel"
+QS_WORK="$work/bystander" QS_READER=ok "$work/bin/log" stream > /dev/null 2>&1 &
+bystander=$!
+
 prepare() {
-  rm -f "$work/channel" "$work/ran" "$work/reader.pid"; : > "$work/channel"
+  rm -f "$work/channel" "$work/ran" "$work/reader.pid" "$work/holder.pid"; : > "$work/channel"
 }
 wrapper() {
   QS_WORK="$work" HOME="$work/home" TMPDIR="$work/tmp" QUIET_SUITE_LOG="$work/bin/log" \
     QUIET_SUITE_LOGGER="$work/bin/logger" QUIET_SUITE_TRIES=15 "$wt/scripts/quiet-suite.sh" "$@"
 }
-run() { # reader's mode, arguments
+# one run of the copied wrapper in a process group of its own; sets out, rc, took. A run over 40 s is killed (rc 137),
+# so a wrapper that hangs fails here and doesn't hang this check
+start() { # reader's mode, arguments
   local mode="$1"; shift
   prepare
-  out="$(QS_READER="$mode" wrapper "$@" 2>&1)"; rc=$?
+  began=$SECONDS
+  set -m
+  QS_READER="$mode" wrapper "$@" > "$work/out.txt" 2>&1 &
+  job=$!
+  set +m
 }
-# nothing left behind: no temporary file, no reader
+finish() {
+  local n=0
+  while [ -n "$(jobs -pr | grep -x "$job")" ] && [ "$n" -lt 400 ]; do sleep 0.1; n=$((n + 1)); done
+  [ "$n" -lt 400 ] || kill -KILL -- "-$job" 2>/dev/null
+  wait "$job" 2>/dev/null; rc=$?
+  took=$((SECONDS - began))
+  out="$(cat "$work/out.txt")"
+  [ ! -f "$work/holder.pid" ] || kill "$(cat "$work/holder.pid")" 2>/dev/null
+}
+run() { start "$@"; finish; }
+# nothing left behind: no temporary file, no reader, no watcher (a copy of the wrapper's own process)
 clean() {
   [ -z "$(ls -A "$work/tmp")" ] || return 1
+  ! ps -axww -o command= | grep -F "$wt/scripts/quiet-suite.sh" | grep -v grep > /dev/null || return 1
   [ ! -f "$work/reader.pid" ] || ! kill -0 "$(cat "$work/reader.pid")" 2>/dev/null
 }
 has() { case "$out" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
@@ -92,8 +139,8 @@ expect() { # title, status, then words the output must hold; a word after `!` mu
       *) has "$w" || wrong="$wrong; lacks '$w'" ;;
     esac
   done
-  clean || wrong="$wrong; left a temporary file or its reader"
-  if [ -z "$wrong" ]; then pass "$title (status $rc)"; else fail "$title: $wrong"; printf '%s\n' "$out"; fi
+  clean || wrong="$wrong; left a temporary file, its reader or its watcher"
+  if [ -z "$wrong" ]; then pass "$title (status $rc, ${took}s)"; else fail "$title: $wrong"; printf '%s\n' "$out"; fi
 }
 
 run ok good
@@ -105,6 +152,12 @@ for s in beep:beep run:checks; do
   expect "beeped and passing (${s%:*}): fails, and only its own binary is killed" 1 "BEEPED: 1 " "own binary ended with 137" \
     "other worktree alive" "longer name alive" "exit 0" '!QUIET'
 done
+run ok foreign
+expect "a request from another worktree's binary: counted, not killed" 1 "BEEPED: 1 " "other worktree alive" '!QUIET'
+run ok other
+expect "lines that are no request of the suite's binary are not counted" 0 "QUIET" '!BEEPED'
+run ok late
+expect "a request logged just after the suite ends is seen" 1 "BEEPED: 1 " "exit 0" '!QUIET'
 run nostart good
 expect "the reader never starts" 1 "guard did not run" "stand-in cannot run" '!QUIET'
 [ -e "$work/ran" ] && fail "the suite was started without a reader" || pass "without a reader the suite is not started"
@@ -115,6 +168,15 @@ run ok dies
 expect "the reader dies midway, the suite passes" 1 "guard did not run" "the suite ran" '!QUIET'
 run ok diesbad
 expect "the reader dies midway, the suite fails: its status" 7 "guard did not run" '!QUIET'
+run ok deafens
+expect "the reader goes deaf midway" 1 "guard did not run" "the suite ran" '!QUIET'
+[ "$took" -lt 20 ] && pass "…and the run ends within 20 s" || fail "a deaf reader: the run took ${took}s"
+run stubborn deafens
+expect "a deaf reader that ignores TERM is killed" 1 "guard did not run" '!QUIET'
+[ "$took" -lt 25 ] && pass "…within 25 s" || fail "a stubborn reader: the run took ${took}s"
+run holder deafens
+expect "a pipe held open after the reader has gone: the watcher is stopped" 1 "guard did not run" '!QUIET'
+[ "$took" -lt 25 ] && pass "…within 25 s" || fail "a held pipe: the run took ${took}s"
 
 # the heavy queue: used when it is there
 mkdir -p "$work/home/.claude/bin"
@@ -130,28 +192,40 @@ expect "with heavy.sh: run through it, the status comes back" 7 "heavy: --label 
 rm -rf "$work/home/.claude"
 
 # Ctrl-C: an interrupt to the wrapper's whole process group, once the suite is running
-prepare
-set -m
-QS_READER=ok wrapper long > "$work/interrupted.txt" 2>&1 &
-job=$!
-set +m
+start ok long
 n=0
 while [ ! -e "$work/ran" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 sleep 0.2
 kill -INT -- "-$job"
-wait "$job"; rc=$?
-out="$(cat "$work/interrupted.txt")"
+finish
 expect "Ctrl-C while the suite runs" 130 '!QUIET'
 
+# which suites it takes
 for bad in "" nosuch Good "../Checks/good" "good.sh"; do
   run ok "$bad"
-  expect "refused: '$bad'" 2 "usage: scripts/quiet-suite.sh <suite>" " good"
+  expect "refused: '$bad'" 2 "usage: scripts/quiet-suite.sh <suite>" " good" '!nobinary'
   [ -e "$work/reader.pid" ] && fail "a reader was started for '$bad'"
 done
+run ok nobinary
+expect "refused: a suite with no binary of its own" 2 "can't watch nobinary" "usage:"
+[ -e "$work/ran" ] && fail "a suite with no binary was started" || pass "a suite with no binary is not started"
 run ok
 expect "refused: no argument" 2 "usage:"
 run ok good bad
 expect "refused: two arguments" 2 "usage:"
+# this repo's own suites: the usage line lists exactly those that compile a binary (a new one with a compile line the
+# wrapper can't read fails here)
+want=""
+for f in "$repo"/Checks/*.sh; do
+  grep -q '^ *swiftc ' "$f" || continue
+  f="${f##*/}"; want="$want ${f%.sh}"
+done
+got="$("$repo/scripts/quiet-suite.sh" 2>&1)"
+[ "$got" = "usage: scripts/quiet-suite.sh <suite>   (one of:$want)" ] \
+  && pass "this repo's suites that build a binary are the ones listed:$want" || fail "listed: $got; suites that compile:$want"
+
+kill -0 "$bystander" 2>/dev/null && pass "another log stand-in lived through every run" || fail "the bystander log stand-in is gone"
+kill "$bystander" 2>/dev/null; wait "$bystander" 2>/dev/null
 
 rm -rf "$work"
 [ "$fails" = 0 ] && echo "quiet-suite checks: passed" || echo "quiet-suite checks: $fails failed"

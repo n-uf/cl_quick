@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Runs one check suite of this worktree while reading the system sound server's log. If a line there names the suite's
-# own check binary (build/checks/<suite>; Checks/run.sh's is build/checks/checks), that binary is killed at once, by pid,
-# and the run is reported as BEEPED. It guards sound only, and only of that binary: the suites have their own guards
-# (Checks/quiet.swift, Checks/silence/), and this is a second, outside one.
+# Runs one check suite of this worktree while reading the system sound server's log. If a line there says that the
+# suite's own check binary (build/checks/<name>, the one its Checks/<suite>.sh builds) asked for a sound, that process is
+# killed at once, by its pid, and the run is reported as BEEPED. It guards sound only, and only of that binary: the
+# suites have their own guards (Checks/quiet.swift, Checks/silence/), and this is a second, outside one. A suite that
+# builds no binary there is refused.
 #   scripts/quiet-suite.sh <suite>        e.g. scripts/quiet-suite.sh panel
 # The status is the suite's own; it is not 0 when the suite's binary made a sound or when the guard did not run (the
 # log's reader must be seen delivering before the suite starts and again after it ends). The suite's whole output is in
@@ -13,9 +14,18 @@ logger_tool="${QUIET_SUITE_LOGGER:-/usr/bin/logger}"     # writes the marker lin
 tries="${QUIET_SUITE_TRIES:-50}"                         # how often a marker is sent, 0.2 s apart, before giving up
 
 wt="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
+# the name of the binary Checks/<suite>.sh builds: its one `swiftc … -o "$out/<name>"` line. Nothing: none to watch
+binary_of() {
+  local found
+  found="$(sed -n 's/^swiftc .* -o "\$out\/\([a-z0-9_-]*\)".*/\1/p' "$1")"
+  case "$found" in *$'\n'*) ;; *) printf '%s' "$found" ;; esac
+}
 usage() {
   local f names=""
-  for f in "$wt"/Checks/*.sh; do f="${f##*/}"; names="$names ${f%.sh}"; done
+  for f in "$wt"/Checks/*.sh; do
+    [ -n "$(binary_of "$f")" ] || continue
+    f="${f##*/}"; names="$names ${f%.sh}"
+  done
   echo "usage: scripts/quiet-suite.sh <suite>   (one of:$names)" >&2
   exit 2
 }
@@ -23,16 +33,45 @@ usage() {
 suite="$1"
 case "$suite" in ''|*[!a-z0-9_-]*) usage ;; esac
 [ -f "$wt/Checks/$suite.sh" ] || usage
+name="$(binary_of "$wt/Checks/$suite.sh")"
+if [ -z "$name" ]; then
+  echo "quiet-suite.sh can't watch $suite: Checks/$suite.sh builds no binary of its own in build/checks, so a sound of it would go unseen. Run it without this wrapper." >&2
+  usage
+fi
 
-name="$suite"; [ "$suite" = run ] && name=checks         # the binary's name, as the sound server logs it
 bin="$wt/build/checks/$name"
 output="$wt/build/checks/quiet-$suite.log"
 mkdir -p "$wt/build/checks" || exit 1
 
 tmp="" reader="" watcher=""
+# whether this pid is still a live child of this script (a reaped one's pid may be another process's by now)
+ours() {
+  local p
+  for p in $(jobs -pr; jobs -ps); do [ "$p" = "$1" ] && return 0; done
+  return 1
+}
+# up to 2 s for a child to end by itself
+grace() {
+  local n=0
+  while ours "$1" && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+}
+# ends a child and reaps it: asked first, then killed
+stop() {
+  [ -n "$1" ] || return 0
+  ours "$1" && kill "$1" 2>/dev/null
+  grace "$1"
+  ours "$1" && kill -KILL "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+}
+# the reader first; then the watcher, which ends by itself at the end of what the reader wrote, unless something else
+# still holds that pipe open
+stop_guard() {
+  stop "$reader"; reader=""
+  [ -n "$watcher" ] && grace "$watcher"
+  stop "$watcher"; watcher=""
+}
 cleanup() {
-  [ -n "$reader" ] && kill "$reader" 2>/dev/null
-  [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
+  stop_guard
   [ -n "$tmp" ] && rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -43,20 +82,24 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/quiet-suite.XXXXXX")" || exit 1
 mkfifo "$tmp/fifo" || exit 1
 marker="quiet-suite-$$-$RANDOM$RANDOM"
 
-# only a process whose command is this worktree's suite binary, compared as text
-kill_binary() {
-  local pid command
-  /bin/ps -axww -o pid=,command= | while read -r pid command; do
-    case "$command" in "$bin"|"$bin "*) kill -KILL "$pid" 2>/dev/null ;; esac
-  done
+# kills the process only if its command is this worktree's suite binary, compared as text
+kill_if_binary() {
+  local command
+  command="$(/bin/ps -ww -p "$1" -o command= 2>/dev/null)"
+  case "$command" in "$bin"|"$bin "*) kill -KILL "$1" 2>/dev/null ;; esac
 }
 watch_log() {
-  local line
+  # as the sound server logs a request: `… Incoming Request : actionID 1393, inClientPID 62819(screencapture), …`
+  local line request="inClientPID ([0-9]+)\\($name\\)"
   while IFS= read -r line; do
     case "$line" in
       *"$marker-before"*) : > "$tmp/before" ;;
       *"$marker-after"*) : > "$tmp/after" ;;
-      *"($name)"*) printf '%s\n' "$line" >> "$tmp/beeped"; kill_binary ;;
+      *)
+        if [[ $line =~ $request ]]; then
+          printf '%s\n' "$line" >> "$tmp/beeped"
+          kill_if_binary "${BASH_REMATCH[1]}"
+        fi ;;
     esac
   done < "$tmp/fifo"
 }
@@ -64,10 +107,10 @@ watch_log() {
 delivered() {
   local n=0
   while [ "$n" -lt "$tries" ]; do
-    kill -0 "$reader" 2>/dev/null || return 1
+    ours "$reader" || return 1
     "$logger_tool" "$marker-$1"
     sleep 0.2
-    if [ -e "$tmp/$1" ]; then kill -0 "$reader" 2>/dev/null; return; fi
+    if [ -e "$tmp/$1" ]; then ours "$reader"; return; fi
     n=$((n + 1))
   done
   return 1
@@ -96,13 +139,12 @@ else
 fi
 status=$?
 
-# the second marker comes after every line the suite caused, so those have all been read when it is seen
+# a sound may be logged a moment after the suite has ended: a short wait, then the second marker, which comes after every
+# line logged before it, so those have all been read when it is seen
+sleep 1
 guarded=1
 delivered after || guarded=0
-kill "$reader" 2>/dev/null
-[ "$guarded" = 1 ] && kill "$watcher" 2>/dev/null        # else it ends by itself, at the end of what the reader wrote
-wait "$watcher" 2>/dev/null
-watcher=""
+stop_guard
 
 tail -25 "$output"
 failed=0
