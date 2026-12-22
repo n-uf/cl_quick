@@ -42,10 +42,15 @@ All UI is built "the UI library way": first as an internal module inside this re
 - Suites: `scripts/quiet-suite.sh <suite>` (panel, bars, menu, ...; it runs the worktree it is in); each must print QUIET.
   The wrapper guards sound only, from outside: it kills the suite's own binary if the sound server logs a request from it,
   fails when its log reader was not delivering, and refuses a suite that builds no binary in `build/checks`
-  (`Checks/quietsuite.sh` checks it). Every binary a `Checks/*.sh` here builds links the alert-sound silencer
-  (`Checks/silence/`). `vendor` and `addressprivacy` run cl_kit's binaries, which have neither the silencer nor
-  `CheckQuiet`. Only panel, bars, instructions and service run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a
-  visible window on a screen, a key window or an active app); ask, menu, real, run, signin and silence don't. No guard
-  stops a clipboard write: a check passes its own pasteboard or writer.
+  (`Checks/quietsuite.sh` checks it; its Ctrl-C case can't pass under `heavy.sh`, so run that one directly). Every binary a
+  `Checks/*.sh` here builds links the alert-sound silencer (`Checks/silence/`). `vendor` and `addressprivacy` run
+  cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu and
+  signin run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a screen, a key window or an
+  active app); ask, real, run, silence and homeguard open no window and don't. No guard stops a clipboard write: a check
+  passes its own pasteboard or writer.
   Checks never touch the screen, keyboard, clipboard or sound. `Checks/uiguard.sh` needs no compile.
+- Checks use sample data only: a suite runs app code through `Checks/home.sh` (`check_home`, `check_run`: a throwaway home
+  and a sandbox), and its `main.swift` starts with `CheckHome.require(…)`; `Checks/silence.sh` fails one that doesn't. Run
+  `Checks/homeguard.sh` before any suite that runs the app. `ask` and `real` use a real account only for a folder named
+  with `QC_CONFIG`. `QC_COMPILE_ONLY=1` builds a suite without running it.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.
