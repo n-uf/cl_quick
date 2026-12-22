@@ -493,6 +493,26 @@ final class HoldJob {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { late?.insertText(" last words", replacementRange: NSRange(location: NSNotFound, length: 0)) }
     let t0 = Date(); now += 0.5; chat.holdRelease(at: now)
     check("dictation: it listens a moment longer after the release (the settle), and words that come in during it are in the message", Date().timeIntervalSince(t0) >= 0.24 && texts() == ["draft last words"], "\(Date().timeIntervalSince(t0)) \(texts())")
+    // A busy main thread over the whole hold: the release is handled before the queued start's turn (no turn of the run
+    // loop between the press and the release here). Nothing was sent, so nothing may start once the key is let go.
+    QuickChat.holdSettle = 0.25
+    reopen("draft"); mode = .dictation
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
+    now += 0.5; chat.holdRelease(at: now)
+    nextTurn("the main queue's turn after the release"); spin(0.1)
+    check("dictation: let go before the start was sent: Dictation doesn't start after the release, nothing is sent",
+          !dictationSent.contains { $0.0 == QCDictation.start } && m.dictation == .off && texts().isEmpty && m.field == "draft" && chat.hold.phase == .idle,
+          "\(dictationSent.map { NSStringFromSelector($0.0) }) \(m.dictation) \(texts()) \(chat.hold.phase)")
+    // …also while the engine is still being chosen (the last one was Dictation, and this one will be too)
+    reopen("draft"); mode = .auto; mac.keyboard = "ru"; mac.preferred = ["ru-RU"]
+    m.voiceEngine = .dictation(.chosen)
+    chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now)
+    now += 0.5; chat.holdRelease(at: now)
+    nextTurn("the main queue's turn after the release"); spin(0.2)
+    check("dictation: let go while the engine is still being chosen: Dictation doesn't start after the release",
+          !dictationSent.contains { $0.0 == QCDictation.start } && m.dictation == .off && texts().isEmpty && runs.isEmpty,
+          "\(dictationSent.map { NSStringFromSelector($0.0) }) \(m.dictation) \(voiceWords(m.voiceEngine))")
+    mac.keyboard = "en"; mac.preferred = ["en-US"]
     QuickChat.holdSettle = 0
     // Dictation that never started: nothing to hold
     reopen("draft"); mode = .dictation; QCDictation.isOff = { true }
