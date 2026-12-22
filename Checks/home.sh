@@ -206,6 +206,7 @@ check_lint_exempt() {
   case "$1" in
     home.sh) echo "this file: it is sourced, and only writes probe suites" ;;
     silence.sh) echo "the silencer's own check: no code of the app, the kit or a module is in its binary" ;;
+    quietsuite.sh) echo "the sound wrapper's own check: it writes stand-in suites and builds nothing" ;;
     *) return 1 ;;
   esac
 }
