@@ -1484,6 +1484,16 @@ do {
         return tail.map(\.0) == QCDictation.stopSteps && tail.allSatisfy { $0.1 != nil && $0.1 === field?.inputContext }
     }
     func steps(since from: Int) -> String { "\(sent.dropFirst(from).map { "\($0.0)" })" }
+    /// After a press that may start Dictation. The start is dispatched to the main queue's next turn
+    /// (QuickChat.startDictation), and on a slow machine that turn comes after a fixed spin: the start then landed in a
+    /// later check, or never (the panel hidden meanwhile). The block queued here runs after it, so when it has run, the
+    /// start has been sent or given up.
+    func started() {
+        var turned = false
+        DispatchQueue.main.async { turned = true }
+        spinUntil(10) { turned }
+        spin(0.1)
+    }
     let neverToggled = { sent.allSatisfy { $0.0 != QCDictation.stop } && sent.filter { $0.0 == QCDictation.start }.allSatisfy { $0.1 is QCTextView } }
     defer { QCDictation.send = keep.send; QCDictation.handles = keep.handles; QCDictation.isOff = keep.isOff }
     let m = chat.model
@@ -1501,7 +1511,7 @@ do {
     p.makeFirstResponder(nil)
     m.dictate(true)
     check("mic: Dictation starts on the next turn, once the panel has the keyboard (nothing at once)", sent.isEmpty)
-    spin(0.1)
+    started()
     let field = p.firstResponder as? QCTextView
     check("mic: a click makes the panel key and the field its first responder", p.isKeyWindow && field != nil)
     check("mic: and starts Dictation for that field", sent.count == 1 && sent[0].0 == QCDictation.start && sent[0].1 === field && m.dictation == .starting,
@@ -1548,7 +1558,7 @@ do {
     check("mic: off with nothing running sends nothing", sent.count == n)
     m.field = ""
     // the panel giving up the keyboard: Dictation has ended with it
-    m.dictate(true); spin(0.1)
+    m.dictate(true); started()
     p.onKeyLost()
     check("mic: the panel losing the keyboard ends the starting state", m.dictation == .off)
     // Dictation ended by macOS (its floating mic clicked, Esc, the Dictation key, a timeout): DictationIM's exit notice
@@ -1558,7 +1568,7 @@ do {
         let wasGrace = QuickChat.exitGrace
         check("mic: the watch listens for DictationIM's exit notice (not in the checks: they post it themselves)",
               QCDictationWatch.exitName.rawValue == "DictationIMNotificationDidExitDictationMode")
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         n = sent.count
         chat.dictationWatch.exited(exit)
         check("mic: an exit notice right after the button started it is an earlier Dictation's: the state stays starting",
@@ -1584,7 +1594,7 @@ do {
         p.makeKey(); p.focusField(); spin(0.1)
         m.dictationNote = nil
         check("mic: the timeout is 3 s", wasTimeout == 3)
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         check("mic: a start shows starting, which is not yet Dictation for Return", m.dictation == .starting && !m.isDictationActive)
         chat.dictationWatch.entered(enter)
         check("mic: the enter notice turns starting on", m.dictation == .on && m.isDictationActive)
@@ -1593,7 +1603,7 @@ do {
         chat.dictationWatch.entered(enter)
         check("mic: Dictation started by macOS's shortcut or the Dictation key turns the button on, no click", m.dictation == .on)
         chat.dictationWatch.exited(exit)
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         chat.dictationWatch.exited(exit)
         check("mic: an exit notice turns starting off", m.dictation == .off)
         p.quietKey = false
@@ -1601,18 +1611,19 @@ do {
         check("mic: an enter notice while the panel is not key (Dictation elsewhere) is not counted", m.dictation == .off)
         p.makeKey(); p.focusField(); spin(0.1)
         // a click, or ⌘D, while starting cancels: it stops as off does
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         var n = sent.count
         let cf = p.firstResponder as? QCTextView
         m.dictate(false)
         check("mic: a click while starting cancels, with the same steps as off", m.dictation == .off && stopped(since: n, field: cf), steps(since: n))
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         n = sent.count
         m.toggleDictation()
+        started()          // a start it had dispatched would have been sent by now
         check("mic: ⌘D while starting cancels too, starts nothing", m.dictation == .off && stopped(since: n, field: p.firstResponder as? QCTextView) && neverToggled(), steps(since: n))
         // no enter notice in time: off, one quiet line; a late enter turns it on and takes the line away
         QuickChat.startTimeout = 0.2
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         check("mic: before the timeout it is still starting, no line", m.dictation == .starting && m.dictationNote == nil)
         spin(0.3)
         check("mic: no enter notice in time: off, and \"Dictation didn't start.\"", m.dictation == .off && m.dictationNote == "Dictation didn't start.", "\(m.dictationNote ?? "nil")")
@@ -1620,13 +1631,13 @@ do {
         check("mic: a late enter notice turns it on and takes the line away", m.dictation == .on && m.dictationNote == nil)
         chat.dictationWatch.exited(exit)
         // an enter notice in time cancels the timeout
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         chat.dictationWatch.entered(enter)
         spin(0.4)
         check("mic: an enter notice in time cancels the timeout", m.dictation == .on && m.dictationNote == nil)
         chat.dictationWatch.exited(exit)
         // the panel losing the keyboard cancels it too
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         p.onKeyLost()
         spin(0.4)
         check("mic: the keyboard lost cancels the timeout: off, no line", m.dictation == .off && m.dictationNote == nil)
@@ -1634,12 +1645,12 @@ do {
 
         // the exit grace holds only while starting: once on, any exit turns it off at once
         QuickChat.exitGrace = 0.5
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         chat.dictationWatch.entered(enter)
         chat.dictationWatch.exited(exit)
         check("mic: once on, an exit notice right after the enter turns it off (no grace)", m.dictation == .off)
         // an enter notice right after our own stop is the stopped Dictation's late one: ignored; later ones count
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         chat.dictationWatch.entered(enter)
         m.dictate(false)
         chat.dictationWatch.entered(enter)
@@ -1652,7 +1663,7 @@ do {
 
         // the field's input source becoming Dictation's also says Dictation listens: a look shortly after the start...
         let wasSource = QCDictation.inputSource, wasLook = QuickChat.sourceLook
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         QCDictation.inputSource = { _ in QCDictation.sourceID }
         check("mic: starting stays starting until the look", m.dictation == .starting)
         spin(QuickChat.sourceLook + 0.2)
@@ -1661,13 +1672,13 @@ do {
         chat.dictationWatch.exited(exit)
         // ...and one before the timeout says "didn't start"
         QuickChat.sourceLook = 5; QuickChat.startTimeout = 0.3
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         QCDictation.inputSource = { _ in QCDictation.sourceID }
         spin(0.4)
         check("mic: at the timeout, Dictation's input source means on, not \"didn't start\"", m.dictation == .on && m.dictationNote == nil)
         QCDictation.inputSource = wasSource
         chat.dictationWatch.exited(exit)
-        m.dictate(true); spin(0.1)
+        m.dictate(true); started()
         spin(0.4)
         check("mic: at the timeout with another input source it still says it didn't start", m.dictation == .off && m.dictationNote == QCDictation.timeoutWords)
         m.dictationNote = nil
@@ -1677,14 +1688,16 @@ do {
         p.makeKey(); p.focusField(); spin(0.1)
     }
     // a new chat or hiding stops it too
-    m.dictate(true); spin(0.1); n = sent.count
+    m.dictate(true); started(); n = sent.count
     let chatField = p.firstResponder as? QCTextView
     m.newChat(keepField: true)
     check("mic: a new chat stops Dictation", stopped(since: n, field: chatField) && m.dictation == .off, steps(since: n))
-    // the new chat swapped the chat for the bar: SwiftUI remakes the field in its next layout pass (slower on a loaded or
-    // virtual machine, as a CI runner is), so wait for it before Dictation starts for it, or the field it started for goes
-    spin(0.4); p.focusField(); spin(0.1)
-    m.dictate(true); spin(0.1); n = sent.count
+    // the new chat swapped the chat for the bar: SwiftUI remakes the field on a later layout pass (later on a loaded or
+    // virtual machine, as a CI runner is), so wait until the field with the keyboard is the new one before Dictation starts
+    // for it, or the field it started for goes
+    spinUntil(10) { p.focusField(); return (p.firstResponder as? QCTextView).map { $0 !== chatField } ?? false }
+    spin(0.1)
+    m.dictate(true); started(); n = sent.count
     let hidField = p.firstResponder as? QCTextView
     chat.hide(); spin(0.1)
     check("mic: hiding stops Dictation (before the panel goes)", stopped(since: n, field: hidField) && m.dictation == .off && !p.isVisible, steps(since: n))
@@ -1692,7 +1705,7 @@ do {
     // a start nothing takes: the button doesn't stay silent
     let wasSend = QCDictation.send
     QCDictation.send = { _, _ in false }
-    m.dictate(true); spin(0.1)
+    m.dictate(true); started()
     check("mic: a start nothing takes says so", m.dictation == .off && m.dictationNote == QCDictation.failedWords)
     QCDictation.send = wasSend; m.dictationNote = nil
     // Dictation off in macOS: one line saying where to turn it on, once a run; nothing is started
@@ -1716,7 +1729,7 @@ do {
         p.makeKey(); p.focusField(); spin(0.1)
         var n = sent.count
         let taken = cmdD()
-        spin(0.1)
+        started()
         check("⌘D: starts Dictation like the mic button (the key is taken, begin sent to the field, the button starting)",
               taken && sent.count == n + 1 && sent[n].0 == QCDictation.start && sent[n].1 is QCTextView && m.dictation == .starting, steps(since: n))
         n = sent.count
@@ -1729,7 +1742,7 @@ do {
         p.makeKey(); p.focusField(); spin(0.1)
         n = sent.count
         let cyr = cmdD("в")
-        spin(0.1)
+        started()
         check("⌘D: on a Cyrillic layout (в on kVK_ANSI_D) starts Dictation",
               cyr && sent.count == n + 1 && sent[n].0 == QCDictation.start && m.dictation == .starting, steps(since: n))
         n = sent.count
@@ -1739,7 +1752,7 @@ do {
         // not ⌘⇧D, ⌥⌘D, ⌃⌘D
         n = sent.count
         _ = cmdD("d", 2, [.command, .shift]); _ = cmdD("d", 2, [.command, .option]); _ = cmdD("d", 2, [.command, .control])
-        spin(0.1)
+        started()
         check("⌘D: ⌘⇧D, ⌥⌘D and ⌃⌘D are left alone", sent.count == n && m.dictation == .off, steps(since: n))
 
         // Dictation started with macOS's own shortcut (an enter notice, the button off): ⌘D stops it
@@ -1758,7 +1771,7 @@ do {
         chat.dictationOffSaid = false; m.dictationNote = nil
         n = sent.count
         let offKey = cmdD()
-        spin(0.1)
+        started()
         check("⌘D: with Dictation off in System Settings shows the note and starts nothing",
               offKey && m.dictationNote == QCDictation.offWords && m.dictation == .off && sent.count == n, steps(since: n))
         off = true; m.dictationNote = nil; chat.dictationOffSaid = true     // as the checks after this one found it
