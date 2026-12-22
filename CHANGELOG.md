@@ -6,6 +6,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 - **Dictation no longer starts after you have stopped it.** When the Mac was busy, a quick second ⌘D or click, hiding the
   chat, a new chat or letting go of a held ⌘D could still be followed by the microphone starting.
+- **"New text below" also shows when the answer grows only on its last line.** Scrolled up, you now see it as soon as words
+  arrive, not only once the answer takes another line.
 
 - **The numbers refresh in the background, about every 13 minutes, so the icon stays out of amber.** Until now a read started
   only when you opened the menu (or a chat answered), so after half an hour without either the icon turned amber with old

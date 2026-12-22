@@ -251,7 +251,7 @@ final class QCChatScroll: ObservableObject {
     /// The chat's text changed (QuickChatModel.scrollTick: text arrived at the end of the chat): keeps the end in view when
     /// following, once the layout has run; when not following, notes text that arrived below the visible end (the "new"
     /// mark): the text grew since before the change, and the view is not at the bottom. A rewrap or growth above the view, with
-    /// no change at the end, never ticks, so it never sets the mark.
+    /// no change at the end, never ticks, so it never sets the mark. An answer's own words don't need this (`textArrived`).
     func contentChanged() {
         let before = lastHeight
         DispatchQueue.main.async { [weak self] in
@@ -260,6 +260,12 @@ final class QCChatScroll: ObservableObject {
             else if g.doc.bounds.height > before, !self.isAtBottom { self.newBelow = true }
             self.refresh()
         }
+    }
+
+    /// Words were added to the answer: not following and not at the bottom, the "new" mark shows. The words are the sign,
+    /// not the height: more words on the last line make the chat no taller, and no layout is waited for.
+    func textArrived() {
+        if !following, !isAtBottom, !newBelow { newBelow = true }
     }
 
     private func scheduleRefresh() {

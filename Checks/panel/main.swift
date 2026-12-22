@@ -5077,6 +5077,58 @@ func chatScrollChecks() {
     m.newChat(); chat.hide(); spin(0.2)
 }
 chatScrollChecks()
+    // Words added to the answer's last line make the chat no taller, and are new text all the same. A real run of the
+    // chat shown here, on the stand-in: it adds each piece when this check says so.
+    do {
+        let stub = ProcessInfo.processInfo.environment["QC_STUB_PATH"] ?? ""
+        // the chat's own profile (the panel drops a target its store doesn't know); the stand-in reads stub.conf in the
+        // folder above the one it runs in
+        guard let tg = m.target else { check("scroll: the chat has a profile", false); return }
+        let dir = URL(fileURLWithPath: tg.workFolder).deletingLastPathComponent()
+        let conf = dir.appendingPathComponent("stub.conf")
+        try? FileManager.default.createDirectory(at: URL(fileURLWithPath: tg.workFolder), withIntermediateDirectories: true)
+        try? "mode=drip\n".write(to: conf, atomically: true, encoding: .utf8)
+        let marker = { (n: Int) in dir.appendingPathComponent("more\(n)") }
+        (1...3).forEach { try? FileManager.default.removeItem(at: marker($0)) }
+        let was = (resolve: m.resolveClaude, fresh: m.freshTarget)
+        defer {
+            m.newChat()
+            m.resolveClaude = was.resolve; m.freshTarget = was.fresh
+            ([conf] + (1...3).map(marker)).forEach { try? FileManager.default.removeItem(at: $0) }
+        }
+        m.newChat()
+        m.resolveClaude = { $0(stub) }; m.freshTarget = { _, done in done(tg) }
+        spin(0.3); spinQuiet(p)
+        func next(_ n: Int, _ words: String) {
+            FileManager.default.createFile(atPath: marker(n).path, contents: nil)
+            spinFor("the stand-in's piece \(n)") { m.turns.last?.answer.hasSuffix(words) == true }
+            nextTurn("the scroll controller's look at it"); settle()
+        }
+        m.field = "hello"; m.send()
+        spinFor("the answer's first words") { m.turns.last?.answer.hasSuffix("First words") == true }
+        nextTurn("the scroll controller's look at it"); settle(); spinQuiet(p)
+        // (the new chat made the scroll view anew: `user` above holds the old one's clip)
+        if let sv = sc.scrollView {
+            sv.contentView.scroll(to: NSPoint(x: 0, y: sc.maxOffset() - 300)); sv.reflectScrolledClipView(sv.contentView)
+        }
+        settle()
+        check("scroll: (set-up) scrolled up in the chat while an answer streams: no mark yet", !sc.following && !sc.isAtBottom && !sc.newBelow && sc.maxOffset() > 300,
+              "following \(sc.following) new \(sc.newBelow) max \(sc.maxOffset())")
+        var marks: [Bool] = []
+        let watch = sc.$newBelow.dropFirst().sink { marks.append($0) }
+        defer { watch.cancel() }
+        let tall = sc.maxOffset(), kept = sc.offset()
+        next(1, "and more")
+        check("scroll: more words on the answer's last line, the chat no taller: \"New text below\" shows, the view stays",
+              sc.newBelow && abs(sc.maxOffset() - tall) < 0.5 && abs(sc.offset() - kept) < 0.5 && !sc.following,
+              "new \(sc.newBelow) max \(tall) -> \(sc.maxOffset()) offset \(kept) -> \(sc.offset())")
+        next(2, "then more")
+        check("scroll: …and the next words leave it as it is: it came on once and did not blink", marks == [true], "\(marks)")
+        sc.jumpToLatest(); settle(); marks = []
+        next(3, "to the end.")
+        check("scroll: at the bottom, more words on the last line show no mark", sc.isAtBottom && sc.following && !sc.newBelow && !marks.contains(true), "new \(sc.newBelow) \(marks)")
+        spinFor("the answer to end") { m.turns.last?.phase == .done }
+    }
 
 // ── the edge handles: when they show, where they stand, how they open, and that they keep clear of the edges' own zones ──────────
 func chatHandleChecks() {
