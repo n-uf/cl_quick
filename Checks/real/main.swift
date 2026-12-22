@@ -8,6 +8,7 @@
 import Foundation
 import Runs
 
+CheckHome.require(namedAccount: true)          // a throwaway home, or the folder the person named (Checks/real.sh)
 let env = ProcessInfo.processInfo.environment
 guard let claude = env["QC_CLAUDE"], let config = env["QC_CONFIG"], let work = env["QC_WORK"] else {
     print("needs QC_CLAUDE, QC_CONFIG and QC_WORK"); exit(64)

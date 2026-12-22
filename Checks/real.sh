@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Real questions through the quick chat's engine and the installed `claude`.
-#   Checks/real.sh              a throwaway, signed-out folder: Claude Code says it isn't signed in
-#   QC_CONFIG=~/.claude-x Checks/real.sh   that folder's account answers (uses a little of its usage): one kept-alive
+#   Checks/real.sh              a throwaway, signed-out folder, in a throwaway home (Checks/home.sh): Claude Code says it
+#                               isn't signed in
+#   QC_CONFIG=~/.claude-x Checks/real.sh   that folder's account answers (uses a little of its usage; your real account,
+#                               with your real home): one kept-alive
 #                               `claude`, five turns: it remembers, Stop (interrupt) keeps the conversation, the model
 #                               changes in the running chat; then it checks that quick chats are incognito: no session
 #                               file for this run's work folder under the folder's projects/, and it lists every file in
@@ -14,6 +16,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
+. "$here/home.sh"
 claude="${QC_CLAUDE:-$(command -v claude)}"
 work="$out/real-work"
 config="${QC_CONFIG:-$out/throwaway-config}"
@@ -25,14 +28,21 @@ link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modu
 build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/real" \
-  "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$here/real/main.swift" "${link[@]}"
+  "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$here/home.swift" "$here/real/main.swift" "${link[@]}"
+check_home "$out/real"
 marker="$out/real-marker"
 touch "$marker"; sleep 1
 status=0
 multi=0; [ -n "${QC_CONFIG:-}" ] && multi=1
 log="$out/real-output.txt"
+run=(QC_MULTI="$multi" QC_CLAUDE="$claude" QC_CONFIG="$config" QC_WORK="$work")
+[ -n "${QC_CONFIG:-}" ] || check_allow_program "$claude"
 set +e
-QC_MULTI="$multi" QC_CLAUDE="$claude" QC_CONFIG="$config" QC_WORK="$work" "$out/real" 2>&1 | tee "$log"
+if [ -n "${QC_CONFIG:-}" ]; then
+  check_run_named_account "$config" "$out/real" "${run[@]}" 2>&1 | tee "$log"
+else
+  check_run "$out/real" "${run[@]}" 2>&1 | tee "$log"
+fi
 rc=${PIPESTATUS[0]}
 set -e
 [ "$rc" = 0 ] || status=1
