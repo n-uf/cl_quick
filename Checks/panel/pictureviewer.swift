@@ -2233,7 +2233,12 @@ func imageViewerChecks() {
     // ── small pictures use the room: they open enlarged to fill the bar's width, as a resize does ─────────────────────────────
     // (190 × 150 points is 380 × 300 pixels on the checks' 2x screen; a 40-pixel icon is 20 points)
     QCImageViewer.enlargesSmall = true
-    m.newChat(); m.images = []; spin(0.4)
+    // the bar without the row of pictures the checks above left in it: the panel shrinks on a later layout pass, which on a
+    // slow machine is after any fixed wait, and a bar measured before that is the taller one (seen on a CI runner)
+    let rowShown = !m.images.isEmpty, tall = panel.frame.height
+    m.newChat(); m.images = []
+    spinUntil(10) { !rowShown || panel.frame.height <= tall - QCAttachRow.height }
+    spinQuiet(panel)
     let barSmall = panel.frame
     if let s190 = solid(380, 300), let s40 = solid(40, 40), let s100 = solid(200, 150) {
         autoreleasepool { v.show(s190, edit: take) }
