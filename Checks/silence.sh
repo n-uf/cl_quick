@@ -2,6 +2,8 @@
 # The alert-sound silencer's checks (Checks/silence/silence.c, linked into every check binary): a lint that every check
 # binary Checks/*.sh builds links it, then Checks/silence/main.swift, which proves the guard holds and only then calls
 # each way to the alert sound once, seeing each counted and none heard. Nothing outside build/ written.
+# Beside it, the lint of the throwaway home (Checks/home.sh): every suite that builds an app binary runs it there and
+# refuses first anywhere else.
 #   Checks/silence.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +23,10 @@ for f in "$here"/*.sh; do
   fi
 done
 [ "$lint" = 0 ] && echo "silence lint: every check binary links the silencer"
+
+# ── and beside it: every suite that builds an app binary runs it in a throwaway home, and its main refuses first ──
+. "$here/home.sh"
+home_lint "$here" || lint=1
 
 build_silence "$out"
 link=(); while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
