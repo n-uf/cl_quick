@@ -386,10 +386,14 @@ final class QCMenuUsageBlock: NSView {
         let rows = m.rows.isEmpty ? 0 : barX + barW + colGap + shareW + colGap + resetColumn(m) + padX
         // (the amber line has a dot before it, as the account line has its lamp, and the account line's size of type, its time semibold)
         let amber = amberPieces(m).reduce(CGFloat(0)) { $0 + w($1.text, $1.font) }
-        let note = max(m.updated.map { m.old ? padX + textGap + amber + padX : padX + w($0, resetFont) + padX } ?? 0,
-                       m.failedLine.map { padX + w($0, resetFont) + padX } ?? 0,
-                       m.keyLine.map { padX + w($0, resetFont) + padX } ?? 0,
-                       m.noUsage ? padX + w(m.noUsageText, accountFont) + padX : 0)
+        // (one value per line of the note: as one expression, CI's Swift 6.3.3 gives up type-checking it)
+        let updatedLine: CGFloat = m.updated.map { (text: String) -> CGFloat in
+            m.old ? padX + textGap + amber + padX : padX + w(text, resetFont) + padX
+        } ?? 0
+        let failedLine: CGFloat = m.failedLine.map { (text: String) -> CGFloat in padX + w(text, resetFont) + padX } ?? 0
+        let keyLine: CGFloat = m.keyLine.map { (text: String) -> CGFloat in padX + w(text, resetFont) + padX } ?? 0
+        let noUsageLine: CGFloat = m.noUsage ? padX + w(m.noUsageText, accountFont) + padX : 0
+        let note: CGFloat = max(updatedLine, failedLine, keyLine, noUsageLine)
         return max(minWidth, head, account, rows, note)
     }
 
