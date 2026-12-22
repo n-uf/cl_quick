@@ -73,6 +73,19 @@ enum CheckQuiet {
         }
     }
 
+    /// macOS's text input makes a window of its own in our process, at a moment of its choosing (TUINSWindow, from the
+    /// private TextInputUIMacHelper, when a text view takes the keyboard). It is none of ours, so a check that no window was
+    /// made leaves out windows of exactly that class. Every other window counts.
+    static let textInputWindow = "TUINSWindow"
+    static func windows(_ list: [NSWindow] = NSApp.windows) -> [NSWindow] {
+        list.filter { NSStringFromClass(type(of: $0)) != textInputWindow }
+    }
+    /// The classes of the windows there now that weren't in `before`. The caller holds `before` (so none of its windows'
+    /// addresses is taken by a new one).
+    static func windowsMade(since before: [NSWindow], in list: [NSWindow] = NSApp.windows) -> [String] {
+        windows(list).filter { w in !before.contains { $0 === w } }.map { NSStringFromClass(type(of: $0)) }
+    }
+
     private static func stop(_ why: String) -> Never {
         NSApp.windows.forEach { $0.orderOut(nil) }
         FileHandle.standardError.write("GUARD FAIL: \(why)\n".data(using: .utf8)!)
