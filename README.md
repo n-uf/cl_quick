@@ -622,6 +622,13 @@ On its first run it copies cl_audit's old quick chat settings (the shortcut, mod
 
 ## Checks
 
+The suites use sample data only and can't read yours. Every binary that holds app code runs through `Checks/home.sh`: its
+home is a throwaway folder under `build/checks/home/`, emptied first, its temporary folder is the checks' own, and a
+sandbox denies reading or writing your real home (the repository excepted) and the preferences service. The binary
+refuses to run anywhere else (`Checks/home.swift`). `Checks/homeguard.sh` checks that guard, with no window, and
+`Checks/silence.sh` fails a suite that goes round it. `QC_COMPILE_ONLY=1` builds a suite without running it. The one
+exception is a run you ask for by naming a folder: `QC_CONFIG=<folder>` with `Checks/real.sh` or `Checks/ask.sh`.
+
 `Checks/run.sh` checks the engine and the Markdown against a stand-in `claude` (no account, no network); that includes
 the arguments with Links and search on and off, and web answers (a tool call between two pieces of text, as a real
 stream has it) with Stop in the middle of a tool. `Checks/panel.sh` runs the whole chat on the stand-in for those: the
@@ -655,7 +662,8 @@ file importing Security). No check ever reaches the real Keychain: every check u
 `main.swift` installs the real store, for the running app (the lint fails any other file that names it). `Checks/vendor.sh` runs cl_kit's own checks of the shared modules on the vendored copy cl_quick
 compiles. `scripts/vendor.sh --check` (every build runs it: a hash compare, no network) confirms each vendored copy, cl_kit and
 cl_ui, is exactly what its pin recorded, and `--check-remote` (CI and the release) that each is exactly its tag.
-`Checks/real.sh` asks one real question on a throwaway, signed-out folder; with `QC_CONFIG=<folder>` it uses that
+`Checks/real.sh` asks one real question on a throwaway, signed-out folder; with `QC_CONFIG=<folder>` (`Checks/ask.sh`
+takes it too, and never picks a folder by itself) it uses that
 folder's account (a little of its usage) and checks the incognito chat end to end: a multi-turn conversation in one
 `claude` still remembers, Stop keeps the conversation, the model changes in the running chat, and no transcript
 appears under the folder's `projects/`.
