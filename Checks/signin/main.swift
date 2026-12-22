@@ -144,7 +144,7 @@ final class FakeTerminal {
 final class Case {
     let name: String
     let folder: URL
-    let work: URL
+    var work: URL
     let conf: URL
     let terminal: FakeTerminal
     var outcome: ClaudeSignIn.Outcome?
@@ -1667,23 +1667,28 @@ do {
     prefs.reset()
     sw.drop(first.name); sw.drop(second.name)
     spin(until: { sw.active == nil }, max: 5)
-    let lateWork = declined.work
-    var sweeps = 0
+    // Its sign-in has a work folder of its own. The cases above share one, and the kit sweeps an ended sign-in's folder once
+    // more `lateSweep` after it ended: an earlier case's, still pending, would take this window's profile as soon as it was
+    // closed (seen on a quick run). That is a sweep too, only not the one checked here.
+    let lateWork = declined.work, leftWork = base.appendingPathComponent("work-left")
+    var sweeps = 0, swept = leftWork
     let standIn = prefs.tool
-    func sweepNow() { ClaudeSignIn.sweep(work: lateWork, terminalProfiles: standIn) }
+    func sweepNow() { ClaudeSignIn.sweep(work: swept, terminalProfiles: standIn) }
     AccountSwitcher.sweepLeftovers = { sweeps += 1; sweepNow() }
     let left = Case("sw-left", login: ["login": "declined"])
+    left.work = leftWork
     left.record("ann@example.com", uuid(1))
     check("switch: a declined sign-in's window is left open to be read", run(left, uuid: uuid(7), email: "kim@example.com") == .ended(.declined) && left.shellRunning)
     sw.drop(left.name)
     check("sweep: while that window is open its profile stays (the static sweep leaves a window in use alone)",
-          { sweepNow(); return !prefs.left(in: lateWork).isEmpty }(), "\(prefs.names)")
+          { sweepNow(); return !prefs.left(in: leftWork).isEmpty }(), "\(prefs.names)")
     if let s = left.terminal.last { kill(s.processIdentifier, SIGKILL) }          // closed by hand
     check("sweep: …and closed by hand, with no sign-in after it, it stays until a sweep comes", spin(until: { !left.shellRunning }, max: 5)
-          && { spin(1); return !prefs.left(in: lateWork).isEmpty }(), "\(prefs.names)")
+          && { spin(1); return !prefs.left(in: leftWork).isEmpty }(), "\(prefs.names)")
     sw.stopForQuit()
-    check("sweep: quitting sweeps it (stopForQuit, though no sign-in is under way)", sweeps == 1 && prefs.left(in: lateWork).isEmpty, "\(sweeps) \(prefs.names)")
+    check("sweep: quitting sweeps it (stopForQuit, though no sign-in is under way)", sweeps == 1 && prefs.left(in: leftWork).isEmpty, "\(sweeps) \(prefs.names)")
     // not while a sign-in runs
+    swept = lateWork          // the shared folder again
     let running = Case("sw-running", login: ["login": "hang"])
     running.record("ann@example.com", uuid(1))
     last = running
