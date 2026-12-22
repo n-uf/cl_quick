@@ -7,8 +7,8 @@
 # and no name or full path is printed. Run it before any suite that runs the app.
 #   Checks/homeguard.sh
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/.." && pwd)"
+here="$(cd "$(dirname "$0")" && pwd -P)"          # -P: the database names the stand-ins by their real path
+repo="$(cd "$here/.." && pwd -P)"
 out="$repo/build/checks"
 mkdir -p "$out"
 . "$here/home.sh"
@@ -224,9 +224,12 @@ a_standin_started() { # within N tenths of a second
 rm -rf "$standins"
 bundle Target "$target_id"
 bundle Caller local.n-uf.cl-quick-checks.caller
-# the trap is taken off at the end of this section, so it runs only when the script stops early: red, then. (Without the
-# `exit 1`, bash 3.2 ends 0 after a syntax error, with the status of the trap's last command.)
-trap 'forget_standins; echo "homeguard: FAILED (it stopped before its end)"; exit 1' EXIT
+# the traps are taken off at the end of this section, so they run only when the script stops early: red, then. (Without the
+# exit in the EXIT trap, bash 3.2 ends 0 after a syntax error, with the status of the trap's last command.)
+trap 'rc=$?; forget_standins; echo "homeguard: FAILED (it stopped before its end)"; [ "$rc" != 0 ] || rc=1; exit "$rc"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 check_prepare "$out/homeguard"
 inside() { "${check_sandbox[@]}" "$@" 2>&1 || true; }
 
@@ -248,7 +251,8 @@ refused_and_unchanged() { # NAME COMMAND…: from inside the sandbox
   before="$(record)"
   said="$(inside "$@")"; sleep 2
   after="$(record)"
-  if grep -qE '10822|^status -' <<<"$said" && [ -n "$before" ] && [ "$after" = "$before" ]
+  # -10822 and no other: "the server can't be reached", from LSRegisterURL (`status`) or from lsregister (after the path)
+  if grep -qE '(^status |: )-10822$' <<<"$said" && [ -n "$before" ] && [ "$after" = "$before" ]
   then ok "stand-ins: $name is refused and changes nothing"
   else no "stand-ins: $name from inside ($(tail -1 <<<"$said" | sed "s|$standins|<stand-ins>|g"); record: ${#before} then ${#after} characters; $(differs "$before" "$after"))"; fi
 }
@@ -261,11 +265,14 @@ version 2
 refused_and_unchanged "LSRegisterURL" "$caller" register "$target"
 refused_and_unchanged "lsregister -f" "$lsregister" -f "$target"
 refused_and_unchanged "lsregister -u" "$lsregister" -u "$target"
+before="$(record)"          # taken right before each control, so only the control can be what changes it
 "$lsregister" -f "$target" > /dev/null 2>&1 || true; sleep 2
-if [ "$(record)" != "$first" ]; then ok "stand-ins: (from outside it changes the record)"
+after="$(record)"
+if [ -n "$after" ] && [ "$after" != "$before" ]; then ok "stand-ins: (from outside it changes the record)"
 else no "stand-ins: the control didn't change the record, so the three above prove nothing"; fi
+before="$after"
 "$lsregister" -u "$target" > /dev/null 2>&1 || true; sleep 2
-if [ -z "$(record)" ]; then ok "stand-ins: (from outside it unregisters)"
+if [ -n "$before" ] && [ -z "$(record)" ]; then ok "stand-ins: (from outside it unregisters)"
 else no "stand-ins: the control didn't unregister it, so 'lsregister -u changes nothing' proves nothing"; fi
 
 # opening an app
@@ -303,7 +310,7 @@ if ! "${check_sandbox[@]}" /bin/launchctl version > /dev/null 2>&1 && /bin/launc
 then ok "stand-ins: launchctl doesn't run"; else no "stand-ins: launchctl from inside"; fi
 
 forget_standins
-trap - EXIT
+trap - EXIT HUP INT TERM
 rm -rf "$standins"
 
 # the right start, on a sample profile with its sample Claude Code folder
