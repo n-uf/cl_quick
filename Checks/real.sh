@@ -20,7 +20,11 @@ mkdir -p "$out"
 claude="${QC_CLAUDE:-$(command -v claude)}"
 work="$out/real-work"
 config="${QC_CONFIG:-$out/throwaway-config}"
-mkdir -p "$config" "$work"
+if [ -n "${QC_CONFIG:-}" ]; then          # a folder you name is yours as it is: never made here
+  [ -d "$QC_CONFIG" ] || { echo "FAIL real: QC_CONFIG names no folder; name one that exists" >&2; exit 1; }
+else mkdir -p "$config"
+fi
+mkdir -p "$work"
 . "$repo/scripts/modules.sh"          # Engine.swift imports Runs (the environment allow-list, get_usage's reading)
 build_modules "$out/modules-real" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-real")
