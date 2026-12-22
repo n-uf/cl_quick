@@ -1500,8 +1500,12 @@ func imageViewerChecks() {
     check("viewer: …and the next mark is drawn with them", v.strokeCount == 1 && v.strokes[0] == QCStroke(points: v.strokes[0].points, tool: .arrow, ink: .blue, thickness: .thick))
     v.pen = QCPen()
     v.close(keepStrokes: false)
-    check("viewer: nothing of it was written (the user defaults are as they were, and no window was made)",
-          (UserDefaults.standard.dictionaryRepresentation() as NSDictionary).isEqual(defaultsBefore) && NSApp.windows.count == windowsBefore)
+    // two claims, each naming what broke it (a CI run failed them as one, with nothing to go by): key and class names only
+    let defaultsAfter = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+    let changedKeys = Set((defaultsBefore.allKeys + defaultsAfter.allKeys).compactMap { $0 as? String })
+        .filter { !((defaultsBefore[$0] as? NSObject)?.isEqual(defaultsAfter[$0]) ?? false) }.sorted()
+    check("viewer: nothing of it was written (the user defaults are as they were)", defaultsAfter.isEqual(defaultsBefore), "changed: \(changedKeys)")
+    check("viewer: …and no window was made", NSApp.windows.count == windowsBefore, "\(windowsBefore) before, now \(NSApp.windows.map { "\(type(of: $0))" })")
 
     // the keyboard stays with the lightbox: nothing behind the dim gets it (in the chat, where ⌘F and the rest are live)
     m.newChat(); m.turns = [oneTurn()]; spin(0.5)
