@@ -24,7 +24,9 @@ jobs:
     # every step now runs even after a red one: the panel suite alone takes about 20 minutes, the whole list about an hour
     timeout-minutes: 90
     # One red suite doesn't hide the others: each later one runs when Build succeeded (not when it failed), and the job is
-    # red at the end if any step was. A suite that runs app code also needs the suites' own guard (homeguard) to be green.
+    # red at the end if any step was. On a person's Mac the suites' own guard (homeguard) comes first: nothing that runs app
+    # code runs until it is green, because the guard is what keeps the suites from the person's data. This machine is new for
+    # each job and holds nobody's data, so here a red homeguard still turns the job red but hides no other suite's result.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,7 +49,6 @@ jobs:
 
       # the suites' own guard (a throwaway home, sandboxed), before any suite that runs the app
       - name: Checks/homeguard.sh
-        id: guard
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/homeguard.sh
 
@@ -56,31 +57,31 @@ jobs:
         run: Checks/addressprivacy.sh
 
       - name: Checks/run.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/run.sh
 
       - name: Checks/panel.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/panel.sh
 
       - name: Checks/instructions.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/instructions.sh
 
       - name: Checks/bars.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/bars.sh
 
       - name: Checks/service.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/service.sh
 
       - name: Checks/menu.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/menu.sh
 
       - name: Checks/signin.sh
-        if: ${{ !cancelled() && steps.guard.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: Checks/signin.sh
 
       # the alert-sound silencer every check binary links: after the suites, and whatever they did
