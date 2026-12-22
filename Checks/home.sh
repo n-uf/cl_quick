@@ -9,7 +9,9 @@
 #                               checks' own folder, not the installed app's; and a sandbox denies the real home, names and
 #                               sizes included (the repository excepted), the installed app's temporary pictures, the
 #                               machine's managed Claude Code settings, the preferences service (UserDefaults, which no
-#                               home variable redirects), the Keychain's services and Apple events to other apps
+#                               home variable redirects), the Keychain's services, and every way to reach another program:
+#                               Apple events, opening an app, signalling a process not its own, login items, the app
+#                               registry and launchctl. Not closed: the pasteboard, distributed notifications, the network
 #   check_allow_program PATH    lets the sandbox run a program kept under the real home (ask.sh, real.sh: `claude`): that
 #                               program, not what lies beside it
 #   check_run_named_account FOLDER BIN [VAR=value…]
@@ -24,6 +26,11 @@ check_tmp_name="clq-checks"          # Checks/home.swift names the same folder
 # The person's home as the user database says it (no variable moves it). Checks/homeguard.sh puts a stand-in here for its
 # probes, after sourcing this file; nothing in the environment can.
 check_persons_home="$(cd "$(eval "printf %s ~$(id -un)")" && pwd -P)"
+# The other places the sandbox closes: the installed app's temporary pictures, the machine's managed settings. Not from the
+# environment either; homeguard stands its own folders in, to ask about ones that may not be there.
+check_app_temp="$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)/local.n-uf.cl-quick"
+check_managed_preferences="/Library/Managed Preferences"
+check_managed_claude="/Library/Application Support/ClaudeCode"
 check_allowed_files=()
 check_allowed_folders=()
 
@@ -112,6 +119,15 @@ check_allow_program() {
   case "$folder" in "$check_persons_home"/*) check_allowed_folders+=("$folder") ;; esac
 }
 
+# one denial of the sandbox (in check_prepare's `profile`), under a name of its own: Checks/homeguard.sh leaves each out in
+# turn, after sourcing this file, and must see itself turn red
+check_left_out=""
+_check_deny() {
+  check_denials+=("$1")
+  [ "$1" = "$check_left_out" ] || profile="$profile
+$2"
+}
+
 # check_prepare BIN: sets check_bin, check_env (VAR=value…) and check_sandbox (the command BIN runs under)
 check_prepare() {
   local home repo darwin_tmp tmp v p n
@@ -138,20 +154,34 @@ check_prepare() {
   # helper, which the panel suite runs, looks up its own parents with it (Vendor/cl_kit-<tag>/Auth/WaitingAsk.swift). Run
   # so, ps still lets a suite see the person's other processes and their command lines (with -E, their environments).
   local profile='(version 1)
-(allow default)
-(deny file-read* file-write*
-  (subpath (param "REAL_HOME"))
-  (subpath (param "APP_TEMP"))
-  (subpath "/Library/Managed Preferences")
-  (subpath "/Library/Application Support/ClaudeCode"))
-(allow file-read* file-write* (subpath (param "REPO")))
-(deny mach-lookup
-  (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent")
-  (global-name "com.apple.SecurityServer") (global-name "com.apple.secd")
-  (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.agent"))
-(deny appleevent-send)
-(allow process-exec (literal "/bin/ps") (with no-sandbox))'
-  local params=(-D "REAL_HOME=$check_persons_home" -D "REPO=$repo" -D "APP_TEMP=$darwin_tmp/local.n-uf.cl-quick")
+(allow default)'
+  check_denials=()
+  # what is the person's, by file and by service
+  _check_deny home                '(deny file-read* file-write* (subpath (param "REAL_HOME")))'
+  _check_deny app-temp            '(deny file-read* file-write* (subpath (param "APP_TEMP")))'
+  _check_deny managed-preferences '(deny file-read* file-write* (subpath (param "MANAGED_PREFERENCES")))'
+  _check_deny managed-claude-code '(deny file-read* file-write* (subpath (param "MANAGED_CLAUDE")))'
+  _check_deny preferences-daemon  '(deny mach-lookup (global-name "com.apple.cfprefsd.daemon"))'
+  _check_deny preferences-agent   '(deny mach-lookup (global-name "com.apple.cfprefsd.agent"))'
+  _check_deny keychain-server     '(deny mach-lookup (global-name "com.apple.SecurityServer"))'
+  _check_deny keychain-secd       '(deny mach-lookup (global-name "com.apple.secd"))'
+  _check_deny keychain-securityd  '(deny mach-lookup (global-name "com.apple.securityd.xpc"))'
+  _check_deny keychain-prompt     '(deny mach-lookup (global-name "com.apple.security.agent"))'
+  # other programs: the app's own code must not reach them through a system service either
+  _check_deny apple-events        '(deny appleevent-send)'
+  _check_deny open-apps           '(deny lsopen)'                  # NSWorkspace open, /usr/bin/open
+  _check_deny signals             '(deny signal)'                  # NSRunningApplication.forceTerminate, kill
+  _check_deny login-items         '(deny mach-lookup (global-name "com.apple.xpc.smd"))'          # SMAppService
+  # LSRegisterURL, lsregister. (Never com.apple.lsd.mapdb: AppKit hangs without it.)
+  _check_deny app-registry        '(deny mach-lookup (global-name "com.apple.lsd.modifydb"))'
+  _check_deny launchctl           '(deny process-exec (literal "/bin/launchctl"))'
+  # later rules win: the repository, the suite's own children, and ps (below)
+  profile="$profile
+(allow file-read* file-write* (subpath (param \"REPO\")))
+(allow signal (target same-sandbox))
+(allow process-exec (literal \"/bin/ps\") (with no-sandbox))"
+  local params=(-D "REAL_HOME=$check_persons_home" -D "REPO=$repo" -D "APP_TEMP=$check_app_temp"
+                -D "MANAGED_PREFERENCES=$check_managed_preferences" -D "MANAGED_CLAUDE=$check_managed_claude")
   local reach=("$repo")          # everything let through: the folders on the way to each must be walkable
   # later rules win: the allowed program's files, and its package's folder
   n=0
