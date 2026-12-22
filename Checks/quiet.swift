@@ -1,5 +1,5 @@
-// The checks that open the real panel (Checks/panel, Checks/bars) run beside the operator's own work, so they must never
-// show anything or take the keyboard. `CheckQuiet.start()` makes this program an accessory app (no Dock icon, no menu
+// The checks that run the app's views (Checks/panel, bars, instructions, service, menu, signin) run beside the
+// operator's own work, so they must never show anything or take the keyboard. `CheckQuiet.start()` makes this program an accessory app (no Dock icon, no menu
 // bar) and turns on QCQuiet (Sources/Chat.swift: the panel lives against a stand-in screen far off every real one,
 // ordered in invisible and click-through, and never becomes the key window). The guard then watches, every 20 ms of
 // run-loop time and at every `CheckQuiet.verify` call: a visible window of this program whose frame touches any real
