@@ -95,6 +95,15 @@ func nextTurn(_ what: String) {
     DispatchQueue.main.async { turned = true }
     spinFor(what) { turned }
 }
+/// `change` adds text to the chat: waits for it to be laid out, then for the scroll controller's look at it (SwiftUI tells
+/// the controller in the update that lays the text out, and it looks on the main queue's next turn). On a slow machine that
+/// update comes after any fixed wait.
+func streamed(_ sc: QCChatScroll, _ change: () -> Void) {
+    let laid = sc.maxOffset()
+    change()
+    spinFor("the streamed text to be laid out") { sc.maxOffset() > laid }
+    nextTurn("the scroll controller's look at it")
+}
 /// Pumps the run loop until `window` has made `turns` turns in a row without a resize or a changed frame (its deferred layout
 /// passes and fit() tries are over), for `ceiling` s at most. Counted in turns, not in seconds: a pass waiting in the main
 /// queue runs in the first turn that comes, however slow the machine. A window that never settles (a frame set and taken back
@@ -1787,15 +1796,6 @@ do {
         heldBack("the panel hidden and opened again") { _ = cmdD(); chat.hide(); chat.open() }
         heldBack("the keyboard gone and back") { _ = cmdD(); p.onKeyLost() }
         heldBack("a new chat") { _ = cmdD(); m.newChat(keepField: true) }
-        p.makeKey(); p.focusField(); spin(0.1)
-
-        // Dictation started with macOS's own shortcut (an enter notice, the button off): ⌘D stops it
-        p.makeKey(); p.focusField(); spin(0.1)
-        m.dictation = .off
-        chat.dictationStopped = .distantPast
-        chat.dictationWatch.entered(Notification(name: QCDictationWatch.enterName))
-        check("⌘D: the enter notice turned the button on, though nobody clicked", m.dictation == .on)
-        n = sent.count
         // …and for good: a notice that turns the button on before that turn doesn't bring the lost start back
         p.makeKey(); p.focusField(); spin(0.1)
         n = sent.count
@@ -1806,6 +1806,15 @@ do {
         check("mic: with the start held back, the keyboard lost and then an enter notice: the lost start stays given up",
               m.dictation == .on && !sent.dropFirst(n).contains { $0.0 == QCDictation.start }, "\(m.dictation) \(steps(since: n))")
         m.dictate(false)
+        p.makeKey(); p.focusField(); spin(0.1)
+
+        // Dictation started with macOS's own shortcut (an enter notice, the button off): ⌘D stops it
+        p.makeKey(); p.focusField(); spin(0.1)
+        m.dictation = .off
+        chat.dictationStopped = .distantPast
+        chat.dictationWatch.entered(Notification(name: QCDictationWatch.enterName))
+        check("⌘D: the enter notice turned the button on, though nobody clicked", m.dictation == .on)
+        n = sent.count
         let noticed = cmdD()
         check("⌘D: with a dictation enter notice set stops it (the button was off), starts nothing",
               noticed && stopped(since: n, field: p.firstResponder as? QCTextView) && m.dictation == .off, steps(since: n))
@@ -4901,15 +4910,9 @@ func chatScrollChecks() {
     func user(scrollTo o: CGFloat) {         // as the wheel or a drag makes it: the clip's own bounds move
         clip.scroll(to: NSPoint(x: 0, y: o)); sc.scrollView?.reflectScrolledClipView(clip)
     }
-    func settle() { spin(0.15) }
-    // SwiftUI calls the controller's tick in the update that lays the new text out, and the controller looks on the main
-    // queue's next turn. On a slow machine that update comes after any fixed wait: wait for the text to be laid out, then
-    // for the look. A layout that came after the look would leave no "new text" mark, and the check of it would be red.
+    func settle() { nextTurn("the scroll controller's look"); spin(0.15) }
     func stream(_ s: String) {
-        let laid = sc.maxOffset()
-        m.turns[m.turns.count - 1].answer += s; m.scrollTick += 1
-        spinFor("the streamed text to be laid out") { sc.maxOffset() > laid }
-        nextTurn("the scroll controller's look at it")
+        streamed(sc) { m.turns[m.turns.count - 1].answer += s; m.scrollTick += 1 }
         settle()
     }
     check("scroll: the chat's NSScrollView is found and the chat starts at the bottom, following",
@@ -5074,9 +5077,6 @@ func chatScrollChecks() {
         s.newChat()
         try? FileManager.default.removeItem(at: dir)
     }
-    m.newChat(); chat.hide(); spin(0.2)
-}
-chatScrollChecks()
     // Words added to the answer's last line make the chat no taller, and are new text all the same. A real run of the
     // chat shown here, on the stand-in: it adds each piece when this check says so.
     do {
@@ -5129,6 +5129,9 @@ chatScrollChecks()
         check("scroll: at the bottom, more words on the last line show no mark", sc.isAtBottom && sc.following && !sc.newBelow && !marks.contains(true), "new \(sc.newBelow) \(marks)")
         spinFor("the answer to end") { m.turns.last?.phase == .done }
     }
+    m.newChat(); chat.hide(); spin(0.2)
+}
+chatScrollChecks()
 
 // ── the edge handles: when they show, where they stand, how they open, and that they keep clear of the edges' own zones ──────────
 func chatHandleChecks() {
@@ -5419,7 +5422,7 @@ func chatKeyChecks() {
     let clip = sv.contentView
     let ids = m.turns.map(\.id)
     func user(scrollTo o: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: o)); sv.reflectScrolledClipView(clip) }
-    func settle() { spin(0.15) }
+    func settle() { nextTurn("the scroll controller's look"); spin(0.15) }
     func key(_ ch: String, _ code: Int, _ flags: NSEvent.ModifierFlags = []) -> Bool {
         guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: p.windowNumber, context: nil,
                                        characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: UInt16(code)) else { return false }
@@ -5715,7 +5718,7 @@ func chatBehaviourChecks() {
     guard let sv = sc.scrollView else { check("behaviour: the chat's scroll view is found", false); return }
     let clip = sv.contentView
     func user(scrollTo o: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: o)); sv.reflectScrolledClipView(clip) }
-    func settle() { spin(0.2) }
+    func settle() { nextTurn("the scroll controller's look"); spin(0.2) }
     func resize(width: CGFloat? = nil, height: CGFloat? = nil) {
         var f = p.frame
         if let width { f.size.width = width + 2 * QuickChatRoot.margin }
@@ -5732,7 +5735,7 @@ func chatBehaviourChecks() {
     resize(width: 420, height: h0)
     check("behaviour: smaller at the bottom: still at the bottom, following", sc.isAtBottom && sc.following, "offset \(sc.offset()) max \(sc.maxOffset())")
     let max0 = sc.maxOffset()
-    m.turns[3].answer += "\n\n" + ChatScrollRig.lines(3, "after-resize"); m.scrollTick += 1; settle()
+    streamed(sc) { m.turns[3].answer += "\n\n" + ChatScrollRig.lines(3, "after-resize"); m.scrollTick += 1 }; settle()
     check("behaviour: after a resize new text still follows", sc.maxOffset() > max0 && sc.isAtBottom)
     // 1b. a resize mid-chat keeps the text being read where it is (the same offset from the top)
     user(scrollTo: 700); settle()
@@ -5768,10 +5771,7 @@ func chatBehaviourChecks() {
     m.turns[3].phase = .streaming
     user(scrollTo: 600); settle()
     check("behaviour: scrolled up in a streaming chat: no mark yet", !sc.newBelow && !sc.following)
-    let laid = sc.maxOffset()
-    m.turns[3].answer += "\n\n" + ChatScrollRig.lines(2, "streaming"); m.scrollTick += 1
-    spinFor("the streamed text to be laid out") { sc.maxOffset() > laid }         // (then the controller's look: see scroll's stream)
-    nextTurn("the scroll controller's look at it"); settle()
+    streamed(sc) { m.turns[3].answer += "\n\n" + ChatScrollRig.lines(2, "streaming"); m.scrollTick += 1 }; settle()
     check("behaviour: text arrives below: the mark shows", sc.newBelow)
     m.turns[3].phase = .done; m.turns[3].seconds = 2; m.scrollTick += 1; settle()
     check("behaviour: the answer finishes: the mark stays", sc.newBelow && !sc.atBottom)
@@ -5779,7 +5779,7 @@ func chatBehaviourChecks() {
     check("behaviour: reaching the bottom clears the mark", !sc.newBelow && sc.atBottom && sc.following)
     // 4. the floating pair for a streaming answer: copy takes the text so far, ⤒ works
     m.turns[3].phase = .streaming
-    m.turns[3].answer += "\n\n" + ChatScrollRig.lines(30, "long-stream"); m.scrollTick += 1; settle()
+    streamed(sc) { m.turns[3].answer += "\n\n" + ChatScrollRig.lines(30, "long-stream"); m.scrollTick += 1 }; settle()
     sc.jumpToLatest(); settle()
     check("behaviour: following a streaming answer at the bottom: no left handle (its end is in view)", sc.pair == nil, "\(String(describing: sc.pair))")
     let streamTop = sc.top(ofAnswer: m.turns[3].id) ?? 0
