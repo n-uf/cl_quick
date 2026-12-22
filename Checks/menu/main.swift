@@ -23,7 +23,15 @@ func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
     CheckQuiet.region(name)
     if ok { passed += 1 } else { failed += 1; print("FAIL \(name) \(detail())") }
 }
-func spin(_ s: TimeInterval = 0.2) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+/// The main queue's turn, then `s` more: a row's press runs its action on that turn (MenuRow), and on a slow machine it
+/// comes after any fixed wait, so the check after it would see nothing yet (or pass for nothing having happened).
+func spin(_ s: TimeInterval = 0.2) {
+    var turned = false
+    DispatchQueue.main.async { turned = true }
+    spin(until: { turned })
+    if !turned { check("waited for the main queue's turn: it didn't come", false) }
+    RunLoop.current.run(until: Date().addingTimeInterval(s))
+}
 func spin(until done: () -> Bool, max: TimeInterval = 10) {
     let end = Date().addingTimeInterval(max)
     while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
