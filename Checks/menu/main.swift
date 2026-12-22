@@ -14,6 +14,7 @@ import quick_ui
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/menu.sh), before anything of the app
 Files.readOnly = true
 _ = NSApplication.shared
+CheckQuiet.start()          // nothing on any screen, never the keyboard, never active (Checks/quiet.swift)
 /// The user's clipboard: this suite never reads or writes it, and the last check says so.
 let clipboardAtStart = NSPasteboard.general.changeCount
 
@@ -2204,5 +2205,6 @@ let clipboardCounts = "change count \(clipboardAtStart) → \(NSPasteboard.gener
 let clipboardSame = NSPasteboard.general.changeCount == clipboardAtStart, onCI = ProcessInfo.processInfo.environment["CI"] != nil
 if !clipboardSame && !onCI { print("NOTE clipboard: the general pasteboard changed during the run (\(clipboardCounts)); this suite never writes it, so someone else did") }
 check("clipboard: the whole suite left the general pasteboard as it was", clipboardSame || !onCI, clipboardCounts)
+CheckQuiet.verify("at the end")
 print(failed == 0 ? "menu checks: \(passed) passed" : "menu checks: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)
