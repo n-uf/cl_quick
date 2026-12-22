@@ -624,10 +624,12 @@ On its first run it copies cl_audit's old quick chat settings (the shortcut, mod
 
 The suites use sample data only and can't read yours. Every binary that holds app code runs through `Checks/home.sh`: its
 home is a throwaway folder under `build/checks/home/`, emptied first, its temporary folder is the checks' own, and a
-sandbox denies reading or writing your real home (the repository excepted) and the preferences service. The binary
-refuses to run anywhere else (`Checks/home.swift`). `Checks/homeguard.sh` checks that guard, with no window, and
-`Checks/silence.sh` fails a suite that goes round it. `QC_COMPILE_ONLY=1` builds a suite without running it. The one
-exception is a run you ask for by naming a folder: `QC_CONFIG=<folder>` with `Checks/real.sh` or `Checks/ask.sh`.
+sandbox denies reading or writing your real home, file names included (the repository excepted), the preferences and
+Keychain services, and Apple events to other apps. `/bin/ps` alone runs outside it (the waiting helper needs it, and it
+shows other processes' command lines). The binary refuses to run anywhere else (`Checks/home.swift`).
+`Checks/homeguard.sh` checks that guard, with no window, and `Checks/silence.sh` fails a suite that goes round it.
+`QC_COMPILE_ONLY=1` builds a suite without running it. The one exception is a run you ask for by naming a folder:
+`QC_CONFIG=<folder>` with `Checks/real.sh` or `Checks/ask.sh`.
 
 `Checks/run.sh` checks the engine and the Markdown against a stand-in `claude` (no account, no network); that includes
 the arguments with Links and search on and off, and web answers (a tool call between two pieces of text, as a real

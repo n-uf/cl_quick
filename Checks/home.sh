@@ -6,11 +6,12 @@
 #                               (for the suite's sample files and work folders)
 #   check_run BIN [VAR=value…]  runs BIN there: HOME and CFFIXED_USER_HOME are that home; the environment is only what is
 #                               listed below (and the caller's QC_* variables); TMPDIR and NSTemporaryDirectory() are the
-#                               checks' own folder, not the installed app's; and a sandbox denies reading or writing the
-#                               real home (the repository excepted), the installed app's temporary pictures, the
-#                               machine's managed Claude Code settings and the preferences service (UserDefaults, which
-#                               no home variable redirects)
-#   check_allow_program PATH    lets the sandbox run a program kept under the real home (ask.sh, real.sh: `claude`)
+#                               checks' own folder, not the installed app's; and a sandbox denies the real home, names and
+#                               sizes included (the repository excepted), the installed app's temporary pictures, the
+#                               machine's managed Claude Code settings, the preferences service (UserDefaults, which no
+#                               home variable redirects), the Keychain's services and Apple events to other apps
+#   check_allow_program PATH    lets the sandbox run a program kept under the real home (ask.sh, real.sh: `claude`): that
+#                               program, not what lies beside it
 #   check_run_named_account FOLDER BIN [VAR=value…]
 #                               ask.sh and real.sh only, and only for a folder the person named on the command line: the
 #                               real-account run, outside all of the above
@@ -20,66 +21,167 @@
 # QC_COMPILE_ONLY=1 builds a suite and does not run it (it ends with 75, never green).
 
 check_tmp_name="clq-checks"          # Checks/home.swift names the same folder
-check_allowed_programs=()
+# The person's home as the user database says it (no variable moves it). Checks/homeguard.sh puts a stand-in here for its
+# probes, after sourcing this file; nothing in the environment can.
+check_persons_home="$(cd "$(eval "printf %s ~$(id -un)")" && pwd -P)"
+check_allowed_files=()
+check_allowed_folders=()
+
+# check_named BIN: sets check_dir and check_name; refuses a name that could reach outside build/checks/home/
+check_named() {
+  check_name="${1##*/}"
+  case "$check_name" in
+    ""|.|..|*[!A-Za-z0-9_.-]*)
+      echo "refusing: '$check_name' is no name for a check binary (letters, digits, _ . - only)" >&2; return 2 ;;
+  esac
+  check_dir="$(cd "$(dirname "$1")" 2> /dev/null && pwd -P)" || { echo "refusing: $check_name has no folder" >&2; return 2; }
+  case "$check_dir" in */build/checks) ;; *) echo "refusing: $check_name is not built into a build/checks folder" >&2; return 2 ;; esac
+}
 
 check_home() {
-  local dir name
-  dir="$(cd "$(dirname "$1")" && pwd -P)"; name="$(basename "$1")"
-  case "$dir" in */build/checks) ;; *) echo "refusing: $name is not built into a build/checks folder" >&2; exit 2 ;; esac
-  [ -n "$name" ] || { echo "refusing: no binary named" >&2; exit 2; }
-  CHECK_HOME="$dir/home/$name"
+  check_named "$1" || exit 2
+  CHECK_HOME="$check_dir/home/$check_name"
   rm -rf "$CHECK_HOME"
   mkdir -p "$CHECK_HOME/Library/Application Support" "$CHECK_HOME/Library/Caches" "$CHECK_HOME/Library/Preferences"
 }
 
+_check_short() { case "$1" in "$check_persons_home"|"$check_persons_home"/*) printf '~%s' "${1#"$check_persons_home"}" ;; *) printf '%s' "$1" ;; esac; }
+
+# one file the sandbox must let be read (only what is under the person's home is denied in the first place)
+_check_allow_file() {
+  local at
+  at="$(cd "$(dirname "$1")" 2> /dev/null && pwd -P)/$(basename "$1")" || return 0
+  case "$at" in "$check_persons_home"/*) check_allowed_files+=("$at") ;; esac
+}
+
+# a file, and every link met on the way to it (a folder on the way may be one)
+_check_allow_path() {
+  local path="$1" part next hops=0
+  while [ "$hops" -lt 20 ]; do
+    part="$path"
+    while [ "$part" != / ] && [ "$part" != . ]; do
+      if [ -L "$part" ]; then _check_allow_file "$part"; fi
+      part="$(dirname "$part")"
+    done
+    _check_allow_file "$path"
+    [ -L "$path" ] || break
+    next="$(readlink "$path")"
+    case "$next" in /*) path="$next" ;; *) path="$(dirname "$path")/$next" ;; esac
+    hops=$((hops + 1))
+  done
+}
+
+# may all of FOLDER be read? Not the home or what holds it, no Claude Code folder, not where the apps keep theirs
+_check_folder_ok() {
+  local folder="$1" h="$check_persons_home"
+  case "$h/" in "${folder%/}/"*) return 1 ;; esac
+  case "$folder/" in
+    "$h"/.claude*|"$h/Library/"|"$h/Library/Application Support/") return 1 ;;
+    "$h/Library/Application Support/Claude"*|"$h/Library/Application Support/cl_"*) return 1 ;;
+  esac
+}
+
+# check_allow_program PROGRAM: what PROGRAM needs to run and no more. A binary needs itself (and the links to it). A script
+# needs its interpreter too and its package's folder; that folder is refused (2) when _check_folder_ok says so.
 check_allow_program() {
-  [ -n "$1" ] && [ -e "$1" ] || return 0
-  check_allowed_programs+=("$1" "$(readlink -f "$1")")
+  local program="$1" target first words folder i
+  check_allowed_files=(); check_allowed_folders=()
+  [ -n "$program" ] && [ -e "$program" ] || return 0
+  case "$program" in /*) ;; *) program="$PWD/$program" ;; esac
+  _check_allow_path "$program"
+  target="$(readlink -f "$program")"
+  [ "$(head -c 2 "$target")" = '#!' ] || return 0
+  first="$(head -n 1 "$target")"
+  read -r -a words <<< "${first#\#!}"
+  if [ "${words[0]##*/}" = env ]; then
+    for ((i = 1; i < ${#words[@]}; i++)); do
+      case "${words[i]}" in -*|*=*) continue ;; esac
+      # beside the program first, as the PATH a chat gives its `claude` has it
+      if [ -e "$(dirname "$program")/${words[i]}" ]; then _check_allow_path "$(dirname "$program")/${words[i]}"; fi
+      break
+    done
+  else
+    _check_allow_path "${words[0]}"
+  fi
+  folder="$(cd "$(dirname "$target")" && pwd -P)"
+  if ! _check_folder_ok "$folder"; then
+    echo "refusing: $(_check_short "$program") is a script in $(_check_short "$folder"), and reading that folder would open the home or a Claude Code folder. Point QC_CLAUDE at a claude that is one program, or name the account with QC_CONFIG." >&2
+    return 2
+  fi
+  case "$folder" in "$check_persons_home"/*) check_allowed_folders+=("$folder") ;; esac
 }
 
 # check_prepare BIN: sets check_bin, check_env (VAR=value…) and check_sandbox (the command BIN runs under)
 check_prepare() {
-  local dir name home repo real tmp darwin_tmp v p n
-  dir="$(cd "$(dirname "$1")" && pwd -P)"; name="$(basename "$1")"; home="$dir/home/$name"
-  [ -d "$home" ] || { echo "refusing: check_home was not called for $name" >&2; return 2; }
-  repo="${dir%/build/checks}"
-  real="$(cd "$(eval "printf %s ~$(id -un)")" && pwd -P)"
+  local home repo darwin_tmp tmp v p n
+  check_named "$1" || return
+  home="$check_dir/home/$check_name"
+  [ -d "$home" ] || { echo "refusing: check_home was not called for $check_name" >&2; return 2; }
+  repo="${check_dir%/build/checks}"
   darwin_tmp="$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)"
-  tmp="$(DIRHELPER_USER_DIR_SUFFIX="$check_tmp_name" getconf DARWIN_USER_TEMP_DIR)"
-  check_bin="$dir/$name"
+  # The checks' temporary folder, made here: getconf is a restricted program, so DIRHELPER_USER_DIR_SUFFIX never reaches
+  # it. A program of ours only rewrites an inherited TMPDIR once it asks for its temporary folder; the rest never do.
+  tmp="$darwin_tmp/$check_tmp_name"
+  [ -d "$tmp" ] || mkdir -m 700 "$tmp"
+  [ ! -L "$tmp" ] && [ -O "$tmp" ] || { echo "refusing: the checks' temporary folder is not a folder of yours" >&2; return 2; }
+  [ "$(stat -f %Lp "$tmp")" = 700 ] || chmod 700 "$tmp" || return 2
+  check_bin="$check_dir/$check_name"
   check_env=(PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/zsh "USER=$(id -un)" "LOGNAME=$(id -un)" "LANG=${LANG:-en_US.UTF-8}"
-             "HOME=$home" "CFFIXED_USER_HOME=$home" "DIRHELPER_USER_DIR_SUFFIX=$check_tmp_name" "TMPDIR=$tmp")
+             "HOME=$home" "CFFIXED_USER_HOME=$home" "DIRHELPER_USER_DIR_SUFFIX=$check_tmp_name" "TMPDIR=$tmp/")
   for v in CI GITHUB_ACTIONS "${!QC_@}"; do
     case "$v" in QC_REAL_ACCOUNT|QC_COMPILE_ONLY) continue ;; esac
     [ -z "${!v+x}" ] || check_env+=("$v=${!v}")
   done
 
-  # reading and writing: none of the real home but the repository; then the exceptions, later rules winning
+  # /bin/ps is setuid, which a sandbox refuses to run unless it is told to run it outside. It is needed: the kit's waiting
+  # helper, which the panel suite runs, looks up its own parents with it (Vendor/cl_kit-<tag>/Auth/WaitingAsk.swift). Run
+  # so, ps still lets a suite see the person's other processes and their command lines (with -E, their environments).
   local profile='(version 1)
 (allow default)
-(deny file-read-data file-write*
+(deny file-read* file-write*
   (subpath (param "REAL_HOME"))
   (subpath (param "APP_TEMP"))
   (subpath "/Library/Managed Preferences")
   (subpath "/Library/Application Support/ClaudeCode"))
-(allow file-read-data file-write* (subpath (param "REPO")))
-(deny mach-lookup (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent"))
-(allow process-exec (literal "/bin/ps") (with no-sandbox))'          # setuid: a sandbox refuses it otherwise
-  local params=(-D "REAL_HOME=$real" -D "REPO=$repo" -D "APP_TEMP=$darwin_tmp/local.n-uf.cl-quick")
+(allow file-read* file-write* (subpath (param "REPO")))
+(deny mach-lookup
+  (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent")
+  (global-name "com.apple.SecurityServer") (global-name "com.apple.secd")
+  (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.agent"))
+(deny appleevent-send)
+(allow process-exec (literal "/bin/ps") (with no-sandbox))'
+  local params=(-D "REAL_HOME=$check_persons_home" -D "REPO=$repo" -D "APP_TEMP=$darwin_tmp/local.n-uf.cl-quick")
+  local reach=("$repo")          # everything let through: the folders on the way to each must be walkable
+  # later rules win: the allowed program's files, and its package's folder
   n=0
-  for p in ${check_allowed_programs[@]+"${check_allowed_programs[@]}"}; do
-    n=$((n + 1))
-    params+=(-D "PROGRAM$n=$p" -D "PROGRAM_DIR$n=$(dirname "$p")")
+  for p in ${check_allowed_files[@]+"${check_allowed_files[@]}"}; do
+    n=$((n + 1)); params+=(-D "FILE$n=$p"); reach+=("$p")
     profile="$profile
-(allow file-read-data (literal (param \"PROGRAM$n\")) (subpath (param \"PROGRAM_DIR$n\")))"
+(allow file-read* (literal (param \"FILE$n\")))"
+  done
+  n=0
+  for p in ${check_allowed_folders[@]+"${check_allowed_folders[@]}"}; do
+    n=$((n + 1)); params+=(-D "FOLDER$n=$p"); reach+=("$p")
+    profile="$profile
+(allow file-read* (subpath (param \"FOLDER$n\")))"
   done
   # pictures a suite draws where the person asked for them
   for v in QC_PNG_DIR QC_OVERLAY_PNG_DIR QC_WAITING_PNG_DIR; do
     [ -n "${!v:-}" ] || continue
     mkdir -p "${!v}"
-    params+=(-D "$v=$(cd "${!v}" && pwd -P)")
+    p="$(cd "${!v}" && pwd -P)"; params+=(-D "$v=$p"); reach+=("$p")
     profile="$profile
-(allow file-read-data file-write* (subpath (param \"$v\")))"
+(allow file-read* file-write* (subpath (param \"$v\")))"
+  done
+  # the folders in the home that lead to those: each may be looked up (that it is there), none listed
+  n=0
+  for p in "${reach[@]}"; do
+    while p="$(dirname "$p")"; [ "$p" != / ]; do
+      case "$p/" in "$check_persons_home"/*) ;; *) continue ;; esac
+      n=$((n + 1)); params+=(-D "UP$n=$p")
+      profile="$profile
+(allow file-read-metadata (literal (param \"UP$n\")))"
+    done
   done
   check_sandbox=(/usr/bin/sandbox-exec "${params[@]}" -p "$profile")
 }
