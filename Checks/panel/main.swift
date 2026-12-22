@@ -89,6 +89,12 @@ func spinUntil(_ ceiling: TimeInterval = 20, _ done: () -> Bool) -> Bool {
 func spinFor(_ what: String, _ ceiling: TimeInterval = 10, _ done: () -> Bool) {
     if !spinUntil(ceiling, done) { check("waited \(Int(ceiling)) s for \(what): it didn't come", false) }
 }
+/// The main queue's next turn: what was queued on it before this has run (a controller's look, a refresh, a start).
+func nextTurn(_ what: String) {
+    var turned = false
+    DispatchQueue.main.async { turned = true }
+    spinFor(what) { turned }
+}
 /// Pumps the run loop until `window` has made `turns` turns in a row without a resize or a changed frame (its deferred layout
 /// passes and fit() tries are over), for `ceiling` s at most. Counted in turns, not in seconds: a pass waiting in the main
 /// queue runs in the first turn that comes, however slow the machine. A window that never settles (a frame set and taken back
@@ -1493,11 +1499,7 @@ do {
     /// (QuickChat.startDictation), and on a slow machine that turn comes after a fixed spin: the start then landed in a
     /// later check, or never (the panel hidden meanwhile). The block queued here runs after it, so when it has run, the
     /// start has been sent or given up.
-    func started() {
-        var turned = false
-        DispatchQueue.main.async { turned = true }
-        spinFor("the main queue's turn after a press") { turned }
-    }
+    func started() { nextTurn("the main queue's turn after a press") }
     let neverToggled = { sent.allSatisfy { $0.0 != QCDictation.stop } && sent.filter { $0.0 == QCDictation.start }.allSatisfy { $0.1 is QCTextView } }
     defer { QCDictation.send = keep.send; QCDictation.handles = keep.handles; QCDictation.isOff = keep.isOff }
     let m = chat.model
@@ -4862,7 +4864,16 @@ func chatScrollChecks() {
         clip.scroll(to: NSPoint(x: 0, y: o)); sc.scrollView?.reflectScrolledClipView(clip)
     }
     func settle() { spin(0.15) }
-    func stream(_ s: String) { m.turns[m.turns.count - 1].answer += s; m.scrollTick += 1; settle() }
+    // SwiftUI calls the controller's tick in the update that lays the new text out, and the controller looks on the main
+    // queue's next turn. On a slow machine that update comes after any fixed wait: wait for the text to be laid out, then
+    // for the look. A layout that came after the look would leave no "new text" mark, and the check of it would be red.
+    func stream(_ s: String) {
+        let laid = sc.maxOffset()
+        m.turns[m.turns.count - 1].answer += s; m.scrollTick += 1
+        spinFor("the streamed text to be laid out") { sc.maxOffset() > laid }
+        nextTurn("the scroll controller's look at it")
+        settle()
+    }
     check("scroll: the chat's NSScrollView is found and the chat starts at the bottom, following",
           sc.scrollView != nil && sc.isAtBottom && sc.following && sc.atBottom && sc.maxOffset() > 200, "max \(sc.maxOffset()) offset \(sc.offset())")
     // at the bottom, new text follows
@@ -5665,7 +5676,10 @@ func chatBehaviourChecks() {
     m.turns[3].phase = .streaming
     user(scrollTo: 600); settle()
     check("behaviour: scrolled up in a streaming chat: no mark yet", !sc.newBelow && !sc.following)
-    m.turns[3].answer += "\n\n" + ChatScrollRig.lines(2, "streaming"); m.scrollTick += 1; settle()
+    let laid = sc.maxOffset()
+    m.turns[3].answer += "\n\n" + ChatScrollRig.lines(2, "streaming"); m.scrollTick += 1
+    spinFor("the streamed text to be laid out") { sc.maxOffset() > laid }         // (then the controller's look: see scroll's stream)
+    nextTurn("the scroll controller's look at it"); settle()
     check("behaviour: text arrives below: the mark shows", sc.newBelow)
     m.turns[3].phase = .done; m.turns[3].seconds = 2; m.scrollTick += 1; settle()
     check("behaviour: the answer finishes: the mark stays", sc.newBelow && !sc.atBottom)
