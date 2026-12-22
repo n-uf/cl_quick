@@ -39,6 +39,12 @@ All UI is built "the UI library way": first as an internal module inside this re
 
 - Build only through the heavy queue: `~/.claude/bin/heavy.sh -- ./build.sh --no-install` (`--clean` wipes `build/` and ignores
   the module stamps; a module whose sources, flags and imports are unchanged is not compiled again). Never plain `./build.sh`.
-- Suites: `/opt/projects/claude/scripts/quiet-suite.sh <worktree> <suite>` (panel, bars, menu, ...); each must print QUIET.
+- Suites: `scripts/quiet-suite.sh <suite>` (panel, bars, menu, ...; it runs the worktree it is in); each must print QUIET.
+  The wrapper guards sound only, from outside: it kills the suite's own binary (`build/checks/<suite>`; `checks` for run) if
+  the system sound server logs a play from it, and fails when its log reader was not delivering (`Checks/quietsuite.sh`
+  checks it). The suites guard themselves: every check binary links the alert-sound silencer (`Checks/silence/`); panel,
+  bars, instructions and service also run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a
+  screen, a key window or an active app). menu, signin and run have no such guard, and no guard stops a clipboard write: a
+  check passes its own pasteboard or writer.
   Checks never touch the screen, keyboard, clipboard or sound. `Checks/uiguard.sh` needs no compile.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.
