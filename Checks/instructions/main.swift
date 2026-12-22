@@ -13,6 +13,7 @@ import ClaudeAuth
 import SwiftUI
 import cl_ui
 
+CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/instructions.sh), before anything of the app
 Files.readOnly = true
 let app = NSApplication.shared
 CheckQuiet.start()          // nothing on any screen, never the keyboard, never active (Checks/quiet.swift)

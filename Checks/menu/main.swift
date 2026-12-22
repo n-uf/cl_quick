@@ -11,6 +11,7 @@ import Runs
 import cl_ui
 import quick_ui
 
+CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/menu.sh), before anything of the app
 Files.readOnly = true
 _ = NSApplication.shared
 /// The user's clipboard: this suite never reads or writes it, and the last check says so.

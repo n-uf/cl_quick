@@ -8,6 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
+. "$here/home.sh"                     # the suite's binary runs in a throwaway home, sample data only
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 build_modules "$out/modules-bars" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-bars")
@@ -16,6 +17,7 @@ build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/bars" "${sources[@]}" "$here/quiet.swift" "$here/bars/main.swift" "${link[@]}" \
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/bars" "${sources[@]}" "$here/quiet.swift" "$here/home.swift" "$here/homeapp.swift" "$here/bars/main.swift" "${link[@]}" \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
-"$out/bars"
+check_home "$out/bars"
+check_run "$out/bars"

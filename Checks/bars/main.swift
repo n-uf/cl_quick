@@ -20,6 +20,7 @@ import ProfileCore
 import SwiftUI
 import quick_ui
 
+CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/bars.sh), before anything of the app
 Files.readOnly = true
 let app = NSApplication.shared
 CheckQuiet.start()          // nothing on any screen, never the keyboard, never active (Checks/quiet.swift)

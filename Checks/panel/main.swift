@@ -22,6 +22,7 @@ import quick_ui
 import Network
 import WebKit
 
+CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/panel.sh), before anything of the app
 Files.readOnly = true
 setvbuf(stdout, nil, _IOLBF, 0)          // a FAIL line is on the log the moment it is printed, also when a later check traps
 let app = NSApplication.shared

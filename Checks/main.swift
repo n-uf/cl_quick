@@ -4,6 +4,7 @@ import ClaudeAuth
 import Foundation
 import Runs
 
+CheckHome.require()          // the throwaway home (Checks/run.sh), before anything of the app is used
 var passed = 0, failed = 0
 func check(_ name: String, _ ok: Bool, _ got: @autoclosure () -> Any = "") {
     if ok { passed += 1 } else { failed += 1; print("FAIL \(name)  got: \(got())") }
