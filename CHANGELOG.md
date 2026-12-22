@@ -4,6 +4,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Dictation no longer starts after you have stopped it.** When the Mac was busy, a quick second ⌘D or click, hiding the
+  chat, a new chat or letting go of a held ⌘D could still be followed by the microphone starting.
+
 - **The numbers refresh in the background, about every 13 minutes, so the icon stays out of amber.** Until now a read started
   only when you opened the menu (or a chat answered), so after half an hour without either the icon turned amber with old
   numbers even though reads work. While cl_quick runs, each signed-in profile whose numbers are 13 minutes old or more (or

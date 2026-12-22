@@ -1796,6 +1796,16 @@ do {
         chat.dictationWatch.entered(Notification(name: QCDictationWatch.enterName))
         check("⌘D: the enter notice turned the button on, though nobody clicked", m.dictation == .on)
         n = sent.count
+        // …and for good: a notice that turns the button on before that turn doesn't bring the lost start back
+        p.makeKey(); p.focusField(); spin(0.1)
+        n = sent.count
+        _ = cmdD(); p.onKeyLost()
+        chat.dictationStopped = .distantPast
+        chat.dictationWatch.entered(Notification(name: QCDictationWatch.enterName))
+        started()
+        check("mic: with the start held back, the keyboard lost and then an enter notice: the lost start stays given up",
+              m.dictation == .on && !sent.dropFirst(n).contains { $0.0 == QCDictation.start }, "\(m.dictation) \(steps(since: n))")
+        m.dictate(false)
         let noticed = cmdD()
         check("⌘D: with a dictation enter notice set stops it (the button was off), starts nothing",
               noticed && stopped(since: n, field: p.firstResponder as? QCTextView) && m.dictation == .off, steps(since: n))

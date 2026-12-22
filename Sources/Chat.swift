@@ -2496,7 +2496,6 @@ final class QuickChat {
     /// the same way (known by its enter notice or its input source; marked text alone may be an input method's composition,
     /// left alone). A start still waiting for its notice is cancelled the same way.
     private func dictateOff() {
-        dictationStart += 1          // a start still waiting for its turn of the run loop doesn't go ahead after this stop
         if let p = panel, model.dictation != .off || model.isDictationActive {
             QCDictation.end(for: p.firstResponder) { p.makeFirstResponder(nil); p.focusField() }
             dictationStopped = Date()           // an enter notice just after is the stopped Dictation's, not a new one
@@ -2525,8 +2524,7 @@ final class QuickChat {
         dictationStarted = .distantFuture          // nothing sent yet: an exit notice now is an earlier Dictation's
         setDictation(.starting)
         DispatchQueue.main.async { [weak self, weak p] in
-            // stopped meanwhile: a stop takes the number, and a keyboard lost turns the button off
-            guard let self, start == self.dictationStart, self.model.dictation != .off else { return }
+            guard let self, start == self.dictationStart else { return }          // stopped meanwhile (setDictation)
             guard let p, p.isVisible, p.isKeyWindow, let field = p.firstResponder as? QCTextView else { self.setDictation(.off); return }
             let started = QCDictation.begin(for: field)
             guard started else { self.model.dictationNote = QCDictation.failedWords; self.setDictation(.off); return }
@@ -2548,6 +2546,8 @@ final class QuickChat {
     private func setDictation(_ s: QuickChatModel.DictationState) {
         startTimer?.cancel(); startTimer = nil
         sourceTimer?.cancel(); sourceTimer = nil
+        // every way to off takes the number: a start still waiting for its turn never goes ahead after it
+        if s == .off { dictationStart += 1; dictationStarted = .distantPast }
         model.dictation = s
         guard s == .starting else { return }
         if model.dictationNote == QCDictation.timeoutWords { model.dictationNote = nil }
