@@ -730,7 +730,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
     if let r = listening("before the error") {
         r.fail(.other("boom"))
         check("fallback: an error ends the run (its words stay) and gives the voice to Dictation", r.stopped == 1 && !marked() && m.field == "before the error"
-                && voiceWords(m.voiceEngine) == "dictation(failed: boom)" && m.dictation == .off, "\(m.field.debugDescription) \(voiceWords(m.voiceEngine))")
+                && voiceWords(m.voiceEngine) == "dictation(failed: boom)" && m.dictation == .starting && sent.isEmpty, "\(m.field.debugDescription) \(voiceWords(m.voiceEngine))")
         waitDictationSent()
         check("fallback: and Dictation starts for the field, as the button's own start does", sent.count == 1 && sent[0].0 == QCDictation.start && sent[0].1 === tv && m.dictation == .starting, "\(sent.map { "\($0.0)" })")
         m.dictate(false)

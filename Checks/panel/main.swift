@@ -1761,6 +1761,34 @@ do {
         started()
         check("⌘D: ⌘⇧D, ⌥⌘D and ⌃⌘D are left alone", sent.count == n && m.dictation == .off, steps(since: n))
 
+        // The start waits for the main queue's next turn. On a busy main thread the person can be quicker than that
+        // turn: nothing runs between the presses here, which holds the start back without depending on the machine.
+        // Whatever they do then to stop it, the microphone must not start afterwards.
+        func heldBack(_ what: String, _ presses: () -> Void) {
+            p.makeKey(); p.focusField(); spin(0.1)
+            let n = sent.count
+            presses()
+            started()
+            check("mic: with the start held back, \(what): Dictation does not start, the button is off",
+                  !sent.dropFirst(n).contains { $0.0 == QCDictation.start } && m.dictation == .off && neverToggled(), "\(m.dictation) \(steps(since: n))")
+            m.dictate(false)
+        }
+        p.makeKey(); p.focusField(); spin(0.1)
+        n = sent.count
+        _ = cmdD()
+        check("mic: with the start held back, one press shows starting at once, nothing sent yet", m.dictation == .starting && sent.count == n, "\(m.dictation) \(steps(since: n))")
+        chat.dictationWatch.exited(Notification(name: QCDictationWatch.exitName))
+        check("mic: …an exit notice before it is sent is an earlier Dictation's", m.dictation == .starting)
+        started()
+        check("mic: …and it then starts, once", sent.dropFirst(n).map(\.0) == [QCDictation.start] && m.dictation == .starting, "\(m.dictation) \(steps(since: n))")
+        m.dictate(false)
+        heldBack("⌘D twice (or its repeat)") { _ = cmdD(); _ = cmdD() }
+        heldBack("the mic button twice") { m.dictate(m.dictation == .off); m.dictate(m.dictation == .off) }
+        heldBack("the panel hidden and opened again") { _ = cmdD(); chat.hide(); chat.open() }
+        heldBack("the keyboard gone and back") { _ = cmdD(); p.onKeyLost() }
+        heldBack("a new chat") { _ = cmdD(); m.newChat(keepField: true) }
+        p.makeKey(); p.focusField(); spin(0.1)
+
         // Dictation started with macOS's own shortcut (an enter notice, the button off): ⌘D stops it
         p.makeKey(); p.focusField(); spin(0.1)
         m.dictation = .off
