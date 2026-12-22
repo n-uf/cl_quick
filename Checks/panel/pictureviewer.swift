@@ -360,6 +360,12 @@ func imageViewerChecks() {
         ours.close(); theirs?.close(); standIn.close()
     }
     let windowsBefore = CheckQuiet.windows()
+    // The windows these checks make themselves. A window closed and let go may still be in NSApp.windows: the system holds
+    // it as long as it likes (macOS 26 on CI kept the press window, macOS 27 doesn't). Each is kept here, so every
+    // machine sees the same, and is left out of "no window was made" as that very object, never its class: a window of
+    // any class that the viewer makes is still named.
+    var ours: [NSWindow] = []
+    func madeByViewer() -> [String] { CheckQuiet.windowsMade(since: windowsBefore + ours) }
     let defaultsBefore = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
     var handed: [QCImage] = []
     /// What a thumbnail hands the viewer for a picture drawn on, as the checks' own attachment: the pictures that come back.
@@ -418,6 +424,7 @@ func imageViewerChecks() {
             let copy = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: panel.frame.width, height: panel.frame.height),
                                        styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
             copy.isReleasedWhenClosed = false
+            ours.append(copy)
             copy.titleVisibility = .hidden
             copy.titlebarAppearsTransparent = true
             copy.contentView = QuickChatHostingView(rootView: QuickChatRoot(model: m))
@@ -484,8 +491,8 @@ func imageViewerChecks() {
                                NSPoint(x: 6, y: fh - 6), NSPoint(x: fw - 6, y: fh - 6), NSPoint(x: 6, y: 6), NSPoint(x: fw - 6, y: 6)]
             check("viewer (resize): the lightbox is a view inside the panel, not a window over its resize zones; the panel's style (titled, resizable), level and movability are as closed",
                   o.window === panel && CheckQuiet.windowsMade(since: childrenClosed, in: panel.childWindows ?? []).isEmpty && panel.styleMask == styleClosed && panel.styleMask.contains(.resizable) && panel.styleMask.contains(.titled)
-                  && panel.level == levelClosed && panel.isMovable == movableClosed && !panel.ignoresMouseEvents && CheckQuiet.windowsMade(since: windowsBefore).isEmpty,
-                  "\(panel.styleMask) \(styleClosed) \(panel.level.rawValue) \(levelClosed.rawValue) \(panel.isMovable) \(movableClosed), made \(CheckQuiet.windowsMade(since: windowsBefore)), attached to the panel \(CheckQuiet.windowsMade(since: childrenClosed, in: panel.childWindows ?? []))")
+                  && panel.level == levelClosed && panel.isMovable == movableClosed && !panel.ignoresMouseEvents && madeByViewer().isEmpty,
+                  "\(panel.styleMask) \(styleClosed) \(panel.level.rawValue) \(levelClosed.rawValue) \(panel.isMovable) \(movableClosed), made \(madeByViewer()), attached to the panel \(CheckQuiet.windowsMade(since: childrenClosed, in: panel.childWindows ?? []))")
             check("viewer (resize): the frame view's hit test at every edge and corner point (top, bottom, both sides, the four corners) is nothing of the lightbox, as in the chat: the press is the window's to resize with",
                   windowZones.allSatisfy { p in QCDragView.hit(at: p, in: panel).map { $0 !== o && !$0.isDescendant(of: o) } ?? true },
                   "\(windowZones.map { p in QCDragView.hit(at: p, in: panel).map { String(describing: type(of: $0)) } ?? "nil" })")
@@ -640,6 +647,7 @@ func imageViewerChecks() {
                 let fw = NSPanel(contentRect: NSRect(x: panel.frame.minX, y: panel.frame.maxY, width: 40, height: 20),
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
                 fw.isReleasedWhenClosed = false
+                ours.append(fw)
                 fw.alphaValue = 0
                 let fh = QCFloatHost(rootView: AnyView(Color.clear))
                 fw.contentView = fh
@@ -667,6 +675,7 @@ func imageViewerChecks() {
                 // a window that closes while held takes its entry with it
                 let tw = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
                 tw.isReleasedWhenClosed = false
+                ours.append(tw)
                 let holder = NSObject()
                 QCCursorRects.hold(tw, by: holder)
                 let heldBefore = QCCursorRects.count(tw)
@@ -679,7 +688,14 @@ func imageViewerChecks() {
         v.close(); spin(0.2)
         check("viewer (pointer): closed, the chat's cursor rectangles are back on and its pointers its own again",
               panel.areCursorRectsEnabled && !QCImageViewer.shared.covers(host))
-        check("viewer (press): the press window is gone again", CheckQuiet.windowsMade(since: windowsBefore).isEmpty, "made \(CheckQuiet.windowsMade(since: windowsBefore))")
+        check("viewer (press): no window was made by all that (the checks' own apart)", madeByViewer().isEmpty, "made \(madeByViewer())")
+        // …and the leaving out is by object: another window of one of those classes, not listed, is named
+        let another = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
+        another.isReleasedWhenClosed = false
+        let named = madeByViewer()
+        check("viewer (windows): a window of the same class as one of the checks' own is still named", named.count == 1 && named[0].hasSuffix("OffscreenWindow"), "\(named)")
+        another.close()
+        ours.append(another)
         m.images = []; m.newChat(); spinQuiet(panel)
         check("viewer (slot): the slot is found from the hosting view's last subviews: one of them or in one",
               slot.superview === host || slot.superview?.superview === host, "\(String(describing: slot.superview.map { type(of: $0) }))")
@@ -1063,8 +1079,8 @@ func imageViewerChecks() {
     v.overlay?.frame = NSRect(origin: .zero, size: panelSize)          // the chat at its first size
     if let o = v.overlay {
         check("viewer: the lightbox is a view inside the chat panel, not a window of its own",
-              o.superview === slot && slot.isDescendant(of: host) && o.window === panel && CheckQuiet.windowsMade(since: windowsBefore).isEmpty,
-              "made \(CheckQuiet.windowsMade(since: windowsBefore))")
+              o.superview === slot && slot.isDescendant(of: host) && o.window === panel && madeByViewer().isEmpty,
+              "made \(madeByViewer())")
         check("viewer: …it covers the panel's whole content", o.frame == NSRect(origin: .zero, size: panelSize) && o.autoresizingMask == [.width, .height])
         check("viewer: …it is clear: no dim, no backing (the strip and the surface's corners are the desktop's)", o.layer?.backgroundColor == nil && QCLightboxState.shared.up)
         check("viewer: …and takes the keyboard from the field while it is up", panel.firstResponder === o)
@@ -1528,7 +1544,7 @@ func imageViewerChecks() {
     let changedKeys = Set((defaultsBefore.allKeys + defaultsAfter.allKeys).compactMap { $0 as? String })
         .filter { !((defaultsBefore[$0] as? NSObject)?.isEqual(defaultsAfter[$0]) ?? false) }.sorted()
     check("viewer: nothing of it was written (the user defaults are as they were)", defaultsAfter.isEqual(defaultsBefore), "changed: \(changedKeys)")
-    check("viewer: …and no window was made", CheckQuiet.windowsMade(since: windowsBefore).isEmpty, "made \(CheckQuiet.windowsMade(since: windowsBefore))")
+    check("viewer: …and no window was made", madeByViewer().isEmpty, "made \(madeByViewer())")
 
     // the keyboard stays with the lightbox: nothing behind the dim gets it (in the chat, where ⌘F and the rest are live)
     m.newChat(); m.turns = [oneTurn()]; spin(0.5)
