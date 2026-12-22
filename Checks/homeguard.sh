@@ -26,6 +26,12 @@ status=0
 home_lint "$here" || status=1
 home_lint_selftest "$out/home-lint-probe" || status=1
 
+# the checks' own temporary folder, outside the repository: the probe trees below stand there
+checks_tmp="$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)/clq-checks"
+mkdir -p -m 700 "$checks_tmp"
+ok() { echo "PASS $1"; }
+no() { echo "FAIL $1"; status=1; }
+
 check_home "$out/homeguard"
 if [ -n "${QC_COMPILE_ONLY:-}" ]; then echo "homeguard: compiled, NOT RUN (QC_COMPILE_ONLY)"; exit 75; fi
 
@@ -49,8 +55,61 @@ refuses "CFFIXED_USER_HOME is the real home" with "CFFIXED_USER_HOME=$theirs"
 refuses "both are another folder than its own throwaway home" with "HOME=$out/home/homeguard-other" "CFFIXED_USER_HOME=$out/home/homeguard-other"
 refuses "a named account does not open a suite that takes none" with "HOME=$theirs" "QC_REAL_ACCOUNT=$theirs/.claude-sample"
 refuses "the temporary folder is the person's own" with "DIRHELPER_USER_DIR_SUFFIX="
+refuses "TMPDIR is the person's own temporary folder" with "TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)"
 refuses "no sandbox" /usr/bin/env -i "${check_env[@]}" "$check_bin"
 rmdir "$out/home/homeguard-other"
+
+# ── a program kept under the home (ask.sh, real.sh: `claude`): it runs, and nothing beside it can be read ──
+# A stand-in home of our own, outside the repository, takes the person's place in the sandbox.
+probe="$checks_tmp/allow-probe"
+rm -rf "$probe"
+h="$probe/home"
+mkdir -p "$h/.local/bin" "$h/.local/share/claude/versions" "$h/.claude/local" "$h/.nvm/v/bin" "$h/.nvm/v/lib/node_modules/pkg"
+program() { cp "$1" "$2"; codesign -f -s - "$2" 2> /dev/null; }       # program FROM TO: a stand-in binary
+program /bin/echo "$h/.local/share/claude/versions/1.0"
+ln -s ../share/claude/versions/1.0 "$h/.local/bin/claude"
+program /bin/echo "$h/.claude/local/claude"
+program /bin/echo "$h/claude"
+program /bin/cat "$h/.nvm/v/bin/node"
+printf '#!/usr/bin/env node\n' > "$h/.nvm/v/lib/node_modules/pkg/cli.js"; chmod +x "$h/.nvm/v/lib/node_modules/pkg/cli.js"
+ln -s ../lib/node_modules/pkg/cli.js "$h/.nvm/v/bin/claude"
+secrets=("$h/secret" "$h/.claude/secret" "$h/.claude/local/secret" "$h/.local/share/claude/versions/secret" "$h/.nvm/v/secret" "$h/.nvm/v/lib/secret")
+for s in "${secrets[@]}"; do echo sample > "$s"; done
+
+closed() { # under check_sandbox: no secret is read, sized or listed
+  local s
+  for s in "${secrets[@]}"; do
+    if "${check_sandbox[@]}" /bin/cat "$s" > /dev/null 2>&1; then echo "read ${s#"$h"/}"; return 1; fi
+    if "${check_sandbox[@]}" /usr/bin/stat -f %z "$s" > /dev/null 2>&1; then echo "sized ${s#"$h"/}"; return 1; fi
+  done
+  if "${check_sandbox[@]}" /bin/ls "$h/.claude" > /dev/null 2>&1; then echo "listed .claude"; return 1; fi
+}
+allowed() { # allowed NAME PROGRAM
+  local rc=0 said
+  said="$( (
+    check_persons_home="$h"
+    check_allow_program "$2" || exit 3
+    check_prepare "$out/homeguard" || exit 4
+    "${check_sandbox[@]}" /usr/bin/env "PATH=$(dirname "$2"):/usr/bin:/bin" "$2" > /dev/null || { echo "it didn't run"; exit 5; }
+    closed || exit 6
+  ) 2>&1 )" || rc=$?
+  if [ "$rc" = 0 ]; then ok "allowed program: $1 runs, nothing beside it is read"; else no "allowed program: $1 (ended $rc: $(sed "s|$probe|<probe>|g" <<<"$said" | tail -2))"; fi
+}
+refused_program() { # refused_program NAME PROGRAM
+  local rc=0 said
+  said="$( (check_persons_home="$h"; check_allow_program "$2") 2>&1 )" || rc=$?
+  if [ "$rc" = 2 ] && grep -q '^refusing' <<<"$said"; then ok "allowed program: $1 is refused"; else no "allowed program: $1 was not refused (ended $rc)"; fi
+}
+allowed "a binary behind a link into a versions folder" "$h/.local/bin/claude"
+allowed "a binary in ~/.claude/local" "$h/.claude/local/claude"
+allowed "a binary in the home itself" "$h/claude"
+allowed "a node script with its node, from a package folder" "$h/.nvm/v/bin/claude"
+rm "$h/.claude/local/claude" "$h/claude"
+printf '#!/bin/sh\nexit 0\n' > "$h/.claude/local/claude"; printf '#!/bin/sh\nexit 0\n' > "$h/claude"
+chmod +x "$h/.claude/local/claude" "$h/claude"
+refused_program "a script in ~/.claude/local" "$h/.claude/local/claude"
+refused_program "a script in the home itself" "$h/claude"
+rm -rf "$probe"
 
 # the right start, on a sample profile with its sample Claude Code folder
 support="$CHECK_HOME/Library/Application Support/cl_quick"

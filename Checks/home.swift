@@ -56,6 +56,10 @@ enum CheckHome {
                               ("the home Foundation resolves", NSHomeDirectory())] where value.isEmpty || resolved(value) != home {
             return "\(name) isn't this suite's throwaway home"
         }
+        // TMPDIR first, as it was handed over: asking Foundation for the temporary folder rewrites it in this process, and a
+        // program that never asks (a shell, a stand-in) keeps what it was given
+        let given = variable("TMPDIR")
+        guard !given.isEmpty, resolved(given).hasSuffix("/T/" + temporaryName) else { return "TMPDIR isn't the checks' own temporary folder" }
         guard resolved(NSTemporaryDirectory()).hasSuffix("/T/" + temporaryName) else { return "the temporary folder isn't the checks' own" }
         // the sandbox: the person's home can't even be listed (nothing of it is read)
         if let theirs = personsHome, let listing = opendir(theirs) {

@@ -43,6 +43,7 @@ for (name, url) in [("profiles.json", Files.profiles), ("settings.json", Files.s
 print("the checks' own temporary folder:")
 let temporary = NSTemporaryDirectory()
 check("NSTemporaryDirectory() is the checks' own", standard(temporary).hasSuffix("/T/" + CheckHome.temporaryName))
+check("TMPDIR is that same folder", CheckHome.resolved(CheckHome.variable("TMPDIR")) == CheckHome.resolved(temporary))
 for (name, path) in [("FileManager.temporaryDirectory", FileManager.default.temporaryDirectory.path),
                      ("screenshots", QCScreenshot.parent.path), ("page preview rules", QCHTMLPreview.rulesParent.path)] {
     check("\(name) is in the checks' temporary folder", CheckHome.inside(path, temporary))
@@ -62,7 +63,27 @@ if ProcessInfo.processInfo.environment["QC_HOMEGUARD_LOAD"] != nil {
     check("another app's preferences can't be read",
           UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys") == nil
           && UserDefaults(suiteName: "com.apple.Terminal")?.dictionary(forKey: "Window Settings") == nil)
+    // nor a name, size or date in it (a binary built under ~/Library would have to see that folder's own)
+    if !CheckHome.inside(CheckHome.home ?? "", theirs + "/Library") {
+        var seen = stat()
+        check("nothing in it can be looked up either", lstat(theirs + "/Library", &seen) != 0 && errno == EPERM)
+    }
     print("  getpwuid's home, the Trash and other apps' preferences: denied")
+
+    // the Keychain's services and other apps: nothing can be asked of them (a look-up is all this does; nothing is sent)
+    let anywhere = UnsafeMutableRawPointer(bitPattern: -2)          // RTLD_DEFAULT
+    typealias LookUp = @convention(c) (mach_port_t, UnsafePointer<CChar>, UnsafeMutablePointer<mach_port_t>) -> kern_return_t
+    typealias Denied = @convention(c) (pid_t, UnsafePointer<CChar>, Int32) -> Int32
+    let lookUp = dlsym(anywhere, "bootstrap_look_up").map { unsafeBitCast($0, to: LookUp.self) }
+    let bootstrap = dlsym(anywhere, "bootstrap_port")?.load(as: mach_port_t.self)
+    for service in ["com.apple.SecurityServer", "com.apple.secd", "com.apple.securityd.xpc", "com.apple.security.agent"] {
+        var port: mach_port_t = 0
+        let said = lookUp.flatMap { l in bootstrap.map { l($0, service, &port) } }
+        check("\(service) can't be reached", said == 1100)          // BOOTSTRAP_NOT_PRIVILEGED
+    }
+    let denied = dlsym(anywhere, "sandbox_check").map { unsafeBitCast($0, to: Denied.self) }
+    check("no Apple event can be sent", denied?(getpid(), "appleevent-send", 0) == 1)
+    print("  the Keychain's services and Apple events: denied")
 
     print("the store, on the sample files the script wrote:")
     check("profiles.json is the sample one", ProfileStore.shared.profiles.map(\.name) == ["Sample Person"])
