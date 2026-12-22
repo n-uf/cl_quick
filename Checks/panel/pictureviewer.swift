@@ -341,6 +341,7 @@ func imageViewerChecks() {
     // out. (Neither is ever shown.)
     autoreleasepool {
         final class StandInWindow: NSWindow {}
+        final class StandInTextInput: NSWindow {}          // for the system's class where that isn't loaded
         let had = CheckQuiet.windows()
         func made(_ type: NSWindow.Type) -> NSWindow {
             let w = type.init(contentRect: NSRect(x: -30000, y: -30000, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
@@ -351,7 +352,12 @@ func imageViewerChecks() {
         let named = CheckQuiet.windowsMade(since: had)
         check("viewer (windows): a new window of ours is named, one of the system's text input is left out",
               theirs.map { NSApp.windows.contains($0) } ?? true && named.count == 1 && named[0].hasSuffix("StandInWindow"), "\(named), text input's made: \(theirs != nil)")
-        ours.close(); theirs?.close()
+        // the same with a stand-in for the text input's class, so the leaving out is seen whether or not that is loaded
+        let standIn = made(StandInTextInput.self), name = NSStringFromClass(StandInTextInput.self)
+        let all = CheckQuiet.windowsMade(since: had), left = CheckQuiet.windowsMade(since: had, leavingOut: name)
+        check("viewer (windows): a window of the class left out is not counted, every other is",
+              NSApp.windows.contains(standIn) && all.contains(name) && !left.contains(name) && left.contains { $0.hasSuffix("StandInWindow") }, "\(all), leaving out \(name): \(left)")
+        ours.close(); theirs?.close(); standIn.close()
     }
     let windowsBefore = CheckQuiet.windows()
     let defaultsBefore = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
@@ -479,7 +485,7 @@ func imageViewerChecks() {
             check("viewer (resize): the lightbox is a view inside the panel, not a window over its resize zones; the panel's style (titled, resizable), level and movability are as closed",
                   o.window === panel && CheckQuiet.windowsMade(since: childrenClosed, in: panel.childWindows ?? []).isEmpty && panel.styleMask == styleClosed && panel.styleMask.contains(.resizable) && panel.styleMask.contains(.titled)
                   && panel.level == levelClosed && panel.isMovable == movableClosed && !panel.ignoresMouseEvents && CheckQuiet.windowsMade(since: windowsBefore).isEmpty,
-                  "\(panel.styleMask) \(styleClosed) \(panel.level.rawValue) \(levelClosed.rawValue) \(panel.isMovable) \(movableClosed), made \(CheckQuiet.windowsMade(since: windowsBefore))")
+                  "\(panel.styleMask) \(styleClosed) \(panel.level.rawValue) \(levelClosed.rawValue) \(panel.isMovable) \(movableClosed), made \(CheckQuiet.windowsMade(since: windowsBefore)), attached to the panel \(CheckQuiet.windowsMade(since: childrenClosed, in: panel.childWindows ?? []))")
             check("viewer (resize): the frame view's hit test at every edge and corner point (top, bottom, both sides, the four corners) is nothing of the lightbox, as in the chat: the press is the window's to resize with",
                   windowZones.allSatisfy { p in QCDragView.hit(at: p, in: panel).map { $0 !== o && !$0.isDescendant(of: o) } ?? true },
                   "\(windowZones.map { p in QCDragView.hit(at: p, in: panel).map { String(describing: type(of: $0)) } ?? "nil" })")
