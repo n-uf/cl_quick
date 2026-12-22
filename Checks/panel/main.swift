@@ -5054,7 +5054,9 @@ func chatHandleChecks() {
     let clip = sv.contentView
     let ids = m.turns.map(\.id)
     func user(scrollTo o: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: o)); sv.reflectScrolledClipView(clip) }
-    func settle() { spin(0.15) }
+    // what the handles show is worked out on the main queue's next turn after the view moves (QCChatScroll.scheduleRefresh),
+    // which on a slow machine comes after any fixed wait: wait for that turn, then let it draw
+    func settle() { nextTurn("the handles' refresh"); spin(0.15) }
     func win(_ r: CGRect) -> NSRect {      // a SwiftUI global frame (top-left) as a window rect
         let a = cv.convert(NSPoint(x: r.minX, y: cv.isFlipped ? r.minY : cv.bounds.height - r.minY), to: nil)
         let b = cv.convert(NSPoint(x: r.maxX, y: cv.isFlipped ? r.maxY : cv.bounds.height - r.maxY), to: nil)
@@ -5296,7 +5298,7 @@ func chatShortAnswerChecks() {
     let clip = sv.contentView
     let ids = m.turns.map(\.id)
     func user(scrollTo o: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: o)); sv.reflectScrolledClipView(clip) }
-    func settle() { spin(0.2) }
+    func settle() { nextTurn("the handles' refresh"); spin(0.2) }          // (as in the handles' checks above)
     guard let end2 = sc.bottom(ofFooter: ids[1]), let top2 = sc.top(ofAnswer: ids[1]) else { check("short: the footer and answer anchors are found", false); return }
     check("short: the second answer is shorter than the view", end2 - top2 < clip.bounds.height, "\(end2 - top2) vs \(clip.bounds.height)")
     user(scrollTo: end2 - 10 - clip.bounds.height); settle()     // the view's bottom edge 10 pt above the footer's end: half the footer in view
