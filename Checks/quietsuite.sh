@@ -18,6 +18,12 @@ cp "$repo/scripts/quiet-suite.sh" "$wt/scripts/"
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
+# Anything this script itself writes to its error output is a fault of its own (a mistyped command once left a stand-in
+# empty, and its check proved nothing): kept aside, then shown and counted at the end. What the wrapper says is captured
+# with each run and is not this.
+errs="$repo/build/checks/quietsuite.errors"
+exec 3>&2 2> "$errs"
+trap 'cat "$errs" >&3' EXIT          # an early end still shows them
 
 # the stand-ins: `logger` appends its line to the channel, `log stream` prints what appears there
 cat > "$work/bin/log" <<'EOF'
@@ -101,7 +107,7 @@ own="$(cd build/checks && pwd -P)/boxed"
 pid=0; for n in $(seq 100); do pid="$(pgrep -f "^$own\$")" && break; sleep 0.1; done
 say "$pid" boxed
 wait "$job"; echo "boxed binary ended with $?"'
-printf'#!/usr/bin/env bash\ntouch "$QS_WORK/ran"\n' > "$wt/Checks/nobinary.sh"
+printf '#!/usr/bin/env bash\ntouch "$QS_WORK/ran"\n' > "$wt/Checks/nobinary.sh"
 chmod +x "$work/bin/log" "$work/bin/logger" "$wt"/Checks/*.sh
 
 # another reader of the same kind, not the wrapper's: it has to live through every run
@@ -250,5 +256,8 @@ kill -0 "$bystander" 2>/dev/null && pass "another log stand-in lived through eve
 kill "$bystander" 2>/dev/null; wait "$bystander" 2>/dev/null
 
 rm -rf "$work"
+exec 2>&3; trap - EXIT
+if [ -s "$errs" ]; then fail "the script's own errors: $(head -5 "$errs")"; else pass "the script itself reported no error"; fi
+rm -f "$errs"
 [ "$fails" = 0 ] && echo "quiet-suite checks: passed" || echo "quiet-suite checks: $fails failed"
 [ "$fails" = 0 ]
