@@ -1,29 +1,33 @@
 #!/usr/bin/env bash
 # The real-claude check of cl_kit's short ask (ClaudeAsk), the one cl_quick's usage refresher and sign-in word run: the
-# installed `claude`, asked `initialize` and `get_usage` only (never a model message), first in a fresh throwaway folder
-# under $TMPDIR (not signed in: no account, a clean stop), then once in the profile's own folder: ~/.claude-work when it
-# is there and signed in, else ~/.claude (never a standby account's folder, never another). It prints pass or fail, how
-# each ask ended and the stop step that ended `claude`; an address shows only as "<address>". Its work folders are under
-# $TMPDIR and removed after. Never the Keychain (Claude Code reads its own sign-in as it always does).
-#   Checks/ask.sh
+# installed `claude`, asked `initialize` and `get_usage` only (never a model message), in a fresh throwaway folder under
+# $TMPDIR (not signed in: no account, a clean stop) and, only for a folder you name, once more in that folder. It never
+# looks for an account of its own. It prints pass or fail, how each ask ended and the stop step that ended `claude`; an
+# address shows only as "<address>". Its work folders are under $TMPDIR and removed after. Never the Keychain (Claude
+# Code reads its own sign-in as it always does).
+#   Checks/ask.sh                          the throwaway folder only, in a throwaway home (Checks/home.sh)
+#   QC_CONFIG=~/.claude-x Checks/ask.sh    that folder too: your real account, with your real home
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
+. "$here/home.sh"
 . "$repo/scripts/modules.sh"
 build_modules "$out/modules-ask" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-ask")
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/ask" "$repo/Sources/ClaudeFinder.swift" "$repo/Sources/ClaudeLimits.swift" "$here/ask/main.swift" "${link[@]}"
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/ask" "$repo/Sources/ClaudeFinder.swift" "$repo/Sources/ClaudeLimits.swift" "$here/home.swift" "$here/ask/main.swift" "${link[@]}"
 
-# signed in: the folder's record names an account (only that key is looked for; nothing of it is printed)
-signed_in() { [ -f "$1" ] && grep -q '"oauthAccount"' "$1"; }
-profile=""
-if [ -d "$HOME/.claude-work" ] && signed_in "$HOME/.claude-work/.claude.json"; then profile="$HOME/.claude-work"
-elif [ -d "$HOME/.claude" ] && signed_in "$HOME/.claude.json"; then profile="$HOME/.claude"; fi
+claude="${QC_CLAUDE:-$(command -v claude || true)}"       # found here: the throwaway home has none of the person's places
 work="$(mktemp -d "${TMPDIR:-/tmp}/cl_quick-ask.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-QC_ASK_WORK="$work" QC_ASK_PROFILE="$profile" "$out/ask"
+check_home "$out/ask"
+if [ -n "${QC_CONFIG:-}" ]; then
+  check_run_named_account "$QC_CONFIG" "$out/ask" QC_CLAUDE="$claude" QC_ASK_WORK="$work" QC_ASK_PROFILE="$QC_CONFIG"
+else
+  check_allow_program "$claude"
+  check_run "$out/ask" QC_CLAUDE="$claude" QC_ASK_WORK="$work"
+fi

@@ -9,6 +9,8 @@ import Darwin
 import Foundation
 import Runs
 
+CheckHome.require(namedAccount: true)          // a throwaway home, or the folder the person named (Checks/ask.sh)
+
 let env = ProcessInfo.processInfo.environment
 let work = env["QC_ASK_WORK"] ?? NSTemporaryDirectory()
 let profile = env["QC_ASK_PROFILE"] ?? ""
@@ -64,7 +66,8 @@ func stopStep(_ status: Int32, after: TimeInterval) -> (words: String, clean: Bo
 
 /// One ask on `config` (nil: the default folder) in a work folder of its own; `wantAccount`: an account must come.
 func run(_ name: String, config: String?, wantAccount: Bool) {
-    guard let claude = ClaudeFinder.find()?.path else { say("FAIL \(name): no claude found"); failures += 1; return }
+    let given = env["QC_CLAUDE"].flatMap { ClaudeFinder.isExecutable($0) ? $0 : nil }      // ask.sh looks it up outside
+    guard let claude = given ?? ClaudeFinder.find()?.path else { say("FAIL \(name): no claude found"); failures += 1; return }
     let folder = (work as NSString).appendingPathComponent("ask-\(name)-\(UUID().uuidString.prefix(8))")
     try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: folder) }
@@ -123,7 +126,7 @@ try? FileManager.default.createDirectory(atPath: throwaway, withIntermediateDire
 run("throwaway", config: throwaway, wantAccount: false)
 try? FileManager.default.removeItem(atPath: throwaway)
 if profile.isEmpty {
-    say("note: no signed-in profile folder given (QC_ASK_PROFILE): its run skipped")
+    say("note: no signed-in profile folder named (QC_CONFIG=~/.claude-x Checks/ask.sh): its run skipped")
 } else {
     let home = NSHomeDirectory()
     let isDefault = (profile as NSString).standardizingPath == (home as NSString).appendingPathComponent(".claude")
