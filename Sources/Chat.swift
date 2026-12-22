@@ -2745,6 +2745,8 @@ final class QuickChat {
     let dictationWatch = QCDictationWatch(listen: !QCQuiet.on)
     static var exitGrace: TimeInterval = 0.5
     private var dictationStarted = Date.distantPast
+    /// A start is waiting for its turn of the run loop: nothing has been sent yet.
+    var dictationUnsent: Bool { dictationStarted == .distantFuture }
     /// Which start of macOS's Dictation may still go ahead: each start and each stop bumps it.
     private var dictationStart = 0
     var dictationStopped = Date.distantPast

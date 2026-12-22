@@ -155,8 +155,10 @@ extension QuickChat {
         let dictation = model.voiceEngine.map { !$0.isTranscriber } == true
         hold.phase = .ending
         hold.timer?(); hold.timer = nil
-        // Dictation has no flush of its own: it listens a moment longer, so the words said just before the release land
-        if Self.holdSettle > 0, model.dictation != .off, dictation {
+        // Dictation has no flush of its own: it listens a moment longer, so the words said just before the release land.
+        // Not when nothing has been sent yet (a start waiting for its turn, an engine still being chosen): the wait runs
+        // the run loop, and Dictation would start after the key was let go
+        if Self.holdSettle > 0, model.dictation != .off, dictation, !dictationUnsent, !voiceBusy {
             let end = Date().addingTimeInterval(Self.holdSettle)
             while Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         }
