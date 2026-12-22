@@ -1497,7 +1497,6 @@ do {
         var turned = false
         DispatchQueue.main.async { turned = true }
         spinFor("the main queue's turn after a press") { turned }
-        spin(0.1)
     }
     let neverToggled = { sent.allSatisfy { $0.0 != QCDictation.stop } && sent.filter { $0.0 == QCDictation.start }.allSatisfy { $0.1 is QCTextView } }
     defer { QCDictation.send = keep.send; QCDictation.handles = keep.handles; QCDictation.isOff = keep.isOff }
@@ -1630,7 +1629,7 @@ do {
         QuickChat.startTimeout = 0.2
         m.dictate(true); started()
         check("mic: before the timeout it is still starting, no line", m.dictation == .starting && m.dictationNote == nil)
-        spin(0.3)
+        spinFor("the start's timeout", 4) { m.dictation != .starting }
         check("mic: no enter notice in time: off, and \"Dictation didn't start.\"", m.dictation == .off && m.dictationNote == "Dictation didn't start.", "\(m.dictationNote ?? "nil")")
         chat.dictationWatch.entered(enter)
         check("mic: a late enter notice turns it on and takes the line away", m.dictation == .on && m.dictationNote == nil)
@@ -1671,7 +1670,7 @@ do {
         m.dictate(true); started()
         QCDictation.inputSource = { _ in QCDictation.sourceID }
         check("mic: starting stays starting until the look", m.dictation == .starting)
-        spin(QuickChat.sourceLook + 0.2)
+        spinFor("the look at the input source", 2) { m.dictation != .starting }          // under the 3 s timeout, which looks too
         check("mic: the input source turning Dictation's (no enter notice) turns starting on, no line", m.dictation == .on && m.dictationNote == nil)
         QCDictation.inputSource = wasSource
         chat.dictationWatch.exited(exit)
@@ -1679,12 +1678,12 @@ do {
         QuickChat.sourceLook = 5; QuickChat.startTimeout = 0.3
         m.dictate(true); started()
         QCDictation.inputSource = { _ in QCDictation.sourceID }
-        spin(0.4)
+        spinFor("the timeout's own look at the input source", 4) { m.dictation != .starting }          // under the 5 s look
         check("mic: at the timeout, Dictation's input source means on, not \"didn't start\"", m.dictation == .on && m.dictationNote == nil)
         QCDictation.inputSource = wasSource
         chat.dictationWatch.exited(exit)
         m.dictate(true); started()
-        spin(0.4)
+        spinFor("the start's timeout with another input source", 4) { m.dictation != .starting }
         check("mic: at the timeout with another input source it still says it didn't start", m.dictation == .off && m.dictationNote == QCDictation.timeoutWords)
         m.dictationNote = nil
         QuickChat.sourceLook = wasLook
