@@ -77,13 +77,14 @@ enum CheckQuiet {
     /// private TextInputUIMacHelper, when a text view takes the keyboard). It is none of ours, so a check that no window was
     /// made leaves out windows of exactly that class. Every other window counts.
     static let textInputWindow = "TUINSWindow"
-    static func windows(_ list: [NSWindow] = NSApp.windows) -> [NSWindow] {
-        list.filter { NSStringFromClass(type(of: $0)) != textInputWindow }
+    static func windows(_ list: [NSWindow] = NSApp.windows, leavingOut: String = textInputWindow) -> [NSWindow] {
+        list.filter { NSStringFromClass(type(of: $0)) != leavingOut }
     }
     /// The classes of the windows there now that weren't in `before`. The caller holds `before` (so none of its windows'
-    /// addresses is taken by a new one).
-    static func windowsMade(since before: [NSWindow], in list: [NSWindow] = NSApp.windows) -> [String] {
-        windows(list).filter { w in !before.contains { $0 === w } }.map { NSStringFromClass(type(of: $0)) }
+    /// addresses is taken by a new one). `leavingOut` is given only by the check of this: the system's class may not be
+    /// loaded, and a stand-in's name then shows the exclusion.
+    static func windowsMade(since before: [NSWindow], in list: [NSWindow] = NSApp.windows, leavingOut: String = textInputWindow) -> [String] {
+        windows(list, leavingOut: leavingOut).filter { w in !before.contains { $0 === w } }.map { NSStringFromClass(type(of: $0)) }
     }
 
     private static func stop(_ why: String) -> Never {
