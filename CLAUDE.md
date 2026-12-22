@@ -40,11 +40,12 @@ All UI is built "the UI library way": first as an internal module inside this re
 - Build only through the heavy queue: `~/.claude/bin/heavy.sh -- ./build.sh --no-install` (`--clean` wipes `build/` and ignores
   the module stamps; a module whose sources, flags and imports are unchanged is not compiled again). Never plain `./build.sh`.
 - Suites: `scripts/quiet-suite.sh <suite>` (panel, bars, menu, ...; it runs the worktree it is in); each must print QUIET.
-  The wrapper guards sound only, from outside: it kills the suite's own binary (`build/checks/<suite>`; `checks` for run) if
-  the system sound server logs a play from it, and fails when its log reader was not delivering (`Checks/quietsuite.sh`
-  checks it). The suites guard themselves: every check binary links the alert-sound silencer (`Checks/silence/`); panel,
-  bars, instructions and service also run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a
-  screen, a key window or an active app). menu, signin and run have no such guard, and no guard stops a clipboard write: a
-  check passes its own pasteboard or writer.
+  The wrapper guards sound only, from outside: it kills the suite's own binary if the sound server logs a request from it,
+  fails when its log reader was not delivering, and refuses a suite that builds no binary in `build/checks`
+  (`Checks/quietsuite.sh` checks it). Every binary a `Checks/*.sh` here builds links the alert-sound silencer
+  (`Checks/silence/`). `vendor` and `addressprivacy` run cl_kit's binaries, which have neither the silencer nor
+  `CheckQuiet`. Only panel, bars, instructions and service run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a
+  visible window on a screen, a key window or an active app); ask, menu, real, run, signin and silence don't. No guard
+  stops a clipboard write: a check passes its own pasteboard or writer.
   Checks never touch the screen, keyboard, clipboard or sound. `Checks/uiguard.sh` needs no compile.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.
