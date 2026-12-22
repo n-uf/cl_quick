@@ -32,6 +32,24 @@ mkdir -p -m 700 "$checks_tmp"
 ok() { echo "PASS $1"; }
 no() { echo "FAIL $1"; status=1; }
 
+# ── names: nothing outside its own folder is ever emptied ──
+names="$out/name-probe"
+rm -rf "$names"
+mkdir -p "$names/build/checks/home"
+touch "$names/build/checks/keep" "$names/build/checks/home/keep"
+for bad in "" . .. "a b" 'x;y' 'x$y' 'x*'; do
+  rc=0; said="$( (check_home "$names/build/checks/$bad") 2>&1 )" || rc=$?
+  if [ "$rc" = 2 ] && grep -q '^refusing' <<<"$said" && [ -e "$names/build/checks/keep" ] && [ -e "$names/build/checks/home/keep" ]
+  then ok "check_home refuses the name '$bad'"; else no "check_home took the name '$bad' (ended $rc)"; fi
+done
+rm -rf "$names"
+outside="$checks_tmp/selftest-outside"
+mkdir -p "$outside"; touch "$outside/keep"
+rc=0; said="$( (home_lint_selftest "$outside") 2>&1 )" || rc=$?
+if [ "$rc" = 2 ] && grep -q '^refusing' <<<"$said" && [ -e "$outside/keep" ]
+then ok "the lint's selftest deletes nothing outside build/checks"; else no "the lint's selftest took a folder outside build/checks (ended $rc)"; fi
+rm -rf "$outside"
+
 check_home "$out/homeguard"
 if [ -n "${QC_COMPILE_ONLY:-}" ]; then echo "homeguard: compiled, NOT RUN (QC_COMPILE_ONLY)"; exit 75; fi
 
