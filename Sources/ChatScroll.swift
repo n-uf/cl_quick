@@ -257,7 +257,7 @@ final class QCChatScroll: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, let g = self.geometry else { return }
             if self.following { self.stick() }
-            else if g.doc.bounds.height > before, !self.isAtBottom { self.newBelow = true }
+            else if g.doc.bounds.height > before, !self.isAtBottom, !self.newBelow { self.newBelow = true }
             self.refresh()
         }
     }

@@ -4927,6 +4927,12 @@ func chatScrollChecks() {
     let held = sc.offset()
     stream("\n\n" + ChatScrollRig.lines(4, "more"))
     check("scroll: after a scroll up, new text does not move the view, and says there is new text below", sc.offset() == held && !sc.following && sc.newBelow && !sc.atBottom, "offset \(held) -> \(sc.offset()) new \(sc.newBelow)")
+    // (the mark is already on: more text that makes the chat taller tells the views nothing)
+    var again: [Bool] = []
+    let marked = sc.$newBelow.dropFirst().sink { again.append($0) }
+    stream("\n\n" + ChatScrollRig.lines(2, "and more"))
+    marked.cancel()
+    check("scroll: …and the mark is not published again for the text after it", sc.newBelow && again.isEmpty, "\(again)")
     // the right pill's click (jumpToLatest): back to the bottom, following again
     sc.jumpToLatest(); settle()
     check("scroll: the jump to the latest returns to the bottom and resumes following (the new-text mark goes)", sc.isAtBottom && sc.following && sc.atBottom && !sc.newBelow, "offset \(sc.offset()) max \(sc.maxOffset())")
