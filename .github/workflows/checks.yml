@@ -41,6 +41,10 @@ jobs:
       - name: Checks/uiguard.sh
         run: Checks/uiguard.sh
 
+      # the suites' own guard (a throwaway home, sandboxed), before any suite that runs the app
+      - name: Checks/homeguard.sh
+        run: Checks/homeguard.sh
+
       - name: Checks/addressprivacy.sh
         run: Checks/addressprivacy.sh
 
