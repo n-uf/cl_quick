@@ -84,6 +84,11 @@ func spinUntil(_ ceiling: TimeInterval = 20, _ done: () -> Bool) -> Bool {
     CheckQuiet.verify("after a spin")
     return done()
 }
+/// spinUntil where the checks that follow could pass without the thing waited for ("nothing was sent", "it stays off"):
+/// a wait that runs out fails here, with the name of what didn't come.
+func spinFor(_ what: String, _ ceiling: TimeInterval = 10, _ done: () -> Bool) {
+    if !spinUntil(ceiling, done) { check("waited \(Int(ceiling)) s for \(what): it didn't come", false) }
+}
 /// Pumps the run loop until `window` has made `turns` turns in a row without a resize or a changed frame (its deferred layout
 /// passes and fit() tries are over), for `ceiling` s at most. Counted in turns, not in seconds: a pass waiting in the main
 /// queue runs in the first turn that comes, however slow the machine. A window that never settles (a frame set and taken back
@@ -1491,7 +1496,7 @@ do {
     func started() {
         var turned = false
         DispatchQueue.main.async { turned = true }
-        spinUntil(10) { turned }
+        spinFor("the main queue's turn after a press") { turned }
         spin(0.1)
     }
     let neverToggled = { sent.allSatisfy { $0.0 != QCDictation.stop } && sent.filter { $0.0 == QCDictation.start }.allSatisfy { $0.1 is QCTextView } }
@@ -1695,7 +1700,7 @@ do {
     // the new chat swapped the chat for the bar: SwiftUI remakes the field on a later layout pass (later on a loaded or
     // virtual machine, as a CI runner is), so wait until the field with the keyboard is the new one before Dictation starts
     // for it, or the field it started for goes
-    spinUntil(10) { p.focusField(); return (p.firstResponder as? QCTextView).map { $0 !== chatField } ?? false }
+    spinFor("the bar's new field to take the keyboard after the new chat") { p.focusField(); return (p.firstResponder as? QCTextView).map { $0 !== chatField } ?? false }
     spin(0.1)
     m.dictate(true); started(); n = sent.count
     let hidField = p.firstResponder as? QCTextView

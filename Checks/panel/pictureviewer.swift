@@ -2241,8 +2241,8 @@ func imageViewerChecks() {
     // slow machine is after any fixed wait, and a bar measured before that is the taller one (seen on a CI runner)
     let rowShown = !m.images.isEmpty, tall = panel.frame.height
     m.newChat(); m.images = []
-    spinUntil(10) { !rowShown || panel.frame.height <= tall - QCAttachRow.height }
-    spinQuiet(panel)
+    spinFor("the picture row to leave the bar") { !rowShown || panel.frame.height <= tall - QCAttachRow.height }
+    if !spinQuiet(panel) { check("waited for the bar to settle after the picture row left: it didn't", false, "\(panel.frame)") }
     let barSmall = panel.frame
     if let s190 = solid(380, 300), let s40 = solid(40, 40), let s100 = solid(200, 150) {
         autoreleasepool { v.show(s190, edit: take) }
