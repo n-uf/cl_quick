@@ -2520,8 +2520,14 @@ final class QuickChat {
         // panel, and only while the field still has it: Dictation binds to the text that has the keyboard
         dictationStart += 1
         let start = dictationStart
+        // `starting` from the press on, not from that turn: until then a second press, a hide or a new chat must find
+        // something to stop, or the microphone starts after the person stopped it
+        dictationStarted = .distantFuture          // nothing sent yet: an exit notice now is an earlier Dictation's
+        setDictation(.starting)
         DispatchQueue.main.async { [weak self, weak p] in
-            guard let self, start == self.dictationStart, let p, p.isVisible, p.isKeyWindow, let field = p.firstResponder as? QCTextView else { return }
+            // stopped meanwhile: a stop takes the number, and a keyboard lost turns the button off
+            guard let self, start == self.dictationStart, self.model.dictation != .off else { return }
+            guard let p, p.isVisible, p.isKeyWindow, let field = p.firstResponder as? QCTextView else { self.setDictation(.off); return }
             let started = QCDictation.begin(for: field)
             guard started else { self.model.dictationNote = QCDictation.failedWords; self.setDictation(.off); return }
             self.dictationStarted = Date()
