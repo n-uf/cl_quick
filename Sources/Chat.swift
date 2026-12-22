@@ -2061,7 +2061,7 @@ final class QuickChatModel: ObservableObject {
         if turns[i].busy {
             turns[i].answer += pending
             turns[i].thinking += pendingThinking
-            if !pending.isEmpty { turns[i].phase = .streaming }
+            if !pending.isEmpty { turns[i].phase = .streaming; scroll.textArrived() }
             scrollTick += 1
         }
         pending = ""; pendingThinking = ""

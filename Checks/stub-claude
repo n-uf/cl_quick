@@ -8,6 +8,8 @@
 #   mode=die           reads nothing: after 0.4 s a line on stderr, then exit 5 (a Claude Code that dies at startup while
 #                      the chat is still writing its message to it)
 #   mode=slow        half an answer, then it waits for 30 s and doesn't listen (a Claude Code that can't be interrupted)
+#   mode=drip        30 short paragraphs ending in "First words", then three more pieces on that last line, each when the
+#                    check makes the file `more1`, `more2`, `more3` beside stub.conf (30 s at most for each), then a result
 #   mode=abort         half an answer, then it waits for an interrupt control request, ends that answer with an
 #                      aborted result, and answers the next message normally (its count of messages goes on)
 #   mode=limit2        the first answer of a process is ok, every later one is the plan's refusal (as `limit`)
@@ -163,6 +165,18 @@ while IFS= read -r line; do
         echo '{"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"It is a sample page."}]},"session_id":"'$sid'"}'
         echo '{"type":"result","subtype":"success","is_error":false,"result":"It is a sample page.","duration_ms":1200,"session_id":"'$sid'"}'
       fi
+      ;;
+    drip)
+      long=""; i=0
+      while [ "$i" -lt 30 ]; do i=$((i + 1)); long="${long}Line $i of a long sample answer.\n\n"; done
+      delta "${long}First words"
+      step=0
+      for piece in " and more" ", then more" " to the end."; do
+        step=$((step + 1)); i=0
+        while [ ! -e "${conf%/*}/more$step" ] && [ "$i" -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+        delta "$piece"
+      done
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"First words and more, then more to the end.","duration_ms":1200,"session_id":"'$sid'"}'
       ;;
     abort)
       delta "Half an ans"
