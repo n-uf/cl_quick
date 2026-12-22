@@ -10,6 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
+. "$here/home.sh"                     # the suite's binary runs in a throwaway home, sample data only
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 build_modules "$out/modules-instructions" -Onone -enable-testing
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules-instructions")
@@ -18,7 +19,8 @@ build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/instructions" "${sources[@]}" "$here/quiet.swift" "$here/instructions/main.swift" "${link[@]}" \
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/instructions" "${sources[@]}" "$here/quiet.swift" "$here/home.swift" "$here/homeapp.swift" "$here/instructions/main.swift" "${link[@]}" \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
 chmod +x "$here/stub-claude"
-QC_STUB_PATH="$here/stub-claude" QC_SAMPLE_DIR="$out/sample-claude-instructions" "$out/instructions"
+check_home "$out/instructions"
+check_run "$out/instructions" QC_STUB_PATH="$here/stub-claude" QC_SAMPLE_DIR="$CHECK_HOME/sample-claude-instructions"

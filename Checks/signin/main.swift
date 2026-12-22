@@ -10,6 +10,7 @@ import AppKit
 import ClaudeAuth
 import Runs
 
+CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/signin.sh), before anything of the app
 Files.readOnly = true
 _ = NSApplication.shared
 /// The user's clipboard: this suite never reads or writes it, and the last check says so.

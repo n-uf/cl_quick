@@ -9,6 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
+. "$here/home.sh"                     # the suite's binary runs in a throwaway home, sample data only
 
 plist="$repo/build/cl_quick.app/Contents/Info.plist"
 [ -f "$plist" ] || { echo "FAIL no $plist: run ./build.sh --no-install first"; exit 1; }
@@ -34,7 +35,8 @@ build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/service" "${sources[@]}" "$here/quiet.swift" "$here/service/main.swift" "${link[@]}" \
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/service" "${sources[@]}" "$here/quiet.swift" "$here/home.swift" "$here/homeapp.swift" "$here/service/main.swift" "${link[@]}" \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
 chmod +x "$here/stub-claude"
-QC_STUB_PATH="$here/stub-claude" "$out/service"
+check_home "$out/service"
+check_run "$out/service" QC_STUB_PATH="$here/stub-claude"

@@ -7,6 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$repo/build/checks"
 mkdir -p "$out"
+. "$here/home.sh"                     # the suite's binary runs in a throwaway home, sample data only
 "$repo/scripts/ui-guard.sh"           # new UI goes in Modules/quick_ui/, not Sources/ (the baseline is scripts/ui-legacy.txt)
 # ⌘↩ (Allow) and ⌘⌫ (Deny) belong to the Waiting list while it has the keyboard (Modules/quick_ui/WaitingKeys.swift): nothing in
 # Sources/ binds the Return or Delete key (the only hit allowed is the shortcut recorder's name table, Shortcut.swift), so the chat
@@ -49,7 +50,13 @@ build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/panel" "${sources[@]}" "$here/quiet.swift" "$here/panel/inline.swift" "$here/panel/toolsa.swift" "$here/panel/pictureviewer.swift" "$here/panel/sendqueue.swift" "$here/panel/keychat.swift" "$here/panel/attachrow.swift" "$here/panel/anchorchips.swift" "$here/panel/voicechecks.swift" "$here/panel/langchecks.swift" "$here/panel/holdchecks.swift" "$here/panel/waiting.swift" "$here/panel/waitingask.swift" "$here/panel/waitinglogic.swift" "$here/panel/listfit.swift" "$here/panel/appsessionchecks.swift" "$here/panel/main.swift" "${link[@]}" \
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/panel" "${sources[@]}" "$here/quiet.swift" "$here/panel/inline.swift" "$here/panel/toolsa.swift" "$here/panel/pictureviewer.swift" "$here/panel/sendqueue.swift" "$here/panel/keychat.swift" "$here/panel/attachrow.swift" "$here/panel/anchorchips.swift" "$here/panel/voicechecks.swift" "$here/panel/langchecks.swift" "$here/panel/holdchecks.swift" "$here/panel/waiting.swift" "$here/panel/waitingask.swift" "$here/panel/waitinglogic.swift" "$here/panel/listfit.swift" "$here/panel/appsessionchecks.swift" "$here/home.swift" "$here/homeapp.swift" "$here/panel/main.swift" "${link[@]}" \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
 chmod +x "$here/stub-claude"
-QC_STUB_PATH="$here/stub-claude" QC_SAMPLE_DIR="$out/sample-claude" "$out/panel"
+check_home "$out/panel"
+# sample files where the app keeps its own: a settings file with every setting at its default (the suite saves its sample
+# profile itself, and compares the support folder's listing before and after)
+support="$CHECK_HOME/Library/Application Support/cl_quick"
+mkdir -p "$support"
+printf '{}\n' > "$support/settings.json"
+check_run "$out/panel" QC_STUB_PATH="$here/stub-claude" QC_SAMPLE_DIR="$CHECK_HOME/sample-claude"

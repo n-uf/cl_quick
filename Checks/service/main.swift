@@ -4,6 +4,7 @@
 
 import AppKit
 
+CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/service.sh), before anything of the app
 Files.readOnly = true
 let app = NSApplication.shared
 CheckQuiet.start()
