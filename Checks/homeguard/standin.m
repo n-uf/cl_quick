@@ -47,8 +47,6 @@ int main(int argc, const char **argv) {
             printf("unregister %d code %ld\n", done, (long)e.code);
         } else if ([what isEqualToString:@"register"]) {
             printf("status %d\n", (int)LSRegisterURL((__bridge CFURLRef)[NSURL fileURLWithPath:with], true));
-        } else if ([what isEqualToString:@"known"]) {
-            printf("known %d\n", [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:with] != nil);
         }
     }
     return 0;

@@ -187,14 +187,14 @@ rm -rf "$there"
 # ── and by doing it: the app's ways to another program, on stand-ins of our own, under the whole sandbox ──
 # Each is first shown to work from outside where it can, so that "nothing happened" means something.
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-standins="$out/standins"
+standins="$out/.standins"          # hidden: the system's indexing leaves it alone, so only a call of ours registers these
 target="$standins/Target.app"
 target_id=local.n-uf.cl-quick-checks.target
 caller="$standins/Caller.app/Contents/MacOS/standin"
 bundle() { # bundle NAME ID
   mkdir -p "$standins/$1.app/Contents/MacOS"
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
-    "<key>CFBundleIdentifier</key><string>$2</string>" \
+    "<key>CFBundleIdentifier</key><string>$2</string>" '<key>CFBundleVersion</key><string>1</string>' \
     '<key>CFBundleExecutable</key><string>standin</string><key>CFBundlePackageType</key><string>APPL</string>' \
     '<key>LSUIElement</key><true/></dict></plist>' > "$standins/$1.app/Contents/Info.plist"
   cp "$out/standin" "$out/libqcsilence.dylib" "$standins/$1.app/Contents/MacOS/"
@@ -220,26 +220,53 @@ a_standin_started() { # within N tenths of a second
   done
   return 1
 }
-known() { "$caller" known "$target_id"; }
 
 rm -rf "$standins"
 bundle Target "$target_id"
 bundle Caller local.n-uf.cl-quick-checks.caller
-trap forget_standins EXIT
+# the trap is taken off at the end of this section, so it runs only when the script stops early: red, then. (Without the
+# `exit 1`, bash 3.2 ends 0 after a syntax error, with the status of the trap's last command.)
+trap 'forget_standins; echo "homeguard: FAILED (it stopped before its end)"; exit 1' EXIT
 check_prepare "$out/homeguard"
 inside() { "${check_sandbox[@]}" "$@" 2>&1 || true; }
 
-# the app registry (run first: starting the stand-in would make it known)
+# The app registry. "Is it known?" proves nothing: the system can find a new app by itself, without being told. So
+# the stand-in is registered by hand first, then changed, and each call from inside must be refused and leave the
+# database's record of it exactly as it was: a registration that got through would change the version, the sequence
+# number and the date in it. The record is read from outside, from the database's own dump.
+record() {
+  { "$lsregister" -dump Bundle 2> /dev/null || true; } | awk -v at="$target (0x" '
+    /^-----/ { if (index(block, at)) printf "%s", block; block = ""; next }
+    { block = block $0 "\n" }
+    END { if (index(block, at)) printf "%s", block }' | sed 's/, 𝛥[^)]*)/)/g'      # (𝛥: how long ago, which only time changes)
+}
+version() { sed "s|<key>CFBundleVersion</key><string>[0-9]*</string>|<key>CFBundleVersion</key><string>$1</string>|" \
+              "$target/Contents/Info.plist" > "$standins/plist" && cp "$standins/plist" "$target/Contents/Info.plist"; }
+differs() { diff <(printf '%s' "$1") <(printf '%s' "$2") | grep -E '^[<>] (version|sequenceNum|reg date|path):' | tr -s ' ' | tr '\n' ' ' | sed "s|$standins|<stand-ins>|g"; }
+refused_and_unchanged() { # NAME COMMAND…: from inside the sandbox
+  local name="$1" before after said; shift
+  before="$(record)"
+  said="$(inside "$@")"; sleep 2
+  after="$(record)"
+  if grep -qE '10822|^status -' <<<"$said" && [ -n "$before" ] && [ "$after" = "$before" ]
+  then ok "stand-ins: $name is refused and changes nothing"
+  else no "stand-ins: $name from inside ($(tail -1 <<<"$said" | sed "s|$standins|<stand-ins>|g"); record: ${#before} then ${#after} characters; $(differs "$before" "$after"))"; fi
+}
 forget_standins; sleep 2
-said="$(inside "$caller" register "$target")"; sleep 2
-if grep -q '^status -' <<<"$said" && [ "$(known)" = "known 0" ]
-then ok "stand-ins: LSRegisterURL registers nothing"; else no "stand-ins: LSRegisterURL from inside ($said, $(known))"; fi
-inside "$lsregister" -f "$target" > /dev/null; sleep 2
-if [ "$(known)" = "known 0" ]; then ok "stand-ins: lsregister -f registers nothing"; else no "stand-ins: lsregister -f from inside registered it"; fi
 "$lsregister" -f "$target" > /dev/null 2>&1 || true; sleep 2
-if [ "$(known)" = "known 1" ]; then ok "stand-ins: (from outside it registers)"; else no "stand-ins: the control didn't register, so the two above prove nothing"; fi
-inside "$lsregister" -u "$target" > /dev/null; sleep 2
-if [ "$(known)" = "known 1" ]; then ok "stand-ins: lsregister -u unregisters nothing"; else no "stand-ins: lsregister -u from inside unregistered it"; fi
+first="$(record)"
+if [ -n "$first" ]; then ok "stand-ins: (registered by hand, the database has a record of it)"
+else no "stand-ins: no record of the stand-in in the database's dump, so the three below prove nothing"; fi
+version 2
+refused_and_unchanged "LSRegisterURL" "$caller" register "$target"
+refused_and_unchanged "lsregister -f" "$lsregister" -f "$target"
+refused_and_unchanged "lsregister -u" "$lsregister" -u "$target"
+"$lsregister" -f "$target" > /dev/null 2>&1 || true; sleep 2
+if [ "$(record)" != "$first" ]; then ok "stand-ins: (from outside it changes the record)"
+else no "stand-ins: the control didn't change the record, so the three above prove nothing"; fi
+"$lsregister" -u "$target" > /dev/null 2>&1 || true; sleep 2
+if [ -z "$(record)" ]; then ok "stand-ins: (from outside it unregisters)"
+else no "stand-ins: the control didn't unregister it, so 'lsregister -u changes nothing' proves nothing"; fi
 
 # opening an app
 stop_standins
