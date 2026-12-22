@@ -49,8 +49,9 @@ _check_short() { case "$1" in "$check_persons_home"|"$check_persons_home"/*) pri
 
 # one file the sandbox must let be read (only what is under the person's home is denied in the first place)
 _check_allow_file() {
-  local at
-  at="$(cd "$(dirname "$1")" 2> /dev/null && pwd -P)/$(basename "$1")" || return 0
+  local dir at
+  dir="$(cd "$(dirname "$1")" 2> /dev/null && pwd -P)" || return 0       # on its own: basename's status would hide this one
+  at="$dir/$(basename "$1")"
   case "$at" in "$check_persons_home"/*) check_allowed_files+=("$at") ;; esac
 }
 
