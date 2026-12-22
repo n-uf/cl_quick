@@ -2,9 +2,11 @@
 # The sound wrapper's checks (scripts/quiet-suite.sh), with stand-ins only: a copy of the script in a made-up worktree
 # under build/ (with a space in its path), stand-in suites there, a stand-in for `log stream` and for `logger` (they talk
 # through a file), and sleeping processes under the suite binary's name. Covered: which suites it takes; quiet and passing
-# or failing; beeped (only its own binary is killed), also a line logged just after the suite; a reader that never
-# starts, never delivers, dies or goes deaf midway, or won't end; the heavy queue; Ctrl-C. After every run: no temporary
-# file, no reader, no watcher left. No compile, no app, no sound, no system log, nothing outside build/.
+# or failing; beeped (only its own binary is killed), also a line logged just after the suite; a binary started the way
+# the suites start theirs (the real Checks/home.sh: a throwaway home, sandbox-exec), also with the worktree reached
+# through a link; a reader that never starts, never delivers, dies or goes deaf midway, or won't end; the heavy queue;
+# Ctrl-C (not under heavy.sh, which leaves it ignored). After every run: no temporary file, no reader, no watcher left.
+# No compile, no app, no sound, no system log; nothing written outside build/ but the checks' own temporary folder.
 #   Checks/quietsuite.sh
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -86,7 +88,20 @@ suite dies dies 'echo DIE >> "$QS_WORK/channel"; sleep 0.5; echo "the suite ran"
 suite diesbad diesbad 'echo DIE >> "$QS_WORK/channel"; sleep 0.5; exit 7'
 suite deafens deafens 'echo DEAF >> "$QS_WORK/channel"; sleep 0.3; echo "the suite ran"'
 suite long long 'sleep 20'
-printf '#!/usr/bin/env bash\ntouch "$QS_WORK/ran"\n' > "$wt/Checks/nobinary.sh"
+# the real helper (Checks/home.sh) starting a binary as the suites do, through env and sandbox-exec: a copy of `cat` that
+# waits on an input nothing writes to. The server's line names it, so the wrapper has to know that process by its command
+cp "$repo/Checks/home.sh" "$work/home.sh"; mkdir -p "$wt/build/checks"
+cp /bin/cat "$wt/build/checks/boxed"; codesign -f -s - "$wt/build/checks/boxed" 2> /dev/null
+suite boxed boxed "$say"'
+. "$QS_WORK/home.sh"
+check_home "$PWD/build/checks/boxed"
+check_run "$PWD/build/checks/boxed" < <(exec sleep 10 2> /dev/null) > /dev/null 2>&1 &
+job=$!
+own="$(cd build/checks && pwd -P)/boxed"
+pid=0; for n in $(seq 100); do pid="$(pgrep -f "^$own\$")" && break; sleep 0.1; done
+say "$pid" boxed
+wait "$job"; echo "boxed binary ended with $?"'
+printf'#!/usr/bin/env bash\ntouch "$QS_WORK/ran"\n' > "$wt/Checks/nobinary.sh"
 chmod +x "$work/bin/log" "$work/bin/logger" "$wt"/Checks/*.sh
 
 # another reader of the same kind, not the wrapper's: it has to live through every run
@@ -99,7 +114,7 @@ prepare() {
 }
 wrapper() {
   QS_WORK="$work" HOME="$work/home" TMPDIR="$work/tmp" QUIET_SUITE_LOG="$work/bin/log" \
-    QUIET_SUITE_LOGGER="$work/bin/logger" QUIET_SUITE_TRIES=15 "$wt/scripts/quiet-suite.sh" "$@"
+    QUIET_SUITE_LOGGER="$work/bin/logger" QUIET_SUITE_TRIES=15 "${from:-$wt}/scripts/quiet-suite.sh" "$@"
 }
 # one run of the copied wrapper in a process group of its own; sets out, rc, took. A run over 40 s is killed (rc 137),
 # so a wrapper that hangs fails here and doesn't hang this check
@@ -125,7 +140,7 @@ run() { start "$@"; finish; }
 # nothing left behind: no temporary file, no reader, no watcher (a copy of the wrapper's own process)
 clean() {
   [ -z "$(ls -A "$work/tmp")" ] || return 1
-  ! ps -axww -o command= | grep -F "$wt/scripts/quiet-suite.sh" | grep -v grep > /dev/null || return 1
+  ! ps -axww -o command= | grep -F "$work/" | grep -F "/scripts/quiet-suite.sh" | grep -v grep > /dev/null || return 1
   [ ! -f "$work/reader.pid" ] || ! kill -0 "$(cat "$work/reader.pid")" 2>/dev/null
 }
 has() { case "$out" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
@@ -152,6 +167,13 @@ for s in beep:beep run:checks; do
   expect "beeped and passing (${s%:*}): fails, and only its own binary is killed" 1 "BEEPED: 1 " "own binary ended with 137" \
     "other worktree alive" "longer name alive" "exit 0" '!QUIET'
 done
+run ok boxed
+expect "a binary started through Checks/home.sh is known and killed" 1 "BEEPED: 1 " "boxed binary ended with 137" "exit 0" '!QUIET'
+ln -s "$wt" "$work/linked worktree"
+from="$work/linked worktree"
+run ok boxed
+expect "…also with the worktree reached through a link" 1 "BEEPED: 1 " "boxed binary ended with 137" "exit 0" '!QUIET'
+from=""
 run ok foreign
 expect "a request from another worktree's binary: counted, not killed" 1 "BEEPED: 1 " "other worktree alive" '!QUIET'
 run ok other

@@ -13,7 +13,9 @@ log_tool="${QUIET_SUITE_LOG:-/usr/bin/log}"              # run as `log stream â€
 logger_tool="${QUIET_SUITE_LOGGER:-/usr/bin/logger}"     # writes the marker lines the reader has to deliver
 tries="${QUIET_SUITE_TRIES:-50}"                         # how often a marker is sent, 0.2 s apart, before giving up
 
-wt="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
+# the worktree's physical path: the suites start their binaries by it (Checks/home.sh), and a process is known by the
+# command it was started with
+wt="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
 # the name of the binary Checks/<suite>.sh builds: its one `swiftc â€¦ -o "$out/<name>"` line. Nothing: none to watch
 binary_of() {
   local found
