@@ -13,7 +13,11 @@ extension ClaudeAsk {
         public var resets: Date?
         /// A `locked_reason` is given: the window refuses.
         public var locked: Bool
-        public init(used: Double?, resets: Date?, locked: Bool) { self.used = used; self.resets = resets; self.locked = locked }
+        /// That reason's own word ("weekly_limit"), when it is one.
+        public var reason: String?
+        public init(used: Double?, resets: Date?, locked: Bool, reason: String? = nil) {
+            self.used = used; self.resets = resets; self.locked = locked; self.reason = reason
+        }
     }
 
     /// `get_usage`'s answer: the plan's two windows (every other key is left alone).
@@ -22,21 +26,33 @@ extension ClaudeAsk {
         public var available: Bool
         public var fiveHour: Window?
         public var week: Window?
-        public init(available: Bool, fiveHour: Window?, week: Window?) { self.available = available; self.fiveHour = fiveHour; self.week = week }
+        /// The plan has no 5-hour limit at all: `rate_limits.limits` lists the plan's limits and no session among them. (One that is
+        /// only not given isn't known to be missing.)
+        public var noFiveHour: Bool
+        public init(available: Bool, fiveHour: Window?, week: Window?, noFiveHour: Bool = false) {
+            self.available = available; self.fiveHour = fiveHour; self.week = week; self.noFiveHour = noFiveHour
+        }
     }
 
     /// `get_usage`'s answer: `rate_limits.five_hour` and `.seven_day`, each `{utilization: 0…100, resets_at: ISO 8601,
-    /// locked_reason}`.
+    /// locked_reason}`. A 5-hour window that isn't given while `rate_limits.limits` lists a session has not started: 0%, no reset
+    /// (agent-usage reads the same answer the same way: Checks/menu compares the two).
     public static func limits(_ u: [String: Any]) -> Limits {
         let all = u["rate_limits"] as? [String: Any]
         func window(_ key: String) -> Window? {
             guard let w = (all?[key] ?? u[key]) as? [String: Any] else { return nil }
             let used = ((w["utilization"] as? NSNumber)?.doubleValue).flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
             let reason = w["locked_reason"]
-            return Window(used: used, resets: (w["resets_at"] as? String).flatMap(isoDate),
-                          locked: !(reason == nil || reason is NSNull || (reason as? String)?.isEmpty == true))
+            let locked = !(reason == nil || reason is NSNull || (reason as? String)?.isEmpty == true)
+            return Window(used: used, resets: (w["resets_at"] as? String).flatMap(isoDate), locked: locked, reason: locked ? reason as? String : nil)
         }
-        return Limits(available: (u["rate_limits_available"] as? Bool) ?? (all != nil), fiveHour: window("five_hour"), week: window("seven_day"))
+        var fiveHour = window("five_hour")
+        let week = window("seven_day")
+        let listed = all?["limits"] as? [[String: Any]] ?? []
+        let session = listed.contains { $0["kind"] as? String == "session" || $0["group"] as? String == "session" }
+        if fiveHour?.used == nil, week?.used != nil, session { fiveHour = Window(used: 0, resets: nil, locked: fiveHour?.locked ?? false, reason: fiveHour?.reason) }
+        return Limits(available: (u["rate_limits_available"] as? Bool) ?? (all != nil), fiveHour: fiveHour, week: week,
+                      noFiveHour: fiveHour == nil && !listed.isEmpty && !session)
     }
 
     /// The limits in the ask's reply to `get_usage` (`ClaudeAsk.Answer.replies["get_usage"]`): nil when there is no reply, it

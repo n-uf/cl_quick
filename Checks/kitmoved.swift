@@ -119,7 +119,7 @@ func kitMovedChecks() {
         ck("get_usage: clamped to 100, any fraction of a second read, a lock seen",
            limits?.available == true && limits?.fiveHour?.used == 100 && limits?.fiveHour?.locked == false
            && limits?.fiveHour?.resets == ClaudeAsk.isoDate("2026-11-12T18:00:00Z")
-           && limits?.week == ClaudeAsk.Window(used: 68, resets: ClaudeAsk.isoDate("2026-11-14T09:00:00Z"), locked: true), limits as Any)
+           && limits?.week == ClaudeAsk.Window(used: 68, resets: ClaudeAsk.isoDate("2026-11-14T09:00:00Z"), locked: true, reason: "weekly_limit"), limits as Any)
         ck("get_usage: rate limits null: not available", ClaudeAsk.limits(["rate_limits": NSNull()]).available == false)
         // the other replies: an error answer (.error), no reply at all (nil), a response that isn't an object, and a reply over
         // the kit's replyMax (the ask turns it into .error("too large")): never limits

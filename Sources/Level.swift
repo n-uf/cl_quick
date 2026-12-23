@@ -176,6 +176,7 @@ struct QuickChatLevel: Codable, Equatable {
         // a window given is taken whole: its reset as given too (none, for a window that hasn't started), so an old reset
         // already past never hides the number it just gave
         if let w = u.fiveHour, let p = w.used { fiveHour = p; fiveHourResets = w.resets }
+        else if u.noFiveHour { fiveHour = nil; fiveHourResets = nil }          // the plan has none (any more): an old one goes
         if let w = u.week, let p = w.used { week = p; weekResets = w.resets }
         let lockedIds = [("5h", u.fiveHour), ("wk", u.week)].filter { $0.1?.locked == true }.map(\.0)
         let locked = [u.fiveHour, u.week].compactMap { $0 }.filter(\.locked)

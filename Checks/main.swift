@@ -700,13 +700,18 @@ func usageEvent(_ body: String) -> QuickChatEvent {
     QuickChatParse.event(line(#"{"type":"control_response","response":{"subtype":"success","request_id":"qc-5","response":"# + body + "}}"))
 }
 let locked = usageEvent(#"{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":100,"resets_at":"2026-11-10T18:00:00Z","locked_reason":"five_hour_limit"},"seven_day":{"utilization":130.5,"resets_at":"2026-11-14T09:00:00Z"}}}"#)
-check("usage: a lock is read, a share is kept within 0…100", locked == .usage(ClaudeAsk.Limits(available: true,
-      fiveHour: .init(used: 100, resets: ClaudeAsk.isoDate("2026-11-10T18:00:00Z"), locked: true),
+check("usage: a lock is read with its word, a share is kept within 0…100", locked == .usage(ClaudeAsk.Limits(available: true,
+      fiveHour: .init(used: 100, resets: ClaudeAsk.isoDate("2026-11-10T18:00:00Z"), locked: true, reason: "five_hour_limit"),
       week: .init(used: 100, resets: ClaudeAsk.isoDate("2026-11-14T09:00:00Z"), locked: false))), locked)
 check("usage: not available says so", usageEvent(#"{"rate_limits_available":false,"rate_limits":{}}"#)
       == .usage(ClaudeAsk.Limits(available: false, fiveHour: nil, week: nil)))
 check("usage: a window missing is nil, an empty lock reason isn't a lock", usageEvent(#"{"rate_limits":{"seven_day":{"utilization":5,"locked_reason":""}}}"#)
       == .usage(ClaudeAsk.Limits(available: true, fiveHour: nil, week: .init(used: 5, resets: nil, locked: false))))
+check("usage: a 5-hour window not given has not started when the plan lists a session, and isn't there when it lists none",
+      usageEvent(#"{"rate_limits":{"seven_day":{"utilization":5},"limits":[{"kind":"session"},{"kind":"weekly_all"}]}}"#)
+      == .usage(ClaudeAsk.Limits(available: true, fiveHour: .init(used: 0, resets: nil, locked: false), week: .init(used: 5, resets: nil, locked: false)))
+      && usageEvent(#"{"rate_limits":{"seven_day":{"utilization":5},"limits":[{"kind":"weekly_all"}]}}"#)
+      == .usage(ClaudeAsk.Limits(available: true, fiveHour: nil, week: .init(used: 5, resets: nil, locked: false), noFiveHour: true)))
 check("usage: an error is just a control answer", QuickChatParse.event(line(#"{"type":"control_response","response":{"subtype":"error","request_id":"qc-6","error":"Unknown subtype"}}"#))
       == .control(id: "qc-6", error: "Unknown subtype", model: nil))
 check("usage: other control answers are untouched", QuickChatParse.event(line(#"{"type":"control_response","response":{"subtype":"success","request_id":"qc-7","response":{"still_queued":[]}}}"#))
