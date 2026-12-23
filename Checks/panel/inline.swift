@@ -9,6 +9,9 @@ import AppKit
 import Network
 import WebKit
 
+/// Asked of a loaded page (this one's, and the Preview window's in main.swift): the policy its head begins with (Sources/PagePolicy.swift).
+let policyScript = "(function () { var m = document.head && document.head.firstElementChild; return m && m.httpEquiv === 'Content-Security-Policy' ? m.content : 'none'; })()"
+
 func inlinePageChecks() {
     guard let p = panel(), let cv = p.contentView else { check("inline: the panel is there", false); return }
     func near(_ a: CGFloat, _ b: CGFloat, _ d: CGFloat = 1) -> Bool { abs(a - b) <= d }
@@ -480,32 +483,39 @@ func inlinePageChecks() {
         <video><source src="\(u("source"))"></video><a href="\(u("href"))" ping="\(u("ping"))">link</a></body></html>
         """
     }
-    func run(rules: Bool) -> (connections: Int, paths: [String], title: String?) {
+    func run(rules: Bool, policy: Bool) -> (connections: Int, paths: [String], title: String?, policy: String?) {
         let lb = Listener()
-        guard lb.start() else { check("inline probe: a listener on 127.0.0.1 started", false); return (-1, [], nil) }
+        guard lb.start() else { check("inline probe: a listener on 127.0.0.1 started", false); return (-1, [], nil, nil) }
         defer { lb.stop() }
         QCHTMLPreview.addRules = rules
-        defer { QCHTMLPreview.addRules = true }
+        QCHTMLPreview.addPolicy = policy
+        defer { QCHTMLPreview.addRules = true; QCHTMLPreview.addPolicy = true }
         pages.forgetAll()
         let html = probe(lb.port)
         m.turns = [turn("Probe:\n```html\n\(html)\n```")]; m.scrollTick += 1; spin(0.3); settle()
         spinUntil(20) { hosts().first?.state == .live }   // a slow runner: the load takes what it takes
         spin(2.5)                                          // the meta refresh (1 s) and anything late
-        var title: String?
-        if let v = hosts().first?.page {
+        func ask(_ code: String, in world: WKContentWorld) -> String? {
+            guard let v = hosts().first?.page else { return nil }
             var out: Any??
-            v.evaluateJavaScript("document.title", in: nil, in: .page) { r in out = .some(try? r.get()) }
+            v.evaluateJavaScript(code, in: nil, in: world) { r in out = .some(try? r.get()) }
             spinUntil(5) { out != nil }
-            title = (out ?? nil) as? String
+            return (out ?? nil) as? String
         }
+        let title = ask("document.title", in: .page), first = ask(policyScript, in: .defaultClient)
         let live = hosts().first?.state == .live
         m.turns = []; spin(0.3); settle()
-        return (live ? lb.connections : -1, lb.paths, title)
+        return (live ? lb.connections : -1, lb.paths, title, first)
     }
-    let open = run(rules: false)
-    check("inline probe: with the rules left out the listener does see requests (so the probe would see a lost rule list)",
-          open.connections > 0 && ["css-import", "css-link"].allSatisfy(open.paths.contains), "\(open.connections) \(open.paths)")
-    let sealed = run(rules: true)
+    let open = run(rules: false, policy: false)
+    check("inline probe: with the rules and the page policy left out the listener does see requests (so the probe would see them lost)",
+          open.connections > 0 && ["css-import", "css-link"].allSatisfy(open.paths.contains) && open.policy != QCPagePolicy.content, "\(open.connections) \(open.paths)")
+    let policyAlone = run(rules: false, policy: true)
+    check("inline probe: with only the rules left out, the page policy lets no request for a style sheet, font, picture, medium or frame through",
+          policyAlone.connections >= 0 && !policyAlone.paths.contains { ["css-link", "css-import", "font", "css-url", "cursor", "mask", "list-image", "img", "srcset", "picture", "input-image",
+                                                                         "svg-image", "iframe", "object", "poster", "video", "audio", "source", "preload"].contains($0) }, "\(policyAlone.connections) \(policyAlone.paths)")
+    let sealed = run(rules: true, policy: true)
+    check("inline probe: the page policy stands first in the page's head, as in the Preview window", sealed.policy == QCPagePolicy.content, "\(String(describing: sealed.policy))")
     check("inline probe: an inline page sends not one connection to 127.0.0.1 (css url, @import, @font-face, cursor, mask-image, list-style-image, link stylesheet, preload, preconnect, dns-prefetch, prefetch, modulepreload, icon, touch icon, manifest, base href and a relative img, img, srcset, picture source, input image, svg image, iframe, object, poster, video, audio, source, meta refresh, a ping), with no click",
           sealed.connections == 0, "\(sealed.connections) \(sealed.paths)")
     check("inline probe: the page's own script did not run", sealed.title == "probe", "\(String(describing: sealed.title))")

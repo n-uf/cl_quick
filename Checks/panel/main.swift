@@ -4773,10 +4773,14 @@ do {
     }
     func decided(_ r: ProbeRun?, _ type: Int, _ path: String) -> Bool { r?.steps.contains("decide \(type) /\(path) cancel") == true }
 
-    // mutation 1: rules left out. Every fetch vector that WebKit really starts reaches the listener (the paths below fired
-    // in every run; `prefetch`, `dns-prefetch` and `track` do not fire in WKWebView even unprotected).
+    // mutation 1: rules left out, and the page policy with them. Every fetch vector that WebKit really starts reaches the listener
+    // (the paths below fired in every run; `prefetch`, `dns-prefetch` and `track` do not fire in WKWebView even unprotected).
     QCHTMLPreview.addRules = false
+    QCHTMLPreview.addPolicy = false
     var noRules = probe()
+    // …and the rules alone left out: the page policy by itself lets none of them through (Checks/pagepolicy.sh has the rest of it)
+    QCHTMLPreview.addPolicy = true
+    let policyAlone = probe()
     QCHTMLPreview.addRules = true
     // Two groups. The first (style sheets, media, preload) arrived in every run, the CI runner's included (run 44919902886:
     // 22 connections, every one of these and not one of the second): required wherever the control runs. The second (images,
@@ -4799,11 +4803,16 @@ do {
     check("probe: with the rules left out the listener sees connections and the specific requests (so a lost rule list would be seen)",
           (noRules?.connections ?? 0) > 0 && controlNeeds.allSatisfy { noRules?.paths.contains($0) == true },
           "\(noRules?.connections ?? -1) missing \(controlNeeds.filter { noRules?.paths.contains($0) != true })")
-    // mutation 2: click guard left out. A click makes WebKit connect (no request is sent, the rules block it) before the
+    check("probe: with only the rules left out, the page policy lets no request of the page's through", policyAlone.map { arrived($0, always + drawn).isEmpty } == true
+          && policyAlone?.title == "probe", "\(String(describing: policyAlone?.paths)) \(String(describing: policyAlone?.title))")
+    // mutation 2: click guard left out (and the page policy, which would refuse the form and the frame before the navigation
+    // rule is asked). A click makes WebKit connect (no request is sent, the rules block it) before the
     // policy is asked and cancels; the policy was asked about every link, the trusted click included.
     QCHTMLPreview.addGuard = false
+    QCHTMLPreview.addPolicy = false
     let noGuard = probe()
     QCHTMLPreview.addGuard = true
+    QCHTMLPreview.addPolicy = true
     let clicked = ["href", "href-s", "svg-a", "area", "shadow", "trusted"]
     check("probe: with the click guard left out the clicks reach WebKit (connections, and the policy cancels each link, the trusted click's too)",
           (noGuard?.connections ?? 0) > 0 && clicked.allSatisfy { decided(noGuard, 0, $0) }, "\(noGuard?.connections ?? -1) \(clicked.filter { !decided(noGuard, 0, $0) })")
@@ -4814,9 +4823,13 @@ do {
     check("probe: the page loaded and finished, rules added before it", sealed?.steps.contains("finished") == true && sealed?.steps.contains("failed load") == false && sealed?.steps.first == "compile" && sealed?.steps.dropFirst().first == "add rules", "\(String(describing: sealed?.steps))")
     check("probe: not one connection reached 127.0.0.1 (img, https img, srcset, picture, svg image, input image, css url, @import, link, preload, font, cursor, image-set, preconnect, https preconnect, prefetch, dns-prefetch, iframe, object, poster, video, audio, source, track, http and https links and pings, svg a, area, shadow-root a, form submit, meta refresh, trusted mouse clicks)",
           sealed?.connections == 0, "\(String(describing: sealed?.connections)) \(String(describing: sealed?.paths))")
-    check("probe: the vectors did fire: the meta refresh and the iframe were asked and cancelled, and no click ever reached the policy",
-          decided(sealed, -1, "refresh") && decided(sealed, -1, "iframe") && (sealed?.steps.contains(where: { $0.hasPrefix("decide 0 ") || $0.hasPrefix("decide 2 ") }) ?? true) == false, "\(String(describing: sealed?.steps))")
+    // (under the page policy WebKit refuses the frame itself, before it asks the navigation rule: that rule's own answer is seen
+    // in the run without the policy)
+    check("probe: the vectors did fire: the meta refresh was asked and cancelled, the iframe too where the page policy doesn't refuse it first, and no click ever reached the policy",
+          decided(sealed, -1, "refresh") && decided(noGuard, -1, "iframe") && sealed?.steps.contains(where: { $0.contains("/iframe") }) == false && (sealed?.steps.contains(where: { $0.hasPrefix("decide 0 ") || $0.hasPrefix("decide 2 ") }) ?? true) == false, "\(String(describing: sealed?.steps))")
     check("probe: the page's script did not run (the title is still the page's own)", sealed?.title == "probe", "\(String(describing: sealed?.title))")
+    let policyInPage = evaluate(policyScript, in: .defaultClient) as? String
+    check("probe: the page policy stands first in the page's head", policyInPage == QCPagePolicy.content, "\(String(describing: policyInPage))")
     check("probe: the guard ran with JavaScript off, in its own world (the flag is there and not in the page's)", (sealed?.clientFlag as? Int) == 1 && (sealed?.pageFlag as? String) == "undefined",
           "\(String(describing: sealed?.clientFlag)) \(String(describing: sealed?.pageFlag))")
     let mustCancel = ["html_a", "area", "svg_a", "mathml", "open_shadow_a", "closed_shadow_a", "submit_button", "enter_in_closed_shadow_input", "enter_in_input",

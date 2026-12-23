@@ -11,6 +11,8 @@
 //   - a content rule list that blocks every load (url-filter ".*"), compiled once per run in a temporary folder that is
 //     removed at once (stale ones are swept at launch) and added before the page is loaded; when it can't be compiled
 //     nothing is loaded and the window says so;
+//   - a Content-Security-Policy before anything of the page (PagePolicy.swift): inline styles and data: images, and nothing
+//     else, whatever the page itself says; both views load through `load(_:in:)` below, the one place that does;
 //   - `loadHTMLString(_, baseURL: nil)`; a navigation delegate that allows that one load and cancels every other
 //     navigation (a clicked link, a redirect, a meta refresh, a frame opens nothing), no new windows, and any download
 //     WebKit begins anyway is cancelled at once;
@@ -56,6 +58,8 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
     static var addRules = true
     /// Checks only: false leaves the click guard out (never false in the app).
     static var addGuard = true
+    /// Checks only: false loads the page without its policy, to see what the other walls hold by themselves (never false in the app).
+    static var addPolicy = true
     /// Capturing listeners on the window that cancel EVERY click and auxclick, with no test of the target (an HTML, SVG or
     /// MathML link, or one inside a shadow root, which retargets the event to its host, all have the click as their
     /// default action: the link's ping and WebKit's preconnect start from it), every form submit, and every Enter key (an
@@ -100,8 +104,14 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
             w.contentView = view
             self.allowInitialLoad = true
             self.trace("load")
-            view.loadHTMLString(html, baseURL: nil)
+            Self.load(html, in: view)
         }
+    }
+
+    /// The one way a page gets into a web view, the window's and the chat's (InlinePage.swift): under the page policy, with no
+    /// address of its own.
+    static func load(_ html: String, in view: WKWebView) {
+        view.loadHTMLString(addPolicy ? QCPagePolicy.sealed(html) : html, baseURL: nil)
     }
 
     // MARK: the rule list
