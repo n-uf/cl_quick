@@ -293,6 +293,11 @@ private func parity(_ store: ProfileStore) {
         ("one not given, no word on the plan", #"{"seven_day":{"utilization":3,\#(r2)}}"#),
         ("a locked week", #"{"five_hour":{"utilization":30,\#(r1)},"seven_day":{"utilization":100,\#(r2),"locked_reason":"weekly_limit"}}"#),
         ("a lock with a word of Claude's own", #"{"five_hour":{"utilization":100,\#(r1),"locked_reason":"a sentence nobody listed"},"seven_day":{"utilization":70,\#(r2)}}"#),
+        ("a lock that says false", #"{"five_hour":{"utilization":30,\#(r1),"locked_reason":false},"seven_day":{"utilization":70,\#(r2),"locked_reason":false}}"#),
+        ("a lock's word that is blank", #"{"five_hour":{"utilization":30,\#(r1),"locked_reason":""},"seven_day":{"utilization":70,\#(r2),"locked_reason":" \t "}}"#),
+        ("a lock that is a number", #"{"five_hour":{"utilization":30,\#(r1),"locked_reason":1},"seven_day":{"utilization":70,\#(r2),"locked_reason":0}}"#),
+        ("a lock that says true", #"{"five_hour":{"utilization":30,\#(r1)},"seven_day":{"utilization":100,\#(r2),"locked_reason":true}}"#),
+        ("a lock's word with blanks around it", #"{"five_hour":{"utilization":30,\#(r1)},"seven_day":{"utilization":100,\#(r2),"locked_reason":" weekly_limit "}}"#),
     ] {
         let b = Bench("parity")
         b.stub("limits=\(limits)\n")
@@ -314,6 +319,25 @@ private func parity(_ store: ProfileStore) {
         var direct = QuickChatLevel(); direct.apply(usage: parsed)
         check("parity: \(name): and shows the same numbers", own?.fiveHour == direct.fiveHour && own?.week == direct.week && (own?.refusedUntil == nil) == (direct.refusedUntil == nil) && own?.refusedOn == direct.refusedOn,
               "\(String(describing: own)) \(direct)")
+    }
+    // an answer with no limits in it: why there are none, by the library's ask and by a chat's
+    for (usage, want) in [("null", "empty"), ("unsaid", "empty"), ("noplan", "no_plan")] {
+        let b = Bench("parity-none")
+        b.stub("usage=\(usage)\n")
+        let r = b.refresher(); r.readAgain("parity")
+        b.run(r, store)
+        let library = (b.record(b.owner, seat)?["checks"] as? [[String: Any]])?.first?["outcome"] as? String
+        try? files.createDirectory(atPath: b.base + "/work", withIntermediateDirectories: true)
+        try? "mode=ok\nusage=\(usage)\n".write(toFile: b.base + "/stub.conf", atomically: true, encoding: .utf8)
+        var said: [UsageExchange.Measurement] = []
+        let m = QuickChatModel()
+        var t = QuickChatTarget(p); t.workFolder = b.base + "/work"
+        m.target = t; m.resolveClaude = { $0(stubPath) }; m.freshTarget = { _, done in done(t) }
+        m.measured = { said.append($0) }
+        m.warm()
+        spin(until: { !said.isEmpty }, max: 10)
+        check("parity: no limits (\(usage)): both say \(want)", library == want && said.first?.outcome == want && said.first?.meters.isEmpty == true, "library \(library ?? "none"), chat \(said)")
+        m.newChat()
     }
     let e = AIUsage.Meter.of(event: "seven_day", used: 0.07, status: "allowed", resets: nil), f = AIUsage.Meter.of(event: "five_hour", used: 1, status: "rejected", resets: nil)
     check("parity: what Claude Code says after an answer is a fraction, its refusal the window's", e.map { AIUsage.decimal($0.used ?? 0) } == "7" && e?.refused == false && f?.refused == true && f?.reason == "five_hour_limit")
@@ -346,6 +370,21 @@ private func oneAsk(_ store: ProfileStore) {
     c.run(q, store)
     spin(until: { empty != nil }, max: 20)
     check("one ask: an answer with no numbers does for both too, and both say why", c.asks == 1 && empty == UsageExchange.Outcome.none(.noNumbers) && q.lastFailureWhy("one") == .noNumbers, "\(c.asks) \(String(describing: empty)) \(String(describing: q.lastFailureWhy("one")))")
+    // waiting for the other one's ask comes out of cl_quick's own time: the other's takes 4 of the 6 seconds there are and leaves nothing
+    // to use (its claude was someone else's), then cl_quick's own claude never answers
+    let d = Bench("one-late")
+    d.stub("account=\(ben.email)\norg=\(ben.org)\nusagedelay=4\n")
+    let slow = UsageExchange(place: .init(owner: d.audit, peers: [d.owner], home: homeFolder))
+    var first: UsageExchange.Outcome?, second: UsageExchange.Outcome?
+    slow.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 20, store) { first = $0 }
+    spin(until: { d.asks == 1 }, max: 10)
+    d.stub("usage=none\n")
+    let began = Date()
+    d.exchange.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 6, store) { second = $0 }
+    spin(until: { second != nil }, max: 20)
+    let took = Date().timeIntervalSince(began)
+    check("one ask: the wait for another program and cl_quick's own ask share one limit", first == UsageExchange.Outcome.none(.other) && second == UsageExchange.Outcome.none(.noAnswer) && d.asks == 2 && took > 3 && took < 8.5,
+          "\(took) s, \(d.asks) asks, \(String(describing: first)) \(String(describing: second))")
 }
 
 // ── Claude said "later" to another program ─────────────────────────────────────────────────────────────────
@@ -398,6 +437,23 @@ private func switches(_ store: ProfileStore) {
     let ofBen = b.record(b.owner, z)?["windows"] as? [Any] ?? [], ofAnn = b.record(b.owner, a)
     check("switch: numbers that came while the account changed are written for neither", b.asks == 1 && ofBen.isEmpty && ofAnn == nil && store.levels.filter { $0.key.hasPrefix("switch|") }.isEmpty,
           "\(b.asks) \(ofBen) \(String(describing: ofAnn))")
+
+    // a claude that says it is someone else (its account changed as it started), then one that names no organisation: neither is written,
+    // and once it is right again the same cl_quick shares its numbers as before
+    let g = Bench("mismatch"), k = profile("mismatch", ann)
+    store.save([k])
+    let again = g.refresher()
+    g.stub("account=\(ben.email)\norg=\(ben.org)\n")
+    g.run(again, store)
+    check("mismatch: numbers of a claude that says it is another account are nobody's", g.asks == 1 && g.record(g.owner, a) == nil && store.level(of: k) == nil && again.lastFailureWhy("mismatch") == .other && g.told == 0,
+          "\(g.asks) \(String(describing: store.level(of: k)))")
+    g.stub("account=\(ann.email)\n")
+    again.readAgain("mismatch"); g.run(again, store)
+    check("mismatch: a claude that names no organisation: its numbers show, for cl_quick's own eyes", g.asks == 2 && g.record(g.owner, a) == nil && store.level(of: k)?.week == 12 && g.told == 0,
+          "\(g.asks) \(String(describing: store.level(of: k)))")
+    g.stub("")
+    again.readAgain("mismatch"); g.run(again, store)
+    check("mismatch: signed in again, the next numbers are shared as ever", g.asks == 3 && (g.record(g.owner, a)?["windows"] as? [Any])?.count == 2 && g.told == 1, "\(g.asks) \(String(describing: g.record(g.owner, a))) \(g.told)")
 
     // another folder with the same address and organisation name under other ids: Claude Code's word can't tell them apart
     let c = Bench("alike")
@@ -541,7 +597,7 @@ private func removal(_ store: ProfileStore) {
     func ok(_ s: String) -> Bool { did.append(s); return !refuses.contains(s) }
     struct Refused: Error {}
     func parts(stop: ((@escaping (Bool) -> Void) -> Void)? = nil) -> DataRemoval.Parts {
-        .init(stop: stop ?? { $0(ok("stop")) }, turnOffWaiting: { p, done in done(ok("waiting " + p.id)) }, turnOffLogin: { ok("login") }, removeKey: { ok("key " + $0.id) },
+        .init(stop: stop ?? { $0(ok("stop")) }, removeWaiting: { p, done in done(ok("waiting " + p.id)) }, turnOffLogin: { ok("login") }, removeKey: { ok("key " + $0.id) },
               closeFolder: { did.append("close"); Files.readOnly = true },
               trash: { u in
                   guard ok("trash " + u.lastPathComponent) else { throw Refused() }
@@ -595,13 +651,10 @@ private func removal(_ store: ProfileStore) {
     let children = OwnChildren.pids
     check("remove: (a claude is under way)", !children.isEmpty && r.reading("remove-a"))
     let t0 = Date()
-    let real = DataRemoval(store.profiles, parts { done in
-        r.stop(); exchange.close()
-        DispatchQueue.global().async {
-            let ended = OwnChildren.end(within: 8) { exchange.settle($0) && r.asking.wait(timeout: .now() + $0) == .success }
-            DispatchQueue.main.async { did.append("stop"); done(ended) }
-        }
-    })
+    let sweep = AccountSwitcher.sweepLeftovers
+    AccountSwitcher.sweepLeftovers = {}          // (never this Mac's Terminal preferences)
+    defer { AccountSwitcher.sweepLeftovers = sweep }
+    let real = DataRemoval(store.profiles, parts { done in DataRemoval.stop(refresher: r, exchange: exchange, closeChat: {}) { did.append("stop"); done($0) } })
     run(real)
     check("remove: the claude under way is ended, soon", Date().timeIntervalSince(t0) < 7 && OwnChildren.pids.isEmpty && children.allSatisfy { kill($0, 0) != 0 }, "\(Date().timeIntervalSince(t0)) s \(OwnChildren.pids)")
     spin(1)
@@ -610,4 +663,181 @@ private func removal(_ store: ProfileStore) {
     check("remove: its readings are in the Trash with the rest", tree(bin + "/" + gone).contains("readings/v2/claude/anthropic"), "\(tree(bin + "/" + gone))")
     exchange.look(store)
     check("remove: and nothing is looked up or written from then on", off { exchange.settle(1) } && !files.fileExists(atPath: Files.folder.path))
+
+    // a program of cl_quick's own that nobody waits for any more, and that doesn't listen: not ended while it still runs
+    let deaf = Process(), marker = homeFolder + "/exchange/deaf"
+    try? files.removeItem(atPath: marker)
+    deaf.executableURL = URL(fileURLWithPath: "/bin/sh")
+    deaf.arguments = ["-c", "trap '' TERM; : > \"$0\"; for i in 1 2 3 4 5 6; do sleep 5; done", marker]
+    try? deaf.run()
+    spin(until: { files.fileExists(atPath: marker) }, max: 10)
+    let early = off { OwnChildren.end(within: 0.5) { _ in true } }
+    check("remove: a child still running isn't an end, whatever else is quiet", !early && OwnChildren.pids.contains(deaf.processIdentifier), "\(early) \(OwnChildren.pids)")
+    let ended = off { OwnChildren.end(within: 8) { _ in true } }
+    check("remove: …it is stopped for good, and only then all has ended", ended && OwnChildren.pids.isEmpty && kill(deaf.processIdentifier, 0) != 0, "\(ended) \(OwnChildren.pids)")
+
+    // a sign-in under way ends with the rest (a stand-in: no Terminal opens)
+    Files.readOnly = false
+    setUp()
+    let sw = AccountSwitcher.shared, savedFind = sw.findClaude, savedMake = sw.makeSignIn, signWork = URL(fileURLWithPath: homeFolder + "/exchange/sign-in")
+    let lock = NSLock()
+    var opens = 0
+    sw.findClaude = { stubPath }
+    sw.makeSignIn = { folder, wanted, claude in
+        var t = AuthTools.system
+        t.mayLaunch = { _, f in f.isReady }
+        t.openTerminal = { _ in lock.lock(); opens += 1; lock.unlock(); return true }
+        return ClaudeSignIn(folder: AuthFolder(path: folder, isDefault: false), wanted: wanted, timeout: 600, tools: t, claude: claude, confirm: { _ in nil },
+                            work: signWork.appendingPathComponent("work"), title: "Sample app", startGrace: 600, terminalProfiles: TerminalProfiles(read: { nil }, write: { _ in }),
+                            lateSweep: 0, locks: signWork.appendingPathComponent("locks"), poll: 0.2)
+    }
+    defer { sw.findClaude = savedFind; sw.makeSignIn = savedMake; sw.drop(z.id) }
+    sw.begin(z, key: AccountKey(ann.record), email: ann.email, origin: .settings)
+    spin(until: { lock.lock(); defer { lock.unlock() }; return opens == 1 }, max: 20)
+    check("remove: (a sign-in is under way)", sw.active != nil && sw.isSigningIn(folder: z.path))
+    var quiet: Bool?
+    DataRemoval.stop(refresher: QCMenuUsageRefresher(), exchange: UsageExchange(place: exchange.place), closeChat: {}) { quiet = $0 }
+    check("remove: a sign-in under way is ended with the rest", sw.active == nil && !sw.isSigningIn(folder: z.path))
+    spin(until: { quiet != nil }, max: 12)
+    check("remove: …and then all is quiet", quiet == true, "\(String(describing: quiet)) \(OwnChildren.pids)")
+
+    // the question before it: cl_audit is named only when it is on this Mac
+    let with = DataRemoval.question(oldChats: 0, keys: false, auditFolder: audit), without = DataRemoval.question(oldChats: 2, keys: true, auditFolder: audit + "-none")
+    check("remove: the question says cl_audit stays when it is here", with.contains(" cl_audit, your Claude Code folders, their sign-ins and their other sessions stay;"), with)
+    check("remove: …and doesn't name one that isn't", !without.contains("cl_audit") && without.contains(" quits. Your Claude Code folders, ") && without.contains("2 old quick chats") && without.contains("API keys"), without)
+
+    waitingRemoval(store, parts: { parts() }, setUp: { Files.readOnly = false; setUp(); did = []; refuses = [] }, run: run)
+}
+
+// ── Remove cl_quick data… and Claude Code's settings: the real files, the real entries ───────────────────────────────────────
+private func waitingRemoval(_ store: ProfileStore, parts: () -> DataRemoval.Parts, setUp: () -> Void, run: (DataRemoval) -> Void) {
+    let noManaged = Waiting.Managed(file: homeFolder + "/none/managed.json", dropIns: homeFolder + "/none/d", plists: [])
+    let paths = WaitingPaths(root: Files.folder.appendingPathComponent("waiting"))
+    let auditHelper = homeFolder + "/Library/Application Support/usage-n-uf/waiting/waiting-helper", auditAsk = homeFolder + "/Library/Application Support/usage-n-uf/waiting/ask-helper"
+    let version = "2.1.340 (Claude Code)"
+    /// cl_quick as it starts, knowing only what its folder holds.
+    func started() -> WaitingModel {
+        var c = WaitingModel.Config()
+        c.paths = paths; c.app = nil; c.watchesWake = false; c.every = 3600; c.settingsEvery = 3600
+        c.claude = { "/fake/claude" }; c.version = { _ in version }; c.managed = noManaged
+        let m = WaitingModel(config: c)
+        m.start(profiles: store.profiles.map { WaitingProfile($0) }); m.lookNow()
+        return m
+    }
+    func file(_ p: Profile) -> String { p.path + "/settings.json" }
+    func text(_ p: Profile) -> String { (try? String(contentsOfFile: file(p), encoding: .utf8)) ?? "" }
+    /// The commands in the file, by event.
+    func commands(_ p: Profile) -> [(event: String, command: String)] {
+        let o = files.contents(atPath: file(p)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        return (o?["hooks"] as? [String: Any] ?? [:]).flatMap { event, groups in
+            (groups as? [[String: Any]] ?? []).flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.compactMap { $0["command"] as? String }.map { (event, $0) }
+        }
+    }
+    /// The events whose entries run a helper.
+    func events(_ p: Profile, _ helper: String) -> [String] { commands(p).filter { $0.command.contains(helper) }.map(\.event).sorted() }
+    let six = ["Notification", "PostToolBatch", "SessionEnd", "Stop", "StopFailure", "UserPromptSubmit"]
+    /// The person's own settings and hooks, on the same events too, and cl_audit's six: the file's text.
+    func others(_ p: Profile) -> String {
+        try? #"""
+        {
+          "model": "opus",
+          "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "say done", "timeout": 5}]}],
+            "PermissionRequest": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "/usr/local/bin/my-guard --ask" } ] } ],
+            "PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "~/bin/waiting-helper mine"}]}]
+          },
+          "permissions": {"allow": ["Bash(ls:*)"]}
+        }
+
+        """#.write(toFile: file(p), atomically: true, encoding: .utf8)
+        _ = try? Waiting.install(helper: auditHelper, log: homeFolder + "/audit.log", folder: WaitingProfile(p).auth, backup: nil, claudeVersion: version)
+        return text(p)
+    }
+    /// Allow in Settings.
+    func turnOn(_ m: WaitingModel, _ p: Profile) {
+        var on: Bool?
+        m.askToTurnOn(p.id); m.allowTurnOn(p.id) { on = $0 }
+        spin(until: { on != nil }, max: 15)
+        check("remove waiting: (\(p.id): turned on: the six entries and the Ask one)", on == true && events(p, paths.helper) == six && events(p, paths.askHelper) == ["PermissionRequest"] && events(p, auditHelper) == six, "\(commands(p))")
+    }
+    func turnOff(_ m: WaitingModel, _ p: Profile) {
+        var off: Bool?
+        m.turnOff(p.id) { off = $0 }
+        spin(until: { off != nil }, max: 15)
+        check("remove waiting: (\(p.id): turned off: the six stay, as Off leaves them)", off == true && events(p, paths.helper) == six && events(p, paths.askHelper).isEmpty, "\(commands(p))")
+    }
+    func removing(_ m: WaitingModel) -> DataRemoval {
+        var p = parts()
+        p.removeWaiting = { DataRemoval.removeWaiting($0, model: m, done: $1) }
+        let close = p.closeFolder
+        p.closeFolder = { m.stop(); close() }
+        return DataRemoval(store.profiles, folders: DataRemoval.otherFolders(than: store.profiles), p)
+    }
+    func gone(_ name: String, _ r: DataRemoval, _ p: Profile, _ before: String) {
+        check("remove waiting: \(name): all of cl_quick's entries are gone, and the file is as it was before them: the person's own hooks and cl_audit's",
+              !text(p).contains(paths.root.path) && text(p) == before && events(p, auditHelper) == six && commands(p).count == 9, "\(text(p))")
+        check("remove waiting: \(name): and so is cl_quick's folder", r.left.isEmpty && !files.fileExists(atPath: Files.folder.path), "\(r.words)")
+    }
+
+    setUp()
+    let a = store.profiles[0], z = store.profiles[1]
+    // on for one profile, turned off for the other
+    var a0 = others(a), z0 = others(z)
+    var m = started()
+    turnOn(m, a); turnOn(m, z); turnOff(m, z)
+    check("remove waiting: (one is on, the other partly there)", m.setupSnapshot[a.id]?.isOn == true && m.setupSnapshot[z.id]?.isOn == false
+          && WaitingSetup.state(folder: WaitingProfile(z).auth, paths: paths, profile: WaitingProfile(z).key, app: nil) == .partial)
+    var r = removing(m)
+    run(r)
+    gone("the switch on", r, a, a0); gone("the switch off", r, z, z0)
+    check("remove waiting: nothing listens or is on after it", m.listenerSnapshot.isEmpty && m.setupSnapshot.values.allSatisfy { !$0.isOn })
+
+    // the app and its folder dragged away with the entries left behind, cl_quick installed again, never turned on, removed for good; in one
+    // folder the Ask entry and some of the six are left, and one of them sits in a group with a hook the person put there
+    setUp(); a0 = others(a); z0 = others(z)
+    m = started(); turnOn(m, a); turnOn(m, z); turnOff(m, z); m.stop()
+    let settings = ClaudeSettings(folder: WaitingProfile(a).auth)
+    _ = try? settings.apply(settings.plan(["Notification", "SessionEnd"].map { e in
+        .remove(["hooks", .key(e)], where: { "\($0)".contains(paths.helper) }, prune: true) }), backup: nil)
+    let mine = ClaudeSettings.Value.object([.init("type", .string("command")), .init("command", .string("say mixed"))])
+    let at = (((try? settings.value())?["hooks"] as? [String: Any])?["StopFailure"] as? [Any])?.firstIndex { "\($0)".contains(paths.helper) } ?? 0
+    _ = try? settings.apply(settings.plan([.append(["hooks", "StopFailure", .index(at), "hooks"], mine)]), backup: nil)
+    try? files.removeItem(at: Files.folder)
+    store.save([a, z])
+    m = started()
+    check("remove waiting: (installed again: on for nobody, the entries still there)", m.setupSnapshot.values.allSatisfy { !$0.isOn } && events(a, paths.helper) == ["PostToolBatch", "Stop", "StopFailure", "UserPromptSubmit"]
+          && events(a, paths.askHelper) == ["PermissionRequest"] && events(z, paths.helper) == six, "\(m.setupSnapshot) \(commands(a))")
+    r = removing(m)
+    run(r)
+    gone("installed again", r, z, z0)
+    check("remove waiting: installed again, partly there: cl_quick's are gone, the hook beside one of them and all the others stay",
+          !text(a).contains(paths.root.path) && events(a, auditHelper) == six && commands(a).filter { $0.command == "say mixed" }.map(\.event) == ["StopFailure"] && commands(a).count == 10 && r.left.isEmpty, "\(commands(a)) \(r.words)")
+
+    // cl_audit's own Ask entry took the place of cl_quick's: it stays; a folder taken out of cl_quick is cleaned too
+    setUp(); _ = others(a); z0 = others(z)
+    m = started(); turnOn(m, a); turnOn(m, z); m.stop()
+    _ = try? Waiting.Ask.install(helper: auditAsk, ask: homeFolder + "/audit-ask", folder: WaitingProfile(a).auth, backup: nil, claudeVersion: version)
+    store.save([a])
+    m = started()
+    r = removing(m)
+    check("remove waiting: (the folder that is no profile any more is looked at)", r.left.contains { if case .waiting(let p) = $0 { return WaitingProfile(p).key == WaitingProfile(z).key }; return false })
+    run(r)
+    check("remove waiting: another program's Ask entry stays, cl_quick's six are gone", events(a, auditAsk) == ["PermissionRequest"] && events(a, paths.helper).isEmpty && events(a, auditHelper) == six && r.left.isEmpty, "\(commands(a)) \(r.words)")
+    gone("a folder taken out of cl_quick", r, z, z0)
+
+    // a settings file that is a link is never written: with cl_quick's entries in it that is said and its folder stays; without, it is fine
+    setUp(); a0 = others(a); _ = others(z)
+    m = started(); turnOn(m, z)
+    for p in [a, z] {
+        try? files.moveItem(atPath: file(p), toPath: p.path + "/linked.json")
+        try? files.createSymbolicLink(atPath: file(p), withDestinationPath: p.path + "/linked.json")
+    }
+    let linked = text(z)
+    r = removing(m)
+    run(r)
+    check("remove waiting: a settings file it may not write: said for that profile alone, and the folder its entries run from stays",
+          r.left == [.waiting(z), .folder] && files.fileExists(atPath: paths.helper) && text(z) == linked && text(a) == a0, "\(r.words)")
+    try? files.removeItem(atPath: file(z)); try? files.moveItem(atPath: z.path + "/linked.json", toPath: file(z))
+    run(r)
+    check("remove waiting: …and Try Again takes them out once it may", r.left.isEmpty && events(z, paths.helper).isEmpty && events(z, paths.askHelper).isEmpty && events(z, auditHelper) == six, "\(r.words) \(commands(z))")
 }

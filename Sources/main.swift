@@ -153,11 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chat.start()
         // "Waiting on you": for each profile that has it on, the sessions that wait for you and the permission requests (the
         // listener runs only while a profile's switch is on, and the app runs)
-        func waitingProfiles(_ list: [Profile]) -> [WaitingProfile] {
-            list.map { WaitingProfile(id: $0.id, name: $0.name, folder: $0.path, isDefault: $0.isDefaultFolder) }
-        }
-        WaitingModel.shared.start(profiles: waitingProfiles(store.profiles))
-        waitingWatch = store.$profiles.dropFirst().sink { WaitingModel.shared.profilesChanged(waitingProfiles($0)) }
+        WaitingModel.shared.start(profiles: store.profiles.map { WaitingProfile($0) })
+        waitingWatch = store.$profiles.dropFirst().sink { WaitingModel.shared.profilesChanged($0.map { WaitingProfile($0) }) }
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // the bubble fills with the default profile's fuller limit (amber from 80%, crimson when full)
         // the readings this Mac's usage programs share: cl_quick tells the others when it wrote one (only the running app does), and

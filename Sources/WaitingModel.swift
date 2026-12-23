@@ -32,6 +32,10 @@ struct WaitingProfile: Equatable {
     var key: String { WaitingPaths.key(folder: folder) }
 }
 
+extension WaitingProfile {
+    init(_ p: Profile) { self.init(id: p.id, name: p.name, folder: p.path, isDefault: p.isDefaultFolder) }
+}
+
 /// What the Settings switch shows for a profile.
 struct WaitingSetupValue: Equatable {
     enum Phase: Equatable { case off, on, turningOn, turningOff }
@@ -734,6 +738,37 @@ final class WaitingModel: ObservableObject {
                     self.syncSlotsLocked()
                     self.publishSetup()
                     self.refreshLocked()
+                    done(ok)
+                }
+            }
+        }
+    }
+
+    /// Remove cl_quick data…: all of cl_quick's entries go from the profile's folder (`WaitingSetup.removeForUninstall`), whether the switch
+    /// is on, off or never was (cl_quick installed again), and for every profile on that folder. `p` need not be one the model knows: a
+    /// profile taken out of cl_quick left its folder's entries behind. `done(false)`: some are still there, or a change is under way.
+    func removeForUninstall(_ p: WaitingProfile, done: @escaping (Bool) -> Void) {
+        q.async {
+            let key = p.key, mine = self.profiles.filter { $0.key == key }.map(\.id)
+            guard !self.capUpgrading.contains(key), !mine.contains(where: { [.turningOn, .turningOff].contains(self.setupValues[$0]?.phase) }) else { done(false); return }
+            // (turning off meanwhile, so that no look rewrites an entry and no switch is moved)
+            for id in mine { self.setupValues[id] = WaitingSetupValue(phase: .turningOff) }
+            self.slots[key]?.listener.stop()
+            self.publishSetup()
+            let cfg = self.config
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = WaitingSetup.removeForUninstall(folder: p.auth, paths: cfg.paths, profile: key, now: cfg.now())
+                self.q.async {
+                    var ok = true, problem: String?
+                    switch result {
+                    case .success:
+                        if !self.onSet.isDisjoint(with: mine) { self.onSet.subtract(mine); self.saveOnLocked() }
+                    case .failure(let f): ok = false; problem = f.words
+                    }
+                    // what the folder's settings hold now says whether it is on (then a new listener takes the stopped one's place)
+                    for id in mine { self.setupValues[id] = WaitingSetupValue(phase: .off, problem: problem) }
+                    self.slots[key] = nil
+                    self.reloadSettingsLocked()
                     done(ok)
                 }
             }
