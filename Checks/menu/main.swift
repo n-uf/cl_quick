@@ -646,12 +646,12 @@ check("live: a block too wide for the menu is not taken, but 'reading now…' st
       QCMenuUsageBlock.width(wideModel) > liveWide.frame.width && liveWide.model.title == o43.title && !liveWide.model.reading && liveWide.model.updated == from(43 * 60), "\(liveWide.model.lines)")
 // ── why the last read failed: three reasons, each in plain words ───────────────────────────────────────
 let whys: [(QCReadFailure, old: String, recent: String)] = [
-    (.noNumbers, "Anthropic sent no new numbers", "Anthropic sent no new numbers"),
+    (.noNumbers, "Claude Code had no new numbers", "Claude Code had no new numbers"),
     (.noAnswer, "no answer from Claude Code", "No answer from Claude Code"),
     (.other, "the last read failed", "Last refresh failed")]
 check("failed why: the amber line says each reason in its own words, after the time",
       whys.allSatisfy { w in from(43 * 60, failed: true, why: w.0) == from(43 * 60) + " · " + w.old }
-      && from(43 * 60, failed: true, why: .noNumbers).hasSuffix("· Anthropic sent no new numbers")
+      && from(43 * 60, failed: true, why: .noNumbers).hasSuffix("· Claude Code had no new numbers")
       && from(43 * 60, failed: true, why: .noAnswer).hasSuffix("· no answer from Claude Code"), "\(whys.map { from(43 * 60, failed: true, why: $0.0) })")
 check("failed why: with no failure, or while reading, no reason shows (reading wins; the time alone otherwise)",
       whys.allSatisfy { from(43 * 60, failed: false, why: $0.0) == from(43 * 60) && from(43 * 60, failed: true, why: $0.0, reading: true) == from(43 * 60, reading: true) })

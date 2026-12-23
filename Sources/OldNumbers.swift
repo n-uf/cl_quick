@@ -3,7 +3,7 @@
 // amber "43 min old" in the header, "Numbers from 14:02 · the last read failed" under the bars and the menu bar icon's "43m".
 // Words only (no view, no clock of its own: the time comes in as `now`), so the menu, the icon and their checks say them the same
 // way. cl_audit's words for why a read failed (busy, no internet, the next try) are left out: cl_quick names only what it
-// saw (QCReadFailure: Anthropic sent no numbers, Claude Code gave no answer in time, anything else) and has no timer to name
+// saw (QCReadFailure: Claude Code had no numbers, gave no answer in time, anything else) and has no timer to name
 // a next try (docs/design/usage-pace-harmonize-sketch.html, S).
 
 import Foundation
@@ -12,8 +12,8 @@ import Foundation
 /// names of Claude Code's requests or answers). Kept in memory only, beside the time of the failure
 /// (QCMenuUsageRefresher.lastFailureWhy).
 enum QCReadFailure: Equatable {
-    /// Claude Code answered, but with no numbers (its usage answer was empty or had no limits): Anthropic's usage service
-    /// sent nothing.
+    /// Claude Code answered, but with no numbers (its usage answer was empty or had no limits). Why it had none is not
+    /// known: the words never say it was Anthropic.
     case noNumbers
     /// Claude Code gave no answer before the time ran out (the refresher gave up).
     case noAnswer
@@ -23,7 +23,7 @@ enum QCReadFailure: Equatable {
     /// The tail of the amber line for old numbers, after "Numbers from 14:02 · ".
     var old: String {
         switch self {
-        case .noNumbers: return "Anthropic sent no new numbers"
+        case .noNumbers: return "Claude Code had no new numbers"
         case .noAnswer: return "no answer from Claude Code"
         case .other: return "the last read failed"
         }
@@ -32,7 +32,7 @@ enum QCReadFailure: Equatable {
     /// The muted line under "Updated 14:02 · 12 min ago" while the numbers are still recent.
     var recent: String {
         switch self {
-        case .noNumbers: return "Anthropic sent no new numbers"
+        case .noNumbers: return "Claude Code had no new numbers"
         case .noAnswer: return "No answer from Claude Code"
         case .other: return "Last refresh failed"
         }
@@ -79,11 +79,11 @@ enum QCOldNumbers {
     /// when the cause isn't one of the named ones: `failedLine(_:)`).
     static let failedLine = QCReadFailure.other.recent
 
-    /// The same for the reason the last try failed (QCReadFailure): "Anthropic sent no new numbers", "No answer from Claude Code".
+    /// The same for the reason the last try failed (QCReadFailure): "Claude Code had no new numbers", "No answer from Claude Code".
     static func failedLine(_ why: QCReadFailure) -> String { why.recent }
 
     /// The amber line for old numbers: "Numbers from 14:02 · the last read failed" (or the reason's words, QCReadFailure:
-    /// "· Anthropic sent no new numbers", "· no answer from Claude Code"), "Numbers from 14:02 · reading now…", or
+    /// "· Claude Code had no new numbers", "· no answer from Claude Code"), "Numbers from 14:02 · reading now…", or
     /// "Numbers from 14:02" when it isn't known whether the last try failed (after a restart). `at` nil (numbers kept before their
     /// report time was): "Last known numbers".
     static func line(from at: Date?, failed: Bool, why: QCReadFailure = .other, reading: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {

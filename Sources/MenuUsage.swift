@@ -13,7 +13,7 @@
 // and one amber line under the bars, "Numbers from 14:02 · the last read failed", or "· reading now…" while
 // QCMenuUsageRefresher asks for fresh ones (it starts as the menu opens). The refresher keeps why the last read failed
 // (QCReadFailure, in memory only) and the words say it when it is one of three things: Claude Code answered with no numbers
-// ("· Anthropic sent no new numbers", "Anthropic sent no new numbers" under recent numbers), gave no answer in time
+// ("· Claude Code had no new numbers", "Claude Code had no new numbers" under recent numbers), gave no answer in time
 // ("· no answer from Claude Code", "No answer from Claude Code"), or anything else ("the last read failed", "Last refresh
 // failed"); no next try is named. A window whose reset has passed since shows "–" (its old number says nothing now). A saved full
 // limit (Week or 5-hour at 100%, or a refusal) whose reset is still ahead stays until that reset, its row at 100% with
@@ -269,7 +269,7 @@ struct QCMenuProfile: Equatable {
         let shown = !rows.isEmpty
         // the line under the bars is always there with numbers, so a fresh answer replaces it live (the block keeps its height):
         // not old: the muted "Updated 14:02 · 12 min ago", and under it "Last refresh failed" when the last try ended with no
-        // answer after these numbers were read (or "Anthropic sent no new numbers" and the like: QCReadFailure); old: one amber
+        // answer after these numbers were read (or "Claude Code had no new numbers" and the like: QCReadFailure); old: one amber
         // line, "Numbers from 14:02 · the last read failed" (the same words), "· reading now…" while a read runs, the time alone
         // when it isn't known (numbers kept before their report time was: no time)
         let failed = failedAt.map { f in readAt.map { $0 < f } ?? true } ?? false
@@ -837,7 +837,7 @@ final class QCMenuUsageRefresher {
     /// Why the last try failed (QCReadFailure), beside `failures` and cleared with it: Claude Code answered with no numbers, no
     /// answer in time, or anything else (an error answer, no sign-in, `claude` ended or wasn't found). Memory only.
     private var reasons: [String: QCReadFailure] = [:]
-    /// How many tries in a row ended with no numbers or no answer in time (Anthropic's usage service slow or empty); numbers clear it.
+    /// How many tries in a row ended with no numbers or no answer in time (a slow or empty usage answer); numbers clear it.
     private var slow: [String: Int] = [:]
     /// When the try now running began.
     private var startedAt: [String: Date] = [:]
@@ -976,8 +976,8 @@ final class QCMenuUsageRefresher {
     }
 
     /// What an ask that ended with no numbers kept says went wrong (QCReadFailure): an answer to `get_usage` that came but
-    /// held no limits (`limits` parsed, though nothing was kept from it): Anthropic sent nothing; no answer at all when the
-    /// time ran out; anything else (an error answer, `claude` ended or couldn't start) the general one.
+    /// held no limits (`limits` parsed, though nothing was kept from it): Claude Code had no numbers; no answer at all when
+    /// the time ran out; anything else (an error answer, `claude` ended or couldn't start) the general one.
     static func why(end: ClaudeAsk.End, reply: ClaudeAsk.Reply?, limits: ClaudeAsk.Limits?) -> QCReadFailure {
         if limits != nil { return .noNumbers }
         if case .error? = reply { return .other }
