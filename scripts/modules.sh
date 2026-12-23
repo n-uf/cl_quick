@@ -19,6 +19,10 @@
 # counts the path and the commit, and nothing that gets committed changes. build.sh then refuses to install, scripts/release.sh
 # to release, and `vendor.sh --check` leaves the vendored copy out meanwhile.
 #
+# and agent-usage's minimal library (`import AgentUsage`: Sources/UsageCore.swift), built elsewhere and pinned by its sha256, or
+# AGENT_USAGE_LOCAL's: scripts/agent-usage.sh. build_modules sees that it is there, modules_link links it, so every script that
+# builds the modules links it with no line of its own.
+#
 #   build_modules OUT [swiftc flags...]               builds the five, cl_ui, cl_speech (Modules/cl_speech/), then the UI module
 #                                                     (Modules/quick_ui/), into OUT, each only when its content stamp changed (below)
 #   build_address_privacy OUT [swiftc flags...]       builds AddressPrivacy alone into OUT (its own suite)
@@ -53,6 +57,8 @@ else
   ui_ident="vendored $ui_tag"
 fi
 . "$ui_root/scripts/modules.sh"
+
+. "$repo/scripts/agent-usage.sh"
 
 module_sources() { kit_sources "$@"; }
 
@@ -142,6 +148,7 @@ build_module() {
 build_modules() {
   local out="$1"; shift
   local srcs
+  usage_ready || return 1
   srcs="$(kit_sources Core; kit_sources Run; kit_sources Auth)"
   _stamped kit "$out" "" "libProfileCore.a libRuns.a libClaudeAuth.a ProfileCore.swiftmodule Runs.swiftmodule ClaudeAuth.swiftmodule" "$srcs" kit_build "$@" || return 1
   _stamped AddressPrivacy "$out" "" "libAddressPrivacy.a AddressPrivacy.swiftmodule" "$(kit_sources Privacy)" kit_build_privacy "$@" || return 1
@@ -160,5 +167,8 @@ speech_module_link() { printf '%s\n' -I "$1" -L "$1" "-l$speech_module_name" -fr
 
 # The UI module's flags come first (a static library comes before the ones it needs: it may import any of the kit's, cl_ui and
 # cl_speech, and nothing imports it but the app), then cl_speech's (the app imports it too), then cl_ui's, then MenuRows', which
-# come BEFORE ProfileCore's and AddressPrivacy's (MenuRows needs AddressPrivacy only)
-modules_link() { ui_module_link "$1"; speech_module_link "$1"; ui_link "$1"; kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy; }
+# come BEFORE ProfileCore's and AddressPrivacy's (MenuRows needs AddressPrivacy only). agent-usage's needs none of them
+modules_link() {
+  ui_module_link "$1"; speech_module_link "$1"; ui_link "$1"; kit_menurows_link "$1"; kit_link "$1"; printf '%s\n' -lAddressPrivacy
+  printf '%s\n' "${usage_import[@]}" "${usage_link[@]}"
+}

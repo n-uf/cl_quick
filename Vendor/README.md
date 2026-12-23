@@ -1,8 +1,8 @@
-# Vendored: cl_kit and cl_ui, shared with cl_audit
+# Vendored: cl_kit, cl_ui and agent-usage, shared with cl_audit
 
-Two libraries are copied in, each as a tag exactly as the library has it (without its own `.github/`), and each named by a one-line
+Two libraries, cl_kit and cl_ui, are copied in as source, each as a tag exactly as the library has it (without its own `.github/`), and each named by a one-line
 pin file: `<tag> <commit> <hash>` (the hash is of every file in the copy, which `scripts/vendor.sh --check` compares).
-`scripts/modules.sh` builds from the folders the pins name.
+`scripts/modules.sh` builds from the folders the pins name. A third, agent-usage, comes built (below).
 
 ## cl_kit, the modules (logic)
 
@@ -28,6 +28,16 @@ pin file: `<tag> <commit> <hash>` (the hash is of every file in the copy, which 
 The app builds it with cl_ui's own recipe (`scripts/modules.sh` in the copy: `ui_build`, `ui_link`), linted first, as the module `cl_ui`
 (`import cl_ui`), below `quick_ui`, which imports it. Until stage L5 of the shared UI design cl_quick had its own copies of it
 (`Faces.swift`, `Parts.swift`, the shared types of `Style.swift`); they are gone.
+
+## agent-usage, the shared usage readings
+
+[n-uf/agent-usage](https://github.com/n-uf/agent-usage) is Rust, so it is vendored as a built library, not as source: its `minimal` macOS variant
+(Claude alone; no other provider, no token, no Keychain, no network). `AGENT_USAGE` is its pin: `<tag> <sha256 of libagent_usage.a> <sha256 of
+agent_usage.h> <sha256 of module.modulemap>`. The header and the module map are committed in `agent-usage-<tag>/`; the library is git-ignored,
+and `scripts/vendor.sh --check` (every build runs it) fetches it from the release's asset `libagent_usage-mac-minimal.a` when it is missing and
+checks its sha256 either way. A new version is a new pin line and those two files. `scripts/agent-usage.sh` says where it is;
+`scripts/modules.sh` links it, so every script that builds the modules does. To try an unreleased one:
+`AGENT_USAGE_LOCAL=<agent-usage worktree>/dist/mac-minimal`, with the same refusals as `CL_UI_LOCAL` below.
 
 ## The rule
 

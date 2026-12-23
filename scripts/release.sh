@@ -22,7 +22,8 @@
 # CL_NOTARY_PROFILE too, the zip's app and the disk image are notarized and stapled before anything is pushed
 # (scripts/signing.sh, docs/signing.md). Both unset: the build and the release notes are as they always were, with
 # Open Anyway the first time. --local does the same signing and notarizing as --push, only without the push.
-# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh) or
+# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh),
+# while AGENT_USAGE_LOCAL is set (a usage library of a worktree's, scripts/agent-usage.sh) or
 # CL_KIT_REPO / CL_UI_REPO (another source than GitHub), and it runs scripts/vendor.sh --check-remote first, --local too (network:
 # the vendored cl_kit and cl_ui tags still name the recorded commits).
 # Test overrides: CALENDAR_VERSION_TODAY=YYYY-MM-DD, CALENDAR_VERSION_CURRENT=YY.M.R (the second only with --dry-run)
@@ -132,6 +133,10 @@ package() {
 # build.sh --no-install would inherit the variable and build the try into the zip). Found out now, before anything is built.
 if [ -n "${CL_UI_LOCAL:-}" ] && [ $dry = 0 ]; then
   echo "refusing to release: CL_UI_LOCAL is set ($CL_UI_LOCAL); unset it so the release builds the vendored cl_ui tag" >&2
+  exit 1
+fi
+if [ -n "${AGENT_USAGE_LOCAL:-}" ] && [ $dry = 0 ]; then
+  echo "refusing to release: AGENT_USAGE_LOCAL is set ($AGENT_USAGE_LOCAL); unset it so the release builds the pinned usage library" >&2
   exit 1
 fi
 # and no other source for the libraries than GitHub: --check-remote would compare the tags with a local clone otherwise
