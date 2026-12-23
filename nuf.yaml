@@ -1,0 +1,20 @@
+# Checks for the public, free-only nuf runner: Linux, the repository read as text, no secrets. A request for them names
+# "free-only" in requires.capabilities, so a runner that costs anything never takes them; a full free pool waits.
+#
+# Not covered here, because it needs macOS (AppKit, WebKit, the sandbox): the build, scripts/check-binary.sh and every suite of
+# Checks/ that compiles. Those run in .github/workflows/checks.yml.
+version: 1
+ceilings:
+  total: 6m
+env:
+  CI: "1"
+  PATH: "/usr/bin:/bin"
+  HOME: "/tmp"
+checks:
+  full:
+    - { name: shell, run: [bash, scripts/static-checks.sh, shell], timeout: 1m, proving: true }
+    - { name: ui, run: [bash, scripts/static-checks.sh, ui, baseline], timeout: 1m, proving: true }
+    - { name: modules, run: [bash, scripts/static-checks.sh, modules], timeout: 2m, proving: true }
+    - { name: sources, run: [bash, scripts/static-checks.sh, sources], timeout: 1m, proving: true }
+    - { name: yaml, run: [bash, scripts/static-checks.sh, yaml], timeout: 1m, proving: true }
+    - { name: secrets, run: [bash, scripts/static-checks.sh, secrets], timeout: 1m, proving: true }
