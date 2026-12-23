@@ -2208,6 +2208,9 @@ do {
     check("api key line: nothing in the line is the key", !(keyBlock?.model.lines.joined() ?? "").contains("sk-ant"))
 }
 
+// ── the readings shared with cl_audit, and Remove cl_quick data… (exchange.swift) ──────────────────────────────
+exchangeChecks(store, identity: env["QC_IDENTITY_CASES"] ?? "")
+
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
 // a changed count is only a NOTE
 let clipboardCounts = "change count \(clipboardAtStart) → \(NSPasteboard.general.changeCount)"
