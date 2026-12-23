@@ -66,9 +66,19 @@ public struct SCard<Content: View>: View {
     public var top: AnyView? = nil
     @ViewBuilder let content: Content
     @Environment(\.face) private var face
+    /// The widest label (with its (i)) among the rows below: their label column (SRow).
+    @State private var labelNeed: CGFloat = 0
 
     public init(title: String, info: String? = nil, line: String? = nil, top: AnyView? = nil, @ViewBuilder content: () -> Content) {
         self.title = title; self.info = info; self.line = line; self.top = top; self.content = content()
+    }
+
+    /// The rows, sharing one label column.
+    private var rows: some View {
+        VStack(spacing: 0) { content }
+            .environment(\.labelColumnNeed, labelNeed)
+            .onPreferenceChange(LabelNeedKey.self) { if $0 != labelNeed { labelNeed = $0 } }
+            .transformPreference(LabelNeedKey.self) { $0 = 0 }       // an outer card never sees this card's widest label
     }
 
     public var body: some View {
@@ -78,7 +88,7 @@ public struct SCard<Content: View>: View {
                     .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(TopBandFill(radius: face.moduleRadius))
-                VStack(spacing: 0) { content }.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
+                rows.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     if !title.isEmpty { SectionHeader(title: title, info: info, tight: line != nil) }
@@ -86,7 +96,7 @@ public struct SCard<Content: View>: View {
                         Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
                             .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
                     }
-                    VStack(spacing: 0) { content }
+                    rows
                 }
                 .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 10)
             }
@@ -137,6 +147,11 @@ extension VerticalAlignment {
     public static let rowLine = VerticalAlignment(RowLine.self)
 }
 
+/// A settings label is never cut (operator's rule, 2026-12-13). In a card the labels share one column: as wide as the
+/// widest label with its (i), never narrower than `labelWidth` and never wider than `labelShare` of the row (but still
+/// `labelWidth`). A label wider than that wraps onto a second line, the (i) beside it; the control stays level with its
+/// `rowLine`. A row narrower than `autoStackBelow`, or a control that can't get as narrow as the room beside the label
+/// (segments, a fixed-width field), puts the control under the label, as `stacked` does.
 public struct SRow<Control: View>: View {
     public let label: String
     public var info: String? = nil
@@ -145,6 +160,7 @@ public struct SRow<Control: View>: View {
     public var picture: AnyView? = nil        // a small illustration inside the (i)
     @ViewBuilder let control: Control
     @Environment(\.face) private var face
+    @Environment(\.labelColumnNeed) private var need
 
     public init(label: String, info: String? = nil, first: Bool = false, stacked: Bool = false, picture: AnyView? = nil,
                 @ViewBuilder control: () -> Control) {
@@ -152,7 +168,12 @@ public struct SRow<Control: View>: View {
         self.control = control()
     }
 
-    public static var labelWidth: CGFloat { 146 }      // the longest label with its (i): "Usage in the Dock"
+    /// The label column's least width (what "Usage in the Dock" with its (i) needs); a card's column grows past it for a longer label.
+    public static var labelWidth: CGFloat { RowMetrics.minColumn }
+    /// The most of a row's width the label column takes, past `labelWidth`: a longer label wraps.
+    public static var labelShare: CGFloat { RowMetrics.share }
+    /// A row narrower than this puts its control under the label.
+    public static var autoStackBelow: CGFloat { RowMetrics.narrow }
     /// A card with long values (accounts, paths, the address row) narrower than this stacks its rows, so they show
     /// whole: New profile's Claude Code card and Settings ▸ a profile ▸ Claude Code (one rule for both).
     public static var stackBelow: CGFloat { 480 }
@@ -161,24 +182,222 @@ public struct SRow<Control: View>: View {
         VStack(spacing: 0) {
             if !first { EngravedRule() }
             if stacked {
-                VStack(alignment: .leading, spacing: 6) { title; control }
+                VStack(alignment: .leading, spacing: 6) { watchedTitle; control }
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(alignment: .rowLine, spacing: 10) {
-                    title.frame(width: Self.labelWidth, alignment: .leading)
+                LabelRowLayout(need: need) {
+                    watchedTitle
                     control
                 }
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)     // no spacer: its spacing would take 10 pt
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .background(alignment: .topLeading) { natural }
             }
         }
     }
 
+    private static var labelFont: Font { .system(size: 12.5) }
+
     private var title: some View {
         HStack(spacing: 5) {
-            Text(label).font(.system(size: 12.5)).foregroundStyle(face.soft).lineLimit(1)
+            Text(label).font(Self.labelFont).foregroundStyle(face.soft)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             if let info { InfoDot(text: info, picture: picture) }
         }
+    }
+
+    /// The label and its (i), as wide as the column it is offered (so the watch measures the width the label was given, not its
+    /// own); the (i) still follows the words.
+    private var watchedTitle: some View {
+        title.frame(maxWidth: .infinity, alignment: .leading)
+            .cutLabelWatch(label, font: Self.labelFont, reserve: info == nil ? 0 : Self.infoWidth)
+    }
+    private static var infoWidth: CGFloat { 5 + 16 }
+
+    /// What the label needs on one line, with its (i): measured by a hidden copy and handed to the card (LabelNeedKey), rounded
+    /// up a point so a 1x display can't wrap the last word.
+    private var natural: some View {
+        HStack(spacing: 5) {
+            Text(label).font(Self.labelFont).fixedSize()
+            if info != nil { Color.clear.frame(width: 16, height: 16) }
+        }
+        .background(GeometryReader { g in Color.clear.preference(key: LabelNeedKey.self, value: g.size.width.rounded(.up) + 1) })
+        .hidden()
+    }
+}
+
+enum RowMetrics {
+    static let minColumn: CGFloat = 146
+    static let share: CGFloat = 0.5
+    static let narrow: CGFloat = 250
+    static let gap: CGFloat = 10
+    static let stackedGap: CGFloat = 6
+}
+
+/// The widest label (with its (i)) among a card's rows, on one line: SCard keeps the largest and hands it to its rows.
+struct LabelNeedKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+private struct LabelColumnNeedKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var labelColumnNeed: CGFloat {
+        get { self[LabelColumnNeedKey.self] }
+        set { self[LabelColumnNeedKey.self] = newValue }
+    }
+}
+
+/// One settings row, laid out: the label (first subview) in the shared column and the control (second) after it, level on
+/// the control's `rowLine`; or, in a narrow row, the control under the label.
+struct LabelRowLayout: Layout {
+    var need: CGFloat
+
+    /// The label column's width in a row `width` wide.
+    func column(_ width: CGFloat) -> CGFloat {
+        min(max(RowMetrics.minColumn, need), max(RowMetrics.minColumn, width * RowMetrics.share))
+    }
+
+    /// Where everything goes for one width: measured once, kept in the layout's cache for the pass's other calls.
+    struct Plan {
+        var label: CGSize; var control: CGSize; var labelY: CGFloat; var controlY: CGFloat; var height: CGFloat
+        var column: CGFloat; var controlWidth: CGFloat?; var stacked: Bool
+    }
+    struct Cache { var width: CGFloat?; var plan: Plan? }
+    func makeCache(subviews: Subviews) -> Cache { Cache(width: nil, plan: nil) }
+
+    /// An unspecified or infinite offer is the same thing: the row at its natural width.
+    private func finite(_ w: CGFloat?) -> CGFloat? { w.flatMap { $0.isFinite ? $0 : nil } }
+
+    private func plan(width offered: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> Plan {
+        let w = finite(offered)
+        if let p = cache.plan, cache.width == w { return p }
+        let p = measure(width: w, subviews)
+        cache.width = w; cache.plan = p
+        return p
+    }
+
+    /// The control under the label, both the row's width.
+    private func stackedPlan(width w: CGFloat, _ subviews: Subviews) -> Plan {
+        let proposal = ProposedViewSize(width: w, height: nil)
+        let l = subviews[0].sizeThatFits(proposal), c = subviews[1].sizeThatFits(proposal)
+        let g = RowMetrics.stackedGap
+        return Plan(label: l, control: c, labelY: g, controlY: g + l.height + g, height: g + l.height + g + c.height + g,
+                    column: w, controlWidth: w, stacked: true)
+    }
+
+    private func measure(width w: CGFloat?, _ subviews: Subviews) -> Plan {
+        if let w, w < RowMetrics.narrow { return stackedPlan(width: w, subviews) }
+        let col = column(w ?? .infinity)
+        let cw = w.map { max(0, $0 - col - RowMetrics.gap) }
+        // a control that can't get narrower than the room beside the label (segments, a fixed field) goes under it, whole
+        if let cw, subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width > cw + 0.5 {
+            return stackedPlan(width: w!, subviews)
+        }
+        let proposal = ProposedViewSize(width: cw, height: nil)
+        let l = subviews[0].sizeThatFits(ProposedViewSize(width: col, height: nil))
+        let c = subviews[1].sizeThatFits(proposal)
+        let line = subviews[1].dimensions(in: proposal)[.rowLine]      // the control's line; the label's middle goes on it
+        let labelTop = line - l.height / 2
+        let top = min(0, labelTop)
+        let bottom = max(c.height, labelTop + l.height)
+        return Plan(label: l, control: c, labelY: labelTop - top, controlY: -top, height: bottom - top,
+                    column: col, controlWidth: cw, stacked: false)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let p = plan(width: proposal.width, subviews, &cache)
+        if let w = finite(proposal.width) { return CGSize(width: w, height: p.height) }
+        return CGSize(width: p.column + RowMetrics.gap + p.control.width, height: p.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard subviews.count == 2 else { return }
+        let p = plan(width: bounds.width, subviews, &cache)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + p.labelY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: p.column, height: p.label.height))
+        let x = p.stacked ? bounds.minX : bounds.minX + p.column + RowMetrics.gap
+        subviews[1].place(at: CGPoint(x: x, y: bounds.minY + p.controlY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: p.controlWidth, height: p.control.height))
+    }
+}
+
+// MARK: - Finding a cut label
+
+/// A settings label drawn so that part of it can't be read: a line lost (a one-line limit, too little height) or a word broken
+/// across lines. Nothing here is ever drawn; it is reported through `CutLabelsKey` for a check to read.
+public struct CutLabel: Hashable, CustomStringConvertible {
+    public let label: String
+    /// The width the label was given.
+    public let width: CGFloat
+    public let reason: String
+    public var description: String { "\"\(label)\" at \(Int(width.rounded())) pt: \(reason)" }
+}
+
+/// Every cut label below a view (see `View.cutLabelWatch`, `View.collectingCutLabels`).
+public struct CutLabelsKey: PreferenceKey {
+    public static let defaultValue: [CutLabel] = []
+    public static func reduce(value: inout [CutLabel], nextValue: () -> [CutLabel]) { value += nextValue() }
+}
+
+private struct ReportsCutLabelsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// A check sets it (`View.collectingCutLabels`) so labels measure themselves; off in the apps, where nothing is measured.
+    public var reportsCutLabels: Bool {
+        get { self[ReportsCutLabelsKey.self] }
+        set { self[ReportsCutLabelsKey.self] = newValue }
+    }
+}
+
+private struct CutLabelWatch: ViewModifier {
+    let text: String
+    let font: Font
+    let reserve: CGFloat
+    @Environment(\.reportsCutLabels) private var on
+    /// Only floating-point noise: the hidden copies are laid out in exactly the width the label was offered.
+    private static var noise: CGFloat { 0.01 }
+
+    func body(content: Content) -> some View {
+        if on { content.background(probe) } else { content }
+    }
+
+    /// Hidden copies of the label, measured against the view they sit behind, which is as wide as the label was offered (less
+    /// `reserve`, what shares the width: an (i)): the label in that width with no line limit (taller than the view: a line is lost)
+    /// and each word on one line (wider than that width: a word is broken).
+    private var probe: some View {
+        GeometryReader { g in
+            let offered = max(1, g.size.width - reserve)
+            ZStack(alignment: .topLeading) {
+                Text(text).font(font).frame(width: offered, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { h in
+                        Color.clear.preference(key: CutLabelsKey.self, value: h.size.height > g.size.height + 0.5
+                            ? [CutLabel(label: text, width: offered, reason: "a line is lost")] : [])
+                    })
+                ForEach(Array(Set(text.split(separator: " ").map(String.init))), id: \.self) { word in
+                    Text(word).font(font).fixedSize()
+                        .background(GeometryReader { w in
+                            Color.clear.preference(key: CutLabelsKey.self, value: w.size.width > offered + Self.noise
+                                ? [CutLabel(label: text, width: offered, reason: "the word \"\(word)\" is broken")] : [])
+                        })
+                }
+            }
+            .hidden()
+        }
+    }
+}
+
+extension View {
+    /// Reports (through `CutLabelsKey`, only while `reportsCutLabels` is on) when this view, a label of `text` in `font`, is
+    /// drawn so that part of the text can't be read. Put it on a view as wide as the label was offered (the label's frame, or a
+    /// `frame(maxWidth: .infinity, alignment: .leading)` round it), not on the text alone, whose own width is already tight;
+    /// `reserve` is the width of what shares that view with the text (an (i) and its gap).
+    public func cutLabelWatch(_ text: String, font: Font, reserve: CGFloat = 0) -> some View {
+        modifier(CutLabelWatch(text: text, font: font, reserve: reserve))
+    }
+
+    /// For a check: turns `reportsCutLabels` on below this view and hands `report` every cut label drawn in it, each time they change.
+    public func collectingCutLabels(_ report: @escaping ([CutLabel]) -> Void) -> some View {
+        environment(\.reportsCutLabels, true).onPreferenceChange(CutLabelsKey.self, perform: report)
     }
 }
 
@@ -372,7 +591,7 @@ public struct ColumnHead: View {
     public var body: some View {
         Text(text).font(.system(size: 9.5, weight: .bold)).tracking(1.6).textCase(.uppercase)
             .foregroundStyle(face.active ? FaceTheme.led.opacity(face.light ? 1 : 0.9) : Color.secondary)
-            .lineLimit(1).minimumScaleFactor(0.8)
+            .fixedSize(horizontal: false, vertical: true)          // whole, on a second line if it must: never cut or shrunk
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4).padding(.top, 2).padding(.bottom, -3)
     }
