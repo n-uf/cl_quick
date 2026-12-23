@@ -168,7 +168,7 @@ struct QuickChatLevel: Codable, Equatable {
     }
 
     /// What `get_usage` said: both windows as they are now (0…100), and whether either holds the account back. When
-    /// Claude Code says the limits aren't available (`rate_limits` null: its usage endpoint gave nothing), nothing
+    /// Claude Code says the limits aren't available (`rate_limits` null: it returned no limits), nothing
     /// changes and false comes back: the last numbers stay, as old as they were (never made fresh by an empty answer).
     @discardableResult
     mutating func apply(usage u: ClaudeAsk.Limits, now: Date = Date()) -> Bool {

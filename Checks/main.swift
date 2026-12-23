@@ -734,7 +734,7 @@ check("identity: …as the kit's process word (verified, no ids)", identity(#","
       == SignedInAccount(email: "ultra-1@example.com", organizationName: "Org A", origin: .process))
 check("identity: no account (a key or a token) says no one", identity("") == [:] && SignedInAccount.process(identity("")) == nil)
 check("identity: an empty address is no one", identity(#","account":{"email":""}"#) == [:] && SignedInAccount.process(identity(#","account":{"email":""}"#)) == nil)
-// get_usage as 2.1.318 answers when its usage endpoint gave nothing (observed on a signed-in folder): no numbers
+// get_usage as 2.1.318 answers when Claude Code returns no limits (observed on a signed-in folder): no numbers
 check("usage: rate_limits null is available with no windows (nothing to take)",
       usageEvent(#"{"session":{"total_cost_usd":0},"subscription_type":"max","rate_limits_available":true,"rate_limits":null,"behaviors":null}"#)
       == .usage(ClaudeAsk.Limits(available: true, fiveHour: nil, week: nil)))
