@@ -48,6 +48,8 @@ All UI is built "the UI library way": first as an internal module inside this re
 - To try an unreleased library: `AGENT_USAGE_LOCAL=<agent-usage worktree>/dist/mac-minimal ~/.claude/bin/heavy.sh -- ./build.sh --no-install`
   (and the suites the same way). It says so loudly; install and release refuse while it is set.
 - The app's program stays within 15,487,840 bytes (2 MB over what it was before the library): `build.sh` links with `-dead_strip`.
+  `scripts/check-binary.sh` holds it to that after a build (CI runs it), and to having no sign-in call of the library's, no caller of the
+  Keychain but `APIKeyStore.swift` and none of `Tools/render/`; `Checks/binarygate.sh` proves the gate.
 
 ## Building and checking
 
