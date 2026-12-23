@@ -4,6 +4,21 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **cl_quick and cl_audit show the same numbers, and Claude Code is asked once for both.** With both on one Mac, cl_quick's menu, icon
+  and Settings show cl_audit's reading of the same account when it is the more recent one, with the time cl_audit took it, and ask
+  nothing while it is recent enough. So an empty answer from Claude Code no longer leaves cl_quick with hours-old numbers beside
+  cl_audit's from three minutes ago: the recent ones show, and the line under them still says that Claude Code had none. cl_audit can
+  read cl_quick's in turn (it needs a version that does; until then each works by itself as before).
+  - What is shared is one small file per account in each app's own folder: shares used, reset times and when they were read, under a key
+    that names nobody. cl_quick only reads cl_audit's, never touches a sign-in or a token, and doesn't need cl_audit at all.
+  - Only numbers that are certainly one account's are shared. A chat still decides by what Claude Code told cl_quick itself, so nothing
+    cl_audit wrote can move a chat to your API key.
+  - `levels.json` is written as before: an older cl_quick reads it unchanged.
+- **Remove… stops everything first and says what stayed.** It ends the reads and any `claude` under way, turns off Waiting on you and Open
+  at login, deletes each profile's API key, then moves the folder to the Trash. What can't be removed is named, one by one, with **Try
+  Again**. Before, Waiting on you's entries stayed in Claude Code's settings, and a read that ended late could make the folder again.
+- **A 5-hour limit that hasn't started shows as 0%, and a plan without one loses its old number,** also when Claude Code leaves the window
+  out of its answer.
 - **A chat gets your limits sooner.** When it asks Claude Code for them, it no longer also asks for the part it never shows,
   which took Claude Code a few seconds to work out.
 - **A sign-in you stopped no longer leaves a stuck Terminal window behind, or gets in the way of the next one.** If you use

@@ -35,6 +35,18 @@ All UI is built "the UI library way": first as an internal module inside this re
   `Modules/quick_ui/` (`SWellField`).
 - The `--render-*` hooks in `main.swift` and their harnesses stay in the release binary (the site's render script uses them).
 
+## Usage readings shared with cl_audit
+
+- cl_quick links agent-usage's minimal library (Claude alone), pinned in `Vendor/AGENT_USAGE` by its sha256. `Sources/UsageCore.swift` is
+  the one file that imports it and has only the calls that take no sign-in; `Checks/signin.sh` fails on any other. None of them runs on
+  the main thread. `Sources/UsageExchange.swift` is the flow: what may be written (an account proven three ways), what is looked at, one
+  ask for every program. cl_quick must work the same with cl_audit absent, and never names a missing one.
+- `ProfileStore.level` is for showing (cl_audit's numbers may be in it); `shownLevel` is what a chat acts on, cl_quick's own only. Another
+  program's number never goes into `levels.json`.
+- To try an unreleased library: `AGENT_USAGE_LOCAL=<agent-usage worktree>/dist/mac-minimal ~/.claude/bin/heavy.sh -- ./build.sh --no-install`
+  (and the suites the same way). It says so loudly; install and release refuse while it is set.
+- The app's program stays within 15,487,840 bytes (2 MB over what it was before the library): `build.sh` links with `-dead_strip`.
+
 ## Building and checking
 
 - Build only through the heavy queue: `~/.claude/bin/heavy.sh -- ./build.sh --no-install` (`--clean` wipes `build/` and ignores

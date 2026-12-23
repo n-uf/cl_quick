@@ -5,7 +5,7 @@
 >
 > **cl_quick is young and still changing. Its settings, the few files it stores and the way it talks to Claude Code are not final.**
 >
-> Version numbers are dates (YY.M.R), not semantic versions, so any release may change them, and a newer Claude Code can stop parts of cl_quick working until it is updated. cl_quick stores nothing beyond its settings and a few small files in `~/Library/Application Support/cl_quick` (levels.json, models.json, profiles.json, settings.json and updates.json, plus a one-time copy of profiles.json and levels.json as they were before 26.11.4's seat keys, `*.pre-26.11.4`) and the work folders Claude Code runs in, and it has no backups or exports. Read the [CHANGELOG](CHANGELOG.md) before you upgrade.
+> Version numbers are dates (YY.M.R), not semantic versions, so any release may change them, and a newer Claude Code can stop parts of cl_quick working until it is updated. cl_quick stores nothing beyond its settings and a few small files in `~/Library/Application Support/cl_quick` (levels.json, models.json, profiles.json, settings.json and updates.json, plus a one-time copy of profiles.json and levels.json as they were before 26.11.4's seat keys, `*.pre-26.11.4`), its usage readings for cl_audit (`readings/v2/`, [below](#with-cl_audit)) and the work folders Claude Code runs in, and it has no backups or exports. Read the [CHANGELOG](CHANGELOG.md) before you upgrade.
 
 A floating Claude chat for the Mac, on a shortcut. Press it over any app: a bar opens; the first message turns it into a
 chat window that stays floating, on every Space, until Esc hides it. It never brings another app forward.
@@ -173,6 +173,9 @@ count (no read then), and after a read that brought none the next one is 13 minu
 tries ended with. The first look is a minute after launch; nothing is read while the Mac sleeps, and after a wake it waits
 30 seconds for the network and looks once (no catch-up reads). An open menu and the icon follow it as they follow a read the
 menu started, and the menu keeps its height. There is no setting for it.
+If cl_audit is on this Mac and read the same account more recently, cl_quick shows its numbers, with the time cl_audit read them,
+and asks Claude Code nothing while they are recent enough ([With cl_audit](#with-cl_audit)). When Claude Code answers with no
+numbers, the last ones stay with their age, and the line under them says so ("Claude Code had no new numbers").
 As the menu opens, cl_quick asks Claude Code for fresh ones too (its `get_usage`; nothing goes to a model), and meanwhile
 the amber line says "reading now…"; the answer replaces the numbers while the menu is open, and the menu keeps its height.
 A menu open reads a profile at most every 3 minutes; after reads that brought no numbers (or no answer within 40 seconds) the wait
@@ -536,6 +539,10 @@ cl_quick's data to the Trash.
 - `~/Library/Application Support/cl_quick/`: its profiles (with the addresses and ids of their accounts, never tokens),
   settings, the limits last reported per account, and the work folders Claude Code runs in. Outside it: the login item,
   and any folder "A new account, in a new folder" made (a Claude Code folder, which Remove leaves).
+- `readings/v2/` in that folder: the limits as Claude Code gave them to cl_quick, for cl_audit and other programs of yours on this
+  Mac to read ([With cl_audit](#with-cl_audit)). One small file per account, for your user only, named by a key that can't be turned
+  back into the account: shares used, reset times, when they were read and whether the last try worked. No address, name, folder,
+  message, sign-in or token. Nothing of it leaves the Mac.
 - An API key (Settings ▸ a profile ▸ API key), if you add one: the key is kept only in cl_quick's own Keychain entry (a
   generic password named "cl_quick API key", one per profile, found by that exact name; cl_quick never lists or searches the
   Keychain and never reads Claude Code's own items). It is read only to start a chat that runs on it, and goes to that
@@ -562,8 +569,13 @@ cl_quick's data to the Trash.
   for permission to control Terminal or iTerm.
 - Custom instructions (Settings ▸ General ▸ Chat): your text is kept in settings.json and sent to Claude Code, with the
   fixed instructions, as the chat's system prompt, so it goes to the model with every new chat; nothing else.
-- Remove… (it asks "Move cl_quick's data to the Trash?") moves cl_quick's folder and any old quick chats to the Trash, turns the login item off and
-  quits. Your Claude Code folders, their sign-ins and their other sessions stay.
+- Remove… (it asks "Move cl_quick's data to the Trash?") first stops cl_quick's reads and any `claude` it runs, then turns off
+  Waiting on you and Open at login, deletes the API keys you added, moves any old quick chats and cl_quick's folder (its readings too) to the
+  Trash, and quits. If something can't be removed it names it and offers to try that again. cl_audit and its data, your Claude Code folders,
+  their sign-ins and their other sessions stay.
+- To remove cl_quick for good, use Settings ▸ General ▸ **Remove…** first, then drag the app to the Trash. Dragging it there alone, after
+  Quit, leaves its folder, its API keys, its login item and Waiting on you's entries behind: nothing of cl_quick runs then that could take them out.
+  If that has happened, install cl_quick again, open it, use **Remove…** and then drag it to the Trash.
 - Apart from your messages (through Claude Code, below), the one thing it sends is an update check: about once a day it
   asks GitHub for cl_quick's latest release (`api.github.com/repos/n-uf/cl_quick/releases/latest`, anonymous, with the
   User-Agent "cl_quick"), compares the version and, if a newer one exists, adds "Update available" to the menu, which
@@ -609,9 +621,26 @@ blank lines (the field shows six lines; a draft of more than six lines or about 
 all: what doesn't fit is cut, with a quiet line. Without `text` it is `chat`. Percent-encode only: spaces in `text` are
 `%20`, and a `+` stays a plus. If `text` appears twice, the first one counts.
 
-cl_quick runs with or without [cl_audit](https://github.com/n-uf/cl_audit) and shares nothing with it while running
-but a folder's sign-in lock (`~/Library/Caches/n-uf/signin-*.lock`), so the two never sign one folder in at once. Both
-compile the same shared modules from source: a tagged release of [cl_kit](https://github.com/n-uf/cl_kit), copied into
+cl_quick runs with or without [cl_audit](https://github.com/n-uf/cl_audit), and never asks you to install it. With both on one
+Mac they share two things: a folder's sign-in lock (`~/Library/Caches/n-uf/signin-*.lock`), so the two never sign one folder in at
+once, and their usage readings, so both show the same numbers and Claude Code is asked once, not twice:
+
+- cl_quick may show cl_audit's readings of an account signed in to one of your profiles. It only reads the files cl_audit keeps for this
+  (`~/Library/Application Support/usage-n-uf/readings/v2/`), changes nothing there and makes no folder of cl_audit's. A reading always
+  keeps the time it was taken. cl_audit does the same with cl_quick's (`readings/v2/` in cl_quick's folder). The `nuf-ai-usage` command,
+  if you use it, takes part the same way.
+- cl_quick never touches your Claude sign-ins, and never sees a sign-in's token: all it takes from cl_audit is numbers. It never reads
+  Claude Code's Keychain items.
+- An account is matched by its id and its organisation's, never by its address or your name for it, and only when Claude Code itself says
+  it runs on that account. If that can't be shown (an account switched meanwhile, two folders whose accounts go by the same address and
+  organisation name, an old sign-in record), the numbers stay in cl_quick alone.
+- A chat decides by what Claude Code told cl_quick itself: a full limit read by cl_audit never moves a chat to your API key.
+- If Claude tells one of the two to try again later, the other waits as well (ten minutes at most).
+
+This is [agent-usage](https://github.com/n-uf/agent-usage)'s work, a library both build in (cl_quick its smallest form: Claude only, with
+no way to read a sign-in), pinned by its hash in `Vendor/AGENT_USAGE`.
+
+Both compile the same shared modules from source: a tagged release of [cl_kit](https://github.com/n-uf/cl_kit), copied into
 `Vendor/cl_kit-<tag>/` by `scripts/vendor.sh kit <tag>` and never edited here (a change is a pull request to cl_kit and a new
 tag). The look of the settings window and of the chat's parts (the faces, keys, wells, switches and the rest) comes the same
 way from [cl_ui](https://github.com/n-uf/cl_ui): copied into `Vendor/cl_ui-<tag>/` by `scripts/vendor.sh ui <tag>` and built
@@ -652,7 +681,10 @@ shows the limit closest to full with its label before the bars on that window's 
 on it, no usage for a standby account, "No usage yet", the standby rows and Add an account… in each profile's
 group and what choosing them does), Use a week reset… (when it is offered, the Claude Code feature gate against stand-in config files, its place, per profile, what the click hands
 the opener and the mark it leaves for the next read, the script it opens, all against stand-ins: no Terminal) and the
-background refresh of old numbers against the stand-in `claude`: one at a time, throttled, only `get_usage` asked.
+background refresh of old numbers against the stand-in `claude`: one at a time, throttled, only `get_usage` asked. It also checks the
+readings shared with cl_audit, on sample records in folders of its own: a three-minute-old one beside an empty answer (no second ask),
+two programs asking at once (one `claude`), whose numbers they are by the contract's own cases, an account switched meanwhile, accounts
+that look alike, cl_quick alone, what an older version finds in `levels.json`; and Remove…, step by step, with a `claude` under way.
 `Checks/signin.sh` checks the sign-in (ClaudeSignIn and the switch on it) against a stand-in Terminal and a stand-in
 `claude auth login`: each outcome, a wrong account by id and by address and organisation, Stop and a new sign-in ending
 the login, the lock and the process guard, a folder that isn't ready; first its lint of the Keychain promise: cl_quick reads
