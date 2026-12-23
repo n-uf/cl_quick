@@ -689,7 +689,9 @@ run("ok") { p, events, _ in
           && u?.week?.resets == ClaudeAsk.isoDate("2036-11-14T09:00:00Z"), u as Any)
     let ctl = (try? String(contentsOfFile: argsFile + ".ctl", encoding: .utf8)) ?? ""
     check("usage: no message was sent for it", ctl.contains("CTRL get_usage") && !ctl.contains("USER"), ctl)
-    check("usage: the process still takes a message after it", p.send("a question") && { wait(5) { done(events()) == 1 }; return done(events()) == 1 }())
+    let asked = ctl.split(separator: "\n").filter { $0.hasPrefix("CTRL get_usage") }
+    check("usage: asked without the answer's slow other part (skip_behaviors)", !asked.isEmpty && asked.allSatisfy { $0.contains("skip_behaviors") }, ctl)
+    check("usage: the process still takes a message after it",p.send("a question") && { wait(5) { done(events()) == 1 }; return done(events()) == 1 }())
 }
 
 // MARK: the account's limits (Claude Code's `get_usage`)

@@ -28,7 +28,8 @@
 #                      mode=web's
 #   tool=search        in mode=web / webhold the call is a WebSearch (query "swift concurrency actors")
 #   tooldelay=SECONDS  mode=web waits that long between the tool call and its result (the tool is running)
-#   control requests   each one is answered with a control_response and written to args.ctl (subtype and what it sets);
+#   control requests   each one is answered with a control_response and written to args.ctl (subtype, what it sets, and
+#                      `skip_behaviors` when the request says so);
 #                      `initialize` gets a list of models shaped like Claude Code 2.1.318's (sample names);
 #                      `get_usage` gets limits shaped like 2.1.318's (sample numbers: 5 hours 44%, week 12%)
 #   args=FILE          writes its arguments, a few environment values, its folder and its pid there; each user message
@@ -95,7 +96,8 @@ while IFS= read -r line; do
       rid="$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')"
       sub="$(printf '%s' "$line" | sed -n 's/.*"subtype":"\([^"]*\)".*/\1/p')"
       mdl="$(printf '%s' "$line" | sed -n 's/.*"model":"\([^"]*\)".*/\1/p')"
-      ctl "CTRL $sub ${mdl:+model=$mdl} $(printf '%s' "$line" | sed -n 's/.*"settings":\({[^}]*}\).*/settings=\1/p')"
+      skip=""; case "$line" in *'"skip_behaviors":true'*) skip=" skip_behaviors" ;; esac
+      ctl "CTRL $sub ${mdl:+model=$mdl} $(printf '%s' "$line" | sed -n 's/.*"settings":\({[^}]*}\).*/settings=\1/p')$skip"
       if [ "$mdl" = refuse ]; then
         echo '{"type":"control_response","response":{"subtype":"error","request_id":"'$rid'","error":"no such model"}}'
       elif [ "$sub" = get_usage ] && [ "$usage" = none ]; then

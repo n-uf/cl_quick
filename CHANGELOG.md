@@ -4,6 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A chat gets your limits sooner.** When it asks Claude Code for them, it no longer also asks for the part it never shows,
+  which took Claude Code a few seconds to work out.
 - **A sign-in you stopped no longer leaves a stuck Terminal window behind, or gets in the way of the next one.** If you use
   cl_audit too, update both: until you do, the older one can refuse a sign-in while the newer one is signing in. (cl_kit
   26.12.5.)
