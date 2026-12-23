@@ -315,6 +315,11 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   moves up just as far as it must to stay on the screen (never further, and a bar you put somewhere with room to spare keeps its
   place). Where the bar with its list is taller than the screen (a short screen, a long draft, a row of pictures), the list is
   cut to the room that is left and scrolls, and it is made again when the bar goes to another display.
+- **A web page in an answer has one more lock on it.** It already loaded nothing from the network and ran no script; now the page itself
+  is also told so before anything of it is read: only its own text, its own styles and pictures it carries inside it. Pages
+  look as they did.
+- **Internal: the app is a little smaller.** The code that draws the site's pictures is a program of its own now, which isn't in the app.
+- **Internal: the look is cl_ui v26.12.1.** A label in a settings row wraps instead of being cut.
 
 ## 26.11.2 — 2026-11-30
 

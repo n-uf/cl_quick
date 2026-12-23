@@ -3,7 +3,7 @@
 // ```html code the code first; the block's Code | Page switch decides after that, and Copy copies the code either way.
 //
 // The page is the Preview window's isolated document (HTMLPreview.swift: `makeWebView`, the same block-all rule list
-// compiled once per run, the same navigation rule), in a host of its own:
+// compiled once per run, the same page policy, the same navigation rule), in a host of its own:
 //   - HEIGHT: the page shows at its content's height, capped at about half the panel's; a taller one scrolls inside the
 //     block. It is measured after the load in our own content world (`.defaultClient`, the click guard's: the page's
 //     JavaScript stays off), with the web view laid out at the cap, so a page that fills its viewport shows at the cap.
@@ -383,7 +383,7 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
             self.atTop = true; self.atBottom = true; self.wheelToChat = nil
             self.allowInitialLoad = true
             QCInlinePages.shared.trace("load \(self.traceName)")
-            view.loadHTMLString(self.html, baseURL: nil)
+            QCHTMLPreview.load(self.html, in: view)
         }
     }
 
