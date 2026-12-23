@@ -102,6 +102,8 @@ final class FakeTerminal {
     let conf: URL
     /// Says it opened the file, but never runs it (a Terminal that never started the script).
     var neverStarts = false
+    /// The script's text as the window was asked for, read then: what replaces it later can't be it.
+    private(set) var scriptAtOpen: String?
     /// Runs this shell body in place of the script's command (it gets the script's path, so the shell's command line names it):
     /// a window whose shell the check shapes (one that ignores TERM). Nothing is passed to it but that path. Made when the
     /// window opens (the sign-in's own file names are known by then).
@@ -113,6 +115,9 @@ final class FakeTerminal {
         opened.append(url)
         if let d = try? Data(contentsOf: url), let p = (try? PropertyListSerialization.propertyList(from: d, format: nil)) as? [String: Any] {
             prefs.keep(file: url, plist: p)
+            if let cmd = p["CommandString"] as? String, cmd.hasPrefix("exec '"), cmd.hasSuffix("'") {
+                scriptAtOpen = try? String(contentsOfFile: String(cmd.dropFirst(6).dropLast()), encoding: .utf8)
+            }
         }
         if neverStarts { return true }
         guard let d = try? Data(contentsOf: url),
@@ -162,6 +167,12 @@ final class Case {
     }
 
     var authFolder: AuthFolder { AuthFolder(path: folder.path, isDefault: false, home: home.path) }
+
+    /// The window's script of the sign-in started: named after the folder's lock key and the run, which its pid file names too.
+    var scriptURL: URL {
+        let run = signIn.pidURL.deletingPathExtension().lastPathComponent.dropFirst("sign-in-".count)
+        return work.appendingPathComponent("sign-in-\(ClaudeSignIn.lockKey(authFolder))-\(run).command")
+    }
 
     func tools() -> AuthTools {
         var t = AuthTools.system
@@ -257,8 +268,8 @@ do {
     check("window: the file is named after the app (\"<title> sign-in.terminal\")", c.terminal.opened.last?.lastPathComponent == "Sample app sign-in.terminal", "\(c.terminal.opened)")
     check("window: Window Settings, closed when the shell exits cleanly (shellExitAction 1), run inside the shell",
           p["type"] as? String == "Window Settings" && p["shellExitAction"] as? Int == 1 && p["RunCommandAsShell"] as? Bool == false, "\(p)")
-    let script = c.work.appendingPathComponent("sign-in-\(ClaudeSignIn.lockKey(c.authFolder)).command")
-    check("window: its command execs the script (named after the folder's lock key) in place of the login shell",
+    let script = c.scriptURL
+    check("window: its command execs the script (named after the folder's lock key and the run) in place of the login shell",
           p["CommandString"] as? String == "exec '\(script.path)'", "\(String(describing: p["CommandString"]))")
     let name = p["name"] as? String ?? ""
     check("window: the plist's name is the file's base name (Terminal names the profile after the file)",
@@ -308,7 +319,7 @@ do {
     spin(until: { c.states.contains(.waitingForBrowser) })
     func mode(_ u: URL) -> Int? { ((try? fm.attributesOfItem(atPath: u.path))?[.posixPermissions] as? NSNumber)?.intValue }
     let settings = c.work.appendingPathComponent("Sample app sign-in.terminal")
-    let script = c.work.appendingPathComponent("sign-in-\(ClaudeSignIn.lockKey(c.authFolder)).command")
+    let script = c.scriptURL
     check("files: the Terminal settings file is owner read and write only (0600; it isn't run)", mode(settings) == 0o600, "\(String(describing: mode(settings)))")
     check("files: …the script stays executable, owner only (0700)", mode(script) == 0o700, "\(String(describing: mode(script)))")
     c.signIn.stop(); c.waitEnd()
@@ -431,11 +442,17 @@ do {
 do {
     let c = Case("nostart", login: ["login": "hang"])
     c.terminal.neverStarts = true
-    c.start(wanted: wantedID(uuid(1)), startGrace: 1)
+    c.start(wanted: SignedInAccount(accountID: uuid(1), email: "nostart@example.com", origin: .record), startGrace: 1)
     check("Terminal never started the script: failed, not opened", c.waitEnd() == .failed(.notOpened), "\(String(describing: c.outcome))")
-    let left = ((try? fm.contentsOfDirectory(atPath: c.work.path)) ?? []).filter { $0.hasSuffix(".command") }
-    check("…and its script is gone (a late Terminal finds nothing to run)", left.isEmpty, "\(left)")
+    check("…the script its window was asked for held the address", c.terminal.scriptAtOpen?.contains("nostart@example.com") == true,
+          "\(String(describing: c.terminal.scriptAtOpen))")
+    // the window was asked for and never showed: until the late wait is over, the script's place holds the closing script,
+    // which removes itself and starts nothing, so a Terminal that is only late still closes its window cleanly
+    let left = (try? String(contentsOf: c.scriptURL, encoding: .utf8)) ?? ""
+    check("…and its script is now the closing one: no address, no login, no folder in it",
+          !left.isEmpty && !left.contains("nostart@example.com") && !left.contains("claude") && !left.contains(c.folder.path), left.debugDescription)
     check("…and the profile Terminal kept for the window it never ran is gone too", spin(until: { prefs.left(in: c.work).isEmpty }, max: 4), "\(prefs.names)")
+    check("…and the closing script goes with the late wait", spin(until: { !fm.fileExists(atPath: c.scriptURL.path) }, max: 15), c.scriptURL.lastPathComponent)
 }
 do {
     let c = Case("quit", login: ["login": "hang"])
