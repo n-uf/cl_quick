@@ -2329,7 +2329,7 @@ do {
     // (by ProfileCore's ages, QuickChatLevel.ages: fresh for 5 minutes; a dated full limit stays held back until its reset)
     check("fresh: numbers a day old aren't the account now", day.age(now) != .fresh && day.display(now).heldBack?.window == .week)
     check("fresh: numbers given a minute ago are", { var l = day; l.at = now.addingTimeInterval(-60); return l.age(now) == .fresh }())
-    // get_usage as Claude Code 2.1.318 answers when its usage endpoint gave nothing: rate_limits null
+    // get_usage as Claude Code 2.1.318 answers when it returns no limits: rate_limits null
     var empty = day
     let took = empty.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: nil, week: nil), now: now)
     check("fresh: an answer with rate_limits null takes nothing and makes nothing fresh", !took && empty == day && empty.age(now) != .fresh)

@@ -36,7 +36,7 @@
 #                      line, as it came, goes to FILE.in
 #   usage=none         `get_usage` gets no answer at all
 #   usage=error        `get_usage` gets an error answer
-#   usage=null         `get_usage` answers as 2.1.318 does when its usage endpoint gave nothing: rate_limits null
+#   usage=null         `get_usage` answers as 2.1.318 does when it returns no limits: rate_limits null
 #   usagedelay=SECONDS `get_usage` is answered that long after it was asked (an answer still on its way)
 #   account=EMAIL      who `initialize` says the process is (its `account`); `none` leaves it out (a key or a token).
 #                      By default the address in $CLAUDE_CONFIG_DIR/.claude.json as the stand-in started, as Claude Code

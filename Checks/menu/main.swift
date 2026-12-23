@@ -1788,7 +1788,7 @@ do {
     check("switched: …they are kept for that account, under its address until its id is known",
           store.levels[ProfileStore.levelKey("gamma", AccountKey(account: "email:someone-else@example.com"))]?.week == 12,
           "keys \(store.levels.keys.sorted())")
-    // rate_limits null (Claude Code's usage endpoint gave nothing): nothing kept, the numbers stay as old as they were
+    // rate_limits null (Claude Code returned no limits): nothing kept, the numbers stay as old as they were
     var staleB = bAfter!; staleB.at = Date().addingTimeInterval(-10 * 60)
     store.record("gamma", account: owner("ug-b", "gamma-b@example.com"), staleB)
     let askedNull = ask("mode=ok\nusage=null\n")

@@ -810,8 +810,8 @@ final class QCMenuUsageRefresher {
     static let retryAfter: TimeInterval = 3 * 60
     /// The longest wait between tries after tries that got no numbers or no answer in time.
     static let retryMax: TimeInterval = 15 * 60
-    /// A `claude` that hasn't answered by then is ended. Claude Code's usage answer can take 20 to 25 seconds when Anthropic's
-    /// usage service is slow, so a good but slow one is waited for.
+    /// A `claude` that hasn't answered by then is ended. Claude Code's usage answer can take 20 to 25 seconds, so a good
+    /// but slow one is waited for.
     static var giveUp: TimeInterval = 40      // (var: the checks shorten it)
 
     /// Where `claude` is (looked for off the main thread, kept once found). The checks replace it.
@@ -874,7 +874,7 @@ final class QCMenuUsageRefresher {
     func lastFailureWhy(_ id: String) -> QCReadFailure? { failures[id] == nil ? nil : reasons[id] ?? .other }
 
     /// How long after a try the next one may start: `retryAfter`, doubled for each try in a row that got no numbers or no answer
-    /// in time (3, 6, 12, then 15 minutes), so a slow or empty usage service isn't asked again and again; numbers bring it back
+    /// in time (3, 6, 12, then 15 minutes), so a slow or empty usage answer isn't asked for again and again; numbers bring it back
     /// to `retryAfter`. This is the menu's own wait: the least gap between two reads the menu starts for one profile (Use a week
     /// reset… reads at every open for 10 minutes whatever it says). The background read (`backgroundCheck`, every 13 minutes
     /// of the numbers' age or of the last try's start) ignores it, so opening the menu can still try sooner than it, and it
@@ -968,7 +968,7 @@ final class QCMenuUsageRefresher {
                     var l = store.base(p.id, for: owner) ?? QuickChatLevel()
                     if l.apply(usage: u) { store.record(p.id, account: owner, l); kept = true }
                 } else if limits != nil {
-                    why = .other        // numbers came for an account that is no longer the folder's: nothing to say about Anthropic
+                    why = .other        // numbers came for an account that is no longer the folder's: never said as "no numbers"
                 }
                 self.finish(p.id, store, answered: kept, why: why)
             }
