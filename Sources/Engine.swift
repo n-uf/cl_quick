@@ -840,8 +840,10 @@ final class QuickChatProcess {
 
     /// Asks for the account's limits now (a `.usage` event answers), with Claude Code's own sign-in. Nothing goes to a
     /// model. The request's id (a `.control` event carries it when the answer is no limits), or nil when it can't be asked.
+    /// `skip_behaviors` leaves out the answer's other part (`behaviors`, which cl_quick never reads): Claude Code takes
+    /// seconds longer to answer when it works that out.
     @discardableResult
-    func getUsage() -> String? { control("get_usage") }
+    func getUsage() -> String? { control("get_usage", ["skip_behaviors": true]) }
 
     /// The model for the next answers (a value from Claude Code's list, or an alias); "" leaves it to Claude Code. The
     /// request's id, or nil when it can't be asked.
