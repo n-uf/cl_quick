@@ -1,17 +1,21 @@
 // Files: where cl_quick keeps things, and Remove cl_quick data….
 //
 //   ~/Library/Application Support/cl_quick/   profiles.json, settings.json, levels.json, models.json, updates.json, api-spend.json,
-//                                             work/<profile id>/
+//                                             work/<profile id>/, readings/v2/… (UsageExchange.swift: what cl_quick measured,
+//                                             opaque keys and numbers for cl_audit to read; written by agent-usage's library)
 //
 // Quick chats are incognito: Claude Code runs with --no-session-persistence, so a chat writes nothing. Chats saved by
 // earlier versions are Claude Code sessions in the profile's folder under projects/<the work folder, each
 // non-ASCII-alphanumeric UTF-16 unit a "-">/ (deleted after 30 days by default); they are only looked for and removed here.
 //
-// Outside it: the login item (Open at login), and any folder Sign in another account… made (a Claude Code folder, which
-// Remove leaves). Remove moves any old chats and the folder above to the Trash and turns the login item off; your Claude
-// Code folders and their other sessions stay.
+// Outside it: the login item (Open at login), the profiles' API keys (cl_quick's own Keychain entry), "Waiting on you" in Claude
+// Code's settings while it is on, and any folder Sign in another account… made (a Claude Code folder, which
+// Remove leaves). Remove (DataRemoval) stops what runs, takes those out, moves any old chats and the folder above to the Trash and
+// says what stayed; your Claude Code folders and their other sessions stay, and so does all that is cl_audit's.
 
 import AppKit
+import Darwin
+import ServiceManagement
 
 enum Files {
     static var folder: URL {
@@ -77,24 +81,14 @@ enum Files {
         return bytes
     }
 
-    /// Moves every profile's old quick chats (if any) and cl_quick's own folder to the Trash; only a chats folder whose name is
-    /// exactly cl_quick's own, directly in a profile's projects/, is taken. Returns what couldn't be moved.
-    static func remove(_ list: [Profile]) -> [String] {
-        let fm = FileManager.default
-        var failed: [String] = []
-        func trash(_ url: URL) {
-            guard fm.fileExists(atPath: url.path) else { return }
-            do { try fm.trashItem(at: url, resultingItemURL: nil) } catch { failed.append(tilde(url.path)) }
-        }
-        let prefix = QuickChatCommand.projectKey(work.path) + "-"
-        for p in list {
-            let dir = chatsFolder(p)
-            let projects = URL(fileURLWithPath: p.path).appendingPathComponent("projects").standardizedFileURL
-            guard dir.lastPathComponent.hasPrefix(prefix), dir.deletingLastPathComponent().standardizedFileURL == projects else { continue }
-            trash(dir)
-        }
-        trash(folder)
-        return failed
+    /// The profile's old quick chats as a folder that may go to the Trash: only one whose name is exactly cl_quick's own, directly in
+    /// the profile's projects/.
+    static func removableChats(_ p: Profile) -> URL? {
+        let dir = chatsFolder(p)
+        let projects = URL(fileURLWithPath: p.path).appendingPathComponent("projects").standardizedFileURL
+        guard dir.lastPathComponent.hasPrefix(QuickChatCommand.projectKey(work.path) + "-"),
+              dir.deletingLastPathComponent().standardizedFileURL == projects else { return nil }
+        return dir
     }
 
     static func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
@@ -104,6 +98,135 @@ enum Files {
         var u = url
         while !FileManager.default.fileExists(atPath: u.path), u.path != "/" { u = u.deletingLastPathComponent() }
         NSWorkspace.shared.open(u)
+    }
+}
+
+/// Remove cl_quick data…, one item after the other, each with its own outcome; `run` again tries only what stayed. What writes stops
+/// first, the entries outside cl_quick's folder go next (the ones in Claude Code's settings, the login item, the API keys), then the
+/// old chats and the folder itself, with the readings it shares (readings/v2/), to the Trash. Claude Code's folders with their
+/// sign-ins and sessions, and everything of cl_audit's, are never touched.
+final class DataRemoval {
+    enum Item: Equatable {
+        /// Reading in the background, the chat, and every `claude` under way.
+        case reads
+        /// "Waiting on you" in Claude Code's settings for a profile.
+        case waiting(Profile)
+        case login
+        /// The profile's API key in cl_quick's own Keychain entry (deleted, not moved: there is no Trash for one).
+        case key(Profile)
+        case chats(Profile)
+        case folder
+    }
+
+    /// What each step does (the app's: `DataRemoval.app`; the checks give their own).
+    struct Parts {
+        /// Starts nothing more, ends what runs, and says (main thread) whether all of it has ended.
+        var stop: (@escaping (Bool) -> Void) -> Void
+        var turnOffWaiting: (Profile, @escaping (Bool) -> Void) -> Void
+        var turnOffLogin: () -> Bool
+        var removeKey: (Profile) -> Bool
+        /// From here on nothing is written into the folder.
+        var closeFolder: () -> Void
+        var trash: (URL) throws -> Void
+    }
+
+    private(set) var left: [Item]
+    private let parts: Parts
+
+    init(_ profiles: [Profile], _ parts: Parts) {
+        self.parts = parts
+        left = [.reads] + profiles.map(Item.waiting) + [.login] + profiles.map(Item.key) + profiles.map(Item.chats) + [.folder]
+    }
+
+    /// What stayed, in plain words.
+    var words: [String] {
+        left.map { i in
+            switch i {
+            case .reads: return "Claude Code is still answering cl_quick."
+            case .waiting(let p): return "\(p.name): Waiting on you is still in Claude Code's settings."
+            case .login: return "Open at login is still on (System Settings ▸ General ▸ Login Items)."
+            case .key(let p): return APIKeyWords.couldNotRemove(profile: p.name)
+            case .chats(let p): return Files.removableChats(p).map { tilde($0.path) } ?? p.name
+            case .folder: return tilde(Files.folder.path)
+            }
+        }
+    }
+
+    /// Does what is left, in order; `done` on the main thread.
+    func run(done: @escaping () -> Void) { step(left[...], stayed: [], done) }
+
+    private func step(_ rest: ArraySlice<Item>, stayed: [Item], _ done: @escaping () -> Void) {
+        guard let item = rest.first else { left = stayed; done(); return }
+        let next = { (ok: Bool) in self.step(rest.dropFirst(), stayed: ok ? stayed : stayed + [item], done) }
+        switch item {
+        case .reads: parts.stop(next)
+        case .waiting(let p): parts.turnOffWaiting(p, next)
+        case .login: next(parts.turnOffLogin())
+        case .key(let p): next(parts.removeKey(p))
+        case .chats(let p): next(Files.removableChats(p).map(trash) ?? true)
+        case .folder:
+            // last, and not while something may still write into it (it would be back) or Claude Code's settings name a helper in it
+            let needed = stayed.contains { i in if case .waiting = i { return true }; return i == .reads }
+            guard !needed else { next(false); return }
+            parts.closeFolder()
+            next(trash(Files.folder))
+        }
+    }
+
+    /// Gone, or never there.
+    private func trash(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        do { try parts.trash(url); return true } catch { return false }
+    }
+
+    /// The running app's.
+    static func app(_ store: ProfileStore) -> DataRemoval {
+        DataRemoval(store.profiles, Parts(
+            stop: { done in
+                QCBackgroundReader.shared.stop()
+                let refresher = QCMenuUsageRefresher.shared, exchange = UsageExchange.shared
+                refresher.stop()
+                exchange.close()
+                QuickChat.shared.closeForRemoval()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let ended = OwnChildren.end(within: 8) { exchange.settle($0) && refresher.asking.wait(timeout: .now() + $0) == .success }
+                    DispatchQueue.main.async { done(ended) }
+                }
+            },
+            turnOffWaiting: { p, done in WaitingModel.shared.turnOff(p.id) { ok in DispatchQueue.main.async { done(ok) } } },
+            turnOffLogin: {
+                guard SMAppService.mainApp.status == .enabled else { return true }
+                try? SMAppService.mainApp.unregister()
+                return SMAppService.mainApp.status != .enabled
+            },
+            removeKey: { APIKeys.shared.remove(profile: $0.id) },
+            closeFolder: { WaitingModel.shared.stop(); Files.readOnly = true },
+            trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }))
+    }
+}
+
+/// The programs cl_quick itself started and that still run: `claude`s, asked for limits or answering a chat.
+enum OwnChildren {
+    static var pids: [pid_t] {
+        var buffer = [pid_t](repeating: 0, count: 256)
+        let n = proc_listchildpids(getpid(), &buffer, Int32(buffer.count * MemoryLayout<pid_t>.size))
+        return n > 0 ? Array(buffer.prefix(Int(n))).filter { $0 > 0 } : []
+    }
+
+    /// Asks each to stop, and stops one that hasn't a second and a half later, until `settled` (given how long it may wait) says all is
+    /// quiet or `seconds` are over: then false. Blocks: not on the main thread.
+    static func end(within seconds: TimeInterval, settled: (TimeInterval) -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        var asked: [pid_t: Date] = [:]
+        repeat {
+            // (listed again each time: one that ended is no child any more, and its number may be another program's)
+            for pid in pids {
+                if let t = asked[pid] { if Date().timeIntervalSince(t) > 1.5 { kill(pid, SIGKILL) } }
+                else { asked[pid] = Date(); kill(pid, SIGTERM) }
+            }
+            if settled(0.2) { return true }
+        } while Date() < deadline
+        return false
     }
 }
 
