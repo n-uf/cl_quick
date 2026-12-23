@@ -6,6 +6,8 @@
 // live resize is reached the way AppKit reaches it: its "will start" / "did end" notifications). The real panel is opened
 // (read-only: nothing is written under the user's folders) and moved far from the screen's middle.
 //   Checks/panel.sh
+//   Checks/panel.sh --shard k/N        a share of it (Checks/panel/parts.swift): the opening, up to the cursor's checks, is in every
+//                                      share, for it makes the panel the rest works on; `part("…")` says whose turn each block is
 
 import AddressPrivacy
 import AppKit
@@ -25,6 +27,13 @@ import WebKit
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/panel.sh), before anything of the app
 Files.readOnly = true
 setvbuf(stdout, nil, _IOLBF, 0)          // a FAIL line is on the log the moment it is printed, also when a later check traps
+/// This process's share of the suite (all of it without QC_SHARD), and the parts it has come to, each with when it began.
+guard let shard = CheckShard(ProcessInfo.processInfo.environment["QC_SHARD"], of: panelParts) else {
+    print("FAIL QC_SHARD is k/N, a share of the suite's \(panelParts.count) parts, with 1 ≤ k ≤ N ≤ \(panelParts.count)")
+    exit(2)
+}
+if !shard.isWhole { print("shard \(shard.k)/\(shard.n): the opening, then \(shard.mine.joined(separator: ", "))") }
+var reached: [(name: String, began: Date)] = [("opening", Date())]
 let app = NSApplication.shared
 CheckQuiet.start()          // nothing on any screen, never the keyboard, never active (Checks/quiet.swift)
 /// The user's clipboard: no check reads or writes it (each uses a pasteboard of its own), and the last check says so.
@@ -150,7 +159,7 @@ func oneTurn() -> QuickChatTurn { var t = QuickChatTurn(question: "q", answer: "
 // has done nothing else. A failed check says where the switch stood (state()). The sign-in is a stand-in: no Terminal opens (its tool says it did, and nothing runs), Terminal's
 // preferences are never read (a stand-in with nothing in it), the locks and files are under build/, and a switch ends by its own
 // timeout (0.6 s).
-do {
+if shard.runs("window") {
     let sw = AccountSwitcher.shared
     let savedFind = sw.findClaude, savedMake = sw.makeSignIn, savedTell = AccountSwitcher.tell, savedTarget = chat.model.target
     let stub = ProcessInfo.processInfo.environment["QC_STUB_PATH"] ?? "/nonexistent/claude"
@@ -771,8 +780,38 @@ check("chat: the least height is about 220 (holds the header, a line of chat and
 check("chat: the least height has room for the header's \(Int(QCSpace.header)) pt", QuickChatRoot.minWindowHeight - QCSpace.header >= 180)
 check("chat: it can grow both ways", p.contentMaxSize.width > p.frame.width + 100 && p.contentMaxSize.height > p.frame.height + 100, "\(p.contentMaxSize)")
 
+// ── the parts: whose turn a block is ──────────────────────────────────────────────────────────────────────────────────
+/// The panel as the parts before would have left it, for a share that begins later: the sizes' checks (keys) end on the widest
+/// size on a laptop's screen, at its top, and the scrolling ones (scroll) at the first width. The first two parts begin with it
+/// as the opening leaves it.
+func enter(_ name: String) {
+    guard !["window", "keys"].contains(name) else { return }
+    let m = chat.model, screen = QCQuiet.screen
+    chat.hide(); m.newChat(); m.field = ""
+    QCQuiet.screen = NSRect(x: screen.minX, y: screen.minY, width: 1440, height: 875)
+    m.turns = [oneTurn()]; chat.open(); spin(0.5); spinQuiet(p)
+    chat.move(to: QCSpot(across: .centre, down: .top)); spin(0.15); spinQuiet(p)
+    check("shard: ⌘5 is taken, to begin at \(name)", digitKey(rowCodes[4], .command, "5")); spin(0.15); spinQuiet(p)
+    QCQuiet.screen = screen
+    if !["pictures", "preview", "scroll"].contains(name) {
+        var f = p.frame; f.size.width = QuickChatRoot.width + 2 * QuickChatRoot.margin
+        p.setFrame(f, display: true); spin(0.3); spinQuiet(p)
+    }
+    m.newChat(); chat.hide(); spin(0.2)
+}
+/// Whether this share has the part `name`. The first time it has, the part begins.
+func part(_ name: String) -> Bool {
+    guard shard.parts.contains(where: { $0.name == name }) else { print("FAIL no part named \(name) in Checks/panel/parts.swift"); exit(1) }
+    guard shard.runs(name) else { return false }
+    if reached.last?.name != name {
+        if reached.count == 1 { enter(name) }
+        reached.append((name, Date()))
+    }
+    return true
+}
+
 // ── the cursor: the open hand only where a press moves the window, never fighting the pointing hand, never left behind ─
-do {
+if part("window") {
     let W = p.frame.width, H = p.frame.height
     let gap = NSPoint(x: headerGapX(W) ?? 0, y: H - 16)     // the header's empty gap
     check("cursor: the open hand over an empty area", QCDragView.cursor(at: gap, in: p) === NSCursor.openHand)
@@ -846,7 +885,7 @@ do {
 
 // ── the address: only in the profile menu, blurred until the pointer is on it; a copy glyph copies it (to a pasteboard
 // of the check's own: the user's clipboard is never touched) ──────────────────────────────────────────────────────────
-do {
+if part("window") {
     let pb = NSPasteboard(name: NSPasteboard.Name("local.n-uf.cl-quick.checks"))
     pb.clearContents(); pb.setString("before", forType: .string)
     let wrote = QCProfileMenuRow.copy("ultra-1@example.com", to: pb)
@@ -1227,7 +1266,7 @@ do {
 }
 
 // ── addresses in the chat's sentences: apart from the words, blurred at rest, masked as words ─────────
-do {
+if part("window") {
     let a = "ultra-2@example.com", b = "ultra-3@example.com"
     let note = QCWords.isOn("Main", address: a)
     check("address words: the note holds the whole address apart from its words, and nothing else of it",
@@ -1479,7 +1518,7 @@ do {
 
 // ── the mic button: macOS Dictation into OUR field, cl_quick never activated (stand-ins for Dictation: no real one
 // starts here) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-do {
+if part("window") {
     if !p.isVisible { chat.open(); spin() }
     let keep = (send: QCDictation.send, handles: QCDictation.handles, isOff: QCDictation.isOff)
     var sent: [(Selector, AnyObject?)] = []
@@ -1967,7 +2006,7 @@ do {
 }
 
 // ── after a move, a content change fit() skipped is retried ───────────────────────────────────────────────────────────
-do {
+if part("window") {
     var retried = 0
     let keep = cv.onIntrinsicChange
     cv.onIntrinsicChange = { retried += 1; keep() }
@@ -1982,7 +2021,7 @@ do {
 }
 
 // ── the shortcut: the field has the keyboard at once, whatever had it before ──────────────────────────────────────────
-do {
+if part("window") {
     func field() -> QCTextView? {
         var t: QCTextView?
         func walk(_ v: NSView) { if let x = v as? QCTextView { t = x }; v.subviews.forEach(walk) }
@@ -2029,7 +2068,7 @@ do {
 // (the sign-in script, its window and its outcomes: Checks/signin.sh)
 
 // ── an ended chat leaves nothing behind; a limit notice lasts only while the limit is full ──────────────────────────────
-do {
+if part("window") {
     let m = chat.model
     func deadChat() {
         var t = QuickChatTurn(question: "hi"); t.phase = .failed; t.problem = .limitFull
@@ -2107,7 +2146,7 @@ do {
 }
 
 // ── a full limit is named by the window that is full (the operator's "Main's week is full." with the week at 53%) ─────
-do {
+if part("window") {
     let now = Date()
     var five = QuickChatLevel()          // the 5-hour window full, the week with room
     five.fiveHour = 100; five.fiveHourResets = now.addingTimeInterval(2 * 3600)
@@ -2165,7 +2204,7 @@ do {
 // live usage: a get_usage answer that comes while the bar is open changes what the bar shows (model.level, which the
 // usage indicator, the header and the profile dot draw), over an older level kept from before. A chat model of its own
 // on a stand-in `claude` (Checks/stub-claude: 5 hours 44%, week 12%), in a folder under build/: nothing else is touched
-do {
+if part("window") {
     let stub = ProcessInfo.processInfo.environment["QC_STUB_PATH"] ?? ""
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("usage-check")
     try? FileManager.default.createDirectory(at: dir.appendingPathComponent("work"), withIntermediateDirectories: true)
@@ -2202,7 +2241,7 @@ do {
 // the account changed outside cl_quick while a get_usage answer was on its way (sample accounts, example.com): the answer
 // is the old account's, so it is kept for it (the kit's numbersBelongTo), never put on the account the folder is on now;
 // and a process that says it is another account than the folder's has its numbers kept for that account, never the folder's
-do {
+if part("window") {
     let stub = ProcessInfo.processInfo.environment["QC_STUB_PATH"] ?? ""
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("switch-check")
     try? FileManager.default.removeItem(at: dir)
@@ -2257,7 +2296,7 @@ do {
 
 // the operator's case through the chat itself (sample profile and accounts, example.com): the folder went from account A
 // to account B outside cl_quick, and levels.json holds a full week; the bar must not say full for B
-do {
+if part("window") {
     let store = ProfileStore.shared
     let saved = store.profiles
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("truth-check")
@@ -2312,7 +2351,7 @@ do {
 }
 
 // a window get_usage gives is taken whole: an old reset already past never hides the number it just gave
-do {
+if part("window") {
     var l = QuickChatLevel(); l.fiveHour = 80; l.fiveHourResets = Date().addingTimeInterval(-3600); l.week = 50
     l.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: .init(used: 0, resets: nil, locked: false), week: .init(used: 62, resets: Date().addingTimeInterval(86400), locked: false)))
     check("usage: a window with no reset yet still shows its number", l.current().number("5h") == 0 && l.current().number("wk") == 62, "\(l)")
@@ -2321,7 +2360,7 @@ do {
 }
 
 // the operator's case (sample numbers): a week recorded full a day ago (a plan raised since: the account is at 11% now)
-do {
+if part("window") {
     let now = Date()
     var day = QuickChatLevel()
     day.week = 100; day.weekResets = now.addingTimeInterval(4 * 86400); day.refusedUntil = day.weekResets; day.refusedOn = "wk"
@@ -2379,7 +2418,7 @@ do {
 }
 
 // ── ⌘V in the bar ──────────────────────────────────────────────────────────────────────────────────
-do {
+if part("keys") {
     chat.hide(); chat.model.newChat(); chat.open(); spin(0.5)
     // a pasteboard of this check's own (never the user's clipboard): the field's paste, copy and cut use the one it is given
     let pb = NSPasteboard(name: NSPasteboard.Name("cl_quick.checks.keys.\(UUID().uuidString)"))
@@ -2602,7 +2641,7 @@ func digitKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ ch: String = "1"
 // (⌘ digits are the sizes: their checks are with ⌘1 … ⌘5 below)
 
 // ── ⌃1 … ⌃6: the panel goes to a corner or an edge centre of its screen's visible frame, its size unchanged ───────────
-do {
+if part("keys") {
     let m = chat.model
     let vis = QCQuiet.screen
     let gap: CGFloat = 85       // QCGeometry.bottomGap: where the panel first opens above the bottom
@@ -2693,7 +2732,7 @@ do {
 }
 
 // ── ⌘1 … ⌘5: the panel's size, its place kept ────────────────────────────────────────────────────────────────────
-do {
+if part("keys") {
     let m = chat.model
     let vis0 = QCQuiet.screen
     func sizeKey(_ n: Int) {
@@ -2873,7 +2912,7 @@ do {
 }
 
 // ── the opener's presets: ⌃⇧Space, ⇧⌘Space, ⌥Space, then Other… and Off; ⌃⇧Space for a new install; a saved one is kept ──
-do {
+if part("keys") {
     typealias S = QuickChatShortcut
     check("the presets are ⌃⇧Space, ⇧⌘Space, ⌥Space, in that order", S.presets.map(\.title) == ["⌃⇧Space", "⇧⌘Space", "⌥Space"], "\(S.presets.map(\.title))")
     check("the presets' key is Space, and none is ⌘Space, ⌃Space, ⌃⌥Space or ⌥⇧Space",
@@ -2918,7 +2957,7 @@ do {
 }
 
 // A recorded shortcut is named by its key as printed, never by the Shift character (⌃⇧1 is "⌃⇧1", not "⌃⇧!")
-do {
+if part("keys") {
     if let us = QuickChatShortcut.layoutData(id: "com.apple.keylayout.US") {
         func n(_ code: Int) -> String? { QuickChatShortcut.keyName(keyCode: UInt32(code), layout: us) }
         check("US layout: the 1 key is named 1", n(18) == "1", "\(String(describing: n(18)))")
@@ -2936,7 +2975,7 @@ do {
 }
 
 // ── ⌘⇧C: the latest complete answer to the pasteboard (an injectable one, never the operator's) ──────────────────
-do {
+if part("pictures") {
     let stub = ProcessInfo.processInfo.environment["QC_STUB_PATH"] ?? ""
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("copy-check")
     try? FileManager.default.createDirectory(at: dir.appendingPathComponent("work"), withIntermediateDirectories: true)
@@ -3016,7 +3055,7 @@ do {
 // A pasteboard of the checks' own (the operator's clipboard is never touched), the bar's field reading it, and a chat model
 // of its own on the stand-in `claude` for what is sent. Fixtures (two image files and a text file, for the file cases) are
 // made under build/ only.
-do {
+if part("pictures") {
     let passedBefore = passed, failedBefore = failed
     func png(_ w: Int, _ h: Int, noise: Bool = false, alpha: Bool = true, _ c: (UInt8, UInt8, UInt8) = (220, 40, 40)) -> Data {
         let spp = alpha ? 4 : 3
@@ -3385,7 +3424,7 @@ func noisyPNG(_ w: Int, _ h: Int) -> Data {
 // a chat holds about 20 MB of pictures (the API takes 32 MB a request, the whole conversation each time): past the cap
 // further attachments are refused with one line; a new chat starts from nothing. A retry that carries images starts a new
 // `claude` (the running one holds the pictures already); a retry of a plain message stays in the running one.
-do {
+if part("pictures") {
     let c = imageFixChat("images-cap"), m = c.m
     check("image cap: a chat takes about 20 MB of base64", QCImages.chatCap == 20_000_000)
     let noisy = noisyPNG(800, 800)
@@ -3426,8 +3465,8 @@ do {
 }
 
 // an image still being read when the chat is cleared (⌘N, the chat removed) does not land in the emptied field
-do {
-    let slowPNG = noisyPNG(3000, 3000)       // a second or so to read, scale and encode
+if part("pictures") {
+    let slowPNG = noisyPNG(3000, 3000)      // a second or so to read, scale and encode
     let c = imageFixChat("images-clear"), m = c.m
     var landed = false
     m.field = "kept?"
@@ -3461,7 +3500,7 @@ do {
 }
 
 // a picture of more than 100 megapixels is refused from its header, before any decoding, with one line
-do {
+if part("pictures") {
     // a PNG that is only a header (IHDR, an empty IDAT, IEND) claiming 20000 × 20000 pixels: nothing to decode, 400 MP claimed
     func crc32(_ bytes: [UInt8]) -> UInt32 {
         var table = [UInt32](repeating: 0, count: 256)
@@ -3498,7 +3537,7 @@ do {
 }
 
 // Paste in the field's context menu is enabled with only a picture on the pasteboard (the text view alone greys it out)
-do {
+if part("pictures") {
     guard let root = panel()?.contentView, let tv = firstTextView(root) else { print("FAIL paste menu: the bar's text field"); exit(1) }
     let pb = NSPasteboard(name: NSPasteboard.Name("n-uf.cl-quick.image-paste-menu-checks"))
     let oldPB = tv.pasteboard
@@ -3517,7 +3556,7 @@ do {
 
 // a file with several images is read at its primary image, not at index 0 (a HEIC with a small first picture and the
 // primary one second: 10 × 10 square first, 40 × 30 primary)
-do {
+if part("pictures") {
     func solid(_ w: Int, _ h: Int) -> CGImage? {
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -3554,7 +3593,7 @@ func attachCloses(_ all: [NSView]) -> [NSView] {
     }
     return []
 }
-for chatWindow in [false, true] {
+for chatWindow in [false, true] where part("pictures") {
     let mode = chatWindow ? "chat window" : "bar"
     let c = imageFixChat("images-x\(chatWindow)"), m = c.m
     if chatWindow { m.turns = [oneTurn()] }           // a chat on screen: the field box with its picture row, under the answer
@@ -3645,7 +3684,7 @@ for chatWindow in [false, true] {
 // ── files: PDFs and text files attached like pictures (Sources/Attachments.swift), nothing on disk ───────────────────────────
 // The fixtures are sample files under build/ (sparse ones stand in for the big ones: a file over its limit is refused before
 // it is read, so its bytes are never touched). What is sent is read off the stand-in `claude`'s record of its message lines.
-do {
+if part("pictures") {
     let passedBefore = passed, failedBefore = failed
     let fx = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("file-fixtures")
     try? FileManager.default.removeItem(at: fx)
@@ -4140,7 +4179,7 @@ do {
 
 // Return (or an automatic send: after an account switch, Ask on …) while pictures are being read takes the message at once
 // (queued, its bubble is there); it is asked once they are in. More queue checks: Checks/panel/sendqueue.swift.
-do {
+if part("pictures") {
     let slow = noisyPNG(3000, 3000)
     let c = imageFixChat("images-ready"), m = c.m
     func waitLanded(_ f: () -> Bool, _ secs: Double = 20) {
@@ -4201,7 +4240,7 @@ do {
 
 // a `claude` that dies at startup while a big line is being written: the write breaks (EPIPE) long before the exit is
 // reported, and the user must see claude's own reason (exit code and stderr), once, not the generic line
-do {
+if part("pictures") {
     let c = imageFixChat("images-die", mode: "die"), m = c.m
     m.field = String(repeating: "x", count: 3_000_000)
     m.send()
@@ -4248,7 +4287,7 @@ func firstTextView(_ v: NSView) -> QCTextView? {
     for s in v.subviews { if let t = firstTextView(s) { return t } }
     return nil
 }
-do {
+if part("pictures") {
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("images-drop")
     try? FileManager.default.removeItem(at: dir)
     let folder = dir.appendingPathComponent("a folder")
@@ -4298,7 +4337,7 @@ do {
 }
 
 // the update notice's setting (Settings ▸ General ▸ Updates): a missing key is on; off is read; a wrong type is on
-do {
+if part("pictures") {
     func read(_ json: String) -> Bool? { (try? JSONDecoder().decode(QuickChatSettings.self, from: Data(json.utf8)))?.checkForUpdates }
     check("update setting: a missing key is on", read("{}") == true)
     check("update setting: off is read", read(#"{"checkForUpdates":false}"#) == false)
@@ -4309,7 +4348,7 @@ do {
 }
 
 // ── web links and search: the chat on the stand-in `claude` (mode=web: text, a WebFetch call, its result, more text) ────────────
-do {
+if part("pictures") {
     let passedBefore = passed, failedBefore = failed
     defer { print("  web: \(passed - passedBefore) of \(passed + failed - passedBefore - failedBefore) checks passed") }
     let tools = "ARG [--tools]\nARG [WebFetch,WebSearch]\nARG [--allowedTools]\nARG [WebFetch,WebSearch]\n"
@@ -4486,7 +4525,7 @@ do {
 
 // ── Preview (⤢) on an html block, and its window (never ordered in: QCHTMLPreview.reveal is off); the page in place is
 // checked in Checks/panel/inline.swift ───────────────────────────────────────────────────────────────────────────────
-do {
+if part("preview") {
     let m = chat.model
     chat.open(); spin(0.3)
     func previewMark(_ answer: String) -> CGRect? {
@@ -5150,7 +5189,7 @@ func chatScrollChecks() {
     }
     m.newChat(); chat.hide(); spin(0.2)
 }
-chatScrollChecks()
+if part("scroll") { chatScrollChecks() }
 
 // ── the edge handles: when they show, where they stand, how they open, and that they keep clear of the edges' own zones ──────────
 func chatHandleChecks() {
@@ -5395,7 +5434,7 @@ func chatHandleChecks() {
     check("handles: reopened, they are closed", !sc.left.expanded && !sc.right.expanded)
     m.newChat(); chat.hide(); spin(0.2)
 }
-chatHandleChecks()
+if part("scroll") { chatHandleChecks() }
 
 // ── the left handle for a SHORT answer whose footer is below the view's bottom edge (the footer counts, not the answer's height) ──
 func chatShortAnswerChecks() {
@@ -5425,7 +5464,7 @@ func chatShortAnswerChecks() {
     check("short: just peeking in at the edge (10 pt), it has none yet", sc.pair != ids[1], "\(String(describing: sc.pair))")
     m.newChat(); chat.hide(); spin(0.2)
 }
-chatShortAnswerChecks()
+if part("scroll") { chatShortAnswerChecks() }
 
 // ── the navigation keys: ⌘J, ⇧⌘J, ⌘[ ⌘], ⇧⌘C in view, Page Up, Page Down and End with the field focused ──────────────────────────
 func chatKeyChecks() {
@@ -5684,7 +5723,7 @@ func chatKeyChecks() {
           && !p.onNavigate(.pageUp) && !p.onNavigate(.pageDown))
     chat.hide(); spin(0.2)
 }
-chatKeyChecks()
+if part("scroll") { chatKeyChecks() }
 
 // ── one message of the user's: ▲ shows while it starts above the view, even as the only one ──────────────────────────────────────────
 func onePromptChecks() {
@@ -5722,7 +5761,7 @@ func onePromptChecks() {
           "\(sc.canPrevious) \(sc.canNext) \(sc.atBottom)")
     chat.hide(); spin(0.2)
 }
-onePromptChecks()
+if part("scroll") { onePromptChecks() }
 
 // ── the scrolling defaults: resizing, hiding and reopening, the "new text below" mark, the streaming answer's handle ─────────────────
 func chatBehaviourChecks() {
@@ -5825,31 +5864,35 @@ func chatBehaviourChecks() {
     m.turns[3].phase = .done
     m.newChat(); chat.hide(); spin(0.2)
 }
-chatBehaviourChecks()
+if part("scroll") { chatBehaviourChecks() }
 
 // ── an html block's page in place (Checks/panel/inline.swift) ───────────────────────────────────────────────────────────
-inlinePageChecks()
+if part("pages") { inlinePageChecks() }
 
 // ── the image viewer: zoom, fit, the window's size, the pencil flattened into the picture (Checks/panel/pictureviewer.swift) ─────
-imageViewerChecks()
+if part("pages") { imageViewerChecks() }
 
 // ── the attach row: 112 pt cards, one row height, the ✕ only while hovered, "Remove" for VoiceOver (Checks/panel/attachrow.swift) ─
-MainActor.assumeIsolated { attachRowChecks() }
+if part("pages") { MainActor.assumeIsolated { attachRowChecks() } }
 
 // ── "Waiting on you": the strip and the list at the chat's 520 pt (Checks/panel/waiting.swift) ──
-MainActor.assumeIsolated { waitingChecks() }
+if part("waiting") { MainActor.assumeIsolated { waitingChecks() } }
 
 // ── "Waiting on you": answering a session's question from the list (Checks/panel/waitingask.swift) ──
-waitingAskStateChecks()
-MainActor.assumeIsolated { waitingAskViewChecks() }
+if part("waiting") {
+    waitingAskStateChecks()
+    MainActor.assumeIsolated { waitingAskViewChecks() }
+}
 
 // ── the picture anchors: a chip in the text for each picture, the pairing with its card, the removals, the copy, the order sent (Checks/panel/anchorchips.swift) ──
-MainActor.assumeIsolated { anchorChecks() }
+if part("waiting") { MainActor.assumeIsolated { anchorChecks() } }
 
 // ── the chat tools: ↑ recalls your last message (Checks/panel/toolsa.swift) ─────────────────────────────────────────────────────
-recallChecks()
-chatCopyChecks()
-readAloudChecks()
+if part("waiting") {
+    recallChecks()
+    chatCopyChecks()
+    readAloudChecks()
+}
 
 // ── find in chat (⌘F, ChatFind.swift): the matches, the bar's state, the keys, Esc, the highlights, scrolling to a match ───────
 func findChecks() {
@@ -5950,7 +5993,7 @@ func findChecks() {
           m.find.matches.count == 1 && !sc.atBottom && !sc.following, "\(m.find.matches.count) offset \(sc.offset()) of \(sc.maxOffset())")
     m.find.close(); m.newChat(); chat.hide(); spin(0.2)
 }
-findChecks()
+if part("waiting") { findChecks() }
 
 // ── quick actions on a selection (ChatQuick.swift): what is sent or put in the field, the pointer's start, when nothing may be sent ──
 func quickActionChecks() {
@@ -6049,22 +6092,24 @@ func quickActionChecks() {
     check("quick: no follow-up without a message to follow", !m.followUp("> x\n\nExplain this."))
     chat.hide(); spin(0.2)
 }
-quickActionChecks()
+if part("waiting") { quickActionChecks() }
 
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
-sendQueueChecks()
+if part("waiting") { sendQueueChecks() }
 // the API key in a chat: each "Use it" setting at a full limit, the history going along, notes, cost, a refused key (Checks/panel/keychat.swift; not named apikey.swift: on a case-insensitive disk its object would replace Sources/APIKey.swift's)
-MainActor.assumeIsolated { apiKeyChatChecks() }
-waitingLogicChecks()
-appSessionsChecks()
-waitingAskLogicChecks()
+if part("waiting") { MainActor.assumeIsolated { apiKeyChatChecks() } }
+if part("voice") {
+    waitingLogicChecks()
+    appSessionsChecks()
+    waitingAskLogicChecks()
+}
 
 // ── voice input: the engine choice, the words in the field, stopping, the fallback, the mic's mark (Checks/panel/voicechecks.swift) ──
-MainActor.assumeIsolated { voiceChecks() }
+if part("voice") { MainActor.assumeIsolated { voiceChecks() } }
 // the fixed voice language: the table of languages and engine keys, the menu's groups, the words, what is saved, the mic's code (Checks/panel/langchecks.swift)
-MainActor.assumeIsolated { voiceLanguageChecks() }
+if part("voice") { MainActor.assumeIsolated { voiceLanguageChecks() } }
 // hold to talk: tap against hold by the clock, release sends only what was said, Esc, the keyboard leaving, the end of the press (Checks/panel/holdchecks.swift)
-MainActor.assumeIsolated { holdChecks() }
+if part("voice") { MainActor.assumeIsolated { holdChecks() } }
 
 // The camera key (Sources/Screenshot.swift): the picker is a stand-in, so `screencapture` never starts and nothing shows
 func screenshotChecks() {
@@ -6372,12 +6417,17 @@ func screenshotChecks() {
     chat.hide(); spin(0.2)
     try? FileManager.default.removeItem(at: work)
 }
-screenshotChecks()
+if part("voice") { screenshotChecks() }
 
 // ── an opened Waiting list always fits on the screen (Checks/panel/listfit.swift) ──────────────────────────────────────────────
-MainActor.assumeIsolated { listFitChecks() }
+if part("voice") { MainActor.assumeIsolated { listFitChecks() } }
 
 CheckQuiet.verify("at the end")
+if !shard.isWhole {
+    check("shard \(shard.k)/\(shard.n): every part of it ran, in order", reached.dropFirst().map(\.name) == shard.mine, "\(reached.map(\.name)) of \(shard.mine)")
+    let ends = reached.dropFirst().map(\.began) + [Date()]
+    print("shard \(shard.k)/\(shard.n), seconds: \(zip(reached, ends).map { "\($0.name) \(Int($1.timeIntervalSince($0.began)))" }.joined(separator: ", "))")
+}
 // strict on CI (GitHub Actions sets CI; nobody copies there); on a Mac the user or another session may copy meanwhile, so
 // a changed count is only a NOTE
 let clipboardCounts = "change count \(clipboardAtStart) → \(NSPasteboard.general.changeCount)"
