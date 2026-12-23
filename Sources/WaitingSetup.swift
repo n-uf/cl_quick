@@ -9,6 +9,7 @@
 //   off  the Ask entry, and only it by default (`removesSharedOnOff`): the shared entries name cl_quick's own helper, they only
 //        write a small log and cost nothing, and whoever else uses them (cl_audit has its own helper and log) is untouched.
 //        The kit removes exactly the entries naming one helper, so removing cl_quick's own shared entries too is one switch.
+//   gone Remove cl_quick data… takes out both kinds, on or off (`removeForUninstall`): the helpers they run go with cl_quick's folder.
 //
 // Everything cl_quick writes for this is in its own folder, ~/Library/Application Support/cl_quick/waiting/: the two helpers
 // (small scripts Claude Code runs), each profile's log and ask folder, and the backups. Nothing in a request is kept there once
@@ -232,6 +233,40 @@ enum WaitingSetup {
             }
         } catch { return .failure(.settings(settingsWords(error))) }
         return .success(())
+    }
+
+    // MARK: for good
+
+    /// Remove cl_quick data…: every entry that runs one of cl_quick's two helpers goes, the Ask one and the shared ones Off leaves, whatever
+    /// the switch says (they may be left from before cl_quick was installed again), a backup before each. Someone else's stay: the kit takes
+    /// the shared ones out by the helper they name, and the one Ask entry is taken out only while it is cl_quick's (the kit's removal goes
+    /// by the mark every app's Ask entry has). With none of cl_quick's there nothing is written, whatever the file is like.
+    static func removeForUninstall(folder: AuthFolder, paths: WaitingPaths, profile id: String, now: Date = Date()) -> Result<Void, Failure> {
+        let ask = names(paths.askHelper, marked: true, folder: folder), shared = names(paths.helper, marked: false, folder: folder)
+        guard ask || shared else { return .success(()) }
+        try? FileManager.default.createDirectory(at: paths.backups, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { paths.pruneBackups(id) }
+        do {
+            if ask { try Waiting.Ask.remove(folder: folder, backup: paths.backup(id, "off-ask", at: now)) }
+            if shared { try Waiting.remove(helper: paths.helper, folder: folder, backup: paths.backup(id, "off-shared", at: now)) }
+        } catch { return .failure(.settings(settingsWords(error))) }
+        return .success(())
+    }
+
+    /// Whether an entry of the folder's settings runs this helper, known by the start of its command as the kit writes it (`marked`: the
+    /// Ask entry's). Looked at even where the kit would change nothing (a link, a read-only file); a file that is there but can't be read
+    /// or isn't JSON counts as having one when its text names the helper, or can't be seen not to.
+    private static func names(_ helper: String, marked: Bool, folder: AuthFolder) -> Bool {
+        let path = ClaudeSettings(folder: folder).path
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        guard let data = FileManager.default.contents(atPath: path) else { return true }
+        guard let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/").contains(helper)
+        }
+        let start = (marked ? Waiting.Ask.mark + " " : "") + "[ -x \(SignInScript.q(helper)) ]"
+        return (all["hooks"] as? [String: Any] ?? [:]).values
+            .flatMap { $0 as? [Any] ?? [] }.flatMap { ($0 as? [String: Any])?["hooks"] as? [Any] ?? [] }
+            .contains { (($0 as? [String: Any])?["command"] as? String)?.hasPrefix(start) == true }
     }
 
     // MARK: words

@@ -9,7 +9,7 @@
 // non-ASCII-alphanumeric UTF-16 unit a "-">/ (deleted after 30 days by default); they are only looked for and removed here.
 //
 // Outside it: the login item (Open at login), the profiles' API keys (cl_quick's own Keychain entry), "Waiting on you" in Claude
-// Code's settings while it is on, and any folder Sign in another account… made (a Claude Code folder, which
+// Code's settings (most of its entries stay there while it is off), and any folder Sign in another account… made (a Claude Code folder, which
 // Remove leaves). Remove (DataRemoval) stops what runs, takes those out, moves any old chats and the folder above to the Trash and
 // says what stayed; your Claude Code folders and their other sessions stay, and so does all that is cl_audit's.
 
@@ -122,7 +122,8 @@ final class DataRemoval {
     struct Parts {
         /// Starts nothing more, ends what runs, and says (main thread) whether all of it has ended.
         var stop: (@escaping (Bool) -> Void) -> Void
-        var turnOffWaiting: (Profile, @escaping (Bool) -> Void) -> Void
+        /// Takes every entry of cl_quick's own out of the profile's Claude Code settings, whether Waiting on you is on or off.
+        var removeWaiting: (Profile, @escaping (Bool) -> Void) -> Void
         var turnOffLogin: () -> Bool
         var removeKey: (Profile) -> Bool
         /// From here on nothing is written into the folder.
@@ -133,9 +134,18 @@ final class DataRemoval {
     private(set) var left: [Item]
     private let parts: Parts
 
-    init(_ profiles: [Profile], _ parts: Parts) {
+    /// `folders`: Claude Code folders that are no profile (any more), where Waiting on you's entries may still be.
+    init(_ profiles: [Profile], folders: [Profile] = [], _ parts: Parts) {
         self.parts = parts
-        left = [.reads] + profiles.map(Item.waiting) + [.login] + profiles.map(Item.key) + profiles.map(Item.chats) + [.folder]
+        left = [.reads] + (profiles + folders).map(Item.waiting) + [.login] + profiles.map(Item.key) + profiles.map(Item.chats) + [.folder]
+    }
+
+    /// What the alert before it says. cl_audit is named only when it has been on this Mac (its folder is there).
+    static func question(oldChats n: Int, keys: Bool, auditFolder: String = expand("~/Library/Application Support/usage-n-uf")) -> String {
+        let old = n == 0 ? "" : "\(n == 1 ? "1 old quick chat" : "\(n) old quick chats") saved by earlier versions and "
+        let stays = FileManager.default.fileExists(atPath: auditFolder) ? "cl_audit, your" : "Your"
+        return "This moves \(old)cl_quick's profiles, settings (your custom instructions too), usage readings and work folders to the Trash. Waiting on you and Open at login turn off, and cl_quick quits. \(stays) Claude Code folders, their sign-ins and their other sessions stay; you can bring these back from the Trash."
+            + (keys ? " API keys added here are deleted from the Keychain, not moved, so they can't be brought back." : "")
     }
 
     /// What stayed, in plain words.
@@ -160,7 +170,7 @@ final class DataRemoval {
         let next = { (ok: Bool) in self.step(rest.dropFirst(), stayed: ok ? stayed : stayed + [item], done) }
         switch item {
         case .reads: parts.stop(next)
-        case .waiting(let p): parts.turnOffWaiting(p, next)
+        case .waiting(let p): parts.removeWaiting(p, next)
         case .login: next(parts.turnOffLogin())
         case .key(let p): next(parts.removeKey(p))
         case .chats(let p): next(Files.removableChats(p).map(trash) ?? true)
@@ -181,19 +191,9 @@ final class DataRemoval {
 
     /// The running app's.
     static func app(_ store: ProfileStore) -> DataRemoval {
-        DataRemoval(store.profiles, Parts(
-            stop: { done in
-                QCBackgroundReader.shared.stop()
-                let refresher = QCMenuUsageRefresher.shared, exchange = UsageExchange.shared
-                refresher.stop()
-                exchange.close()
-                QuickChat.shared.closeForRemoval()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let ended = OwnChildren.end(within: 8) { exchange.settle($0) && refresher.asking.wait(timeout: .now() + $0) == .success }
-                    DispatchQueue.main.async { done(ended) }
-                }
-            },
-            turnOffWaiting: { p, done in WaitingModel.shared.turnOff(p.id) { ok in DispatchQueue.main.async { done(ok) } } },
+        DataRemoval(store.profiles, folders: otherFolders(than: store.profiles), Parts(
+            stop: { stop(done: $0) },
+            removeWaiting: { removeWaiting($0, done: $1) },
             turnOffLogin: {
                 guard SMAppService.mainApp.status == .enabled else { return true }
                 try? SMAppService.mainApp.unregister()
@@ -202,6 +202,33 @@ final class DataRemoval {
             removeKey: { APIKeys.shared.remove(profile: $0.id) },
             closeFolder: { WaitingModel.shared.stop(); Files.readOnly = true },
             trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }))
+    }
+
+    /// The running app's `stop`: reading, the chat, a sign-in under way (its login and its window too, as at quit) and every `claude`.
+    /// Main thread.
+    static func stop(refresher: QCMenuUsageRefresher = .shared, exchange: UsageExchange = .shared,
+                     closeChat: () -> Void = { QuickChat.shared.closeForRemoval() }, done: @escaping (Bool) -> Void) {
+        QCBackgroundReader.shared.stop()
+        refresher.stop()
+        exchange.close()
+        closeChat()
+        AccountSwitcher.shared.stopForQuit()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ended = OwnChildren.end(within: 8) { exchange.settle($0) && refresher.asking.wait(timeout: .now() + $0) == .success }
+            DispatchQueue.main.async { done(ended) }
+        }
+    }
+
+    /// The running app's `removeWaiting`; `done` on the main thread.
+    static func removeWaiting(_ p: Profile, model: WaitingModel = .shared, done: @escaping (Bool) -> Void) {
+        model.removeForUninstall(WaitingProfile(p)) { ok in DispatchQueue.main.async { done(ok) } }
+    }
+
+    /// The Claude Code folders in the usual places that none of these profiles is on: one taken out of cl_quick keeps Waiting on you's
+    /// shared entries, and so may any folder when cl_quick was installed again.
+    static func otherFolders(than profiles: [Profile]) -> [Profile] {
+        let known = Set(profiles.map { WaitingProfile($0).key })
+        return ClaudeFolder.found().map { Profile(id: "folder " + $0, name: $0, folder: $0) }.filter { !known.contains(WaitingProfile($0).key) }
     }
 }
 
@@ -213,8 +240,8 @@ enum OwnChildren {
         return n > 0 ? Array(buffer.prefix(Int(n))).filter { $0 > 0 } : []
     }
 
-    /// Asks each to stop, and stops one that hasn't a second and a half later, until `settled` (given how long it may wait) says all is
-    /// quiet or `seconds` are over: then false. Blocks: not on the main thread.
+    /// Asks each to stop, and stops one that hasn't a second and a half later, until none is left and `settled` (given how long it may
+    /// wait) says all is quiet, or `seconds` are over: then false. Blocks: not on the main thread.
     static func end(within seconds: TimeInterval, settled: (TimeInterval) -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         var asked: [pid_t: Date] = [:]
@@ -224,7 +251,11 @@ enum OwnChildren {
                 if let t = asked[pid] { if Date().timeIntervalSince(t) > 1.5 { kill(pid, SIGKILL) } }
                 else { asked[pid] = Date(); kill(pid, SIGTERM) }
             }
-            if settled(0.2) { return true }
+            // (the children are looked at last: what was under way may have started one until it settled)
+            if settled(0.2) {
+                if pids.isEmpty { return true }
+                usleep(50_000)
+            }
         } while Date() < deadline
         return false
     }

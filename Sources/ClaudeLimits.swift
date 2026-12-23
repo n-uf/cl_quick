@@ -11,7 +11,7 @@ extension ClaudeAsk {
         /// 0…100 (clamped), as Claude Code gives it; nil when it doesn't.
         public var used: Double?
         public var resets: Date?
-        /// A `locked_reason` is given: the window refuses.
+        /// `locked_reason` is a word or `true`: the window refuses.
         public var locked: Bool
         /// That reason's own word ("weekly_limit"), when it is one.
         public var reason: String?
@@ -22,7 +22,8 @@ extension ClaudeAsk {
 
     /// `get_usage`'s answer: the plan's two windows (every other key is left alone).
     public struct Limits: Equatable {
-        /// `rate_limits_available` (or rate limits given): false when the account has none to say.
+        /// False only when Claude Code says the account has none to say (`rate_limits_available` false). Not said, an answer without limits
+        /// is just an empty one.
         public var available: Bool
         public var fiveHour: Window?
         public var week: Window?
@@ -42,17 +43,24 @@ extension ClaudeAsk {
         func window(_ key: String) -> Window? {
             guard let w = (all?[key] ?? u[key]) as? [String: Any] else { return nil }
             let used = ((w["utilization"] as? NSNumber)?.doubleValue).flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
-            let reason = w["locked_reason"]
-            let locked = !(reason == nil || reason is NSNull || (reason as? String)?.isEmpty == true)
-            return Window(used: used, resets: (w["resets_at"] as? String).flatMap(isoDate), locked: locked, reason: locked ? reason as? String : nil)
+            // a word (not a blank one) or `true` locks; null, `false` and anything else don't
+            let reason = (w["locked_reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let locked = reason?.isEmpty == false || flag(w["locked_reason"]) == true
+            return Window(used: used, resets: (w["resets_at"] as? String).flatMap(isoDate), locked: locked, reason: locked ? reason : nil)
         }
         var fiveHour = window("five_hour")
         let week = window("seven_day")
         let listed = all?["limits"] as? [[String: Any]] ?? []
         let session = listed.contains { $0["kind"] as? String == "session" || $0["group"] as? String == "session" }
         if fiveHour?.used == nil, week?.used != nil, session { fiveHour = Window(used: 0, resets: nil, locked: fiveHour?.locked ?? false, reason: fiveHour?.reason) }
-        return Limits(available: (u["rate_limits_available"] as? Bool) ?? (all != nil), fiveHour: fiveHour, week: week,
+        return Limits(available: flag(u["rate_limits_available"]) ?? true, fiveHour: fiveHour, week: week,
                       noFiveHour: fiveHour == nil && !listed.isEmpty && !session)
+    }
+
+    /// A JSON `true` or `false`; nil for anything else (a number isn't one).
+    private static func flag(_ v: Any?) -> Bool? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        return n.boolValue
     }
 
     /// The limits in the ask's reply to `get_usage` (`ClaudeAsk.Answer.replies["get_usage"]`): nil when there is no reply, it

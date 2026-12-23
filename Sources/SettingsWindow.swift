@@ -1399,9 +1399,7 @@ struct GeneralPage: View {
         let n = chats.reduce(0) { $0 + $1.1 }
         let a = NSAlert()
         a.messageText = "Move cl_quick's data to the Trash?"
-        let old = n == 0 ? "" : "\(n == 1 ? "1 old quick chat" : "\(n) old quick chats") saved by earlier versions and "
-        a.informativeText = "This moves \(old)cl_quick's profiles, settings (your custom instructions too), usage readings and work folders to the Trash. Waiting on you and Open at login turn off, and cl_quick quits. cl_audit, your Claude Code folders, their sign-ins and their other sessions stay; you can bring these back from the Trash."
-            + (store.profiles.contains { APIKeys.shared.has($0.id) } ? " API keys added here are deleted from the Keychain, not moved, so they can't be brought back." : "")
+        a.informativeText = DataRemoval.question(oldChats: n, keys: store.profiles.contains { APIKeys.shared.has($0.id) })
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn, !removing else { return }
         removing = true

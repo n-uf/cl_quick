@@ -111,8 +111,6 @@ final class UsageExchange {
     private let lock = NSLock()
     private var closed = false
     private var lookWaiting = false
-    /// Seats whose `claude` answered without words that prove the account: asked without the exchange from then on.
-    private var untold: Set<String> = []
 
     init(place: Place, writes: @escaping () -> Bool = { true }) { self.place = place; self.writes = writes }
 
@@ -220,7 +218,8 @@ final class UsageExchange {
         let started = start(on: queue) {
             let s = self.see(p.path)
             let tells = QCSeatBracket.canTell(ClaudeFolder.account(p.path), others: self.others(than: p.path, profiles: profiles))
-            let route: Route = s.flatMap { s in tells && !self.locked { self.untold.contains(s.seat) } ? .together(s.seat) : nil } ?? .alone
+            // (asked together at every try: an ask that couldn't show its account, or showed another, was that ask's alone)
+            let route: Route = s.flatMap { tells ? .together($0.seat) : nil } ?? .alone
             DispatchQueue.main.async { store.share(p.id, s); done(route) }
         }
         if !started { done(.alone) }
@@ -242,15 +241,17 @@ final class UsageExchange {
         let place = place
         let started = start(on: .global(qos: .utility)) {
             let began = Date()
-            // another program's ask is waited for as long as one of cl_quick's own may take, two seconds at a time, so that `close`
-            // is heard meanwhile (an ask that ended in between is known by its check, seconds old: it isn't made again)
-            let ask = AIUsage.Ask(claude: claude, configDir: self.configDir(p.path), home: place.home, seat: seat, maxAge: maxAge, force: force,
-                                  wait: 2, timeout: limit)
+            // another program's ask is waited for as long as one of cl_quick's own may take, half a second at a time, so that `close`
+            // is heard meanwhile (an ask that ended in between is known by its check, seconds old: it isn't made again); cl_quick's own ask
+            // gets what that wait left of `limit`
+            var ask = AIUsage.Ask(claude: claude, configDir: self.configDir(p.path), home: place.home, seat: seat, maxAge: maxAge, force: force,
+                                  wait: 0.5, timeout: limit)
             var r: AIUsage.Reading?
-            repeat { r = AIUsage.refresh(ask, owner: place.owner, peers: place.peers, now: Date()) }
-            while r?.refresh == "in_progress" && self.isOpen && Date().timeIntervalSince(began) < limit
+            repeat {
+                ask.timeout = max(1, limit - Date().timeIntervalSince(began))
+                r = AIUsage.refresh(ask, owner: place.owner, peers: place.peers, now: Date())
+            } while r?.refresh == "in_progress" && self.isOpen && Date().timeIntervalSince(began) < limit
             if r?.published == true { self.tell() }
-            if r?.degraded == "identity_changed", self.seat(p.path)?.seat == seat { self.locked { _ = self.untold.insert(seat) } }
             let s = self.see(p.path)
             // the answer cl_quick itself got, for levels.json: never what another program found (its own record; the result, when that
             // couldn't be written: the ask was made under the lock, so what is that new and Claude Code's there is its own)

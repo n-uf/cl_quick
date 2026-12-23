@@ -569,10 +569,11 @@ cl_quick's data to the Trash.
   for permission to control Terminal or iTerm.
 - Custom instructions (Settings ▸ General ▸ Chat): your text is kept in settings.json and sent to Claude Code, with the
   fixed instructions, as the chat's system prompt, so it goes to the model with every new chat; nothing else.
-- Remove… (it asks "Move cl_quick's data to the Trash?") first stops cl_quick's reads and any `claude` it runs, then turns off
-  Waiting on you and Open at login, deletes the API keys you added, moves any old quick chats and cl_quick's folder (its readings too) to the
-  Trash, and quits. If something can't be removed it names it and offers to try that again. cl_audit and its data, your Claude Code folders,
-  their sign-ins and their other sessions stay.
+- Remove… (it asks "Move cl_quick's data to the Trash?") first stops cl_quick's reads, a sign-in under way and any `claude` it runs, then
+  takes everything Waiting on you added out of Claude Code's settings (also when it is off), turns off Open at login, deletes the API
+  keys you added, moves any old quick chats and cl_quick's folder (its readings too) to the Trash, and quits. If
+  something can't be removed it names it and offers to try that again. cl_audit and its data, your Claude Code folders, their sign-ins
+  and their other sessions stay.
 - To remove cl_quick for good, use Settings ▸ General ▸ **Remove…** first, then drag the app to the Trash. Dragging it there alone, after
   Quit, leaves its folder, its API keys, its login item and Waiting on you's entries behind: nothing of cl_quick runs then that could take them out.
   If that has happened, install cl_quick again, open it, use **Remove…** and then drag it to the Trash.
