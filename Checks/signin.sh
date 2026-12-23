@@ -35,7 +35,9 @@ done
 # (Run/Environment.swift: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN…) names tokens only to remove them, so the variable
 # names are not in this list.
 keychain_names=('KeychainSignIn' '/usr/bin/security' 'find-generic-password' 'SecItem' 'SecKeychain' 'kSecClass' 'import Security')
-token_names=('credentials.json' 'claudeAiOauth' 'accessToken' 'access_token' 'refreshToken' 'refresh_token')
+token_names=('credentials.json' 'claudeAiOauth' 'accessToken' 'access_token' 'refreshToken' 'refresh_token'
+             # agent-usage's one call that reads usage with a sign-in, and the callback types that would hand it one
+             'au_claude_read' 'au_credential_provide' 'AuCredential' 'AuHost' 'AuHttp')
 # The one exception (the API key, 2026-12): Sources/APIKeyStore.swift may touch the Keychain, for cl_quick's own entry and
 # nothing else: a generic password with the service "cl_quick API key", one per profile, found by its exact service and account.
 # It may name the five calls below and must name that service; it may not hold the security tool, a search of the Keychain
@@ -157,6 +159,20 @@ lintn=$((lintn + 1))
 lintn=$((lintn + 1))
 hit="$(grep -l -F 'KeychainAPIKeyStore' "$repo"/Sources/*.swift "$here"/*.swift "$here"/*/*.swift 2>/dev/null | grep -v -E "/(Sources/$keychain_file|Sources/main.swift)\$" || true)"
 [ -z "$hit" ] || fail "KeychainAPIKeyStore is named outside APIKeyStore.swift and main.swift (a check must never reach the real Keychain): $hit"
+# agent-usage's library, built elsewhere, is linked in: one file of the app calls it, and nothing in it reaches the Keychain (no
+# Security call left to link, the security tool not named)
+lintn=$((lintn + 1))
+hit="$(grep -l -E '^import AgentUsage$' "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift | grep -v '/Sources/UsageCore.swift$' || true)"
+[ -z "$hit" ] || fail "a file beside Sources/UsageCore.swift imports AgentUsage: $hit"
+usage_ready || fail "agent-usage's library isn't there"
+usage_symbols="$(nm --no-llvm-bc "$usage_dir/libagent_usage.a" 2>/dev/null || true)"
+lintn=$((lintn + 2))
+grep -q '_au_v2_peek' <<<"$usage_symbols" || fail "no symbols read from agent-usage's library (the lint would read nothing of it)"
+hit="$(grep -E '_Sec(Item|Keychain)|_kSec' <<<"$usage_symbols" | head -3 || true)"
+[ -z "$hit" ] || fail "agent-usage's library calls the Keychain: $hit"
+lintn=$((lintn + 1))
+hit="$(strings -a "$usage_dir/libagent_usage.a" | grep -F -e /usr/bin/security -e find-generic-password | head -3 || true)"
+[ -z "$hit" ] || fail "agent-usage's library names the security tool: $hit"
 # the lint still fails on each of its patterns: one probe file (a neutral name) per pattern, holding that pattern alone; and
 # on the old reader's file names (the kit no longer has Keychain.swift or DiscoveryApp.swift)
 probe="$out/lint-probe"; rm -rf "$probe"; mkdir -p "$probe"
