@@ -60,7 +60,7 @@ All UI is built "the UI library way": first as an internal module inside this re
   `Checks/*.sh` here builds links the alert-sound silencer (`Checks/silence/`). `vendor` and `addressprivacy` run
   cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu and
   signin run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a screen, a key window or an
-  active app); ask, real, run, silence and homeguard open no window and don't. No guard stops a clipboard write: a check
+  active app); ask, real, run, silence, homeguard, pagepolicy and shard open no window and don't. No guard stops a clipboard write: a check
   passes its own pasteboard or writer.
   Checks never touch the screen, keyboard, clipboard or sound. `Checks/uiguard.sh` needs no compile.
 - Checks use sample data only: a suite runs app code through `Checks/home.sh` (`check_home`, `check_run`: a throwaway home
