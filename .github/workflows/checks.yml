@@ -1,7 +1,13 @@
 name: Checks
 
-# Builds cl_quick and runs the quiet check suites on every push to main and on every pull request.
+# Builds cl_quick and runs the quiet check suites on every push to main and on every pull request, side by side: the longest way
+# through is meant to stay under 20 minutes (one after the other they took over an hour).
 # Not run here: Checks/real.sh (it needs a real `claude` and an account). No secrets are used.
+#
+# On a person's Mac the suites' own guard (Checks/homeguard.sh) comes first: nothing that runs app code runs until it is green,
+# because the guard is what keeps the suites from the person's data. These machines are new for each job and hold nobody's data,
+# so here it runs beside the others: a red homeguard turns the run red and hides no other suite's result. For the same reason
+# each suite of a job runs whatever the one before it did.
 on:
   push:
     branches: [main]
@@ -15,86 +21,177 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 
+# Apple silicon (the build targets arm64-apple-macos13.0). macOS 26 is the newest stable hosted image; its default Xcode (26.x) is
+# used as it comes, so no xcode-select is needed. The app is also built locally with Xcode 27.2; if the code ever needs that SDK,
+# GitHub's preview label `xcode-27` has Xcode 27.2.
 jobs:
-  checks:
-    # Apple silicon (the build targets arm64-apple-macos13.0). macOS 26 is the newest stable hosted image; its
-    # default Xcode (26.x) is used as it comes, so no xcode-select is needed. The app is also built locally with
-    # Xcode 27.2; if the code ever needs that SDK, GitHub's preview label `xcode-27` has Xcode 27.2.
+  # what needs no Mac: the same checks nuf.yaml names
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the UI baseline is compared with main's
+      - run: scripts/static-checks.sh
+
+  # the program that ships, and its gate. Short, for app-suites waits for it
+  build:
     runs-on: macos-26
-    # every step now runs even after a red one: the panel suite alone takes about 20 minutes, the whole list about an hour
-    timeout-minutes: 90
-    # One red suite doesn't hide the others: each later one runs when Build succeeded (not when it failed), and the job is
-    # red at the end if any step was. On a person's Mac the suites' own guard (homeguard) comes first: nothing that runs app
-    # code runs until it is green, because the guard is what keeps the suites from the person's data. This machine is new for
-    # each job and holds nobody's data, so here a red homeguard still turns the job red but hides no other suite's result.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # build.sh counts commits for the build number
-
       - name: Toolchain
         run: |
           sw_vers
           xcodebuild -version
           swiftc --version
           xcrun --show-sdk-version
-
       - name: Build
-        id: build
         run: ./build.sh --no-install
+      # the size ceiling, and what the program may not hold: sign-in calls, a second Keychain caller, the pictures' code
+      - name: scripts/check-binary.sh
+        run: scripts/check-binary.sh
+      - name: Checks/binarygate.sh
+        run: Checks/binarygate.sh
+      # packed: an artifact keeps no executable bits
+      - name: Pack the app
+        run: tar -C build -czf app.tgz cl_quick.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app.tgz
+          retention-days: 3
 
-      # new UI goes in Modules/quick_ui: the guard's own checks, and the baseline never grows against origin/main
-      - name: Checks/uiguard.sh
-        run: Checks/uiguard.sh
-
-      # the suites' own guard (a throwaway home, sandboxed), before any suite that runs the app
-      - name: Checks/homeguard.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/homeguard.sh
-
-      - name: Checks/addressprivacy.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/addressprivacy.sh
-
-      - name: Checks/run.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/run.sh
-
-      - name: Checks/panel.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/panel.sh
-
-      - name: Checks/instructions.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/instructions.sh
-
-      - name: Checks/bars.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/bars.sh
-
+  # the suites that look at the built app too
+  app-suites:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - name: Unpack the app
+        run: mkdir -p build && tar -C build -xzf app.tgz
+      - name: Checks/signin.sh
+        run: Checks/signin.sh
       - name: Checks/service.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         run: Checks/service.sh
 
-      - name: Checks/menu.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/menu.sh
+  # the panel suite is the longest by far: built once here, run in four shares below
+  panel-build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checks/shard.sh
+        run: Checks/shard.sh
+      # 75 is a suite's word for "compiled, not run"
+      - name: Build Checks/panel.sh
+        run: QC_COMPILE_ONLY=1 Checks/panel.sh || [ $? = 75 ]
+      - name: Pack it
+        run: tar -C build/checks -czf panel.tgz panel panel.inputs libqcsilence.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel
+          path: panel.tgz
+          retention-days: 3
 
-      - name: Checks/signin.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: Checks/signin.sh
+  panel:
+    needs: panel-build
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false # a red share hides no other
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: panel
+      - name: Unpack it
+        run: mkdir -p build/checks && tar -C build/checks -xzf panel.tgz
+      - name: Checks/panel.sh --shard ${{ matrix.shard }}/4
+        run: Checks/panel.sh --prebuilt --shard ${{ matrix.shard }}/4
 
-      # the alert-sound silencer every check binary links: after the suites, and whatever they did
+  # the other suites, in three jobs of about the same length; each suite builds what it needs
+  bars:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # uiguard compares the UI baseline with origin/main's
+      - name: Checks/bars.sh
+        run: Checks/bars.sh
+      # new UI goes in Modules/quick_ui: the guard's own checks, and the baseline never grows
+      - name: Checks/uiguard.sh
+        if: ${{ !cancelled() }}
+        run: Checks/uiguard.sh
+      # the sound wrapper, with stand-ins only
+      - name: Checks/quietsuite.sh
+        if: ${{ !cancelled() }}
+        run: Checks/quietsuite.sh
+      # the alert-sound silencer every check binary links
       - name: Checks/silence.sh
-        if: always()
+        if: ${{ !cancelled() }}
         run: Checks/silence.sh
 
-      # the shared modules and the look: each vendored copy (cl_kit, cl_ui) is exactly its tag and the tag still names the
-      # recorded commit (network; the build's own `vendor.sh --check` is the offline hash compare), and cl_kit's own suites pass
-      - name: scripts/vendor.sh --check-remote
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: scripts/vendor.sh --check-remote
+  menu:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checks/menu.sh
+        run: Checks/menu.sh
+      - name: Checks/instructions.sh
+        if: ${{ !cancelled() }}
+        run: Checks/instructions.sh
+      - name: Checks/pagepolicy.sh
+        if: ${{ !cancelled() }}
+        run: Checks/pagepolicy.sh
+      # the pictures' program never ships: that it builds is all that is asked here
+      - name: scripts/build-render.sh
+        if: ${{ !cancelled() }}
+        run: scripts/build-render.sh
 
+  kit:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # each vendored copy (cl_kit, cl_ui) is exactly its tag and the tag still names the recorded commit (network; the build's own
+      # `vendor.sh --check` is the offline hash compare), and cl_kit's own suites pass
+      - name: scripts/vendor.sh --check-remote
+        run: scripts/vendor.sh --check-remote
       - name: Checks/vendor.sh
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         run: Checks/vendor.sh
+      - name: Checks/addressprivacy.sh
+        if: ${{ !cancelled() }}
+        run: Checks/addressprivacy.sh
+      - name: Checks/run.sh
+        if: ${{ !cancelled() }}
+        run: Checks/run.sh
+      # the suites' own guard (a throwaway home, sandboxed)
+      - name: Checks/homeguard.sh
+        if: ${{ !cancelled() }}
+        run: Checks/homeguard.sh
+
+  # one word for all of them, under the name the one job had
+  checks:
+    if: always()
+    needs: [static, build, app-suites, panel-build, panel, bars, menu, kit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job above passed
+        run: |
+          echo '${{ toJSON(needs.*.result) }}'
+          ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}

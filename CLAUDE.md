@@ -55,6 +55,14 @@ All UI is built "the UI library way": first as an internal module inside this re
 
 - Build only through the heavy queue: `~/.claude/bin/heavy.sh -- ./build.sh --no-install` (`--clean` wipes `build/` and ignores
   the module stamps; a module whose sources, flags and imports are unchanged is not compiled again). Never plain `./build.sh`.
+  Since `nuf.yaml` is here the queue refuses a long local job without a reason: this app builds and runs on a Mac only, so give it,
+  `heavy.sh --local-only-why="macOS build" -- …` (`quiet-suite.sh` gives its own).
+- `scripts/static-checks.sh` reads the repository only (scripts parse, the UI guard and its baseline, the modules' and the sources'
+  lints, YAML, a scan for secrets): seconds, no compiler, the same on macOS and Linux. `nuf.yaml` declares it for a free Linux
+  runner, and CI has a job for it. A private word list for the scan is never committed (`scripts/secret-scan.py` says why).
+- CI (`.github/workflows/checks.yml`) runs everything side by side. The panel suite is built once and run in four shares,
+  `Checks/panel.sh --shard k/4`: `Checks/panel/parts.swift` lists its parts, every block of `Checks/panel/main.swift` after the opening
+  belongs to one (`part("…")`), and `Checks/shard.sh` fails when one doesn't. Without `--shard` it is the whole suite.
 - Suites: `scripts/quiet-suite.sh <suite>` (panel, bars, menu, ...; it runs the worktree it is in); each must print QUIET.
   The wrapper guards sound only, from outside: it kills the suite's own binary if the sound server logs a request from it,
   fails when its log reader was not delivering, and refuses a suite that builds no binary in `build/checks`
