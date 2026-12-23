@@ -33,7 +33,9 @@ All UI is built "the UI library way": first as an internal module inside this re
   refuse while it is set). A type of cl_quick's own never takes a cl_ui name (it would shadow the import without a word): the
   settings window's text field in a well is `SWellField`, cl_ui's `SField` is another field. What cl_ui doesn't have stays in
   `Modules/quick_ui/` (`SWellField`).
-- The `--render-*` hooks in `main.swift` and their harnesses stay in the release binary (the site's render script uses them).
+- Pictures (`--render-*`) are drawn by `cl_quick_render` (`Tools/render/`, built by `scripts/build-render.sh` into
+  `build/cl_quick_render`), a tool of this repo that never ships: samples, drawn menus and off-screen page loads go there, never in
+  `Sources/`. The app refuses `--render-*`. The site's render script takes this program's path as its argument.
 
 ## Usage readings shared with cl_audit
 

@@ -39,7 +39,7 @@ enum Files {
         return try? dec.decode(type, from: d)
     }
 
-    /// Set by the --render-… commands: a picture writes nothing.
+    /// True while nothing may be written: in the checks, in cl_quick_render's pictures, and once Remove cl_quick data… has begun.
     static var readOnly = false
 
     @discardableResult
