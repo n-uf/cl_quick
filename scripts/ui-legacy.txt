@@ -26,7 +26,6 @@ file Sources/InstructionsBox.swift
 file Sources/Level.swift
 file Sources/SettingsWindow.swift
 file Sources/TableView.swift
-file Sources/main.swift
 type Sources/AddressKeyLabel.swift AddressKeyLabel
 type Sources/AddressViews.swift QCFlow
 type Sources/AddressViews.swift QCSentence
@@ -46,10 +45,8 @@ type Sources/ChatScroll.swift QCAnchor
 type Sources/ChatScroll.swift QCEdgeHandle
 type Sources/ChatScroll.swift QCEdgeHandles
 type Sources/ChatScroll.swift QCScrollProbe
-type Sources/ChatViews.swift Flipped
 type Sources/ChatViews.swift QCAnswer
 type Sources/ChatViews.swift QCBar
-type Sources/ChatViews.swift QCBusyBackdrop
 type Sources/ChatViews.swift QCButton
 type Sources/ChatViews.swift QCChip
 type Sources/ChatViews.swift QCCodeBlock

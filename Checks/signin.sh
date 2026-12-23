@@ -139,12 +139,12 @@ n=0
 while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(ui_sources)
 [ "$n" -gt 0 ] || fail "the vendored cl_ui yields no source files (the lint would read nothing of it)"
 # and every Swift file of the checks themselves, with no exception: no check can import Security or call a Keychain function
-# (every check uses the in-memory stand-in), whatever folder under Checks/ it is in
+# (every check uses the in-memory stand-in), whatever folder under Checks/ it is in; nor can a picture (Tools/render/)
 lintn=$((lintn + 1))
 n=0
-while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(find "$here" -name '*.swift' -type f | LC_ALL=C sort)
-[ "$n" -gt 0 ] || fail "Checks/ yields no Swift files (the lint would read nothing of them)"
-for f in "$here/apikeychecks.swift" "$here/main.swift" "$here/signin/main.swift" "$here/panel/keychat.swift" "$here/instructions/main.swift"; do
+while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(find "$here" "$repo/Tools" -name '*.swift' -type f | LC_ALL=C sort)
+[ "$n" -gt 0 ] || fail "Checks/ and Tools/ yield no Swift files (the lint would read nothing of them)"
+for f in "$repo/Tools/render/main.swift" "$here/apikeychecks.swift" "$here/main.swift" "$here/signin/main.swift" "$here/panel/keychat.swift" "$here/instructions/main.swift"; do
   lintn=$((lintn + 1))
   case " ${compiled[*]} " in *" $f "*) ;; *) fail "the lint doesn't read $f (a check could name the Keychain there)";; esac
 done

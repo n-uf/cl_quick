@@ -532,8 +532,8 @@ do {
           && w >= one && w - one < 16, "\(w) \(one)")
 }
 
-// the window's height: the three sub-pages (and a profile's) are no taller than General was at eaed019. Drawn as the app draws
-// them (--render-settings): the picture is 2 pixels to the point, the old General 666 pt (its render, 1332 px).
+// the window's height: the three sub-pages (and a profile's) are no taller than General was at eaed019. Drawn as cl_quick_render
+// draws them (--render-settings, Tools/render/SettingsPictures.swift): the picture is 2 pixels to the point, the old General 666 pt (its render, 1332 px).
 if #available(macOS 14, *) {
     let oldGeneralHeight: CGFloat = 666
     let dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("ins-renders")
