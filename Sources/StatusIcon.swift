@@ -9,10 +9,11 @@
 // it steps), and a limit that holds the account back keeps its countdown in that place. Nothing else in the menu bar changes
 // width, but for that countdown and that age.
 //
-// The numbers are the ones the menu shows (levels.json, Claude Code's `get_usage`, the same ProfileCore rules): last
+// The numbers are the ones the menu shows (levels.json, Claude Code's `get_usage`, cl_audit's of the same account when they are
+// newer, the same ProfileCore rules): last
 // known ones too, however old, as long as their window hasn't reset since; the menu reads fresh ones as it opens.
-// Nothing new is read for the icon. It is redrawn when the numbers or the profiles change, when the menu opens, and
-// every 30 seconds (a reset that passes, the countdown).
+// Claude Code is never asked for the icon. It is redrawn when the numbers or the profiles change, when the menu opens, and
+// every 30 seconds (a reset that passes, the countdown), when the readings other programs share are looked at too (`look`).
 
 import AppKit
 import Combine
@@ -138,17 +139,23 @@ final class QCStatusIcon {
     private var timer: Timer?
     private(set) var state = QCStatusIconState(spoken: "cl_quick")
 
-    init(button: NSStatusBarButton?, store: ProfileStore = .shared, profile: @escaping () -> Profile?) {
+    /// Looks at the shared readings (UsageExchange.look: files only, off the main thread; what is new there comes back through the
+    /// store). Nothing unless the app gives one.
+    private let look: () -> Void
+
+    init(button: NSStatusBarButton?, store: ProfileStore = .shared, look: @escaping () -> Void = {}, profile: @escaping () -> Profile?) {
         self.button = button
         self.store = store
+        self.look = look
         self.profile = profile
         button?.imagePosition = .imageLeading
         button?.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         // the store says it will change before it has: read it once it has
-        store.$levels.map { _ in () }.merge(with: store.$profiles.map { _ in () }).sink { [weak self] _ in
+        store.$levels.map { _ in () }.merge(with: store.$profiles.map { _ in () }, store.$sharedReadings.map { _ in () }).sink { [weak self] _ in
             DispatchQueue.main.async { self?.update() }
         }.store(in: &watch)
-        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.update() }
+        look()
+        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.look(); self?.update() }
         t.tolerance = 5
         RunLoop.main.add(t, forMode: .common)
         timer = t

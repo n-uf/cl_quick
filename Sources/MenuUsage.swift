@@ -5,7 +5,8 @@
 // a pace chip (ahead of pace, on pace, room to spare: ProfileCore's Pace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
 // numbers are. Only the account in use shows usage; a standby account shows none.
 //
-// The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`); the menu shows them at
+// The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`), or cl_audit's of the same account
+// when it read them later (UsageExchange, ProfileStore.level); the menu shows them at
 // once when it opens, as cl_audit's menu says how old they are (QCOldNumbers): numbers up to 15 minutes old look fresh (their
 // colours, the time bar, the chip), under them the muted "Updated 14:02 · 12 min ago" and, when the last try ended with no
 // answer (QCMenuUsageRefresher.lastFailure), "Last refresh failed". Older ones are old: the bars hatched, the shares dimmed,
@@ -486,7 +487,7 @@ final class QCMenuUsageBlock: NSView {
         guard window != nil, let provider else { watch = nil; return }
         // the store says it will change before it has: read it once it has. A read that ends with no answer changes no
         // numbers, only "Reading now…" / "· reading now…" back to what the block said before, and perhaps "the last read failed": the refresher says so.
-        watch = ProfileStore.shared.$levels.map { _ in () }.merge(with: QCMenuUsageRefresher.shared.changed).sink { [weak self] _ in
+        watch = ProfileStore.shared.$levels.map { _ in () }.merge(with: ProfileStore.shared.$sharedReadings.map { _ in () }, QCMenuUsageRefresher.shared.changed).sink { [weak self] _ in
             DispatchQueue.main.async { guard let self else { return }; self.reload(provider()) }
         }
     }
@@ -804,6 +805,10 @@ enum QCStatusMenu {
 /// answered (its input closed, then SIGTERM, then SIGKILL). One at a time, at most one try per profile every few
 /// minutes (3, and up to 15 after tries that got no numbers: `wait`), so opening the menu again and again starts nothing more. A profile with no account signed in, or whose
 /// sign-in is broken, is left alone. The answer is kept as a report after a chat answer is (ProfileStore.record).
+///
+/// Before it asks it looks at what this Mac's other usage readers know of the same account (UsageExchange: cl_audit's numbers,
+/// when it has any): recent ones there do, and nothing is asked. Else the ask is made once for all of them, by agent-usage's
+/// library in the same way as the kit's; the kit's own ask is for an account the exchange can't be sure of.
 final class QCMenuUsageRefresher {
     static let shared = QCMenuUsageRefresher()
     /// A profile is tried at most this often, answered or not (longer after tries that got no numbers: `wait`).
@@ -820,14 +825,27 @@ final class QCMenuUsageRefresher {
     }
     /// The folder `claude` runs in for a profile: its quick chat work folder (the checks give it one of their own).
     var workFolder: (Profile) -> String = { $0.workFolder }
-    /// Told as a `claude` starts and as it ends (the checks count them).
+    /// Told as an ask of Claude Code starts and as a try ends (the checks count them).
     var onStart: (String) -> Void = { _ in }
     var onEnd: (String) -> Void = { _ in }
+    /// The readings this Mac's usage readers share: looked at before each ask, which is then made once for all of them (the checks
+    /// give one of their own).
+    var exchange: UsageExchange = .shared
+
+    /// How old a profile's numbers may be for a try to be left out, by who wants it: an open menu, or the background read.
+    private enum Wants { case menu, background
+        var maxAge: TimeInterval { self == .menu ? QuickChatLevel.ages.freshFor : QCBackgroundDue.after }
+    }
+    private var wants: [String: Wants] = [:]
+    /// Remove cl_quick data… has stopped it: nothing starts any more.
+    private var stopped = false
 
     private var queue: [String] = []
     private var running: String?
     private var claudePath: String?
     private var lastTried: [String: Date] = [:]
+    /// What `lastTried` was before the try now waiting or running.
+    private var triedBefore: [String: Date] = [:]
     /// When a profile's last try ended with no numbers (kept in memory only: after a restart it is not known). The menu says "Last
     /// refresh failed" (numbers still recent) or "· the last read failed" (old ones) from it, or the reason's words (`reasons`).
     /// A try that ends with numbers clears it.
@@ -873,6 +891,20 @@ final class QCMenuUsageRefresher {
     /// Why that try failed; nil with no failure on record.
     func lastFailureWhy(_ id: String) -> QCReadFailure? { failures[id] == nil ? nil : reasons[id] ?? .other }
 
+    /// The last failed ask of Claude Code for the profile's account, cl_quick's own or, when that is later, one on record with the
+    /// readings this Mac shares (another program's, or cl_quick's from before it was started again); nil: none is known.
+    func failure(of p: Profile, store: ProfileStore = .shared) -> (at: Date, why: QCReadFailure)? {
+        let own = failures[p.id].map { (at: $0, why: reasons[p.id] ?? .other) }
+        guard let c = store.sharedReading(of: p)?.reading.asked, let why = c.failure else { return own }
+        return own.map { $0.at >= c.checkedAt } == true ? own : (c.checkedAt, why)
+    }
+
+    /// Stops for good (Remove cl_quick data…): what waits its turn is dropped and nothing starts any more. One under way ends as its
+    /// `claude` does.
+    func stop() { stopped = true; queue = [] }
+    /// Holds while a `claude` that cl_quick asks by itself runs (one asked with the other programs is the exchange's: `settle` there).
+    let asking = DispatchGroup()
+
     /// How long after a try the next one may start: `retryAfter`, doubled for each try in a row that got no numbers or no answer
     /// in time (3, 6, 12, then 15 minutes), so a slow or empty usage answer isn't asked for again and again; numbers bring it back
     /// to `retryAfter`. This is the menu's own wait: the least gap between two reads the menu starts for one profile (Use a week
@@ -888,11 +920,16 @@ final class QCMenuUsageRefresher {
     func needs(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
         guard ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { return false }
         guard running != p.id, !queue.contains(p.id) else { return false }
+        if isHeld(p, store: store, now: now) { return false }
         if readsAgain(p.id, now: now) { return true }      // a reset may have been used meanwhile: asked for whatever the numbers' age
         if let t = lastTried[p.id], now.timeIntervalSince(t) < wait(p.id) { return false }
         // none yet, or no longer fresh (QuickChatLevel.ages): asked for again
         return store.level(of: p)?.age(now) != .fresh
     }
+
+    /// Claude told one of the user's programs to try this account again later, and it isn't later yet (a word from another program
+    /// counts for 10 minutes at most): asked by nobody meanwhile, a click on Use a week reset… or not.
+    private func isHeld(_ p: Profile, store: ProfileStore, now: Date) -> Bool { store.sharedReading(of: p)?.reading.busyUntil(now) != nil }
 
     /// Whether a read in the background is due for a profile (BackgroundReads.swift): its numbers are 13 minutes old or more
     /// (or it has none), counted from the later of the numbers' time and the start of the last try (the menu's or a
@@ -902,7 +939,7 @@ final class QCMenuUsageRefresher {
         guard running != p.id, !queue.contains(p.id) else { return false }
         // (the cheap test first: the account is looked up in the profile's file only for one that is due)
         guard QCBackgroundDue.isDue(numbersAt: store.level(of: p)?.at, lastTryStartedAt: lastTried[p.id], now: now) else { return false }
-        return ClaudeFolder.account(p.path) != nil && store.signInProblem(p) == nil
+        return ClaudeFolder.account(p.path) != nil && store.signInProblem(p) == nil && !isHeld(p, store: store, now: now)
     }
 
     /// The timer's look (QCBackgroundReader): every due profile is queued and read one after the other, as after a menu
@@ -912,8 +949,15 @@ final class QCMenuUsageRefresher {
         let ids = Set(store.profiles.map(\.id))
         lastTried = lastTried.filter { ids.contains($0.key) }
         var queued = false
-        for p in store.profiles where backgroundDue(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now; queued = true }
+        for p in store.profiles where backgroundDue(p, store: store, now: now) { add(p.id, .background, now); queued = true }
         if queued { pump(store) }
+    }
+
+    private func add(_ id: String, _ who: Wants, _ now: Date) {
+        guard !stopped else { return }
+        queue.append(id); wants[id] = who
+        triedBefore[id] = lastTried[id]
+        lastTried[id] = now
     }
 
     /// The menu opened: ask for the numbers that are old, in the background, one profile at a time.
@@ -922,7 +966,7 @@ final class QCMenuUsageRefresher {
         // marks past their 10 minutes, and those of profiles no longer in the store, are dropped
         let ids = Set(store.profiles.map(\.id))
         again = again.filter { ids.contains($0.key) && now.timeIntervalSince($0.value) <= Self.againFor }
-        for p in store.profiles where needs(p, store: store, now: now) { queue.append(p.id); lastTried[p.id] = now }
+        for p in store.profiles where needs(p, store: store, now: now) { add(p.id, .menu, now) }
         pump(store)
     }
 
@@ -932,18 +976,50 @@ final class QCMenuUsageRefresher {
         guard let p = store.profile(id), ClaudeFolder.account(p.path) != nil else { pump(store); return }
         running = id
         startedAt[id] = Date()
+        // first what the other readers on this Mac know: numbers recent enough there, and nothing is asked
+        exchange.prepare(p, store) { [weak self] route in
+            guard let self, self.running == id else { return }
+            if store.sharedReading(of: p) != nil, !self.wanted(p, store) {
+                self.lastTried[id] = self.triedBefore[id]          // (this try asked nothing, so it holds no later one back)
+                self.finish(id, store, .held)
+            } else { self.begin(p, route, store) }
+        }
+    }
+
+    /// Whether the profile whose turn it is still needs an ask, now that the shared readings are looked at.
+    private func wanted(_ p: Profile, _ store: ProfileStore, now: Date = Date()) -> Bool {
+        if isHeld(p, store: store, now: now) { return false }
+        if readsAgain(p.id, now: now) { return true }
+        guard let at = store.level(of: p)?.at else { return true }
+        return now.timeIntervalSince(at) >= (wants[p.id] ?? .menu).maxAge
+    }
+
+    private func begin(_ p: Profile, _ route: UsageExchange.Route, _ store: ProfileStore) {
+        guard !stopped else { finish(p.id, store, .held); return }
         let start = { [weak self] (path: String?) in
             guard let self else { return }
-            guard let path else { self.finish(id, store, answered: false); return }
+            guard let path, !self.stopped else { self.finish(p.id, store, .none(.other)); return }
             self.claudePath = path
-            self.launch(p, claude: path, store)
+            switch route {
+            case .alone: self.askAlone(p, claude: path, store)
+            case .together(let seat):
+                let maxAge = (self.wants[p.id] ?? .menu).maxAge
+                self.onStart(p.id)
+                // (forced when one window alone is recent there: the library would take that for enough)
+                let partly = store.level(of: p)?.at.map { Date().timeIntervalSince($0) >= maxAge } ?? false
+                self.exchange.ask(p, seat: seat, claude: path, maxAge: maxAge, force: self.readsAgain(p.id) || partly, limit: Self.giveUp, store) {
+                    [weak self] outcome in self?.finish(p.id, store, outcome)
+                }
+            }
         }
         if let path = claudePath, ClaudeFinder.isExecutable(path) { start(path) } else { findClaude(start) }
     }
 
-    private func launch(_ p: Profile, claude: String, _ store: ProfileStore) {
+    /// Asks Claude Code by cl_quick alone and keeps the answer for its own eyes: for an account the exchange can't be sure of
+    /// (UsageExchange.Route.alone), so nobody else is told, and nobody else's numbers were there to use.
+    private func askAlone(_ p: Profile, claude: String, _ store: ProfileStore) {
         let folder = workFolder(p)
-        guard (try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)) != nil else { finish(p.id, store, answered: false); return }
+        guard (try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)) != nil else { finish(p.id, store, .none(.other)); return }
         // the account the folder names as it starts (read now, not when the menu opened); the process's own word
         // (initialize) then says who it is
         var trail = ProcessTrail(launchedOn: ClaudeFolder.account(p.path))
@@ -953,8 +1029,10 @@ final class QCMenuUsageRefresher {
         onStart(p.id)
         // the ask blocks until every answer came, `claude` ended or the time ran out (then it is stopped): off the main
         // thread; the answer is taken on the main queue, which an open menu's run loop serves too
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        asking.enter()
+        DispatchQueue.global(qos: .utility).async { [weak self, asking] in
             let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: folder, also: ["get_usage"], timeout: giveUp)
+            asking.leave()
             let limits = ClaudeAsk.limits(reply: answer.replies["get_usage"])
             DispatchQueue.main.async {
                 guard let self, self.running == p.id else { return }
@@ -970,7 +1048,7 @@ final class QCMenuUsageRefresher {
                 } else if limits != nil {
                     why = .other        // numbers came for an account that is no longer the folder's: never said as "no numbers"
                 }
-                self.finish(p.id, store, answered: kept, why: why)
+                self.finish(p.id, store, kept ? .numbers : .none(why))
             }
         }
     }
@@ -984,13 +1062,18 @@ final class QCMenuUsageRefresher {
         return end == .timedOut ? .noAnswer : .other
     }
 
-    /// `answered`: numbers came back and were kept; otherwise the try failed, for `why`. Numbers reset the wait before the next
-    /// try; no numbers or no answer in time double it (`wait`).
-    private func finish(_ id: String, _ store: ProfileStore, answered: Bool, why: QCReadFailure = .other) {
+    /// `.numbers`: they came back and were kept; `.none`: the try failed, for that reason; `.held`: Claude Code wasn't asked, so what is
+    /// known of the last ask stays. Numbers reset the wait before the next try; no numbers or no answer in time double it (`wait`).
+    private func finish(_ id: String, _ store: ProfileStore, _ outcome: UsageExchange.Outcome) {
         guard running == id else { return }
-        failures[id] = answered ? nil : startedAt[id] ?? Date()
-        reasons[id] = answered ? nil : why
-        if answered { slow[id] = nil } else if why == .noNumbers || why == .noAnswer { slow[id] = (slow[id] ?? 0) + 1 }
+        switch outcome {
+        case .held: break
+        case .numbers: failures[id] = nil; reasons[id] = nil; slow[id] = nil
+        case .none(let why):
+            failures[id] = startedAt[id] ?? Date()
+            reasons[id] = why
+            if why == .noNumbers || why == .noAnswer { slow[id] = (slow[id] ?? 0) + 1 }
+        }
         startedAt[id] = nil
         running = nil
         onEnd(id)

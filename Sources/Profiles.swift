@@ -1,9 +1,11 @@
 // Profiles: the Claude Code folders cl_quick chats on, picked by you (Settings), with the account signed in to each and
 // its week as Claude Code last reported it. cl_quick reads only each folder's own .claude.json for the account (through
-// the kit's FolderRecordReader, Accounts.swift); it never touches the Keychain and reads no usage of its own.
+// the kit's FolderRecordReader, Accounts.swift); it never touches the Keychain and reads no usage but through Claude Code.
+// What cl_audit measured of the same account may be shown too (UsageExchange.swift), and is never kept as cl_quick's own.
 //
 // Its files, all in ~/Library/Application Support/cl_quick/: profiles.json, settings.json, levels.json, api-spend.json (what
-// each profile's API key has cost, never the key: APIKey.swift), and work/<id>/ (the folders Claude Code runs the chats in).
+// each profile's API key has cost, never the key: APIKey.swift), readings/v2/ (what cl_quick measured, for cl_audit to read:
+// opaque keys and numbers) and work/<id>/ (the folders Claude Code runs the chats in).
 
 import ClaudeAuth
 import Foundation
@@ -160,13 +162,38 @@ final class ProfileStore: ObservableObject {
         AccountBook.migrated(old) { id in profiles.first { $0.id == id }.flatMap(account) }
     }
 
-    /// What was last recorded for one seat of the profile (the one in use by default), however old; nil: nothing
+    /// What Claude Code last told cl_quick for one seat of the profile (the one in use by default), however old; nil: nothing
     /// reported on it yet. Numbers are recorded for the seat they belong to (`record`, AccountBook.numbersOwner), so these
-    /// are its own, but they may be from long ago (its last time in use, or a plan since changed): what is shown and acted
-    /// on goes through `shownLevel`.
-    func level(of p: Profile, account key: AccountKey? = nil) -> QuickChatLevel? {
+    /// are its own, but they may be from long ago (its last time in use, or a plan since changed): what is acted on goes
+    /// through `shownLevel`.
+    func ownLevel(of p: Profile, account key: AccountKey? = nil) -> QuickChatLevel? {
         guard let key = key ?? inUse(p)?.key else { return nil }
         return levels[Self.levelKey(p.id, key)]
+    }
+
+    /// The numbers to show for one seat of the profile (the one in use by default), however old: its own, or, for the account in
+    /// use, the ones picked from what this Mac's readers share (`sharedReading`: cl_audit's, when it read them later). What the menu,
+    /// the icon and Settings draw, and what says whether Claude Code need be asked again.
+    func level(of p: Profile, account key: AccountKey? = nil) -> QuickChatLevel? {
+        let own = ownLevel(of: p, account: key)
+        guard let s = sharedReading(of: p), key == nil || key == inUse(p)?.key else { return own }
+        return QuickChatLevel.shown(own: own, selected: s.reading, sharedAt: s.sharedAt)
+    }
+
+    /// By profile id: what this Mac's readers share about the seat signed in to its folder (UsageExchange). In memory only: another
+    /// program's numbers are never written to levels.json, nor given to anyone as cl_quick's own.
+    @Published private(set) var sharedReadings: [String: SharedReading] = [:]
+
+    /// That reading, while the folder is still on the account it was looked up for.
+    func sharedReading(of p: Profile) -> SharedReading? {
+        guard let s = sharedReadings[p.id], let a = ClaudeFolder.account(p.path), AccountKey(a) == s.account else { return nil }
+        return s
+    }
+
+    func share(_ id: String, _ reading: SharedReading?) {
+        let kept = profile(id) == nil ? nil : reading
+        guard sharedReadings[id] != kept else { return }          // (published only for a change: the icon looks every 30 seconds)
+        sharedReadings[id] = kept
     }
 
     /// The numbers kept for the seat `owner` is, in profile `id`, for new ones to be applied on (AccountBook.numbersBase).
@@ -178,7 +205,15 @@ final class ProfileStore: ObservableObject {
     /// The numbers the chat shows and acts on for the profile's account in use now: only fresh ones (QuickChatLevel.ages,
     /// ProfileCore's age rule). Older numbers never draw a full limit, a refusal, an "Ask on …" or a switch offer: the bar
     /// asks Claude Code again as it opens (get_usage) and shows them once they come.
+    ///
+    /// Only what Claude Code told cl_quick itself: a full limit here can move a chat to a paid API key, and a file another program
+    /// wrote never decides that.
     func shownLevel(of p: Profile, now: Date = Date()) -> QuickChatLevel? {
+        ownLevel(of: p).flatMap { $0.age(now) == .fresh ? $0 : nil }
+    }
+
+    /// The numbers the profile picker says beside a name: fresh ones, shared ones too (nothing is decided on them).
+    func pickerLevel(of p: Profile, now: Date = Date()) -> QuickChatLevel? {
         level(of: p).flatMap { $0.age(now) == .fresh ? $0 : nil }
     }
 
@@ -301,6 +336,7 @@ final class ProfileStore: ObservableObject {
         save(profiles.filter { $0.id != id })
         levels = AccountBook.removing(profile: id, from: levels)
         write(levels, Files.levels)
+        share(id, nil)
     }
     /// A folder already used by a profile.
     func uses(_ folder: String) -> Bool { profiles.contains { $0.path == expand(folder) } }
