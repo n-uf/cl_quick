@@ -105,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let chat = QuickChat.shared
     /// The profiles changing: "Waiting on you" follows them (WaitingModel).
     private var waitingWatch: AnyCancellable?
+    /// Another usage program wrote a reading; an account changed: the shared readings are looked at again.
+    private var sharedWatch: NSObjectProtocol?, accountWatch: NSObjectProtocol?
 
     /// Before launch ends, so a Services request that launched the app finds its provider (Sources/Service.swift).
     func applicationWillFinishLaunching(_ note: Notification) {
@@ -158,7 +160,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         waitingWatch = store.$profiles.dropFirst().sink { WaitingModel.shared.profilesChanged(waitingProfiles($0)) }
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // the bubble fills with the default profile's fuller limit (amber from 80%, crimson when full)
-        icon = QCStatusIcon(button: it.button) { [chat] in store.profile(chat.settings.defaultProfile) ?? store.profiles.first }
+        // the readings this Mac's usage programs share: cl_quick tells the others when it wrote one (only the running app does), and
+        // looks again when one of them did, when an account changes and with the icon
+        let exchange = UsageExchange.shared
+        exchange.tell = UsageExchange.post
+        let look = { exchange.look(store) }
+        sharedWatch = DistributedNotificationCenter.default().addObserver(forName: UsageExchange.changed, object: nil, queue: .main) { _ in look() }
+        accountWatch = NotificationCenter.default.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { _ in look() }
+        icon = QCStatusIcon(button: it.button, look: look) { [chat] in store.profile(chat.settings.defaultProfile) ?? store.profiles.first }
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -196,6 +205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.noteAccounts()
         store.reload()          // off the main thread; the next look at the menu has what changed
         // numbers older than a few minutes are asked for, in the background: first, so their blocks say "Reading now…"
+        // (cl_audit's numbers of the same account, where newer, are what the store has already or has a moment later)
+        UsageExchange.shared.look(store)
         let refresher = QCMenuUsageRefresher.shared
         refresher.refresh(store: store)
         icon?.update()
@@ -203,8 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // (a profile's standby accounts are rows under its block: a click asks the same question and sign-in as Settings' Switch…;
         // after them Add an account…, which opens Settings on the profile with its sign-in under way)
         QCStatusMenu.items(QCStatusMenu.infos(store), live: { QCStatusMenu.info($0, store) }, reading: { refresher.reading($0.id) },
-                           failed: { refresher.lastFailure($0.id) },
-                           why: { refresher.lastFailureWhy($0.id) ?? .other },
+                           failed: { refresher.failure(of: $0, store: store)?.at },
+                           why: { refresher.failure(of: $0, store: store)?.why ?? .other },
                            switching: { AccountSwitcher.shared.waiting[$0.id] != nil },
                            switchTo: { p, a in AccountSwitcher.shared.confirmAndSwitch(p, key: a.key, email: a.email, origin: .settings) },
                            addAccount: { p in SettingsWindow.shared.show(profile: p.id, addAccount: true) },

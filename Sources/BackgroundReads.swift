@@ -10,7 +10,8 @@
 //   sleeps, not before 30 seconds after it woke (the network needs them).
 // - QCBackgroundReader: the timer and the wake notifications. They only call the two above and the refresher's
 //   `backgroundCheck`, which queues the due profiles into the refresher's own queue (one at a time, the same 40 second give-up,
-//   the same account rules, a signed-out or broken sign-in left alone).
+//   the same account rules, a signed-out or broken sign-in left alone). cl_audit's numbers of the same account count as the
+//   profile's (ProfileStore.level), so while it reads them nothing is asked here; none are read sooner or later for it.
 // The gap between background tries is always 13 minutes whatever the last tries ended with (no longer gaps after no numbers or
 // no answer); the menu-open wait (QCMenuUsageRefresher.wait: 3, 6, 12, 15 minutes) is a different thing and never delays a
 // background read. No setting, no words in the UI. How many profiles fit: the timer is late by 18 seconds at most (15 and a
@@ -26,7 +27,7 @@ enum QCBackgroundDue {
     /// The age of the numbers (or the time since the last try started) at which a background read is due.
     static let after: TimeInterval = 13 * 60
 
-    /// `numbersAt`: when the numbers the profile shows were reported (a chat answer's or a read's: whichever brought them), nil
+    /// `numbersAt`: when the numbers the profile shows were reported (a chat answer's, a read's or cl_audit's: whichever brought them), nil
     /// when it has none; `lastTryStartedAt`: when the last try for it began (a menu's or a background one), nil when none was
     /// made. Due when the later of the two is `after` or more ago; nothing known at all is due.
     static func isDue(numbersAt: Date?, lastTryStartedAt: Date?, now: Date) -> Bool {

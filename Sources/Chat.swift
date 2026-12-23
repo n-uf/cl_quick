@@ -748,6 +748,9 @@ final class QuickChatModel: ObservableObject {
     /// Claude Code reported the account's limits after an answer: the profile, the account they belong to (the kit's
     /// numbersBelongTo: AccountBook.numbersOwner), the level.
     var levelReported: (String, SignedInAccount, QuickChatLevel) -> Void = { _, _, _ in }
+    /// What the running `claude` said of its account's limits, with what shows whose they are, for this Mac's other usage readers
+    /// (UsageExchange.publish, which drops it unless that is proven). Never for a run on an API key.
+    var measured: (UsageExchange.Measurement) -> Void = { _ in }
     /// The profile's free ways on as the profiles are now (Ask on …, Switch to …), asked when a full limit refuses a question
     /// that "When the plan's limit is full" would move to the key. nil: the model's own (a check's).
     var offersNow: ((String) -> (QuickChatOffer?, QuickChatSwitchOffer?))?
@@ -823,6 +826,10 @@ final class QuickChatModel: ObservableObject {
     static let usageAgainSeconds: TimeInterval = 60
     /// When the running `claude` was last asked for the limits.
     private var usageAsked = Date.distantPast
+    /// The requests for the limits not answered yet, by id (an error answer to one is told apart from the other controls').
+    private var usageRequests: Set<String> = []
+    /// Asks the running `claude` for its account's limits; false when it can't be asked.
+    private func askUsage(_ p: QuickChatProcess) -> Bool { p.getUsage().map { usageRequests.insert($0) } != nil }
     /// Stop waits this long without a word from Claude Code for it to end the answer (longer while it has said nothing
     /// yet, a cold start); then the chat ends instead of hanging.
     static let stopSeconds: TimeInterval = 5
@@ -1676,21 +1683,24 @@ final class QuickChatModel: ObservableObject {
             self.sendFailedWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.sendFailedWait, execute: w)
         }
+        // the record right before the process starts (a switch while it starts then shows as one: UsageExchange's first look)
+        let launchedOn = keyed ? nil : ClaudeFolder.account(target.configDir)
         do { try p.start() } catch { return "Claude Code couldn't start: \(error.localizedDescription)" }
         process = p
         processKeyed = keyed
         processKeyEpoch = keyed ? keys.epoch(target.profileID) : 0
         keyCost.reset()
         p.initialize()          // the account's models, for the model and thinking bars (nothing goes to a model)
-        if !keyed { p.getUsage() }            // its limits now, before anything is asked
+        usageRequests = []
+        if !keyed { _ = askUsage(p) }            // its limits now, before anything is asked
         usageAsked = Date()
         processKey = key
         appliedModel = cmd.model
         confirmedModel = cmd.model
         appliedEffort = cmd.effort
-        // the record as the process starts (read again now), until it says who it is (initialize); a run on the key is no
+        // the record as the process started, until it says who it is (initialize); a run on the key is no
         // account's: what it reports is never put on the folder's account
-        trail = keyed ? nil : ProcessTrail(launchedOn: ClaudeFolder.account(target.configDir))
+        trail = keyed ? nil : ProcessTrail(launchedOn: launchedOn)
         return nil
     }
 
@@ -1706,7 +1716,7 @@ final class QuickChatModel: ObservableObject {
             // aren't this account's, so it goes and a new one starts below (the chat couldn't go on there anyway)
             if !working, !processOnTarget { closeProcess() }
             else {
-                if Date().timeIntervalSince(usageAsked) >= Self.usageAgainSeconds, p.getUsage() != nil { usageAsked = Date() }
+                if Date().timeIntervalSince(usageAsked) >= Self.usageAgainSeconds, askUsage(p) { usageAsked = Date() }
                 return
             }
         }
@@ -1746,7 +1756,13 @@ final class QuickChatModel: ObservableObject {
             var l = (AccountBook.owns(t.account, email: t.email, owner) ? level : numbersBase(t.profileID, owner)) ?? QuickChatLevel()
             // numbers given: kept even when they are the same, so they count as fresh again (an answer with no numbers,
             // `rate_limits` null, changes nothing and leaves the old ones as old as they were)
-            if l.apply(usage: u) { reportLevel(l) }
+            let took = l.apply(usage: u)
+            if took { reportLevel(l) }
+            measure(took ? AIUsage.Meter.of(u) : [], outcome: took ? "ok" : u.available ? "empty" : "no_plan")
+            return
+        case .control(let id, .some, _) where usageRequests.remove(id) != nil:
+            // the limits refused with an error (its words stay here: another program is told only that it was no answer)
+            measure([], outcome: "invalid_response", stage: "answer")
             return
         case .cost(let total):
             // what a run on the key has cost: this answer's part of the process's total goes into the month's amount (what an
@@ -1834,6 +1850,7 @@ final class QuickChatModel: ObservableObject {
             let before = l
             l.apply(type: type, used: used, status: status, resets: resets)
             if l != before { reportLevel(l) }       // a per-model week's event says nothing about the account's windows
+            if let m = AIUsage.Meter.of(event: type, used: used, status: status, resets: resets) { measure([m]) }
         case .done(let isError, let text, let ms, _):
             flush()
             guard turns[i].busy else { return }
@@ -1889,7 +1906,7 @@ final class QuickChatModel: ObservableObject {
             // a running `claude`'s environment (a replaced one is another run: the next message starts it on the new key)
             if processKeyed, !processKeyCurrent { closeProcess() }
             // the limits after this answer (rate_limit_event stays as the fallback); a run on the key has none of the plan's to ask
-            if !processKeyed, process?.getUsage() != nil { usageAsked = Date() }
+            if !processKeyed, let p = process, askUsage(p) { usageAsked = Date() }
             // the chat may have ended meanwhile (reporting the level can refresh the profile): nothing more to draw
             guard turns.indices.contains(i) else { return }
             scrollTick += 1
@@ -1935,6 +1952,13 @@ final class QuickChatModel: ObservableObject {
         guard let t = target, let u = numbersOwner else { return }
         if AccountBook.owns(t.account, email: t.email, u) { level = l }
         levelReported(t.profileID, u, l)
+    }
+
+    /// The same for the other usage readers on this Mac: what was said, with the record as this `claude` started and its own word
+    /// (UsageExchange looks at the record once more and drops what isn't proven to be one account's).
+    private func measure(_ meters: [AIUsage.Meter], outcome: String = "ok", stage: String? = nil) {
+        guard !processKeyed, let t = target, let trail else { return }
+        measured(.init(folder: t.configDir, before: trail.launchedOn, word: trail.word, meters: meters, outcome: outcome, stage: stage, at: Date()))
     }
 
     /// The model an answer came from, as Claude Code says it. It names the chosen family's model only when it is that family: a
@@ -2151,7 +2175,7 @@ final class QuickChat {
         keyWatch = model.keys.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.model.keysChanged() } }
         model.pickable = { [weak self] in
             guard let self else { return [] }
-            return self.store.profiles.filter(\.inPicker).map { ($0, self.store.shownLevel(of: $0)) }
+            return self.store.profiles.filter(\.inPicker).map { ($0, self.store.pickerLevel(of: $0)) }
         }
         model.pickProfile = { [weak self] id in self?.move(to: id) }
         // refresh() may end the chat (profile removed, account or folder changed): never from inside the answer's own handling
@@ -2165,6 +2189,7 @@ final class QuickChat {
             self?.store.record(id, account: account, l)
             DispatchQueue.main.async { self?.refresh() }
         }
+        model.measured = { [weak self] m in if let store = self?.store { UsageExchange.shared.publish(m, store: store) } }
         // the flag is only set or cleared here (the store publishes it to Settings); no refresh, so nothing ends the chat
         model.authResult = { [weak self] id, account, failed in self?.store.authResult(id, account: account, failed: failed) }
         model.switchTo = { [weak self] o in

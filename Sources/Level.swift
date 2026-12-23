@@ -203,6 +203,65 @@ struct QuickChatLevel: Codable, Equatable {
         return true
     }
 
+    // MARK: the numbers shared on this Mac (UsageExchange.swift)
+
+    /// The numbers the exchange's selection holds: Claude Code's, whichever program asked it, or cl_audit's own. As old as the
+    /// older of the two windows, so nothing looks newer than it was read. nil: it holds none.
+    init?(_ r: AIUsage.Reading) {
+        self.init()
+        guard take(five: r.fiveHour, week: r.week) else { return nil }
+    }
+
+    /// Claude Code's answer to an ask cl_quick made at `since`, as the exchange has it (cl_quick's own record, or the ask's result):
+    /// applied as `get_usage`'s answer is. False: there is nothing of Claude Code's that new, or these numbers are newer already.
+    mutating func take(_ r: AIUsage.Reading, since: Date) -> Bool {
+        func new(_ w: AIUsage.Reading.Window?) -> AIUsage.Reading.Window? {
+            w.flatMap { $0.source == AIUsage.claudeCode && $0.observedAt >= since.addingTimeInterval(-1) ? $0 : nil }
+        }
+        return take(five: new(r.fiveHour), week: new(r.week))
+    }
+
+    private mutating func take(five: AIUsage.Reading.Window?, week: AIUsage.Reading.Window?) -> Bool {
+        func window(_ w: AIUsage.Reading.Window?) -> ClaudeAsk.Window? {
+            w.flatMap { w in
+                switch w.state {
+                case .inapplicable: return nil
+                case .idle: return .init(used: w.used ?? 0, resets: nil, locked: w.refused)
+                case .active: return .init(used: w.used, resets: w.resets, locked: w.refused)
+                }
+            }
+        }
+        let f = window(five), w = window(week)
+        guard let oldest = [f?.used == nil ? nil : five, w?.used == nil ? nil : week].compactMap({ $0?.observedAt }).min(),
+              oldest.addingTimeInterval(1) >= at ?? .distantPast else { return false }
+        return apply(usage: .init(available: true, fiveHour: f, week: w, noFiveHour: five?.state == .inapplicable), now: oldest)
+    }
+
+    /// The numbers to show for a seat: its `own` (what Claude Code told cl_quick) or the exchange's `selected`, picked by the
+    /// rules every program there uses, so cl_audit shows the same ones. `sharedAt`: when the newest numbers cl_quick itself has
+    /// there were read; own ones newer than that never went there (the account couldn't be verified, or they are on their way)
+    /// and win while they are the newest. A window the selection has no word on (one that has reset since is left out there) and
+    /// a refusal that named no window (it has no place there) stay as cl_quick knows them.
+    static func shown(own: QuickChatLevel?, selected: AIUsage.Reading?, sharedAt: Date?, now: Date = Date()) -> QuickChatLevel? {
+        guard let selected, var out = QuickChatLevel(selected), let at = out.at else { return own }
+        guard let own, let ownAt = own.at else { return out }
+        // (a second's room: levels.json keeps whole seconds)
+        if ownAt > at, ownAt > (sharedAt ?? .distantPast).addingTimeInterval(1) { return own }
+        if out.fiveHour == nil, selected.fiveHour == nil, let p = own.fiveHour {
+            out.fiveHour = p; out.fiveHourResets = own.fiveHourResets
+            if own.fiveHourResets.map({ $0 > now }) ?? true { out.at = min(at, ownAt) }
+        }
+        if out.week == nil, selected.week == nil, let p = own.week {
+            out.week = p; out.weekResets = own.weekResets
+            if own.weekResets.map({ $0 > now }) ?? true { out.at = min(at, ownAt) }
+        }
+        if out.refusedUntil == nil, own.refusedOn == nil, let until = own.refusedUntil, until > now,
+           let said = own.refusedAt, at.timeIntervalSince(said) < ages.freshFor {
+            out.refusedUntil = until; out.refusedAt = said
+        }
+        return out
+    }
+
     /// A share's colour (never grey: the chat draws only numbers that are the account's now).
     static func color(_ p: Double?) -> Color { Color(nsColor: LevelInk.color(p, stale: false)) }
     static func pct(_ p: Double?) -> String { p.map { "\(Int($0.rounded()))%" } ?? "–" }
