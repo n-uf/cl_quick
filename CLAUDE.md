@@ -56,7 +56,7 @@ All UI is built "the UI library way": first as an internal module inside this re
 - Suites: `scripts/quiet-suite.sh <suite>` (panel, bars, menu, ...; it runs the worktree it is in); each must print QUIET.
   The wrapper guards sound only, from outside: it kills the suite's own binary if the sound server logs a request from it,
   fails when its log reader was not delivering, and refuses a suite that builds no binary in `build/checks`
-  (`Checks/quietsuite.sh` checks it; its Ctrl-C case can't pass under `heavy.sh`, so run that one directly). Every binary a
+  (`Checks/quietsuite.sh` checks it, under `heavy.sh` too). Every binary a
   `Checks/*.sh` here builds links the alert-sound silencer (`Checks/silence/`). `vendor` and `addressprivacy` run
   cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu and
   signin run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a screen, a key window or an
