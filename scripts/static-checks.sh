@@ -3,7 +3,7 @@
 # on Linux (nuf.yaml's steps and a job of .github/workflows/checks.yml), so they say no before any Mac is asked to build.
 #   scripts/static-checks.sh              all of them
 #   scripts/static-checks.sh STEP...      some: shell ui baseline modules sources yaml secrets
-# Needs bash, git, awk, sed, and python3 with yaml or ruby.
+# Needs bash, git, awk, sed, python3, and to read YAML either a python3 on the PATH that has yaml (python3-yaml, PyYAML) or ruby.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo" || exit 1
@@ -41,12 +41,18 @@ modules_step() {
 }
 # the waiting keys, the voice code, the sign-in's calls
 sources_step() { scripts/source-lint.sh || fail "sources: the lines above"; }
-# the YAML files are YAML, with whichever reader is here
+# the YAML files are YAML, with whichever reader is here (each python3 on the PATH is asked: the first may be one without yaml).
+# No reader is a fail, never a pass: Python's own library has none, and half a parser of our own would call bad files good
 yaml_step() {
-  local f n=0 reader=()
-  if python3 -c 'import yaml' 2> /dev/null; then reader=(python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1], encoding="utf-8")); sys.exit(not isinstance(d, dict))')
-  elif ruby -ryaml -e '' 2> /dev/null; then reader=(ruby -ryaml -e 'exit YAML.load_file(ARGV[0]).is_a?(Hash)')
-  else fail "yaml: neither python3 with yaml nor ruby is here to read it"; return; fi
+  local f p n=0 reader=()
+  while IFS= read -r p; do
+    "$p" -c 'import yaml' 2> /dev/null || continue
+    reader=("$p" -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1], encoding="utf-8")); sys.exit(not isinstance(d, dict))'); break
+  done < <(type -ap python3)
+  if [ "${#reader[@]}" = 0 ]; then
+    if ruby -ryaml -e '' 2> /dev/null; then reader=(ruby -ryaml -e 'exit YAML.load_file(ARGV[0]).is_a?(Hash)')
+    else fail "yaml: nothing here reads it: no python3 on the PATH ($PATH) has yaml (install python3-yaml), and there is no ruby"; return; fi
+  fi
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     n=$((n + 1))

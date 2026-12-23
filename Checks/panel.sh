@@ -25,13 +25,19 @@ done
 "$repo/scripts/source-lint.sh"        # the waiting keys, the voice code, the sign-in: what the sources may not say
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
-# what the binary is made of, as one hash: a prebuilt one is only run on the sources it was built from
+# what the binary is made of, as one hash: a prebuilt one is only run on the sources it was built from. The vendored copies count by
+# their pins; a folder that CL_UI_LOCAL or AGENT_USAGE_LOCAL names has none and may be edited meanwhile, so its files count
 inputs() {
   { cat "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/Vendor/[A-Z]*_[A-Z]* "$here"/*.swift "$here"/panel/*.swift "$here/silence/silence.c" "$here/panel.sh"
-    echo "${CL_UI_LOCAL:-} ${AGENT_USAGE_LOCAL:-}"; } | shasum -a 256 | cut -d' ' -f1
+    echo "${CL_UI_LOCAL:-} ${AGENT_USAGE_LOCAL:-}"
+    [ -z "${CL_UI_LOCAL:-}" ] || shasum -a 256 "$ui_root/scripts/modules.sh" "$ui_root"/Sources/*.swift
+    [ -z "${AGENT_USAGE_LOCAL:-}" ] || shasum -a 256 "$usage_dir"/{libagent_usage.a,agent_usage.h,module.modulemap}
+  } | shasum -a 256 | cut -d' ' -f1
 }
 stamp="$out/panel.inputs"
 if [ "$prebuilt" = 1 ]; then
+  { [ -x "$out/panel" ] && [ -f "$out/libqcsilence.dylib" ]; } \
+    || { echo "FAIL --prebuilt: build/checks lacks panel (a program that can be run) or libqcsilence.dylib (QC_COMPILE_ONLY=1 Checks/panel.sh builds both)"; exit 1; }
   [ "$(cat "$stamp" 2>/dev/null)" = "$(inputs)" ] || { echo "FAIL --prebuilt: build/checks holds no panel binary of these sources (QC_COMPILE_ONLY=1 Checks/panel.sh builds it)"; exit 1; }
 else
 rm -f "$stamp"

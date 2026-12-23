@@ -3,7 +3,8 @@
 
   scripts/secret-scan.py                    every file git tracks here (and new ones not ignored), for secrets
   scripts/secret-scan.py --terms LIST       and for the words LIST names, as salted hashes (or SECRET_SCAN_TERMS=LIST)
-  scripts/secret-scan.py --make-list WORD…  prints such a list, with a new salt (a phrase is one argument: "two words")
+  scripts/secret-scan.py --make-list WORD…  prints such a list, with a new salt (a phrase is one argument: "two words"; aCamelCase
+                                            name counts both ways, as its words and as one word)
   scripts/secret-scan.py --selftest         proves both, on made-up text
 
 A find is told as file, line and kind, never the text itself: a log is public too. The status is 1 when something was found.
@@ -119,11 +120,22 @@ def tracked():
     return [os.fsdecode(p) for p in out.split(b"\0") if p]
 
 
+def hashes_of(salt, words):
+    """The hashes a list has for these words; aCamelCase name is there as one word too, for it is also written all small or all large."""
+    hashes = set()
+    for w in words:
+        if parts := words_of(w):
+            hashes.add(digest(salt, parts))
+            if re.fullmatch(r"[A-Za-z0-9]+", w):
+                hashes.add(digest(salt, ["".join(parts)]))
+    return hashes
+
+
 def make_list(words):
     salt = secrets.token_bytes(32)
     print("salt " + salt.hex())
-    for w in sorted({digest(salt, words_of(w)) for w in words if words_of(w)}):
-        print(w)
+    for h in sorted(hashes_of(salt, words)):
+        print(h)
 
 
 def selftest():
@@ -135,9 +147,10 @@ def selftest():
     bad = [f"missed a secret: number {i}" for i, s in enumerate(real) if not secrets_in(f"let key = \"{s}\"")]
     bad += [f"a made-up one was taken for a secret: {s}" for s in made_up if secrets_in(s)]
     salt = b"0" * 32
-    terms = (salt, {digest(salt, words_of(w)) for w in ["Plum Orchard", "quincegate"]})
+    terms = (salt, hashes_of(salt, ["Plum Orchard", "quincegate", "MedlarLane"]))
     for text, want in [("see plum-orchard for it", True), ("plumOrchard()", True), ("PLUM_ORCHARD=1", True), ("QuinceGate", True), ("QUINCEGATE", True),
-                       ("plum, then an orchard", False), ("quince gate", False), ("nothing here", False)]:
+                       ("MedlarLane", True), ("medlar-lane", True), ("medlarlane.txt", True), ("MEDLARLANE=1", True),
+                       ("plum, then an orchard", False), ("quince gate", False), ("medlar", False), ("nothing here", False)]:
         if listed_in(text, terms, {}) != want:
             bad.append(f"the list on '{text}': not {want}")
     with tempfile.TemporaryDirectory() as d:

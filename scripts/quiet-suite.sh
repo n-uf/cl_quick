@@ -53,6 +53,9 @@ mkdir -p "$wt/build/checks" || exit 1
 # (129, 130, 143). When it can't (KILL), the keeper does: it reads a pipe that only the wrapper holds open, so the end of the
 # pipe is the end of the wrapper, however that came.
 tmp="" reader="" watcher="" run="" keeper=""
+# the suite's deadline, 13 s in tenths: heavy.sh gives its own command 10 s to end, then kills it and gives its slot back, and is
+# not to be killed before it has
+run_deadline=130
 # whether this pid is still a live child of this script (a reaped one's pid may be another process's by now)
 ours() {
   local p
@@ -92,7 +95,7 @@ stop_guard() {
 }
 cleanup() {
   trap '' HUP INT TERM                 # once, and whole: a second Ctrl-C doesn't cut it short
-  stop "$run" 100; run=""              # (heavy.sh gives its slot back when it is asked to end)
+  stop "$run" "$run_deadline"; run=""  # (heavy.sh gives its slot back when it is asked to end)
   stop_guard
   [ -n "$tmp" ] && rm -rf "$tmp"
   exec 9>&-                            # the keeper finds the folder gone, and ends
@@ -113,7 +116,7 @@ keep_watch() {
   while read -r pid when; do
     [ -n "$when" ] && [ "$(born "$pid")" = "$when" ] && groups+=("$pid")
   done < "$tmp/groups"
-  end_groups 100 ${groups[@]+"${groups[@]}"}
+  end_groups "$run_deadline" ${groups[@]+"${groups[@]}"}
   rm -rf "$tmp"
 }
 trap cleanup EXIT
