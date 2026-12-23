@@ -7,7 +7,8 @@
 #   scripts/quiet-suite.sh <suite>        e.g. scripts/quiet-suite.sh panel
 # The status is the suite's own; it is not 0 when the suite's binary made a sound or when the guard did not run (the
 # log's reader must be seen delivering before the suite starts and again after it ends). The suite's whole output is in
-# build/checks/quiet-<suite>.log. Checks/quietsuite.sh checks this script, with stand-ins for the three variables below.
+# build/checks/quiet-<suite>.log. Stopped (Ctrl-C, TERM, even KILL), it takes the suite, the reader, the watcher and its
+# temporary files with it. Checks/quietsuite.sh checks this script, with stand-ins for the three variables below.
 set -u
 log_tool="${QUIET_SUITE_LOG:-/usr/bin/log}"              # run as `log stream …`
 logger_tool="${QUIET_SUITE_LOGGER:-/usr/bin/logger}"     # writes the marker lines the reader has to deliver
@@ -45,7 +46,13 @@ bin="$wt/build/checks/$name"
 output="$wt/build/checks/quiet-$suite.log"
 mkdir -p "$wt/build/checks" || exit 1
 
-tmp="" reader="" watcher=""
+# ── the teardown ──
+# No part of it counts on SIGINT: a script started with SIGINT ignored (what heavy.sh, or any `… &`, leaves its command) can't
+# take it back, and neither can what it starts. The reader, the watcher and the suite each run in a process group of their own,
+# and a group is ended by TERM, a deadline, then KILL. The wrapper does that whenever it ends by itself or by HUP, INT or TERM
+# (129, 130, 143). When it can't (KILL), the keeper does: it reads a pipe that only the wrapper holds open, so the end of the
+# pipe is the end of the wrapper, however that came.
+tmp="" reader="" watcher="" run="" keeper=""
 # whether this pid is still a live child of this script (a reaped one's pid may be another process's by now)
 ours() {
   local p
@@ -57,12 +64,23 @@ grace() {
   local n=0
   while ours "$1" && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
 }
-# ends a child and reaps it: asked first, then killed
-stop() {
+# ends process groups: asked first (TERM), killed when any of them is still there after the deadline (in tenths of a second)
+end_groups() {
+  local deadline="$1" n=0 g left; shift
+  [ "$#" -gt 0 ] || return 0
+  for g in "$@"; do kill -TERM -- "-$g" 2>/dev/null; done
+  while [ "$n" -lt "$deadline" ]; do
+    left=""
+    for g in "$@"; do kill -0 -- "-$g" 2>/dev/null && left=1; done
+    [ -n "$left" ] || return 0
+    sleep 0.1; n=$((n + 1))
+  done
+  for g in "$@"; do kill -KILL -- "-$g" 2>/dev/null; done
+}
+# ends a child with its whole group, and reaps it
+stop() { # pid, deadline (2 s)
   [ -n "$1" ] || return 0
-  ours "$1" && kill "$1" 2>/dev/null
-  grace "$1"
-  ours "$1" && kill -KILL "$1" 2>/dev/null
+  ours "$1" && end_groups "${2:-20}" "$1"
   wait "$1" 2>/dev/null
 }
 # the reader first; then the watcher, which ends by itself at the end of what the reader wrote, unless something else
@@ -73,15 +91,38 @@ stop_guard() {
   stop "$watcher"; watcher=""
 }
 cleanup() {
+  trap '' HUP INT TERM                 # once, and whole: a second Ctrl-C doesn't cut it short
+  stop "$run" 100; run=""              # (heavy.sh gives its slot back when it is asked to end)
   stop_guard
   [ -n "$tmp" ] && rm -rf "$tmp"
+  exec 9>&-                            # the keeper finds the folder gone, and ends
+  stop "$keeper"; keeper=""
+}
+# a process's start time, one space between its words: with it, a pid that came to be another process's is told apart
+born() {
+  # shellcheck disable=SC2046
+  set -- $(LC_ALL=C /bin/ps -o lstart= -p "$1" 2>/dev/null); printf '%s' "$*"
+}
+# the group `pid` leads is the keeper's to end, should the wrapper not get to it
+keep() { printf '%s %s\n' "$1" "$(born "$1")" >> "$tmp/groups"; }
+keep_watch() {
+  local pid when groups=()
+  trap '' HUP INT TERM                 # only the end of the pipe ends it
+  read -r _ < "$tmp/life"
+  [ -d "$tmp" ] || return 0            # the wrapper did its own teardown
+  while read -r pid when; do
+    [ -n "$when" ] && [ "$(born "$pid")" = "$when" ] && groups+=("$pid")
+  done < "$tmp/groups"
+  end_groups 100 ${groups[@]+"${groups[@]}"}
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/quiet-suite.XXXXXX")" || exit 1
-mkfifo "$tmp/fifo" || exit 1
+mkfifo "$tmp/fifo" "$tmp/life" || exit 1
+: > "$tmp/groups"
 marker="quiet-suite-$$-$RANDOM$RANDOM"
 
 # kills the process only if its command is this worktree's suite binary, compared as text
@@ -122,24 +163,37 @@ no_guard() {
   [ -s "$tmp/reader.err" ] && head -3 "$tmp/reader.err"
 }
 
-watch_log &
+# `set -m`: each of these is started in a process group of its own; `9>&-`: none of them holds the keeper's pipe
+exec 9<> "$tmp/life"
+set -m
+keep_watch < /dev/null > /dev/null 2>&1 9>&- &
+keeper=$!
+watch_log < /dev/null 9>&- &
 watcher=$!
 "$log_tool" stream --style compact \
   --predicate "process == \"systemsoundserverd\" OR (process == \"logger\" AND eventMessage CONTAINS \"$marker\")" \
-  > "$tmp/fifo" 2> "$tmp/reader.err" &
+  < /dev/null > "$tmp/fifo" 2> "$tmp/reader.err" 9>&- &
 reader=$!
+set +m
+keep "$watcher"; keep "$reader"
 if ! delivered before; then
   no_guard "the log reader is not listening, so $suite was not started"
   exit 1
 fi
 
+# the suite too: waited for with `wait`, which a signal interrupts at once (a command in the foreground would hold the trap back
+# until it ended)
 heavy="$HOME/.claude/bin/heavy.sh"
-if [ -x "$heavy" ]; then
-  (cd "$wt" && "$heavy" --label "quiet-$suite" -- "Checks/$suite.sh") > "$output" 2>&1
-else
-  (cd "$wt" && "Checks/$suite.sh") > "$output" 2>&1
-fi
+command=("Checks/$suite.sh")
+[ -x "$heavy" ] && command=("$heavy" --label "quiet-$suite" --local-only-why="macOS app check" -- "${command[@]}")
+set -m
+(cd "$wt" && exec "${command[@]}") < /dev/null > "$output" 2>&1 9>&- &
+run=$!
+set +m
+keep "$run"
+wait "$run"
 status=$?
+run=""
 
 # a sound may be logged a moment after the suite has ended: a short wait, then the second marker, which comes after every
 # line logged before it, so those have all been read when it is seen
