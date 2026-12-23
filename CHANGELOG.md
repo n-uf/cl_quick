@@ -4,6 +4,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A sign-in you stopped no longer leaves a stuck Terminal window behind, or gets in the way of the next one.** If you use
+  cl_audit too, update both: until you do, the older one can refuse a sign-in while the newer one is signing in. (cl_kit
+  26.12.5.)
 - **Dictation no longer starts after you have stopped it.** When the Mac was busy, a quick second ⌘D or click, hiding the
   chat, a new chat or letting go of a held ⌘D could still be followed by the microphone starting.
 - **"New text below" also shows when the answer grows only on its last line.** Scrolled up, you now see it as soon as words
