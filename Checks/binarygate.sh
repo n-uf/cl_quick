@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # The checks of the gate on the shipped program (scripts/check-binary.sh): a small made-up program that is what it should be
 # passes, and one with each thing it must refuse fails for that thing: a byte over the ceiling, agent-usage's sign-in calls, a call of
-# Security's beyond APIKeyStore.swift's four, a type of cl_quick_render's, no symbols at all. Nothing is run; clang only.
+# Security's beyond APIKeyStore.swift's four, a constant of Security's it doesn't use, a type of cl_quick_render's, no symbols at
+# all. The same for agent-usage's library: v0.2.0's passes, wherever it lies; one with a sign-in call and any other sha256 is refused,
+# in AGENT_USAGE_LOCAL's folder, in Vendor/ and also with a pin that names it. Nothing is run; clang and ar only.
 #   Checks/binarygate.sh
 set -uo pipefail
+unset AGENT_USAGE_LOCAL                                                # the pinned library, but where a check below names another
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 work="$repo/build/checks/binarygate-work"
@@ -21,7 +24,10 @@ refused() { # name, words of the refusal
   gate "$1"
   if [ "$rc" = 1 ] && grep -qF -- "$2" <<<"$out" && [ "$(grep -c '^FAIL' <<<"$out")" = 1 ]; then pass "refused: $1"; else fail "$1: ended $rc: $out"; fi
 }
-planted good ""
+# (with all that the app's own file uses)
+planted good 'long store(void) { return SecItemUpdate(0, 0) + SecItemCopyMatching(0, 0) + (long)kSecAttrAccessible + (long)kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+  + (long)kSecAttrAccount + (long)kSecAttrComment + (long)kSecAttrLabel + (long)kSecAttrService + (long)kSecClass + (long)kSecClassGenericPassword + (long)kSecMatchLimit
+  + (long)kSecMatchLimitOne + (long)kSecReturnAttributes + (long)kSecReturnData + (long)kSecValueData; }'
 gate good
 if [ "$rc" = 0 ] && grep -q '^size: .* bytes left' <<<"$out"; then pass "a program with none of it passes"; else fail "good: ended $rc: $out"; fi
 planted reads-usage 'char *au_claude_read(void) { return 0; }'
@@ -30,6 +36,8 @@ planted hands-token 'void au_credential_provide(void) {}'
 refused hands-token "takes a sign-in's token"
 planted other-security 'long other(void) { return (long)SecCopyErrorMessageString(0, 0); }'
 refused other-security "beyond what APIKeyStore.swift does: SecCopyErrorMessageString"
+planted syncs 'long syncs(void) { return (long)kSecAttrSynchronizable; }'
+refused syncs "beyond what APIKeyStore.swift does: kSecAttrSynchronizable"
 # (a great many of them, as the real tool has: the gate still says its word and goes on)
 planted pictures "$(for i in $(seq 3000); do echo "void cl_quick15QuickChatRenderO$i(void) {}"; done)"
 refused pictures "cl_quick_render's pictures"
@@ -45,6 +53,49 @@ gate plus-0
 if grep -q "^size: $ceiling bytes, .*: 0 bytes left" <<<"$out" && ! grep -q "over its ceiling" <<<"$out"; then pass "exactly the ceiling is let through"; else fail "at the ceiling: $out"; fi
 gate plus-1
 if [ "$rc" = 1 ] && grep -q "1 bytes over its ceiling" <<<"$out"; then pass "refused: one byte over the ceiling"; else fail "over the ceiling: ended $rc: $out"; fi
+
+# ── agent-usage's library ── (the program is the good one each time)
+read -r tag pinned hsha msha < "$repo/Vendor/AGENT_USAGE"
+vendored="$repo/Vendor/agent-usage-$tag"
+sha_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+member() { # name, C lines: an object file
+  printf '%s\n' "$2" > "$work/$1.c"
+  clang -w -arch arm64 -mmacosx-version-min=13.0 -c -o "$work/$1.o" "$work/$1.c" || fail "$1: no object built"
+}
+folder() { rm -rf "$work/$1"; mkdir -p "$work/$1"; cp "$vendored"/{agent_usage.h,module.modulemap,libagent_usage.a} "$work/$1/"; }  # a copy of the pinned one
+library() { # what it is, expected status, words, a word it must not say, then the gate to run and its variables
+  local title="$1" want="$2" words="$3" not="$4"; shift 4
+  out="$(env "$@" "$work/good" 2>&1)"; rc=$?
+  if [ "$rc" = "$want" ] && grep -qF -- "$words" <<<"$out" && ! grep -qF -- "$not" <<<"$out"; then pass "$title"; else fail "$title: ended $rc: $out"; fi
+}
+here_gate="$repo/scripts/check-binary.sh"
+member extra 'int extra(void) { return 1; }'
+member sign-in 'void au_v2_peek(void) {} char *au_claude_read(void) { return 0; } void au_credential_provide(void) {}'
+member clean 'void au_v2_peek(void) {}'
+let_off="is v0.2.0's, which holds"
+folder same
+library "v0.2.0's library passes, named by AGENT_USAGE_LOCAL" 0 "$let_off" FAIL AGENT_USAGE_LOCAL="$work/same" "$here_gate"
+folder tampered; ar -q "$work/tampered/libagent_usage.a" "$work/extra.o" 2> /dev/null
+[ "$(sha_of "$work/tampered/libagent_usage.a")" != "$pinned" ] || fail "the tampered library is the pinned one"
+library "refused: v0.2.0's library with one more member" 1 "isn't the one let off" "$let_off" AGENT_USAGE_LOCAL="$work/tampered" "$here_gate"
+folder other; rm "$work/other/libagent_usage.a"; ar -rcs "$work/other/libagent_usage.a" "$work/sign-in.o"
+library "refused: another library with the sign-in calls" 1 "isn't the one let off" "$let_off" AGENT_USAGE_LOCAL="$work/other" "$here_gate"
+folder without; rm "$work/without/libagent_usage.a"; ar -rcs "$work/without/libagent_usage.a" "$work/clean.o"
+library "another library without them passes" 0 "binary: ok" FAIL AGENT_USAGE_LOCAL="$work/without" "$here_gate"
+library "refused: AGENT_USAGE_LOCAL names no folder" 1 "no agent-usage library to read" "binary: ok" AGENT_USAGE_LOCAL="$work/nowhere" "$here_gate"
+# in Vendor/: a stand-in repository, for the real one's library stays as it is
+stand="$work/stand-in"
+mkdir -p "$stand/scripts" "$stand/Sources" "$stand/Vendor"
+cp "$repo"/scripts/{check-binary,agent-usage}.sh "$stand/scripts/"; cp "$repo/Sources/APIKeyStore.swift" "$stand/Sources/"
+cp "$repo/Vendor/AGENT_USAGE" "$stand/Vendor/"; cp -R "$vendored" "$stand/Vendor/"
+library "v0.2.0's library passes in Vendor/" 0 "$let_off" FAIL "$stand/scripts/check-binary.sh"
+cp "$work/tampered/libagent_usage.a" "$stand/Vendor/agent-usage-$tag/"
+library "refused: a library in Vendor/ that isn't the pin's" 1 "isn't the library Vendor/AGENT_USAGE names" "$let_off" "$stand/scripts/check-binary.sh"
+printf '%s %s %s %s\n' "$tag" "$(sha_of "$work/tampered/libagent_usage.a")" "$hsha" "$msha" > "$stand/Vendor/AGENT_USAGE"
+library "refused: the same with a pin that names it" 1 "isn't the one let off" "$let_off" "$stand/scripts/check-binary.sh"
+cp "$work/without/libagent_usage.a" "$stand/Vendor/agent-usage-$tag/"
+printf '%s %s %s %s\n' "$tag" "$pinned" "$hsha" "$msha" > "$stand/Vendor/AGENT_USAGE"
+library "refused: one without the calls that isn't the pin's either" 1 "isn't the library Vendor/AGENT_USAGE names" "binary: ok" "$stand/scripts/check-binary.sh"
 rm -rf "$work"
 [ "$fails" = 0 ] && echo "binary gate checks: passed" || echo "binary gate checks: $fails failed"
 [ "$fails" = 0 ]

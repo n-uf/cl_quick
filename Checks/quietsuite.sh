@@ -268,9 +268,29 @@ within 20 "a stuck suite"
 # KILL: the wrapper can do nothing any more; the end of the pipe it held open tells its keeper, which does the teardown
 for mode in ok stubborn; do
   stopped "$mode" long KILL "" 2> /dev/null          # (bash's own word about a killed job is no error of this script)
-  n=0; while ! clean && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+  n=0; while ! clean && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
   expect "KILL to the wrapper alone (reader: $mode): the keeper ends the rest and removes the temporary files" 137 '!QUIET'
 done
+# through the heavy queue, with a suite that won't end when asked: heavy.sh waits 10 s for it, kills it and only then gives its slot
+# back. The stand-in takes 11.5 s over that (the real one looks at its processes too), and must get to its end both ways
+mkdir -p "$work/home/.claude/bin"
+cat > "$work/home/.claude/bin/heavy.sh" <<'EOF'
+#!/usr/bin/env bash
+while [ "$1" != -- ]; do shift; done
+shift
+"$@" & child=$!
+trap 'trap "" TERM; sleep 11.5; kill -9 "$child"; touch "$QS_WORK/slot-back"; exit 143' TERM
+wait "$child"
+EOF
+chmod +x "$work/home/.claude/bin/heavy.sh"
+for how in TERM:143 KILL:137; do
+  rm -f "$work/slot-back"
+  stopped ok stuck "${how%:*}" "" 2> /dev/null
+  n=0; while ! clean && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+  expect "${how%:*} with heavy.sh waiting for a stuck suite" "${how#*:}" '!QUIET'
+  [ -e "$work/slot-back" ] && pass "…and heavy.sh got to give its slot back" || fail "${how%:*}: heavy.sh was killed before it gave its slot back"
+done
+rm -rf "$work/home/.claude"
 
 # which suites it takes
 for bad in "" nosuch Good "../Checks/good" "good.sh"; do

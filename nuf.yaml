@@ -5,10 +5,10 @@
 # Checks/ that compiles. Those run in .github/workflows/checks.yml.
 version: 1
 ceilings:
-  total: 6m
+  total: 7m # the steps' time limits below add up to this; a set over it is refused whole
 env:
   CI: "1"
-  PATH: "/usr/bin:/bin"
+  PATH: "/usr/bin:/bin:/usr/local/bin" # (the yaml step's reader, python3 with yaml or ruby, may be in either)
   HOME: "/tmp"
 checks:
   full:
