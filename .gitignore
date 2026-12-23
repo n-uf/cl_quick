@@ -5,3 +5,6 @@ dist/
 Vendor/cl_kit-*/Checks/.work/
 # the vendored cl_ui's own gallery run (scripts/gallery.sh in the copy)
 Vendor/cl_ui-*/.work/
+# agent-usage's built library, fetched and checked against Vendor/AGENT_USAGE by scripts/vendor.sh (its header and module map
+# are committed)
+Vendor/agent-usage-*/libagent_usage.a
