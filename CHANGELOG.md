@@ -29,10 +29,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   icon's triangle, Settings' uncoloured limit bars and the chat's old look all follow that one value. What the chat acts on
   (5 minutes) is unchanged.
 
-- **The menu says why a usage read got no numbers, and waits longer when Anthropic sends none.** Old numbers read "Numbers
-  from 21:11 · Anthropic sent no new numbers" when Claude Code answered with no numbers (Anthropic's usage service sent
-  nothing), "· no answer from Claude Code" when it gave none in time, and still "· the last read failed" for anything else
-  (not signed in, Claude Code failed). Under numbers that are still recent the muted line says the same ("Anthropic sent no
+- **The menu says why a usage read got no numbers, and waits longer when there are none.** Old numbers read "Numbers
+  from 21:11 · Claude Code had no new numbers" when Claude Code answered with no numbers (why it had none cl_quick can't
+  tell), "· no answer from Claude Code" when it gave none in time, and still "· the last read failed" for anything else
+  (not signed in, Claude Code failed). Under numbers that are still recent the muted line says the same ("Claude Code had no
   new numbers", "No answer from Claude Code", "Last refresh failed"). The reason is kept in memory only. A read waits 40
   seconds for Claude Code (was 25), so a slow but good answer is no longer cut off, and after reads that bring no numbers or
   no answer in time the next read for that profile waits longer: 3, 6, 12, then 15 minutes, back to 3 as soon as numbers come.
