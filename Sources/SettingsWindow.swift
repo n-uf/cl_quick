@@ -1146,6 +1146,8 @@ struct GeneralPage: View {
     @State private var loginOn = SMAppService.mainApp.status == .enabled
     @State private var chats: [(Profile, Int, Int64)] = []
     @State private var own: Int64 = 0
+    /// Remove… was confirmed: it is at work, and once is enough.
+    @State private var removing = false
     /// Which Voice input choices can work here, once looked at (everything can until then, and in pictures and checks).
     @State private var voiceAvailability = QCVoiceInputAvailability()
     /// The voice languages each engine has on this Mac, and the language Dictation itself is set to, looked at the same time.
@@ -1398,22 +1400,27 @@ struct GeneralPage: View {
         let a = NSAlert()
         a.messageText = "Move cl_quick's data to the Trash?"
         let old = n == 0 ? "" : "\(n == 1 ? "1 old quick chat" : "\(n) old quick chats") saved by earlier versions and "
-        a.informativeText = "This moves \(old)cl_quick's profiles, settings (your custom instructions too) and work folders to the Trash. Open at login turns off and cl_quick quits. Your Claude Code folders, their sign-ins and their other sessions stay; you can bring these back from the Trash."
+        a.informativeText = "This moves \(old)cl_quick's profiles, settings (your custom instructions too), usage readings and work folders to the Trash. Waiting on you and Open at login turn off, and cl_quick quits. cl_audit, your Claude Code folders, their sign-ins and their other sessions stay; you can bring these back from the Trash."
             + (store.profiles.contains { APIKeys.shared.has($0.id) } ? " API keys added here are deleted from the Keychain, not moved, so they can't be brought back." : "")
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        // the API keys first: cl_quick's own Keychain entries, one per profile, by their exact names (nothing else is touched)
-        let keysStayed = APIKeys.shared.removeAll(store.profiles.map { $0.id })
-        QuickChat.shared.closeForRemoval()
+        guard a.runModal() == .alertFirstButtonReturn, !removing else { return }
+        removing = true
         state.dataRemoved()         // the custom instructions go with the rest (the window's own copy, never saved again)
-        try? SMAppService.mainApp.unregister()
-        let failed = Files.remove(store.profiles)
-        let stayed = store.profiles.filter { keysStayed.contains($0.id) }.map { APIKeyWords.couldNotRemove(profile: $0.name) }
-        if !failed.isEmpty || !stayed.isEmpty {
-            let b = NSAlert(); b.messageText = stayed.isEmpty ? "Some of it couldn't be moved" : "Some of it couldn't be removed"
-            b.informativeText = (failed + stayed).joined(separator: "\n"); b.runModal()
+        remove(DataRemoval.app(store))
+    }
+
+    /// Does it (a few seconds at most, while a `claude` under way ends), says what stayed and offers to try that again; then quits.
+    private func remove(_ removal: DataRemoval) {
+        removal.run {
+            if !removal.left.isEmpty {
+                let b = NSAlert()
+                b.messageText = "Some of cl_quick's data couldn't be removed"
+                b.informativeText = removal.words.joined(separator: "\n")
+                b.addButton(withTitle: "Try Again"); b.addButton(withTitle: "Quit")
+                if b.runModal() == .alertFirstButtonReturn { remove(removal); return }
+            }
+            NSApp.terminate(nil)
         }
-        NSApp.terminate(nil)
     }
 }
 
