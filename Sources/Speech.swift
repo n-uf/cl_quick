@@ -10,6 +10,7 @@
 import cl_speech
 import Combine
 import Foundation
+import quick_ui
 
 final class QCSpeech: NSObject, ObservableObject {
     static let shared = QCSpeech()

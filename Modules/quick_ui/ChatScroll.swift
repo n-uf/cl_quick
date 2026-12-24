@@ -1,4 +1,4 @@
-// ChatScroll: how the chat window scrolls, in one place.
+// The UI module (Modules/quick_ui): how the chat window scrolls, in one place.
 //
 // The chat is a SwiftUI ScrollView, which on the Mac is an NSScrollView; this finds that view (QCScrollProbe) and watches
 // it, so the scroll position is known whoever moves it: the wheel, the trackpad, the scroller, the keys, a drag selecting
@@ -33,14 +33,15 @@
 
 import AppKit
 import SwiftUI
-import quick_ui
 
 /// The keys that move in the chat (the panel's performKeyEquivalent, exact modifiers): ⌘J the latest, ⇧⌘J the start of the answer
 /// in view, ⌘[ ⌘] the previous and next message of the user's, ⌥⌘[ ⌥⌘] the previous and next answer; ⇧fn↑ and ⇧fn↓ (⇧Page Up,
 /// ⇧Page Down, in the panel's sendEvent) scroll a page.
-enum QCNav: Equatable { case latest, answerStart, previousPrompt, nextPrompt, previousAnswer, nextAnswer, pageUp, pageDown }
+public enum QCNav: Equatable { case latest, answerStart, previousPrompt, nextPrompt, previousAnswer, nextAnswer, pageUp, pageDown }
 
-final class QCChatScroll: ObservableObject {
+public final class QCChatScroll: ObservableObject {
+    public init() {}
+
     /// "At the bottom" is within this many points of it.
     static let slack: CGFloat = 4
     /// A message scrolled to sits this far under the view's top, so its bubble and the flash show whole.
@@ -84,20 +85,20 @@ final class QCChatScroll: ObservableObject {
         ? ceil(NSScroller.scrollerWidth(for: QCEdgeLayout.scrollerSize, scrollerStyle: .legacy)) : 0
 
     /// The two edge handles' states: left (this answer), right (navigation).
-    let left = QCEdgeState()
-    let right = QCEdgeState()
+    public let left = QCEdgeState()
+    public let right = QCEdgeState()
     /// The window-global frames the handles report, by name ("left.strip", "right.box", …), for the checks.
     var frames: [String: CGRect] = [:]
 
     func forget(_ name: String) { frames["\(name).strip"] = nil; frames["\(name).box"] = nil }
 
     /// Told whenever the view's position changes, whoever moved it (the selection's quick actions go when the text moves).
-    var moved: () -> Void = {}
+    public var moved: () -> Void = {}
     /// How much of the view's top something else covers (the find bar's height while it is open): what is under it is not in view.
-    var topCover: () -> CGFloat = { 0 }
+    public var topCover: () -> CGFloat = { 0 }
 
     /// Whether new text moves the view to the end. True at the start.
-    private(set) var following = true
+    public private(set) var following = true
 
     private(set) weak var scrollView: NSScrollView?
     private weak var clip: NSClipView?
@@ -161,7 +162,7 @@ final class QCChatScroll: ObservableObject {
     }
 
     /// The most it can be scrolled.
-    func maxOffset() -> CGFloat {
+    public func maxOffset() -> CGFloat {
         guard let g = geometry else { return 0 }
         return max(0, g.doc.bounds.height - g.clip.bounds.height)
     }
@@ -264,7 +265,7 @@ final class QCChatScroll: ObservableObject {
 
     /// Words were added to the answer: not following and not at the bottom, the "new" mark shows. The words are the sign,
     /// not the height: more words on the last line make the chat no taller, and no layout is waited for.
-    func textArrived() {
+    public func textArrived() {
         if !following, !isAtBottom, !newBelow { newBelow = true }
     }
 
@@ -382,7 +383,7 @@ final class QCChatScroll: ObservableObject {
 
     /// Whether a frame (window coordinates) lies in an answer: its centre is in the answer's column. A message of the user's, the
     /// thinking text and the notes are outside every answer.
-    func answerContains(_ r: CGRect) -> Bool {
+    public func answerContains(_ r: CGRect) -> Bool {
         // (the part of the text that the answers' area shows: a text scrolled away, under the header or the field, is no answer here)
         guard let vis = visibleRectInWindow() else { return false }
         let shown = r.intersection(vis)
@@ -395,7 +396,7 @@ final class QCChatScroll: ObservableObject {
     }
 
     /// The part of the window the answers are seen through (window coordinates), while the chat's scroll view is in one.
-    func visibleRectInWindow() -> CGRect? {
+    public func visibleRectInWindow() -> CGRect? {
         guard let sv = scrollView, sv.window != nil else { return nil }
         return sv.convert(sv.bounds, to: nil)
     }
@@ -403,7 +404,7 @@ final class QCChatScroll: ObservableObject {
     /// Find: a line of a text (`line` of `lines`, the text drawn in `v`'s frame) is brought into view. When it is in view already
     /// (clear of the find bar's `cover` at the top) nothing moves; else it lands about a third of the way down, at once, and the
     /// view stops following the end, like any scroll up.
-    func reveal(_ v: NSView, line: Int, lines: Int, cover: CGFloat) {
+    public func reveal(_ v: NSView, line: Int, lines: Int, cover: CGFloat) {
         guard let g = geometry, let a = attached(v), lines > 0 else { return }
         let lh = a.bounds.height / CGFloat(lines)
         let y0 = top(of: a) + CGFloat(line) * lh, y1 = y0 + lh
@@ -520,7 +521,7 @@ final class QCChatScroll: ObservableObject {
     /// The answer ⇧⌘J and ⇧⌘C act on: at the bottom the last answer; otherwise the floating pair's answer when there is one,
     /// else the answer that covers the view's middle (or the nearest one above it). Never the next answer whose first line has
     /// only just peeked into the view's bottom edge.
-    func answerAtBottomEdge() -> UUID? {
+    public func answerAtBottomEdge() -> UUID? {
         guard let g = geometry else { return nil }
         let placed = answers.compactMap { id, w -> (id: UUID, top: CGFloat, end: CGFloat)? in
             guard let v = attached(w.view) else { return nil }
@@ -535,7 +536,7 @@ final class QCChatScroll: ObservableObject {
     }
 
     /// A key that moves in the chat. False when there is nothing to move (no scroll view yet): the key is not taken.
-    func perform(_ nav: QCNav, turns: Int) -> Bool {
+    public func perform(_ nav: QCNav, turns: Int) -> Bool {
         guard geometry != nil else { return false }
         switch nav {
         case .latest: jumpToLatest()
@@ -563,7 +564,7 @@ final class QCChatScroll: ObservableObject {
 
     /// Lights a message of the user's (its bubble) for `flashFor`, then plain again: no fade.
     /// A new light cancels the earlier one's end, so a repeated one keeps its full time.
-    func lightPrompt(_ id: UUID) {
+    public func lightPrompt(_ id: UUID) {
         flash = id
         promptLightEnd?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.flash = nil }
@@ -572,7 +573,7 @@ final class QCChatScroll: ObservableObject {
     }
 
     /// Lights an answer the same way.
-    func lightAnswer(_ id: UUID) {
+    public func lightAnswer(_ id: UUID) {
         flashAnswer = id
         answerLightEnd?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.flashAnswer = nil }
@@ -603,7 +604,7 @@ final class QCChatScroll: ObservableObject {
 
     // MARK: For pictures (a render can't draw a scroll view)
 
-    func showForPicture(atBottom: Bool, newBelow: Bool, canPrevious: Bool = true, canNext: Bool = true, flash: UUID? = nil,
+    public func showForPicture(atBottom: Bool, newBelow: Bool, canPrevious: Bool = true, canNext: Bool = true, flash: UUID? = nil,
                         answersAbove: Set<UUID> = [], pair: UUID? = nil, promptsShown: [UUID] = []) {
         self.atBottom = atBottom; self.newBelow = newBelow
         self.canPrevious = canPrevious; self.canNext = canNext; self.flash = flash
@@ -746,7 +747,7 @@ enum QCEdgeLayout {
 }
 
 /// One handle's state: whether its stack is open. The pointer's rest, its leaving, and the keyboard drive it; nothing animates.
-final class QCEdgeState: ObservableObject {
+public final class QCEdgeState: ObservableObject {
     /// The stack is open.
     @Published private(set) var expanded = false
     /// The pointer is on the handle, or its stack is open (the pill is lit).
@@ -793,12 +794,12 @@ final class QCEdgeState: ObservableObject {
     }
 
     /// A picture can't wait for a pointer: the state it shows.
-    func showForPicture(lit: Bool, expanded: Bool) {
+    public func showForPicture(lit: Bool, expanded: Bool) {
         onStrip = lit; self.expanded = expanded
     }
 
     /// Closes it at once (the panel hid, or the handle has nothing to show).
-    func reset() {
+    public func reset() {
         cancel(&opening); cancel(&closing)
         onBox = false; focusedIDs = []; pinned = false
         if onStrip { onStrip = false }
@@ -931,27 +932,28 @@ private extension View {
 /// the handle shows) and Copy for the user's message in view, which shows only while such a message is on screen.
 struct QCEdgeHandles: View {
     @ObservedObject var scroll: QCChatScroll
-    @ObservedObject var model: QuickChatModel
+    let chat: QCChatValue
+    let act: QCChatActions
 
     var body: some View {
         ZStack {
             // (the answer in view is the one the handle belongs to: its first line is in view, so its Copy is always on screen)
-            if let id = scroll.pair, let turn = model.turns.first(where: { $0.id == id }) {
+            if let id = scroll.pair, chat.turns.contains(where: { $0.id == id }) {
                 QCEdgeHandle(side: .left, state: scroll.left, name: "left", scroll: scroll, scrollerStyle: scroll.scrollerStyle, label: "This answer",
                              help: QCNavHelp.end, clickLabel: "Go to the end of this answer", click: { scroll.goToEnd(ofAnswer: id) }) {
                     QCIconButton(symbol: "chevron.up", help: QCNavHelp.previousAnswer, small: true, label: "Previous answer",
                                  enabled: scroll.canPreviousAnswer, onFocus: { scroll.left.focus($0, 1) }) { scroll.previousAnswer() }
                     QCIconButton(symbol: "chevron.down", help: QCNavHelp.nextAnswer, small: true, label: "Next answer",
                                  enabled: scroll.canNextAnswer, onFocus: { scroll.left.focus($0, 2) }) { scroll.nextAnswer() }
-                    QCIconButton(symbol: model.copied == id ? "checkmark" : "doc.on.doc", help: QCNavHelp.copyAnswer, small: true,
-                                 label: "Copy this answer", onFocus: { scroll.left.focus($0, QCEdgeLayout.copyButton) }) { _ = model.copyAnswer(of: turn) }
+                    QCIconButton(symbol: chat.copied == id ? "checkmark" : "doc.on.doc", help: QCNavHelp.copyAnswer, small: true,
+                                 label: "Copy this answer", onFocus: { scroll.left.focus($0, QCEdgeLayout.copyButton) }) { act(.copyAnswer(id)) }
                 }
             }
-            let prompts = QCChatScroll.showsPrompts(turns: model.turns.count, canPrevious: scroll.canPrevious, canNext: scroll.canNext,
+            let prompts = QCChatScroll.showsPrompts(turns: chat.turns.count, canPrevious: scroll.canPrevious, canNext: scroll.canNext,
                                                   atBottom: scroll.atBottom)
             if prompts || !scroll.atBottom {
                 // the message of the user's in view: the topmost one on screen that has text to copy
-                let mine = scroll.promptsShown.lazy.compactMap { id in model.turns.first { $0.id == id && $0.hasQuestionText } }.first
+                let mine = scroll.promptsShown.lazy.compactMap { id in chat.turns.first { $0.id == id && $0.hasQuestionText } }.first
                 QCEdgeHandle(side: .right, state: scroll.right, name: "right", scroll: scroll, scrollerStyle: scroll.scrollerStyle, label: "Message navigation",
                              value: scroll.newBelow ? "New text below" : "",
                              help: QCNavHelp.latest, clickLabel: "Jump to latest", click: { scroll.jumpToLatest() }, accent: scroll.newBelow) {
@@ -960,8 +962,8 @@ struct QCEdgeHandles: View {
                     QCIconButton(symbol: "chevron.down", help: QCNavHelp.next, small: true, label: "Next message of mine",
                                  enabled: scroll.canNext, onFocus: { scroll.right.focus($0, 2) }) { scroll.nextPrompt() }
                     if let turn = mine {
-                        QCIconButton(symbol: model.copiedQuestion == turn.id ? "checkmark" : "doc.on.doc", help: QCNavHelp.copyMine, small: true,
-                                     label: "Copy my message", onFocus: { scroll.right.focus($0, QCEdgeLayout.copyButton) }) { _ = model.copyQuestion(of: turn) }
+                        QCIconButton(symbol: chat.copiedQuestion == turn.id ? "checkmark" : "doc.on.doc", help: QCNavHelp.copyMine, small: true,
+                                     label: "Copy my message", onFocus: { scroll.right.focus($0, QCEdgeLayout.copyButton) }) { act(.copyQuestion(turn.id)) }
                     } else {
                         // Copy's slot is kept (a button's size, empty, unseen by VoiceOver): the stack stays three buttons tall, so it
                         // never changes size under the pointer as a message comes into view or leaves it

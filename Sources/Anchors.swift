@@ -20,11 +20,10 @@ import quick_ui
 
 // MARK: - The characters
 
-/// The chip characters: 32 noncharacters (U+FDD0–U+FDEF, set aside by Unicode for a program's own use, never in text a
-/// person types or pastes). A picture takes one when its chip is first needed and gives it back when it is gone.
+/// The chip characters (quick_ui's QCAnchorText): a picture takes one when its chip is first needed and gives it back when it is gone.
 enum QCAnchorTags {
-    static let first: UInt16 = 0xFDD0
-    static let count = 32
+    static let first = QCAnchorText.first
+    static let count = QCAnchorText.count
     private static let lock = NSLock()
     private static var used = [Bool](repeating: false, count: count)
 
@@ -44,29 +43,10 @@ enum QCAnchorTags {
 
 // MARK: - Text with chips
 
-enum QCAnchorText {
-    /// The chip's character in the model's text.
-    static func char(_ tag: Int) -> String { String(utf16CodeUnits: [QCAnchorTags.first + UInt16(tag)], count: 1) }
-    /// The tag a character stands for, or nil when it is no chip character.
-    static func tag(of unit: UInt16) -> Int? {
-        unit >= QCAnchorTags.first && unit < QCAnchorTags.first + UInt16(QCAnchorTags.count) ? Int(unit - QCAnchorTags.first) : nil
-    }
-    /// The chips in a text, in the order they stand (a picture's tag twice counts twice).
-    static func tags(in s: String) -> [Int] { s.utf16.compactMap(tag(of:)) }
-    static func hasChips(_ s: String) -> Bool { s.utf16.contains { tag(of: $0) != nil } }
-
-    /// The text for reading (the pasteboard, the chat's Markdown, a copy): each chip is its picture's name, or nothing.
-    /// With nothing, the chip goes with one of its two spaces, so the words close up (`removing`).
-    /// `count`: a message's own text (its chips are indices of its `count` pictures): a chip past them goes with a space beside it.
-    static func plain(_ s: String, count: Int? = nil, title: (Int) -> String?) -> String {
-        guard hasChips(s) else { return s }
-        let s = count.map { resolved(s, count: $0) } ?? s
-        var out = ""
-        for u in s.utf16 {
-            if let t = tag(of: u) { out += title(t) ?? "" } else { out += String(utf16CodeUnits: [u], count: 1) }
-        }
-        return out
-    }
+extension QCAnchorText {
+    /// A message's own text for reading (its chips are indices of its `count` pictures): each chip is its picture's name; a chip past them
+    /// goes with one of its two spaces, so the words close up (`removing`).
+    static func plain(_ s: String, count: Int, title: (Int) -> String?) -> String { plain(resolved(s, count: count), title: title) }
     /// The text with no chips and no gap where they stood.
     static func stripped(_ s: String) -> String {
         var t = s
@@ -246,52 +226,6 @@ enum QCAnchorText {
         }
         return out
     }
-
-    // MARK: in the text view
-
-    /// The text view's storage as the model holds it: each chip attachment as its chip character.
-    static func serialize(_ storage: NSTextStorage) -> String {
-        var found = false
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, _, stop in
-            if v is NSTextAttachment { found = true; stop.pointee = true }
-        }
-        guard found else { return storage.string }
-        var u = Array(storage.string.utf16)
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, r, _ in
-            guard let a = v as? NSTextAttachment, let cell = a.attachmentCell as? QCChipCell else { return }
-            for i in r.location..<(r.location + r.length) { u[i] = QCAnchorTags.first + UInt16(cell.chipTag) }
-        }
-        return String(utf16CodeUnits: u, count: u.count)
-    }
-
-    /// `s` as the text view holds it: each chip character an attachment with its cell, the rest plain with `attrs`. A chip
-    /// character with no picture behind it (`anchors.image` finds none) is left out.
-    static func attributed(_ s: String, attrs: [NSAttributedString.Key: Any], anchors: QCFieldAnchors?) -> NSAttributedString {
-        guard hasChips(s) else { return NSAttributedString(string: s, attributes: attrs) }
-        let out = NSMutableAttributedString()
-        var run: [UInt16] = []
-        func flush() {
-            if !run.isEmpty { out.append(NSAttributedString(string: String(utf16CodeUnits: run, count: run.count), attributes: attrs)); run = [] }
-        }
-        for u in s.utf16 {
-            if let t = tag(of: u) {
-                flush()
-                guard let anchors, anchors.image(tag: t) != nil else { continue }
-                out.append(chip(t, anchors: anchors, attrs: attrs))
-            } else { run.append(u) }
-        }
-        flush()
-        return out
-    }
-
-    /// One chip as an attributed character.
-    static func chip(_ tag: Int, anchors: QCFieldAnchors?, attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
-        let a = NSTextAttachment()
-        a.attachmentCell = QCChipCell(tag: tag, source: anchors)
-        let s = NSMutableAttributedString(attachment: a)
-        s.addAttributes(attrs.filter { $0.key != .attachment }, range: NSRange(location: 0, length: s.length))
-        return s
-    }
 }
 
 // MARK: - The field's anchors: what the text view and the model share
@@ -384,16 +318,13 @@ final class QCFieldAnchors: ObservableObject {
 
 // MARK: - The chip
 
-extension QCFieldAnchors: QCChipSource {
+extension QCFieldAnchors: QCFieldChips {
     /// What the chip with this character shows: quick_ui's QCChipCell asks as it draws.
     func chip(_ tag: Int) -> QCChipValue? {
-        image(tag: tag).map { QCChipValue(title: $0.title, size: $0.sizeText, thumbnail: $0.thumbnail, lit: $0.id == lit) }
+        image(tag: tag).map { QCChipValue(id: $0.id, title: $0.title, size: $0.sizeText, thumbnail: $0.thumbnail, lit: $0.id == lit) }
     }
-}
-
-extension QCChipCell {
-    /// The picture its chip stands for now.
-    var picture: QCImage? { (source as? QCFieldAnchors)?.image(tag: chipTag) }
+    func open(chip tag: Int) { if let img = image(tag: tag) { open(img) } }
+    func followLit(_ changed: @escaping () -> Void) -> Any { objectWillChange.sink { changed() } }
 }
 
 // MARK: - A sent message's text
@@ -402,8 +333,8 @@ extension QCChipCell {
 enum QCSentText {
     /// `highlighted`: the question's attributed string with find's marks, when there are any (the same characters as `question`).
     /// The message's own chips are the indices of its `images` (QCAnchorText.localized).
-    static func text(_ question: String, images: [QCImage], highlighted: AttributedString? = nil) -> QCText {
-        guard QCAnchorText.hasChips(question) else { return highlighted.map { QCSentLine.text($0) } ?? QCSentLine.text(question) }
+    static func pieces(_ question: String, images: [QCImage], highlighted: AttributedString? = nil) -> [QCSentLine.Piece] {
+        guard QCAnchorText.hasChips(question) else { return [highlighted.map { .marked($0) } ?? .plain(question)] }
         // (a chip with no picture goes with a space beside it; find's marks are by the text as it is, so they keep it whole)
         let question = highlighted == nil ? QCAnchorText.resolved(question, count: images.count) : question
         let attr = highlighted ?? AttributedString(question)
@@ -425,7 +356,7 @@ enum QCSentText {
             n += 1
         }
         piece(start, n)
-        return QCSentLine.text(out)
+        return out
     }
 
     /// The chip pictures made, by picture, name and size (drawn on the main thread; a few dozen at most are kept, then it starts

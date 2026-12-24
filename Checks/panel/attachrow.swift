@@ -8,6 +8,20 @@ import AppKit
 import SwiftUI
 @testable import quick_ui
 
+/// The row over the field on a model, as the chat's root hands it on: its value read again at each change. `hovered`: the card the pointer
+/// starts on.
+struct AttachRowOnModel: View {
+    @ObservedObject private var live: QCLive<QCAttachRowValue>
+    private let act: QCChatActions
+    private let hovered: UUID?
+    init(model: QuickChatModel, hovered: UUID? = nil) {
+        live = QCLive { model.attachedValue }.follow(model).follow(model.anchors)
+        act = model.actions
+        self.hovered = hovered
+    }
+    var body: some View { QCAttachRow(value: live.value, hovered: hovered, act: act) }
+}
+
 @MainActor func attachRowChecks() {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
     /// A picture drawn here (a colour and a lighter disc), never anything from the screen.
@@ -47,7 +61,7 @@ import SwiftUI
     check("attach row: bytes that can't be read draw the small thumbnail", junk.card === a.thumbnail && !junk.holdsCard)
 
     func height(_ m: QuickChatModel) -> CGFloat {
-        let v = NSHostingView(rootView: QCAttachRow(model: m))
+        let v = NSHostingView(rootView: AttachRowOnModel(model: m))
         return v.fittingSize.height
     }
     let m = QuickChatModel()
@@ -78,7 +92,7 @@ import SwiftUI
     func render(_ model: QuickChatModel, hover: Bool?, scale: CGFloat = 1) -> NSBitmapImageRep? {
         QCAttachHover.forced = hover
         defer { QCAttachHover.forced = nil }
-        let view = QCAttachRow(model: model).environment(\.qcRendering, true)
+        let view = AttachRowOnModel(model: model).environment(\.qcRendering, true)
             .frame(width: 440, height: QCAttachRow.height, alignment: .topLeading).background(Color(white: 0.19))
             .environment(\.colorScheme, .dark)
         let r = ImageRenderer(content: view); r.scale = scale
@@ -169,7 +183,7 @@ import SwiftUI
           let c2 = sample(300, 200, (0.3, 0.3, 0.7), (0.9, 0.9, 0.5)) else { print("FAIL attach row: sample pictures 2"); exit(1) }
     hm.images = [c0, c1, c2]
     let rowWin = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 700, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
-    rowWin.contentView = NSHostingView(rootView: QCAttachRow(model: hm, hovered: c0.id))
+    rowWin.contentView = NSHostingView(rootView: AttachRowOnModel(model: hm, hovered: c0.id))
     rowWin.alphaValue = 0.01
     rowWin.orderFrontRegardless()
     rowWin.setFrameOrigin(NSPoint(x: -30000, y: -30000))
@@ -207,7 +221,7 @@ import SwiftUI
     spin(0.5)
     hm.images = [c0, c1]
     let occWin = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 700, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
-    occWin.contentView = NSHostingView(rootView: QCAttachRow(model: hm, hovered: c0.id))
+    occWin.contentView = NSHostingView(rootView: AttachRowOnModel(model: hm, hovered: c0.id))
     occWin.alphaValue = 0.01
     occWin.orderFrontRegardless()
     occWin.setFrameOrigin(NSPoint(x: -30000, y: -30000))
@@ -244,7 +258,7 @@ import SwiftUI
     fm.images = five
     func scrollWindow(hovered: UUID?) -> OffscreenWindow {
         let w = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 400, height: 200), styleMask: QuickChatPanel.style, backing: .buffered, defer: false)
-        w.contentView = NSHostingView(rootView: QCAttachRow(model: fm, hovered: hovered))
+        w.contentView = NSHostingView(rootView: AttachRowOnModel(model: fm, hovered: hovered))
         w.alphaValue = 0.01
         w.orderFrontRegardless()
         w.setFrameOrigin(NSPoint(x: -30000, y: -30000))

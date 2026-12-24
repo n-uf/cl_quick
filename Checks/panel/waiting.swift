@@ -8,7 +8,7 @@
 
 import AppKit
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 @MainActor func waitingChecks() {
     typealias Row = WaitingRowValue

@@ -10,7 +10,7 @@
 import AppKit
 import SwiftUI
 import cl_ui
-import quick_ui
+@testable import quick_ui
 
 @MainActor
 func listFitChecks() {

@@ -28,24 +28,9 @@ enum QCAttachItem: Identifiable {
         case .file(let f): return QCAttachment(id: id, kind: .file(QCFileValue(name: f.name, detail: f.detail, symbol: f.symbol)))
         }
     }
-}
 
-extension QCSentAttachments {
     /// A sent (or queued) message's pictures and files.
-    init(images: [QCImage], files: [QCFile]) { self.init(items: QCAttachItem.all(images: images, files: files).map { $0.shown() }) }
-}
-
-extension QCAttachRow {
-    /// The row on the message being written: it follows the model and the pictures' chips in the text (QCFieldAnchors), whose hover the
-    /// cards share. `hovered`: the card the pointer starts on (a check's own: no pointer can be driven there).
-    init(model: QuickChatModel, hovered: UUID? = nil) {
-        let anchors = model.anchors
-        let live = QCLive {
-            QCAttachRowValue(items: QCAttachItem.all(images: model.images, files: model.files).map { $0.shown(card: true) { model.receiveDrawing($0, $1) } },
-                             preparing: model.preparing, lit: anchors.lit)
-        }
-        self.init(live: live.follow(model).follow(anchors), hovered: hovered,
-                  onHover: { if anchors.rowHover != $0 { anchors.rowHover = $0 } },
-                  onRemove: { id in if model.images.contains(where: { $0.id == id }) { model.removeImage(id) } else { model.removeFile(id) } })
+    static func sent(images: [QCImage], files: [QCFile]) -> [QCAttachment] {
+        images.isEmpty && files.isEmpty ? [] : all(images: images, files: files).map { $0.shown() }
     }
 }

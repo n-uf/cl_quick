@@ -14,7 +14,7 @@ import AppKit
 import SwiftUI
 
 /// What the lightbox shows now.
-public struct QCViewerValue: Equatable {
+public struct QCViewerValue {
     /// The zoom, in percent of the picture's own pixels, and whether it is the fit.
     public var percent: Double
     public var fitting: Bool
@@ -185,7 +185,7 @@ public final class QCViewerOverlay: NSView {
     /// performDrag returns on mouse-up. How the drag is run is a window's call (`drag`; a check replaces it, as it has no
     /// real press to hand the window server). Afterwards the lightbox grows the panel from where it was left.
     static var drag: (NSWindow, NSEvent) -> Void = { w, e in
-        let panel = w as? QCPanelWindow
+        let panel = w as? QuickChatPanel
         panel?.isMoving = true
         NSCursor.closedHand.push()
         w.performDrag(with: e)
@@ -301,8 +301,8 @@ public final class QCViewerOverlay: NSView {
 
     /// A drag begins: the panel is told it is being sized (nothing else changes its frame meanwhile), and handed back: it is
     /// the drag's, even if the overlay is gone before it ends.
-    func resizeBegin() -> QCPanelWindow? {
-        guard let p = window as? QCPanelWindow else { return nil }
+    func resizeBegin() -> QuickChatPanel? {
+        guard let p = window as? QuickChatPanel else { return nil }
         p.beginResize()
         return p
     }
@@ -327,7 +327,7 @@ public final class QCViewerOverlay: NSView {
     }
 
     /// The drag is let go: the panel is sized by the hug (and the anchor is where it was left): QuickChat's onResized.
-    func resizeEnd(_ p: QCPanelWindow) {
+    func resizeEnd(_ p: QuickChatPanel) {
         p.endResize()
         if window != nil { refreshCursor() }
     }
@@ -587,7 +587,7 @@ public final class QCViewerOverlay: NSView {
         // (the keyboard may be in the lightbox's own buttons: a press on one, the focus ring's Tab)
         if let w = window, let r = w.firstResponder as? NSView, r === self || r.isDescendant(of: self) {
             if let p = previous as? NSView, p.window === w { w.makeFirstResponder(p) }
-            else { (w as? QCPanelWindow)?.focusField() }
+            else { (w as? QuickChatPanel)?.focusField() }
         }
         removeFromSuperview()
         releaseCursor()

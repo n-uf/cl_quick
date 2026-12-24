@@ -4,7 +4,8 @@
 // It answers through your own Claude Code (Engine.swift), on the profile you pick (Profiles.swift), on that profile's
 // account in use, and counts against its limits. One `claude` at a time. A chat is incognito: nothing is saved, the
 // conversation lives only in the running `claude`, and it ends with it (15 minutes idle, ⌘N, a crash, another profile
-// or account, quitting); the next message starts a new chat. The bar and the window are ChatViews.swift.
+// or account, quitting); the next message starts a new chat. The bar, the window and the panel they are in are quick_ui's
+// (ChatRoot.swift, ChatPanel.swift there); ChatWiring.swift hands them what they show and does what they ask.
 
 import AddressPrivacy
 import AgentUsageExchange
@@ -14,9 +15,7 @@ import ClaudeAuth
 import Combine
 import ProfileCore
 import Runs
-import SwiftUI
 import cl_speech
-import cl_ui
 import quick_ui
 
 // MARK: - Settings
@@ -308,7 +307,7 @@ enum QuickChatSwitchNotice: Equatable {
     case ended(SwitchEnded)
 }
 
-/// The chat's state, drawn by ChatViews and driven by its keys. Main thread only.
+/// The chat's state, drawn by quick_ui's QuickChatRoot and driven by its keys (ChatWiring.swift). Main thread only.
 final class QuickChatModel: ObservableObject {
     @Published var turns: [QuickChatTurn] = [] {
         // a setting change that came while an answer was running applies as soon as the answer has ended; none of the old
@@ -543,7 +542,7 @@ final class QuickChatModel: ObservableObject {
     /// A free way on is offered while the limit is full: Ask on … (a profile with room) or Switch to … (the standby account).
     /// The stop shows it; "When the plan's limit is full" then leaves the chat on the plan's stop, with "Use the API key" beside.
     /// Only an offer whose key is showing counts: a Switch to … that a switch's own notice hides (switchNotice) is not one the
-    /// user can take (the limit-full stop's buttons, ChatViews, draw it only with no notice).
+    /// user can take (the limit-full stop's buttons, quick_ui's QCProblemView, draw it only with no notice).
     var freeOption: Bool { offer != nil || (switchOffer != nil && switchNotice == nil) }
     /// The plan's limit is full now (what the stop says), whether or not the key would take a message on.
     var planHeld: Bool { level?.current().heldBack != nil }
@@ -2874,6 +2873,19 @@ final class QuickChat {
             return [i]
         }
         p.onKeyLost = { [weak self] in self?.keyLost() }
+        p.onViewerKey = { QCImageViewer.shared.handle($0, in: $1) }
+        p.sendEdit = { NSApp.sendAction($0, to: nil, from: $1) }
+        p.onHide = { [weak self] in
+            QCFloat.shared.hide()            // the usage card
+            QCKeys.shared.close()            // the keys list
+            self?.model.quick.hideBar()      // the selection's bar
+            self?.model.scroll.left.reset()  // the edge handles' stacks
+            self?.model.scroll.right.reset()
+            QCSpeech.shared.stop()           // nothing is read aloud from a hidden panel
+            AddressPrivacy.shared.endHover() // and a revealed address goes blurred again
+        }
+        p.onPointerCutOff = { AddressPrivacy.shared.endHover() }
+        p.onReveal = { [weak self] in self?.model.scroll.revealMatch(in: $0, utf16: $1, length: $2) }
         p.delegate = resizeGuard
         p.onStep = { [weak self] model, by in
             guard let m = self?.model else { return }
@@ -3274,19 +3286,8 @@ final class QuickChat {
     }
 }
 
-// MARK: - The panel
+// MARK: - The panel (quick_ui's QuickChatPanel)
 
-/// Checks only (Checks/panel, Checks/bars set `on`): the panel must never disturb the session the checks run in. It is
-/// laid out against a stand-in screen far off every real one (place, fit, the screen clamps), ordered in invisible,
-/// click-through and without a shadow, and never takes the keyboard: makeKey only notes it (isKeyWindow answers from
-/// that) and does what becoming key does to the panel's own first responder. Off in the app.
-enum QCQuiet {
-    static var on = false
-    static var screen = NSRect(x: -24000, y: -24000, width: 2400, height: 1400)      // a check may try a smaller one
-}
-
-/// A floating panel that takes the keyboard without bringing cl_quick (or anything else) forward, on every Space and
-/// over full-screen apps.
 /// The chat panel's delegate, for one thing: while the picture viewer's lightbox is up, a live resize by the user stops at
 /// the least size its layout needs (QCViewerLayout.least: the longest capsule and the ✕ across, the strip with room for
 /// the colour card down), so the capsule never runs under the ✕ or off the panel. A delegate rather than the window's
@@ -3316,439 +3317,5 @@ final class QCLightboxResizeGuard: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         guard let w = notification.object as? QuickChatPanel, !w.isIdle, QCImageViewer.shared.isOpen else { return }
         QCImageViewer.shared.fillSurface(of: w.frame.size)
-    }
-}
-
-final class QuickChatPanel: NSPanel {
-    var onEscape: () -> Void = {}
-    /// The panel gave up the keyboard.
-    var onKeyLost: () -> Void = {}
-    override func resignKey() {
-        super.resignKey()
-        onKeyLost()
-    }
-    /// ⌘W: hide.
-    var onClose: () -> Void = {}
-    var onNewChat: () -> Void = {}
-    /// ⌘⇧C: copy the latest complete answer (nothing if there is none). The key is taken either way.
-    var onCopyAnswer: () -> Void = {}
-    /// ⌥⇧⌘C: copy the whole chat as Markdown (nothing if the chat is empty). The key is taken either way.
-    var onCopyChat: () -> Void = {}
-    /// ⌘D: Dictation on or off, as the mic button does (the key's own repeat, its key code and the event's own time come with it:
-    /// Hold to talk tells a tap from a hold by the events' times).
-    var onDictate: (Bool, UInt16, TimeInterval) -> Void = { _, _, _ in }
-    /// While ⌘D is held to talk every key down is for it first (Esc drops what was said, the others do nothing): true when taken.
-    var onHoldKey: (NSEvent) -> Bool = { _ in false }
-    /// A mouse press in the panel (any button): the person is using the field again (Hold to talk's late-word guard ends).
-    var onMouseDown: () -> Void = {}
-    /// Moving in the chat (QCNav): true when the key was taken (the chat window has answers to move in).
-    var onNavigate: (QCNav) -> Bool = { _ in false }
-    /// ⌘F: opens find in chat; true when taken (the window has a chat to search). Else the key is left alone.
-    var onFind: () -> Bool = { false }
-    /// ⌘G (1) and ⇧⌘G (-1): the next and previous match while the find bar is open; true when taken.
-    var onFindStep: (Int) -> Bool = { _ in false }
-    /// Esc: closes the find bar or the selection's bar when one is open (true); else the key goes on its way (the field's, a
-    /// page's, the panel's own hide). Read in sendEvent, so it works wherever the keyboard is.
-    var onLayerEscape: () -> Bool = { false }
-    /// fn arrows (QuickChatPanel.chatKey): the model (true) or thinking (false) a step up (1) or down (-1).
-    var onStep: (Bool, Int) -> Void = { _, _ in }
-    /// The digit keys (QCDigitKeys): ⌘ digits the size, ⌃ digits the place on the screen.
-    var onDigit: (QCDigitAction) -> Void = { _ in }
-
-    // MOVING and SIZING are the user's. Moving is the drag surface's performDrag (DragSurface.swift) from any empty area of
-    // the card, the header's included (under the hidden title bar, which itself never drags: the hosting view covers it
-    // and says no). The frame's resize region is hit first, so a press there resizes and never moves. SIZING IS macOS's
-    // OWN: the panel is a TITLED, resizable window whose title bar is transparent, hidden and empty, so the window server gives it the real resize zones of any window (a few
-    // points either side of the frame's edges, larger at the corners, the outer part beyond the visible frame), their
-    // cursors, first-click resizing while the panel isn't key, and live resize. A borderless window gets none of that (its
-    // frame view, NSNextStepFrame, has no resize region even with .resizable), and a hand-made rim of (nearly) transparent
-    // pixels is at the mercy of the window server, which passes the mouse through a non-opaque window's transparent
-    // pixels to the window below, and of the cursor, which an inactive app can't hold. The card fills the frame, so the zones lie on
-    // its visible edges. While a move or a live resize is under way nothing else may change the frame (QuickChat.fit looks
-    // at `isIdle`).
-    /// Set around a window drag (QCDragView).
-    var isMoving = false
-    /// Between the system's "will start" and "did end" of a live resize (a check calls these by hand).
-    private(set) var isResizing = false
-    var isIdle: Bool { !isMoving && !isResizing && !inLiveResize }
-    /// The user finished sizing it.
-    var onResized: () -> Void = {}
-    /// Told of every pointer event the panel hands on to the window's own dispatch while the lightbox is up (a check reads it:
-    /// a made-up event is dispatched to no tracking area's owner, so what the gate lets through is seen here); nil in the app.
-    static var pointerDelivered: ((NSEvent) -> Void)?
-    func beginResize() { isResizing = true }
-    func endResize() {
-        isResizing = false
-        onResized()
-    }
-
-    /// The letter a ⌘ shortcut names, the way macOS's menus read a key. On a Latin layout it is the letter the layout
-    /// gives the key (so Dvorak's V sits where it sits, and a key that gives another letter is that letter's shortcut).
-    /// On a layout without Latin letters (Cyrillic: the V key gives "м") the shortcut stays on the key's place, which is
-    /// what the same key means on a US keyboard.
-    static func shortcutLetter(_ e: NSEvent) -> String? {
-        guard let c = e.charactersIgnoringModifiers?.lowercased(), !c.isEmpty else { return nil }
-        if c.unicodeScalars.count == 1, let u = c.unicodeScalars.first, u.isASCII { return c }
-        let place: [Int: String] = [kVK_ANSI_A: "a", kVK_ANSI_C: "c", kVK_ANSI_V: "v", kVK_ANSI_X: "x", kVK_ANSI_Z: "z",
-                                    kVK_ANSI_N: "n", kVK_ANSI_W: "w", kVK_ANSI_D: "d", kVK_ANSI_J: "j", kVK_ANSI_F: "f", kVK_ANSI_G: "g"]
-        // (not the bracket keys: Ukrainian has ї and ґ on them, which stay their letters; ⌘[ and ⌘] are the US keys')
-        // only a letter of another script falls back to the key's place: a digit, a symbol or a dead key stays as it is
-        if c.unicodeScalars.count == 1, let u = c.unicodeScalars.first, u.properties.isAlphabetic, let l = place[Int(e.keyCode)] { return l }
-        return c
-    }
-
-    /// cl_quick has no menu bar of its own, so the Edit keys are handled here: cut, copy, paste, select all, undo and
-    /// redo go to whatever has the keyboard (the field, or a selected answer); ⌘N starts a new chat, ⌘W hides.
-    override func performKeyEquivalent(with e: NSEvent) -> Bool {
-        // the picture viewer's lightbox, while it is up in this panel: Esc, ⌘W, ⌘Z, ⌘+ ⌘− ⌘0 are its (ImageViewer.swift), and
-        // no other key is for what is behind the dim (⌘F, ⌘J, ⌘[ ⌘], ⌘D, the digit keys, a key a view behind would answer)
-        if let o = QCImageViewer.shared.overlay, o.window === self { return QCImageViewer.shared.handle(e, in: self) }
-        // ⌘D held to talk (QuickChat.holdTakes): Esc drops what was said and every other key does nothing. It stays FIRST, right after
-        // the lightbox and before every other key routing here and in sendEvent: the Waiting list's ⌘↩ (Allow) and ⌘⌫ (Deny), the digit
-        // keys and the chat's own chords must never fire in the middle of a hold, and a key added later goes below this line.
-        if e.type == .keyDown, onHoldKey(e) { return true }
-        // the digit keys (QCDigitKeys), by key code: no ⌘ digit is a text edit, and the key is taken at any step. Only while the
-        // panel is the key window: ⌘1 typed in Settings is Settings', never the chat's size.
-        if isKeyWindow, let action = QCDigitKeys.action(for: e) {
-            takeDigit(action, e)
-            return true
-        }
-        let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // ⌘[ and ⌘] (exactly ⌘): the previous and next message of the user's, matched by KEY CODE, so they work on any layout (the
-        // Ukrainian х and ї are on those keys, and ї and ґ keep typing: shortcutLetter, which the Edit keys use, is left alone)
-        // (only while the panel is the key window: ⌘[ typed in Settings or another app is never the chat's)
-        // (⌥⌘[ and ⌥⌘]: the previous and next answer, the same way)
-        if isKeyWindow {
-            let mods = flags.intersection([.command, .option, .control, .shift])
-            if mods == [.command] {
-                switch Int(e.keyCode) {
-                case kVK_ANSI_LeftBracket: if onNavigate(.previousPrompt) { return true }
-                case kVK_ANSI_RightBracket: if onNavigate(.nextPrompt) { return true }
-                default: break
-                }
-            } else if mods == [.command, .option] {
-                switch Int(e.keyCode) {
-                case kVK_ANSI_LeftBracket: if onNavigate(.previousAnswer) { return true }
-                case kVK_ANSI_RightBracket: if onNavigate(.nextAnswer) { return true }
-                default: break
-                }
-            }
-        }
-        // ⌥⇧⌘C (exactly those), matched by the letter the way the Edit keys are (shortcutLetter: on a layout without Latin
-        // letters, Cyrillic, the C key's place): the whole chat as Markdown. macOS has no system shortcut on it and the
-        // field's Edit keys never use ⌥⇧⌘. Only while the panel is the key window.
-        if isKeyWindow, flags.intersection([.command, .option, .control, .shift]) == [.command, .option, .shift], Self.shortcutLetter(e) == "c" {
-            guard !e.isARepeat else { return true }
-            onCopyChat()
-            return true
-        }
-        guard flags.contains(.command), !flags.contains(.control), !flags.contains(.option),
-              let key = Self.shortcutLetter(e) else { return super.performKeyEquivalent(with: e) }
-        let shift = flags.contains(.shift)
-        var action: Selector?
-        switch key {
-        case "x": action = #selector(NSText.cut(_:))
-        case "c" where shift: onCopyAnswer(); return true        // the answer, not the selection (⌘C copies that)
-        case "c": action = #selector(NSText.copy(_:))
-        case "v": action = #selector(NSText.paste(_:))
-        case "a": action = #selector(NSText.selectAll(_:))
-        case "z": action = shift ? Selector(("redo:")) : Selector(("undo:"))
-        case "d" where !shift: onDictate(e.isARepeat, e.keyCode, e.timestamp); return true
-        // moving in the chat (⌘J the latest, ⇧⌘J the start of the answer in view; ⌘[ ⌘] and ⌥⌘[ ⌥⌘] are above, by key code): taken only
-        // when the chat window has something to scroll, and never a text edit, so the field keeps its keys
-        case "j" where isKeyWindow: if onNavigate(shift ? .answerStart : .latest) { return true }
-        // find in chat: ⌘F opens it (the field, an answer and a page all send it here first), ⌘G and ⇧⌘G step through the matches
-        case "f" where isKeyWindow && !shift: if onFind() { return true }
-        case "g" where isKeyWindow: if onFindStep(shift ? -1 : 1) { return true }
-        case "n" where !shift: onNewChat(); return true
-        case "w" where !shift: onClose(); return true
-        default: break
-        }
-        // to the panel's own first responder (and up its chain), not NSApp's key window: the same thing in the app, where
-        // this panel is the key window, and a check's panel (QCQuiet) is never key
-        if let action, firstResponder?.tryToPerform(action, with: self) == true || NSApp.sendAction(action, to: nil, from: self) { return true }
-        return super.performKeyEquivalent(with: e)
-    }
-
-    init() {
-        // titled and resizable for the window server's own resize zones; the title bar is transparent and empty, and the
-        // content goes under it (fullSizeContentView), so nothing of a title bar shows
-        super.init(contentRect: NSRect(x: 0, y: 0, width: QuickChatRoot.width + 2 * QuickChatRoot.margin, height: 140),
-                   styleMask: Self.style, backing: .buffered, defer: false)
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        if #available(macOS 11, *) { titlebarSeparatorStyle = .none }
-        for b: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(b)?.isHidden = true }
-        tabbingMode = .disallowed
-        NotificationCenter.default.addObserver(forName: NSWindow.willStartLiveResizeNotification, object: self, queue: .main) { [weak self] _ in
-            self?.beginResize()
-        }
-        NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: self, queue: .main) { [weak self] _ in
-            self?.endResize()
-        }
-        isFloatingPanel = true
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = false
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isMovableByWindowBackground = false     // dragging is QCDragSurface's (DragSurface.swift), from the empty areas only
-        isMovable = QCDragView.movesWindow      // performDrag needs it; with moving off nothing, not even the window server, moves it
-        isReleasedWhenClosed = false
-        animationBehavior = .utilityWindow
-    }
-
-    /// With Caps Lock on, macOS (not cl_quick) puts its own round "⇪" badge under the caret, in a text-input window of its
-    /// own (TUINSWindow, a remote view) that it adds to the key window as a child. In the bar that lands on the picker row, so
-    /// that window is kept invisible; the field shows a small Caps Lock mark of its own instead (QCField).
-    override func addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
-        super.addChildWindow(child, ordered: place)
-        if NSEvent.modifierFlags.contains(.capsLock), String(describing: type(of: child)).hasPrefix("TUI") {
-            child.alphaValue = 0
-            child.ignoresMouseEvents = true
-        }
-    }
-
-    /// A digit key's action: an input method's composition in the field is committed first (the key would otherwise cut it
-    /// short, or be read as part of it), then the action runs. A held key's repeats do nothing.
-    private func takeDigit(_ action: QCDigitAction, _ e: NSEvent) {
-        guard !e.isARepeat else { return }
-        if let tv = firstResponder as? NSTextView, tv.hasMarkedText() { tv.unmarkText() }
-        onDigit(action)
-    }
-
-    /// The digit keys without ⌘ (⌃ digits) are no key equivalents AppKit offers performKeyEquivalent first, and the
-    /// field would take them as text: they are read here, before the event goes anywhere, and handled as the ⌘ digits are
-    /// (QCDigitKeys). Caps Lock off again: a text-input window kept invisible for it is back to normal (macOS may reuse it).
-    override func sendEvent(_ event: NSEvent) {
-        // a click of the person's ends Hold to talk's guard against Dictation's late words (the field is theirs again)
-        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown { onMouseDown() }
-        // a pinch of the trackpad while the picture viewer is up in this panel zooms the picture, whichever view or responder
-        // the window would have handed it to (the canvas, the overlay that has the keyboard, the hosting view, the chat's scroll
-        // view behind): taken here, at the window, before it goes anywhere, as the keys below are.
-        // (A real trackpad pinch never reached the app in this non-activating panel, 2026-12-01: this is for the day macOS delivers it.)
-        if event.type == .magnify, let o = QCImageViewer.shared.overlay, o.window === self {
-            QCImageViewer.shared.pinch(event)
-            return
-        }
-        // while the lightbox is up the pointer is its alone: the hidden chat's views (the messages' selectable text: an I-beam)
-        // get no cursor-update event (enter and exit go on, so their hover states end), and the lightbox sets the pointer last
-        // after any other event (QCViewerOverlay)
-        if QCViewerOverlay.pointerEvents.contains(event.type), let o = QCImageViewer.shared.overlay, o.window === self {
-            if o.takesPointer(event) { return }
-            Self.pointerDelivered?(event)
-            super.sendEvent(event)
-            o.pointerAfter(event)
-            return
-        }
-        // the picture viewer's lightbox is up in this panel: no key is read for the chat behind the dim (⌃ digits, fn arrows,
-        // ⇧fn, Esc's bars); it goes on as it is, to the lightbox (QCViewerOverlay, QuickChatPanel.performKeyEquivalent)
-        if event.type == .keyDown, let o = QCImageViewer.shared.overlay, o.window === self { super.sendEvent(event); return }
-        // ⌘D held to talk (QuickChat.holdTakes): Esc drops what was said and every other key does nothing, before it goes anywhere.
-        // It stays FIRST, right after the lightbox and before every other key read here (the digit keys, the function arrows, Esc's
-        // bars, the Waiting list's keys): none of them may fire in the middle of a hold, and a key added later goes below this line.
-        if event.type == .keyDown, onHoldKey(event) { return }
-        if event.type == .keyDown, !event.modifierFlags.contains(.command), let action = QCDigitKeys.action(for: event) {
-            takeDigit(action, event)
-            return
-        }
-        // The chat's function-arrow keys (chatKey): fn↑ fn↓ step thinking, fn→ fn← the model, ⇧fn↑ ⇧fn↓ scroll the answers a
-        // page. A Mac laptop has no Page Up, Page Down, End or Home keys: fn↑, fn↓, fn→ and fn← arrive as those key codes
-        // with the function flag, indistinguishable from the dedicated keys (which do the same). They act while the field,
-        // an answer or a page has the keyboard: read here, before the event goes anywhere (the field would scroll or move
-        // its own caret), as the digit keys are. Not while the field is composing (marked text: an input method owns these
-        // keys). A step key is taken even at the last step (it does nothing there); a scroll key only when the chat window
-        // has answers to move in. The arrows themselves are never taken: they keep their text meaning.
-        if event.type == .keyDown, isKeyWindow, (firstResponder as? NSTextView)?.hasMarkedText() != true,
-           let key = Self.chatKey(keyCode: Int(event.keyCode), flags: event.modifierFlags) {
-            switch key {
-            case .step(let model, let by): onStep(model, by); return
-            case .scroll(let nav): if onNavigate(nav) { return }
-            }
-        }
-        // Esc (no modifier) closes the find bar, then the selection's bar, before it goes anywhere (the field's Esc, a page's):
-        // so the first Esc closes the bar and the second hides the panel. Not while the field is composing.
-        if event.type == .keyDown, isKeyWindow, Int(event.keyCode) == kVK_Escape,
-           event.modifierFlags.intersection(.deviceIndependentFlagsMask).intersection([.command, .option, .control, .shift]).isEmpty,
-           (firstResponder as? NSTextView)?.hasMarkedText() != true, onLayerEscape() { return }
-        if event.type == .flagsChanged, !event.modifierFlags.contains(.capsLock) {
-            for w in childWindows ?? [] where String(describing: type(of: w)).hasPrefix("TUI") && w.alphaValue == 0 {
-                w.alphaValue = 1
-                w.ignoresMouseEvents = false
-            }
-        }
-        super.sendEvent(event)
-    }
-
-    /// What a chat key does: a step of the model (true) or of thinking (false), up (1) or down (-1), or a move of the answers.
-    enum ChatKey: Equatable { case step(model: Bool, by: Int), scroll(QCNav) }
-
-    /// The chat's key for a key code and modifiers, if it is one: fn↑ fn↓ (Page Up, Page Down, no modifier) thinking up, down;
-    /// fn→ fn← (End, Home, no modifier) the model up, down; ⇧fn↑ ⇧fn↓ (⇧ only) the answers a page up, down. The function and
-    /// numeric-pad flags are outside the comparison (a dedicated key has neither), so a ⌘, ⌥, ⌃ or other ⇧ combination is not
-    /// ours, nor is ⇧End or ⇧Home.
-    static func chatKey(keyCode: Int, flags: NSEvent.ModifierFlags) -> ChatKey? {
-        let mods = flags.intersection(.deviceIndependentFlagsMask).intersection([.command, .option, .control, .shift])
-        if mods.isEmpty {
-            switch keyCode {
-            case kVK_PageUp: return .step(model: false, by: 1)
-            case kVK_PageDown: return .step(model: false, by: -1)
-            case kVK_End: return .step(model: true, by: 1)
-            case kVK_Home: return .step(model: true, by: -1)
-            default: return nil
-            }
-        }
-        if mods == [.shift] {
-            switch keyCode {
-            case kVK_PageUp: return .scroll(.pageUp)
-            case kVK_PageDown: return .scroll(.pageDown)
-            default: return nil
-            }
-        }
-        return nil
-    }
-
-    /// Titled (for the system's resize zones), resizable, the content under the title bar, and never activating cl_quick.
-    static let style: NSWindow.StyleMask = [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel]
-
-    /// Hidden (Esc, ⌘W, ✕, the shortcut) with the pointer over an empty area: its open hand goes with it, at once (the
-    /// occlusion notice the drag surfaces also act on comes later).
-    override func orderOut(_ sender: Any?) {
-        QCFloat.shared.hide()            // the usage card goes with the panel (hidden under the pointer gets no mouse-exit)
-        QCKeys.shared.close()            // and the keys list
-        QuickChat.shared.model.quick.hideBar()        // and the selection's bar
-        QuickChat.shared.model.scroll.left.reset()    // and the edge handles' stacks (no mouse-exit under a hidden window either)
-        QuickChat.shared.model.scroll.right.reset()
-        QCSpeech.shared.stop()           // nothing is read aloud from a hidden panel
-        AddressPrivacy.shared.endHover() // and a revealed address goes blurred again (no mouse-exit either)
-        super.orderOut(sender)
-        quietKey = false
-        QCDragView.dropHand()
-    }
-
-    // ── checks only (QCQuiet.on): never on a screen, never seen, never clicked, never the keyboard ────────────────────
-    /// Whether the panel would be the key window now (QCQuiet: makeKey only notes it).
-    var quietKey = false
-    override var isKeyWindow: Bool { QCQuiet.on ? quietKey : super.isKeyWindow }
-    override func makeKey() {
-        guard QCQuiet.on else { return super.makeKey() }
-        quietKey = true
-        refocus()              // what becoming key does, without taking the keyboard from the session the checks run in
-    }
-    override func makeKeyAndOrderFront(_ sender: Any?) {
-        guard QCQuiet.on else { return super.makeKeyAndOrderFront(sender) }
-        orderFrontRegardless(); makeKey()
-    }
-    override func orderFrontRegardless() {
-        if QCQuiet.on { alphaValue = 0 }       // off every screen already: no pointer reaches it
-        super.orderFrontRegardless()
-    }
-    /// A titled window is held below the menu bar when it is ordered in; off every screen it stays where it was put.
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        QCQuiet.on ? frameRect : super.constrainFrameRect(frameRect, to: screen)
-    }
-
-    /// The field takes the keyboard (the window's one QCTextView), unless it has it already.
-    func focusField() {
-        guard let content = contentView else { return }
-        var field: QCTextView?
-        func walk(_ v: NSView) { if field == nil { if let t = v as? QCTextView { field = t } else { v.subviews.forEach(walk) } } }
-        walk(content)
-        if let field, firstResponder !== field { makeFirstResponder(field) }
-    }
-
-    /// Key again (after a menu, Settings, a resize or a move took the keyboard elsewhere): the keyboard goes back to the
-    /// field, unless some other text (a selected answer) has it.
-    override func becomeKey() {
-        super.becomeKey()
-        refocus()
-    }
-    private func refocus() { if !(firstResponder is NSText) { focusField() } }
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    override func cancelOperation(_ sender: Any?) { onEscape() }
-
-    /// While the picture viewer's lightbox is up in this panel it keeps the keyboard: whatever outside it is handed the
-    /// keyboard (the field on opening, its focus tick, ⌘F, a model choice) is remembered as where it goes back to when the
-    /// lightbox closes (QCViewerOverlay.remember), and nothing else changes.
-    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        if let o = QCImageViewer.shared.overlay, o.window === self {
-            if let v = responder as? NSView, v === o || v.isDescendant(of: o) { return super.makeFirstResponder(responder) }
-            o.remember(responder)
-            return true
-        }
-        return super.makeFirstResponder(responder)
-    }
-}
-
-/// The panel's content. It doesn't drag by itself (its SwiftUI views catch the mouse): QCDragSurface does, behind them.
-final class QuickChatHostingView: NSHostingView<QuickChatRoot> {
-    required init(rootView: QuickChatRoot) {
-        super.init(rootView: rootView)
-        // the transparent title bar is no safe area: the card starts at the window's top edge (QuickChatRoot also ignores it)
-        if #available(macOS 13.3, *) { safeAreaRegions = [] }
-        // Pictures and image files dropped anywhere on the panel (the bar, the chat, the header) are attached to the
-        // message. A drag is no press: the drag surfaces (QCDragView, which move the window from a mouse-down) aren't
-        // registered for it, so AppKit goes up to this view, and a drop never starts a move.
-        registerForDraggedTypes([.fileURL] + QCImages.dataTypes)
-    }
-    @MainActor required dynamic init?(coder: NSCoder) { nil }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard QCImages.isImageDrag(sender.draggingPasteboard) else { return super.draggingEntered(sender) }
-        rootView.model.dropTarget = true
-        return .copy
-    }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        QCImages.isImageDrag(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
-    }
-    override func draggingExited(_ sender: NSDraggingInfo?) {
-        rootView.model.dropTarget = false
-        super.draggingExited(sender)
-    }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        QCImages.isImageDrag(sender.draggingPasteboard) ? true : super.prepareForDragOperation(sender)
-    }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard QCImages.isImageDrag(sender.draggingPasteboard) else { return super.performDragOperation(sender) }
-        rootView.model.dropTarget = false
-        return rootView.model.attachFromDrop(sender.draggingPasteboard)
-    }
-    override func draggingEnded(_ sender: NSDraggingInfo) {
-        rootView.model.dropTarget = false
-        super.draggingEnded(sender)
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    // This view covers the whole panel: nothing here may let the window server start a move.
-    override var mouseDownCanMoveWindow: Bool { false }
-    /// Under the picture viewer's lightbox the pointer is the lightbox's (QCViewerOverlay): SwiftUI's own is not set.
-    override func cursorUpdate(with event: NSEvent) { if !QCImageViewer.shared.covers(self) { super.cursorUpdate(with: event) } }
-
-    /// Called (once per turn of the run loop) when the content's ideal size changed (a line more in the field, say), and
-    /// when its size constraints did: the least height macOS holds the window to. Should SwiftUI change that least height
-    /// AFTER the ideal one (the likely reason a macOS 26 runner kept the bar three lines tall), fit() sets the smaller frame
-    /// while the old least height still stands, AppKit takes the frame back (the top edge staying), and without this
-    /// nothing fits again once the least height comes down: the bar keeps the lines just deleted. Fitting again when the
-    /// constraints change ends at the content's height in either order (Checks/panel: "late least height").
-    var onIntrinsicChange: () -> Void = {}
-    /// Set while QuickChat.fit() changes the frame: the constraint updates that change brings are its own.
-    var fitting = false
-    private var told = false
-    override func invalidateIntrinsicContentSize() {
-        super.invalidateIntrinsicContentSize()
-        tell()
-    }
-    override func updateConstraints() {
-        super.updateConstraints()
-        if !fitting { tell() }
-    }
-    private func tell() {
-        guard !told else { return }
-        told = true
-        DispatchQueue.main.async { [weak self] in self?.told = false; self?.onIntrinsicChange() }
     }
 }

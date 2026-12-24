@@ -39,16 +39,13 @@ public struct QCWords: Equatable {
     /// The whole addresses in it, in order (for drawing).
     public var addresses: [String] { pieces.filter(\.isAddress).map(\.text) }
     /// The text the sentence draws while no address is revealed: with the blur on, the stand-in where each address is
-    /// (never any part of it); with the blur off, the address. `blur` nil: as the setting has it.
-    public func drawn(revealed: Bool = false, blur: Bool? = nil) -> String {
-        pieces.map { p in
-            guard p.isAddress else { return p.text }
-            return blur.map { AddressText.drawn(address: p.text, revealed: revealed, blur: $0) } ?? AddressPrivacy.drawn(address: p.text, revealed: revealed)
-        }.joined()
+    /// (never any part of it); with the blur off, the address. (The blur setting is the caller's to hand in: `privacy.blur`.)
+    public func drawn(revealed: Bool = false, blur: Bool) -> String {
+        pieces.map { $0.isAddress ? AddressText.drawn(address: $0.text, revealed: revealed, blur: blur) : $0.text }.joined()
     }
     /// The sentence as words (VoiceOver, the checks): every address masked, never in full (in full only with the
-    /// blur turned off, AddressPrivacy).
-    public var spoken: String { pieces.map { $0.isAddress ? AddressPrivacy.words($0.text) : $0.text }.joined() }
+    /// blur turned off).
+    public func spoken(blur: Bool) -> String { pieces.map { $0.isAddress ? AddressText.sentence(address: $0.text, blur: blur) : $0.text }.joined() }
     public var isEmpty: Bool { pieces.isEmpty }
 }
 
@@ -108,7 +105,7 @@ struct QCFlow: Layout {
 /// A sentence of QCWords. With no address in it, it is one Text, as every note always was; with one, the words flow
 /// in lines like text and the address is a BlurredAddress among them. The sentence is one element for VoiceOver,
 /// with the addresses masked. The font is the caller's.
-public struct QCSentence: View {
+struct QCSentence: View {
     let words: QCWords
     var size: CGFloat = 12.5
     var color: Color
@@ -117,7 +114,7 @@ public struct QCSentence: View {
     @ObservedObject private var privacy: AddressPrivacy
 
     /// `privacy`: the app's blur setting (the module names no singleton).
-    public init(words: QCWords, size: CGFloat = 12.5, color: Color, strongColor: Color = QCColor.text, lineLimit: Int? = nil, privacy: AddressPrivacy) {
+    init(words: QCWords, size: CGFloat = 12.5, color: Color, strongColor: Color = QCColor.text, lineLimit: Int? = nil, privacy: AddressPrivacy) {
         self.words = words; self.size = size; self.color = color; self.strongColor = strongColor; self.lineLimit = lineLimit; self.privacy = privacy
     }
 
@@ -147,7 +144,7 @@ public struct QCSentence: View {
         return tokens.filter { !$0.isEmpty }
     }
 
-    public var body: some View {
+    var body: some View {
         // (with the blur off the address is plain text in the sentence: one Text, as with no address at all)
         if words.addresses.isEmpty || !privacy.blur {
             words.pieces.reduce(Text("")) { $0 + styled($1) }.lineLimit(lineLimit)
@@ -167,7 +164,7 @@ public struct QCSentence: View {
             // doesn't cut the blurred address at the top and bottom
             .padding(Self.bleed).clipped().padding(-Self.bleed)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(words.spoken)
+            .accessibilityLabel(words.spoken(blur: privacy.blur))
         }
     }
 }

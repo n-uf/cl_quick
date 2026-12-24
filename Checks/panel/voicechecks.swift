@@ -13,7 +13,7 @@
 import AppKit
 @testable import cl_speech
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 /// A Mac that answers what the engine choice asks, and counts the questions.
 final class FakeMac {

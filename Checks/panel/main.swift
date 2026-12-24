@@ -925,7 +925,7 @@ if part("window") {
         check("header: no press on the capsule moves the window (\(pts.count) points)", moving.isEmpty, "\(moving.prefix(4))")
     }
     var wk = QuickChatLevel(); wk.week = 40
-    let words = QCHeaderLine.spoken(level: wk)
+    let words = QCHeaderLine.spoken(wk.current())
     check("header: its words are the meters' alone, no profile name or address",
           !words.isEmpty && !words.contains("@") && !words.contains(AddressText.mask("ultra-1@example.com")) && !words.contains(t.name), words)
 
@@ -951,7 +951,7 @@ if part("window") {
     var hid = 0
     chat.model.openSettings = { openedFor.append($0) }
     chat.model.hide = { hid += 1 }
-    let item = QCControls.settingsItem(chat.model)
+    let item = QCMenu.settingsItem(chat.model)
     item?.open()
     chat.model.openSettings = wasOpen; chat.model.hide = wasHide
     check("menu: the chat's item is Settings for its profile, opens Settings on it and hides the chat",
@@ -1187,7 +1187,7 @@ if part("window") {
         var dropped = 0
         m.dropSwitch = { dropped += 1 }
         func height(_ m: QuickChatModel) -> CGFloat {
-            let v = NSHostingView(rootView: QCSwitchView(model: m).frame(width: 440))
+            let v = NSHostingView(rootView: QCSwitchView(notice: m.switchValue, privacy: .shared).frame(width: 440))
             return v.fittingSize.height
         }
         m.update(target: nil, level: nil, offer: nil, notice: waitingNote)
@@ -1292,7 +1292,7 @@ if part("window") {
     // address is not sharp (less edge energy than the plain one)
     func drawn(_ w: QCWords) -> (size: CGSize, edges: Double) {
         MainActor.assumeIsolated {
-            let r = ImageRenderer(content: QCNote(words: w).environment(\.colorScheme, .dark).background(Color.black))
+            let r = ImageRenderer(content: QCNote(words: w, privacy: .shared).environment(\.colorScheme, .dark).background(Color.black))
             r.scale = 2
             guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return (.zero, 0) }
             var e = 0.0
@@ -1352,7 +1352,7 @@ if part("window") {
     // narrow: the note's two-line limit holds with the address among the words, and nothing overflows sideways
     func height(_ w: QCWords, limit: Int?, width: CGFloat) -> CGFloat {
         MainActor.assumeIsolated {
-            let r = ImageRenderer(content: QCSentence(words: w, size: 12.5, color: QCColor.muted, lineLimit: limit).font(.system(size: 12.5)).frame(width: width, alignment: .leading))
+            let r = ImageRenderer(content: QCSentence(words: w, size: 12.5, color: QCColor.muted, lineLimit: limit, privacy: .shared).font(.system(size: 12.5)).frame(width: width, alignment: .leading))
             r.scale = 2
             return r.nsImage?.size.height ?? 0
         }
@@ -1366,7 +1366,7 @@ if part("window") {
         // the sentence offered 90 pt, over a blue field 150 pt wide: past its right edge (plus the blur's reach) nothing but blue
         let r = ImageRenderer(content: ZStack(alignment: .topLeading) {
             Color(.sRGB, red: 0, green: 0, blue: 1).frame(width: 150, height: 80)
-            QCSentence(words: note, size: 12.5, color: QCColor.text, lineLimit: 2).font(.system(size: 12.5)).frame(width: 90, alignment: .leading)
+            QCSentence(words: note, size: 12.5, color: QCColor.text, lineLimit: 2, privacy: .shared).font(.system(size: 12.5)).frame(width: 90, alignment: .leading)
         }.environment(\.colorScheme, .dark))
         r.scale = 2
         guard let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return "no picture" }
@@ -1509,7 +1509,7 @@ if part("window") {
         label.click()
         check("blur setting: off, a click on the alert's address has nothing to show (no reveal handling)", !label.revealed && label.sharp)
     } else { check("blur setting: off, the alert still has its address accessory", false) }
-    let button = QCButton(title: "Switch to ", address: a, after: "…") {}
+    let button = QCButton(title: "Switch to ", address: a, after: "…", privacy: .shared) {}
     check("blur setting: off, the button's address is not blurred", BlurredAddress.blurRadius(size: 12.5, revealed: false, blur: AddressPrivacy.shared.blur) == 0 && button.address == a)
     AddressPrivacy.shared.apply(QuickChatSettings())
     check("blur setting: on again, blurred at rest and masked as words",
@@ -3934,7 +3934,7 @@ if part("pictures") {
             check("files (chat window): the sent message holds its two chips: name, and page count or size",
                   t0.files.map { "\($0.name) \($0.detail)" } == ["sample.pdf 1 page", "sample.csv 7 B"] && t0.question == "What is in these?", "\(t0.files.map(\.name))")
             let size: CGSize = MainActor.assumeIsolated {
-                let drawn = ImageRenderer(content: QCSentAttachments(images: [], files: t0.files).environment(\.colorScheme, .dark))
+                let drawn = ImageRenderer(content: QCSentAttachments(items: QCAttachItem.sent(images: [], files: t0.files)).environment(\.colorScheme, .dark))
                 drawn.scale = 1
                 return drawn.nsImage?.size ?? .zero
             }
@@ -4544,7 +4544,7 @@ if part("preview") {
     }
     check("preview: text with no code block has none", previewMark("a <p>tag</p> in text") == nil)
     check("preview: the language test is html or htm in any case",
-          ["html", "htm", "HTML", "Htm", " html "].allSatisfy(QCHTMLPreview.isHTML) && !["", "xhtml", "htmlx", "ht"].contains(where: QCHTMLPreview.isHTML))
+          ["html", "htm", "HTML", "Htm", " html "].allSatisfy(QCFence.isHTML) && !["", "xhtml", "htmlx", "ht"].contains(where: QCFence.isHTML))
     m.turns = []; spin(0.2)
 
     do {      // where the window opens: beside the chat panel, floating only when there is no room

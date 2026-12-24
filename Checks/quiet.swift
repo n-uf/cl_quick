@@ -1,6 +1,6 @@
 // The checks that run the app's views (Checks/panel, bars, instructions, service, menu, signin) run beside the
 // operator's own work, so they must never show anything or take the keyboard. `CheckQuiet.start()` makes this program an accessory app (no Dock icon, no menu
-// bar) and turns on QCQuiet (Sources/Chat.swift: the panel lives against a stand-in screen far off every real one,
+// bar) and turns on QCQuiet (quick_ui's ChatPanel.swift: the panel lives against a stand-in screen far off every real one,
 // ordered in invisible and click-through, and never becomes the key window). The guard then watches, every 20 ms of
 // run-loop time and at every `CheckQuiet.verify` call: a visible window of this program whose frame touches any real
 // screen, a key window, or this program becoming the active app stops the run at once (exit 3, everything ordered out),
@@ -10,7 +10,14 @@
 // NSBeep's alert sound and screen flash into a count and fails the run at its exit if anything was swallowed. `start()`
 // stops at once if the silencer isn't linked and armed; `region(_:)` names the check that just ran, for its report.
 
+import AddressPrivacy
 import AppKit
+import quick_ui
+
+extension QCWords {
+    /// The words as VoiceOver has them with cl_quick's own blur setting.
+    var spoken: String { spoken(blur: AddressPrivacy.shared.blur) }
+}
 
 /// Takes the keyboard while a check sends keys the panel must leave alone, and does nothing with them: a key nobody
 /// takes would reach the field, which beeps at any key without a text binding (the silencer counts every beep and fails

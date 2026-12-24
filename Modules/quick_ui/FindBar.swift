@@ -38,13 +38,13 @@ public struct QCFindMarks: Equatable {
     public func ranges(_ block: Int, _ sub: Int) -> [QCFindRange] { ranges[QCSegKey(block: block, sub: sub)] ?? [] }
 
     /// The reveal, for the segment that holds the current match (else nil).
-    public func reveal(_ block: Int, _ sub: Int) -> QCFindReveal? {
+    func reveal(_ block: Int, _ sub: Int) -> QCFindReveal? {
         guard let r = reveal, r.key == QCSegKey(block: block, sub: sub) else { return nil }
         return r
     }
 
     /// The utf16 length of a segment's text, for the segment that holds the current match (0 for the others: not worked out).
-    public func length(_ text: AttributedString, _ block: Int, _ sub: Int) -> Int {
+    func length(_ text: AttributedString, _ block: Int, _ sub: Int) -> Int {
         reveal(block, sub) == nil ? 0 : (String(text.characters) as NSString).length
     }
 
@@ -72,53 +72,38 @@ enum QCFindColor {
 // MARK: - The bar
 
 /// What the bar shows now.
-public struct QCFindValue: Equatable {
-    /// What is typed.
-    public var query: String
+public struct QCFindValue {
+    /// What is typed: as this value was read, and as it is when asked.
+    let query: String
+    let now: () -> String
     /// "3 of 12", "No matches", or nothing.
-    public var count: String
+    let count: String
     /// There are matches to step through.
-    public var steps: Bool
+    let steps: Bool
     /// A new number asks the field to take the keyboard and select what it holds.
-    public var focusTick: Int
-    public init(query: String, count: String, steps: Bool, focusTick: Int) {
-        self.query = query; self.count = count; self.steps = steps; self.focusTick = focusTick
-    }
-}
-
-/// What its keys do.
-public struct QCFindActions {
-    let type: (String) -> Void
-    let step: (Int) -> Void
-    let escape: () -> Void
-    let close: () -> Void
-    /// `step`: 1 the next match, -1 the previous. `escape`: Esc in the field, which may close something else first.
-    public init(type: @escaping (String) -> Void, step: @escaping (Int) -> Void, escape: @escaping () -> Void, close: @escaping () -> Void) {
-        self.type = type; self.step = step; self.escape = escape; self.close = close
+    let focusTick: Int
+    public init(now: @escaping () -> String, count: String, steps: Bool, focusTick: Int) {
+        query = now(); self.now = now; self.count = count; self.steps = steps; self.focusTick = focusTick
     }
 }
 
 /// The find bar: a field, "n of m", ▲ ▼ and ✕, over the top of the answers (it never changes the window's size).
 public struct QCFindBar: View {
-    @ObservedObject var find: QCLive<QCFindValue>
-    let actions: QCFindActions
-    let keys: QCIconKeys
+    let find: QCFindValue
+    let act: QCChatActions
     public static let height: CGFloat = 32
 
-    public init(find: QCLive<QCFindValue>, actions: QCFindActions, keys: QCIconKeys) { self.find = find; self.actions = actions; self.keys = keys }
-
     public var body: some View {
-        let now = find.value
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundColor(QCColor.muted)
             // (the text is read as it is, not as it was when the bar was drawn: a key typed and deleted at once is both)
-            QCFindField(text: Binding(get: { find.value.query }, set: actions.type), focusTick: now.focusTick,
-                        onNext: { actions.step(1) }, onPrevious: { actions.step(-1) }, onClose: actions.escape)
+            QCFindField(text: Binding(get: find.now, set: { [act] in act(.findType($0)) }), focusTick: find.focusTick,
+                        onNext: { act(.findStep(1)) }, onPrevious: { act(.findStep(-1)) }, onClose: { act(.findEscape) })
                 .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
-            Text(now.count).font(.system(size: 11.5).monospacedDigit()).foregroundColor(QCColor.muted).lineLimit(1).fixedSize()
-            keys.key(QCIconKey(symbol: "chevron.up", help: "Previous match ⇧⌘G", small: true, label: "Previous match", enabled: now.steps) { actions.step(-1) })
-            keys.key(QCIconKey(symbol: "chevron.down", help: "Next match ⌘G", small: true, label: "Next match", enabled: now.steps) { actions.step(1) })
-            keys.key(QCIconKey(symbol: "xmark", help: "Close Esc", small: true, label: "Close find", action: actions.close))
+            Text(find.count).font(.system(size: 11.5).monospacedDigit()).foregroundColor(QCColor.muted).lineLimit(1).fixedSize()
+            QCIconButton(symbol: "chevron.up", help: "Previous match ⇧⌘G", small: true, label: "Previous match", enabled: find.steps) { act(.findStep(-1)) }
+            QCIconButton(symbol: "chevron.down", help: "Next match ⌘G", small: true, label: "Next match", enabled: find.steps) { act(.findStep(1)) }
+            QCIconButton(symbol: "xmark", help: "Close Esc", small: true, label: "Close find") { act(.findClose) }
         }
         .padding(.leading, 10).padding(.trailing, 4)
         .frame(height: Self.height)
@@ -215,14 +200,14 @@ struct QCFindAnchor: NSViewRepresentable {
         let utf16 = reveal.utf16, length = length
         // after this pass's layout: the views have their places
         DispatchQueue.main.async { [weak v] in
-            if let v { (v.window as? QCPanelWindow)?.revealMatch(in: v, utf16: utf16, length: length) }
+            if let v { (v.window as? QuickChatPanel)?.onReveal(v, utf16, length) }
         }
     }
 }
 
 extension View {
     /// A text that may hold the current match: it tells the chat where it is when it does.
-    public func qcFindAnchor(_ reveal: QCFindReveal?, length: Int) -> some View {
+    func qcFindAnchor(_ reveal: QCFindReveal?, length: Int) -> some View {
         background {
             if let reveal { QCFindAnchor(reveal: reveal, length: length) }
         }

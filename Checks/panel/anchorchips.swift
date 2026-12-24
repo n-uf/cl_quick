@@ -11,6 +11,15 @@ import AppKit
 import SwiftUI
 @testable import quick_ui
 
+extension QCChipCell {
+    /// The picture its chip stands for now.
+    var picture: QCImage? { (source as? QCFieldAnchors)?.image(tag: chipTag) }
+}
+extension QCSentText {
+    /// A message's words as its bubble draws them.
+    static func text(_ question: String, images: [QCImage]) -> Text { QCSentLine.text(pieces(question, images: images)) }
+}
+
 /// A solid sample picture, PNG, drawn here.
 func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -336,7 +345,7 @@ func anchorPNG(_ w: Int, _ h: Int, _ c: (CGFloat, CGFloat, CGFloat)) -> Data {
         func rowRing(_ lit: Bool) -> Bool {
             QCAttachHover.forced = false; defer { QCAttachHover.forced = nil }
             m.anchors.chipHover = lit ? one?.id : nil
-            let view = QCAttachRow(model: m).environment(\.qcRendering, true)
+            let view = AttachRowOnModel(model: m).environment(\.qcRendering, true)
                 .frame(width: 440, height: QCAttachRow.height, alignment: .topLeading).background(Color(white: 0.19)).environment(\.colorScheme, .dark)
             let rr = ImageRenderer(content: view); rr.scale = 1
             guard let cg = rr.cgImage, let c = NSBitmapImageRep(cgImage: cg).colorAt(x: 56, y: 13)?.usingColorSpace(.sRGB) else { return false }

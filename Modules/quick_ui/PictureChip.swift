@@ -123,56 +123,54 @@ struct QCChipLook {
 
 /// What a chip in the field shows of its picture.
 public struct QCChipValue {
+    /// The picture.
+    public let id: UUID
     public var title: String
     /// The size that is sent ("240 KB").
     public var size: String
     public var thumbnail: NSImage?
     /// The pointer is on the chip or on its card.
     public var lit: Bool
-    public init(title: String, size: String, thumbnail: NSImage?, lit: Bool) { self.title = title; self.size = size; self.thumbnail = thumbnail; self.lit = lit }
-}
-
-/// Where the field's chips look up what they show, each time they are drawn.
-public protocol QCChipSource: AnyObject {
-    /// The picture a chip character (`tag`) stands for; nil: none any more.
-    func chip(_ tag: Int) -> QCChipValue?
+    public init(id: UUID, title: String, size: String, thumbnail: NSImage?, lit: Bool) {
+        self.id = id; self.title = title; self.size = size; self.thumbnail = thumbnail; self.lit = lit
+    }
 }
 
 /// The chip in the field's text: draws the pill and says how big it is. The picture is looked up as it is drawn (the model's
 /// own, or the stash's), so a picture drawn on in the viewer shows its new size and thumbnail.
-public final class QCChipCell: NSTextAttachmentCell {
+final class QCChipCell: NSTextAttachmentCell {
     /// The picture's chip character (the app's QCAnchorTags); NSCell has a `tag` of its own.
-    public let chipTag: Int
-    public private(set) weak var source: QCChipSource?
+    let chipTag: Int
+    private(set) weak var source: QCFieldChips?
     /// Where it was last drawn, in its text view's own space (top left origin): where a pointer is on it.
-    public private(set) var lastFrame: NSRect?
+    private(set) var lastFrame: NSRect?
     /// The size the text view last laid it out at (it refreshes a chip whose size changed).
-    public var sizeShown: NSSize?
+    var sizeShown: NSSize?
     private let look = QCChipLook.field
 
-    public init(tag: Int, source: QCChipSource?) {
+    init(tag: Int, source: QCFieldChips?) {
         self.chipTag = tag; self.source = source
         super.init(imageCell: nil)
     }
     required init(coder: NSCoder) { fatalError("QCChipCell is made in code") }
 
-    private var value: QCChipValue? { source?.chip(chipTag) }
-    public var isLit: Bool { value?.lit ?? false }
+    var value: QCChipValue? { source?.chip(chipTag) }
+    var isLit: Bool { value?.lit ?? false }
     private func words(_ v: QCChipValue?) -> QCChipLook.Words { look.words(title: v?.title ?? "image.png", size: v?.size ?? "") }
 
-    public override func cellSize() -> NSSize { NSSize(width: look.width(words(value)), height: look.cellHeight) }
+    override func cellSize() -> NSSize { NSSize(width: look.width(words(value)), height: look.cellHeight) }
     /// The pill sits a little below the baseline, so its middle is level with the middle of the 15 pt text line.
-    public override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -look.drop(fontSize: 15)) }
-    public override func wantsToTrackMouse() -> Bool { false }
-    public override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -look.drop(fontSize: 15)) }
+    override func wantsToTrackMouse() -> Bool { false }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
         lastFrame = cellFrame
         let v = value
         look.draw(in: cellFrame, words: words(v), image: v?.thumbnail, lit: v?.lit ?? false, flipped: controlView?.isFlipped ?? true)
     }
-    public override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
         draw(withFrame: cellFrame, in: controlView)
     }
-    public override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int) {
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int) {
         draw(withFrame: cellFrame, in: controlView)
     }
 }
@@ -189,19 +187,16 @@ public enum QCSentLine {
         case chip(NSImage)
     }
 
-    /// Words alone.
-    public static func text(_ words: String) -> Text { Text(words) }
-    public static func text(_ words: AttributedString) -> Text { Text(words) }
-
-    /// Words and chips, in one line of text.
-    public static func text(_ pieces: [Piece]) -> Text {
-        pieces.reduce(Text("")) { line, p in
+    /// Words and chips, in one line of text (words alone: just their text).
+    static func text(_ pieces: [Piece]) -> Text {
+        func one(_ p: Piece) -> Text {
             switch p {
-            case .marked(let words): return line + Text(words)
-            case .plain(let words): return line + Text(words)
-            case .chip(let image): return line + Text(Image(nsImage: image)).baselineOffset(-QCChipLook.sent.drop(fontSize: 14))
+            case .marked(let words): return Text(words)
+            case .plain(let words): return Text(words)
+            case .chip(let image): return Text(Image(nsImage: image)).baselineOffset(-QCChipLook.sent.drop(fontSize: 14))
             }
         }
+        return pieces.dropFirst().reduce(pieces.first.map(one) ?? Text("")) { $0 + one($1) }
     }
 
     /// A picture's chip, drawn for a message's line.
@@ -212,7 +207,7 @@ public enum QCSentLine {
 
 extension View {
     /// `.textSelection(.enabled)`, or `.disabled` (a message with chips: the app's QCSentText.selectable).
-    @ViewBuilder public func qcSelectable(_ on: Bool) -> some View {
+    @ViewBuilder func qcSelectable(_ on: Bool) -> some View {
         if on { textSelection(.enabled) } else { textSelection(.disabled) }
     }
 }

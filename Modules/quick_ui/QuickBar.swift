@@ -1,11 +1,11 @@
 // The UI module (Modules/quick_ui): the small bar over a selection in an answer (Explain, Shorter, Ask about this), and ⤢ in an html block's
-// top row. What the actions do, where the bar goes and the window it is in are the app's (Sources/ChatQuick.swift, HTMLPreview.swift).
+// top row. What the actions do and where the bar goes are the app's (Sources/ChatQuick.swift, HTMLPreview.swift).
 
 import SwiftUI
 
 public enum QCQuickAction { case explain, shorter, ask }
 
-/// The bar: three words, side by side, in one small outline.
+/// The bar: three words, side by side, in one small outline. (QCFloat.show(bar:above:) puts it over the panel.)
 public struct QCQuickBar: View {
     let run: (QCQuickAction) -> Void
     public static let height: CGFloat = 28
@@ -26,9 +26,6 @@ public struct QCQuickBar: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(QCColor.line))
         .environment(\.colorScheme, .dark)
     }
-
-    /// The bar as the app's little window over the panel (QCFloat) takes a view.
-    public var float: AnyView { AnyView(self) }
 }
 
 private struct QCQuickPart: View {
@@ -52,14 +49,12 @@ private struct QCQuickPart: View {
 }
 
 /// ⤢ in an html block's top row, beside Copy (Copy's 24 pt target and hover): the block's page in the Preview window.
-public struct QCPreviewButton: View {
-    let keys: QCIconKeys
-    let marks: QCMarks
+struct QCPreviewButton: View {
+    let targets: QCStepTargets
     let open: () -> Void
-    public init(keys: QCIconKeys, marks: QCMarks, open: @escaping () -> Void) { self.keys = keys; self.marks = marks; self.open = open }
-    public var body: some View {
-        keys.key(QCIconKey(symbol: "arrow.up.left.and.arrow.down.right", help: "Open the page in a window", small: true,
-                           label: "Open the page in a window", action: open))
-            .qcMarked("preview", marks)
+    var body: some View {
+        QCIconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open the page in a window", small: true,
+                     label: "Open the page in a window", action: open)
+            .qcMark("preview", targets)
     }
 }

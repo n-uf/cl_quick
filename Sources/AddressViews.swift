@@ -10,9 +10,3 @@ extension AddressPrivacy {
     /// whenever Settings changes it. The module keeps no setting of its own.
     func apply(_ s: QuickChatSettings) { apply(blur: s.blurAddresses) }
 }
-
-extension QCSentence {
-    init(words: QCWords, size: CGFloat = 12.5, color: QCPaint, strongColor: QCPaint = QCColor.text, lineLimit: Int? = nil) {
-        self.init(words: words, size: size, color: color, strongColor: strongColor, lineLimit: lineLimit, privacy: .shared)
-    }
-}

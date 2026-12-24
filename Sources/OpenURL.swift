@@ -7,6 +7,7 @@
 // nothing of it is logged.
 
 import Foundation
+import quick_ui
 
 enum QCOpenURL {
     /// `nil`: not for cl_quick (another scheme, host or path), do nothing. Otherwise the profile to open the chat on
@@ -45,7 +46,7 @@ enum QCOpenURL {
     static let maxMarks = 8
     static let capNote = "The link's text was cut to fit 10,000 characters."
     static let waitingLine = "A message is about to go; the link's text wasn't added."
-    /// The lines the field shows (ChatViews: its height stops at six).
+    /// The lines the field shows (quick_ui's ChatField: its height stops at six).
     static let fieldLines = 6
     /// About what six lines of the field hold (a few characters over 60 a line), for one long line that wraps.
     static let fieldChars = 360

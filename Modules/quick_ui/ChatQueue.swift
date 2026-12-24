@@ -4,42 +4,33 @@
 
 import SwiftUI
 
-/// A queued message: the user's bubble as a turn shows it, and under it a muted "Queued" and the ✕. No animation.
-public struct QCQueuedView: View {
-    let attachments: QCSentAttachments?
-    let words: Text?
-    let selectable: Bool
-    let note: String
+/// A queued message: the user's bubble as a turn shows it, and under it a muted "Queued" (what it waits for) and the ✕. No animation.
+struct QCQueuedView: View {
+    let message: QCQueuedValue
     let first: Bool
-    let keys: QCIconKeys
-    let remove: () -> Void
+    let act: QCChatActions
 
-    /// `attachments` and `words`: nil when it has none. `note`: what it waits for.
-    public init(attachments: QCSentAttachments?, words: Text?, selectable: Bool, note: String, first: Bool, keys: QCIconKeys, remove: @escaping () -> Void) {
-        self.attachments = attachments; self.words = words; self.selectable = selectable; self.note = note; self.first = first
-        self.keys = keys; self.remove = remove
-    }
-
-    public var body: some View {
+    var body: some View {
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 6) {
-                if let attachments { attachments }
-                if let words {
-                    words
+                if !message.attachments.isEmpty { QCSentAttachments(items: message.attachments) }
+                if !message.words.isEmpty {
+                    QCSentLine.text(message.words)
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .foregroundColor(QCColor.text)
-                        .qcSelectable(selectable)
+                        .qcSelectable(message.selectable)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(QCColor.bubble))
                 }
                 HStack(spacing: 0) {
-                    Text(note)
+                    Text(message.note)
                         .font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1)
-                    keys.key(QCIconKey(symbol: "xmark", help: "Take it back out", small: true, size: 20,
-                                       label: "Remove this queued message", action: remove))
+                    QCIconButton(symbol: "xmark", help: "Take it back out", small: true, size: 20, label: "Remove this queued message") {
+                        act(.unqueue(message.id))
+                    }
                 }
             }
         }

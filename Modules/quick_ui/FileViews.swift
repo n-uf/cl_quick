@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// What a file's card and chip say.
-public struct QCFileValue: Equatable {
+public struct QCFileValue {
     /// The file's name, as Finder has it.
     public var name: String
     /// Its page count or size.

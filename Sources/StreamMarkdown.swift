@@ -7,10 +7,11 @@
 //   a held line      one with a pipe in it: whether it is a table's header, only the next line says
 //   the last line    as far as it has come
 //
-// `QuickChatMarkdown.blocks` is this with one piece. Foundation only: Checks/markdown checks it against the reading it replaced, on
-// random texts cut anywhere.
+// `QuickChatMarkdown.blocks` is this with one piece. Text in, quick_ui's blocks out: Checks/markdown checks it against the reading it
+// replaced, on random texts cut anywhere.
 
 import Foundation
+import quick_ui
 
 struct StreamMarkdownAccumulator {
     private enum Kind { case none, paragraph, quote, bullets, numbered, code, table }

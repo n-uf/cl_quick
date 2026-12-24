@@ -105,12 +105,10 @@ struct QCTableLayout: Layout {
 }
 
 /// (Two are equal when they show the same: `inline`, how the app reads a cell, is always the same reading.)
-public struct QCTableView: View, Equatable {
-    /// How a column is aligned, as the table's alignment row says.
-    public enum Align: Equatable { case left, center, right }
-
+struct QCTableView: View, Equatable {
     let header: [String]
-    let align: [Align]
+    /// How a column is aligned, as the table's alignment row says.
+    let align: [QuickChatAlign]
     let rows: [[String]]
     /// Find in chat: which block of the answer this is, and the matches in it (a cell is the text `column` of the header, then
     /// `columns + row * columns + column`).
@@ -120,18 +118,17 @@ public struct QCTableView: View, Equatable {
     let inline: (String) -> AttributedString
     @Environment(\.qcRendering) private var rendering
 
-    public init(header: [String], align: [Align], rows: [[String]], block: Int = 0, marks: QCFindMarks = QCFindMarks(),
-                inline: @escaping (String) -> AttributedString) {
-        self.header = header; self.align = align; self.rows = rows; self.block = block; self.marks = marks; self.inline = inline
-    }
-
-    public static func == (a: Self, b: Self) -> Bool {
+    static func == (a: Self, b: Self) -> Bool {
         a.header == b.header && a.align == b.align && a.rows == b.rows && a.block == b.block && a.marks == b.marks
     }
 
     private var columns: Int { header.count }
 
-    public var body: some View {
+    init(header: [String], align: [QuickChatAlign], rows: [[String]], block: Int, marks: QCFindMarks, inline: @escaping (String) -> AttributedString) {
+        self.header = header; self.align = align; self.rows = rows; self.block = block; self.marks = marks; self.inline = inline
+    }
+
+    var body: some View {
         // wrapped to the width when that fits, else its own scroll view; a picture can't draw one, so it clips instead
         ViewThatFits(in: .horizontal) {
             grid(scrolling: false)

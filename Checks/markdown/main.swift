@@ -8,6 +8,7 @@ import AppKit
 import ProfileCore
 import SwiftUI
 import cl_speech
+import quick_ui
 
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/markdown.sh), before anything of the app
 Files.readOnly = true
@@ -240,6 +241,13 @@ func done(_ i: Int, _ text: String) -> QuickChatTurn {
     return t
 }
 
+extension QCAnswer {
+    /// An answer as the chat draws it, read by the app, with keys that do nothing.
+    init(text: String, blocks: [QuickChatBlock]? = nil, place: Int? = nil) {
+        self.init(text: text, blocks: blocks, place: place, source: .app(QCChatActions { _ in false }))
+    }
+}
+
 // drawn from the blocks a stream left, an answer is as it is drawn from its text
 do {
     var same = true, sizes: [String] = []
@@ -274,11 +282,12 @@ struct Times {
 }
 
 func inlines(_ blocks: ArraySlice<QuickChatBlock>) {
+    func inline(_ s: String) { _ = QCAnswer.styled(QuickChatMarkdown.inline(s)) }
     for b in blocks {
         switch b {
-        case .paragraph(let s), .quote(let s), .heading(_, let s): _ = QCAnswer.inline(s)
-        case .bullets(let items), .numbered(_, let items): items.forEach { _ = QCAnswer.inline($0) }
-        case .table(let header, _, let rows): (header + rows.joined()).forEach { _ = QCAnswer.inline($0) }
+        case .paragraph(let s), .quote(let s), .heading(_, let s): inline(s)
+        case .bullets(let items), .numbered(_, let items): items.forEach(inline)
+        case .table(let header, _, let rows): (header + rows.joined()).forEach(inline)
         case .code, .rule: break
         }
     }

@@ -1,25 +1,9 @@
-// QuickChatMarkdown: an answer's Markdown as blocks the chat window draws (QuickChatViews.swift). Paragraphs, headings,
+// QuickChatMarkdown: an answer's Markdown as blocks the chat window draws (quick_ui's QuickChatBlock and QCAnswer). Paragraphs, headings,
 // lists, quotes, rules, tables and fenced code; the inline part (bold, italics, `code`, links) is left to Foundation's own
 // Markdown. While an answer streams, a fence that isn't closed yet is still a code block, so code never flashes as text.
 
 import Foundation
-
-enum QuickChatBlock: Equatable {
-    case paragraph(String)
-    case heading(level: Int, text: String)
-    case bullets([String])
-    case numbered(start: Int, items: [String])
-    case quote(String)
-    /// A fenced block: the language (the info string's first word), the words after it (`meta`: "```html code" has
-    /// "code"), and whether its closing fence has come (false while the answer is still streaming it).
-    case code(language: String, text: String, meta: String = "", closed: Bool = true)
-    case rule
-    /// A GitHub-style table: the header's cells, how each column is aligned, and the body rows. Every row has as many
-    /// cells as the header; a cell is still Markdown source (the inline part is drawn by the view).
-    case table(header: [String], align: [QuickChatAlign], rows: [[String]])
-}
-
-enum QuickChatAlign: Equatable { case left, center, right }
+import quick_ui
 
 enum QuickChatMarkdown {
     /// The blocks of a whole text. (An answer that streams is read piece by piece: StreamMarkdown.swift, whose reading this is.)

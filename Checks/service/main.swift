@@ -3,6 +3,7 @@
 // off every screen, click-through, never the keyboard, read-only: nothing is written under the user's folders).
 
 import AppKit
+import quick_ui
 
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/service.sh), before anything of the app
 Files.readOnly = true
