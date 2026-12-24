@@ -1,8 +1,8 @@
 // Files: where cl_quick keeps things, and Remove cl_quick data….
 //
 //   ~/Library/Application Support/cl_quick/   profiles.json, settings.json, levels.json, models.json, updates.json, api-spend.json,
-//                                             work/<profile id>/, readings/v2/… (SharedUsage.swift: what cl_quick measured,
-//                                             opaque keys and numbers for cl_audit to read; written by agent-usage's library)
+//                                             panel.json (where the chat's panel stands on each display), work/<profile id>/,
+//                                             readings/v2/… (SharedUsage.swift: what cl_quick measured, opaque keys and numbers for cl_audit to read; written by agent-usage's library)
 //
 // Quick chats are incognito: Claude Code runs with --no-session-persistence, so a chat writes nothing. Chats saved by
 // earlier versions are Claude Code sessions in the profile's folder under projects/<the work folder, each
@@ -25,6 +25,8 @@ enum Files {
     static var profiles: URL { folder.appendingPathComponent("profiles.json") }
     static var settings: URL { folder.appendingPathComponent("settings.json") }
     static var levels: URL { folder.appendingPathComponent("levels.json") }
+    /// Where the user put the chat's panel, for each display (PanelFrames.swift).
+    static var panel: URL { folder.appendingPathComponent("panel.json") }
     /// When the update check last asked, and the newest release it saw (Updates.swift).
     static var updates: URL { folder.appendingPathComponent("updates.json") }
     /// Each profile's account's models, as Claude Code last listed them (ModelCatalog).

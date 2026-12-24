@@ -4,6 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **The panel opens where you last put it, on each display.** cl_quick remembers its place and size for every display and resolution, also
+  after a restart. Unplug a display and the panel moves to its place on the one that is left; plug it in again and it goes back.
 - **A request that changed while you pressed Allow or Deny always says so.** Now and then it said the request had already closed.
 - **cl_quick and cl_audit show the same numbers, and Claude Code is asked once for both.** With both on one Mac, cl_quick's menu, icon
   and Settings show cl_audit's reading of the same account when it is the more recent one, with the time cl_audit took it, and ask
