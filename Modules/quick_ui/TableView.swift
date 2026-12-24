@@ -1,11 +1,10 @@
-// TableView: a Markdown table in an answer (QuickChatBlock.table), drawn as a grid in the answer's own style. The header
-// is semibold, the rows are told apart by thin lines (the code block's and the quote's colour), a column is aligned as
+// The UI module (Modules/quick_ui): a Markdown table in an answer (the app's QuickChatBlock.table), drawn as a grid in the answer's own
+// style. The header is semibold, the rows are told apart by thin lines (the code block's and the quote's colour), a column is aligned as
 // the alignment row says, and a cell is inline Markdown like a paragraph. Column widths fit their content; when the
 // answer is narrower than that, the cells wrap inside their columns, and a table with so many columns that wrapping
 // can't make it fit scrolls sideways inside its own frame, as a code block's long lines do.
 
 import SwiftUI
-import quick_ui
 
 /// The columns' widths for a table. `floor` is the narrowest a column is wrapped to (its longest word, and no less than
 /// `QCTableLayout.comfort` unless its whole text is shorter); `ideal` is its text on one line.
@@ -105,19 +104,34 @@ struct QCTableLayout: Layout {
     }
 }
 
-struct QCTableView: View {
+/// (Two are equal when they show the same: `inline`, how the app reads a cell, is always the same reading.)
+public struct QCTableView: View, Equatable {
+    /// How a column is aligned, as the table's alignment row says.
+    public enum Align: Equatable { case left, center, right }
+
     let header: [String]
-    let align: [QuickChatAlign]
+    let align: [Align]
     let rows: [[String]]
     /// Find in chat: which block of the answer this is, and the matches in it (a cell is the text `column` of the header, then
     /// `columns + row * columns + column`).
     var block = 0
     var marks = QCFindMarks()
+    /// A cell's inline Markdown, as every text of an answer is read.
+    let inline: (String) -> AttributedString
     @Environment(\.qcRendering) private var rendering
+
+    public init(header: [String], align: [Align], rows: [[String]], block: Int = 0, marks: QCFindMarks = QCFindMarks(),
+                inline: @escaping (String) -> AttributedString) {
+        self.header = header; self.align = align; self.rows = rows; self.block = block; self.marks = marks; self.inline = inline
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.header == b.header && a.align == b.align && a.rows == b.rows && a.block == b.block && a.marks == b.marks
+    }
 
     private var columns: Int { header.count }
 
-    var body: some View {
+    public var body: some View {
         // wrapped to the width when that fits, else its own scroll view; a picture can't draw one, so it clips instead
         ViewThatFits(in: .horizontal) {
             grid(scrolling: false)
@@ -145,7 +159,7 @@ struct QCTableView: View {
     /// header sits on the code block's fill instead).
     private func cell(_ s: String, column c: Int, head: Bool, sub: Int) -> some View {
         let a = align[c]
-        let shown = s.isEmpty ? AttributedString(" ") : marks.highlighted(QCAnswer.inline(s), block, sub)
+        let shown = s.isEmpty ? AttributedString(" ") : marks.highlighted(inline(s), block, sub)
         return Text(shown)
             .font(.system(size: 13, weight: head ? .semibold : .regular))
             .foregroundColor(QCColor.text)

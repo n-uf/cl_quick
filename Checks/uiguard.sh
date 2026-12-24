@@ -78,21 +78,21 @@ if [ "$rc" != 0 ] && cmp -s "$work/before.txt" "$work/scripts/ui-legacy.txt" && 
 # 7. a type removed from Sources/ leaves a stale baseline entry, which fails (a freed slot) until --update-baseline drops it;
 #    then the same name added again is new and fails
 fresh
-rm "$work/Sources/TableView.swift"
+rm "$work/Sources/InlinePage.swift"          # (a file still in the baseline; when it is drained too, another one takes its place here)
 out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "no longer in Sources/: run scripts/ui-guard.sh --update-baseline" <<< "$out" && grep -q QCTableView <<< "$out"; then
+if [ "$rc" != 0 ] && grep -q "no longer in Sources/: run scripts/ui-guard.sh --update-baseline" <<< "$out" && grep -q QCBottomRounded <<< "$out"; then
   pass "a baseline entry that is gone from Sources/ fails, naming --update-baseline"; else fail "a stale entry passed or lacks the message: rc=$rc out=$out"; fi
 guard --update-baseline > "$work/update.txt" 2>&1; rc=$?
-if [ "$rc" = 0 ] && ! grep -q TableView "$work/scripts/ui-legacy.txt" && grep -q QCTableView "$work/update.txt"; then
-  pass "--update-baseline drops the removed file's entries"; else fail "--update-baseline did not drop TableView: rc=$rc $(cat "$work/update.txt")"; fi
+if [ "$rc" = 0 ] && ! grep -q InlinePage "$work/scripts/ui-legacy.txt" && grep -q QCBottomRounded "$work/update.txt"; then
+  pass "--update-baseline drops the removed file's entries"; else fail "--update-baseline did not drop InlinePage: rc=$rc $(cat "$work/update.txt")"; fi
 if guard > /dev/null 2>&1; then pass "the shrunk baseline passes"; else fail "the shrunk baseline fails"; fi
-printf 'import SwiftUI\nstruct QCTableView: View { var body: some View { Text("x") } }\n' > "$work/Sources/TableView.swift"
+printf 'import SwiftUI\nstruct QCBottomRounded: View { var body: some View { Text("x") } }\n' > "$work/Sources/InlinePage.swift"
 out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "view type QCTableView in Sources/TableView.swift" <<< "$out"; then
+if [ "$rc" != 0 ] && grep -q "view type QCBottomRounded in Sources/InlinePage.swift" <<< "$out"; then
   pass "a freed name added again fails (the slot is gone with the entry)"; else fail "a re-added name passed: rc=$rc out=$out"; fi
 # and the freed slot itself: the type is deleted but its entry stays, a new view takes the name: the stale entry alone fails
 fresh
-printf 'import SwiftUI\nstruct QCTableView: View { var body: some View { Text("new") } }\n' > "$work/Sources/TableView.swift"
+printf 'import SwiftUI\nstruct QCBottomRounded: View { var body: some View { Text("new") } }\n' > "$work/Sources/InlinePage.swift"
 out="$(guard 2>&1)"; rc=$?
 if [ "$rc" != 0 ] && grep -q "no longer in Sources/" <<< "$out"; then
   pass "a stale entry cannot be reused by a new view: the guard fails on the stale entries first"; else fail "a stale slot was reused: rc=$rc out=$out"; fi
@@ -125,7 +125,7 @@ fi
 fresh
 cat > "$work/Sources/PlantedMisses.swift" <<'EOF'
 import SwiftUI
-final class PlantedSub: QCDragView {}
+final class PlantedSub: QCFieldAreaView {}
 final class PlantedSub2: PlantedSub {}
 struct PlantedWrapped:
     View { var body: some View { Text("x") } }

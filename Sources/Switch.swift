@@ -11,6 +11,7 @@ import AddressPrivacy
 import AppKit
 import ClaudeAuth
 import Runs
+import quick_ui
 
 /// A switch under way: which profile, the account wanted, and the account it was on when it began.
 struct SwitchGoal: Equatable {

@@ -15,7 +15,7 @@
 // brings it back to the place it is put.
 
 import AppKit
-import SwiftUI
+import Combine
 import quick_ui
 
 // MARK: - The characters
@@ -287,7 +287,7 @@ enum QCAnchorText {
     /// One chip as an attributed character.
     static func chip(_ tag: Int, anchors: QCFieldAnchors?, attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
         let a = NSTextAttachment()
-        a.attachmentCell = QCChipCell(tag: tag, anchors: anchors)
+        a.attachmentCell = QCChipCell(tag: tag, source: anchors)
         let s = NSMutableAttributedString(attachment: a)
         s.addAttributes(attrs.filter { $0.key != .attachment }, range: NSRange(location: 0, length: s.length))
         return s
@@ -384,159 +384,16 @@ final class QCFieldAnchors: ObservableObject {
 
 // MARK: - The chip
 
-/// The chip's measures and look: the sketch's, read from the app's own tokens.
-struct QCChipLook {
-    /// The pill: 19 pt in the field (15 pt text), 17 pt in a sent message (14 pt text); the thumbnail 1.5 pt in from its edge.
-    let height: CGFloat
-    let thumb: CGFloat
-    let thumbCorner: CGFloat
-    /// A little room above and below the pill, in the line: pills on two wrapped lines never touch.
-    static let vMargin: CGFloat = 1
-    /// What the pill and its room take in the line.
-    var cellHeight: CGFloat { height + 2 * Self.vMargin }
-    /// How far the room's bottom hangs below the baseline of `fontSize` text, so the pill's middle is level with the middle of
-    /// the text line (its ascent and descent): neither raised nor sunk.
-    func drop(fontSize: CGFloat) -> CGFloat {
-        let f = NSFont.systemFont(ofSize: fontSize)
-        return cellHeight / 2 - (f.ascender + f.descender) / 2
-    }
-    static let corner: CGFloat = 8
-    static let leading: CGFloat = 3
-    static let trailing: CGFloat = 8
-    static let gap: CGFloat = 6
-    /// The room beside the pill, to the text around it.
-    static let margin: CGFloat = 1
-    static let maxWidth: CGFloat = 260
-    static let field = QCChipLook(height: 19, thumb: 16, thumbCorner: 4)
-    static let sent = QCChipLook(height: 17, thumb: 14, thumbCorner: 3)
-
-    static let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-    static let sizeFont = NSFont.systemFont(ofSize: 11)
-
-    /// What the chip's pill is made of for one picture: its name, cut in the middle when it is too long for the pill (so the
-    /// extension stays), and its size.
-    struct Words { let name: String; let size: String; let nameWidth: CGFloat; let sizeWidth: CGFloat }
-    func words(title: String, size: String) -> Words {
-        func width(_ s: String, _ f: NSFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) }
-        let sizeW = width(size, Self.sizeFont)
-        let room = Self.maxWidth - Self.leading - thumb - Self.gap - Self.gap - sizeW - Self.trailing - 2 * Self.margin
-        let name = Self.cut(title, fitting: room) { width($0, Self.nameFont) }
-        return Words(name: name, size: size, nameWidth: width(name, Self.nameFont), sizeWidth: sizeW)
-    }
-    func width(_ w: Words) -> CGFloat {
-        Self.leading + thumb + Self.gap + w.nameWidth + Self.gap + w.sizeWidth + Self.trailing + 2 * Self.margin
-    }
-
-    /// `name` cut in the middle until it fits (the start and the end stay, so the extension does).
-    static func cut(_ name: String, fitting room: CGFloat, width: (String) -> CGFloat) -> String {
-        guard width(name) > room else { return name }
-        let chars = Array(name)
-        var head = chars.count / 2, tail = chars.count - head
-        while head + tail > 2 {
-            // the end keeps more than the start while it is cut: the extension is what tells the kind
-            if head >= tail { head -= 1 } else { tail -= 1 }
-            let s = String(chars.prefix(head)) + "…" + String(chars.suffix(tail))
-            if width(s) <= room { return s }
-        }
-        return "…"
-    }
-
-    /// Draws the pill into `frame` (the cell's frame, margin included) in the current graphics context, whose y runs
-    /// down when `flipped`.
-    func draw(in frame: NSRect, words w: Words, image: NSImage?, lit: Bool, flipped: Bool) {
-        let pill = frame.insetBy(dx: Self.margin, dy: Self.vMargin)
-        let shape = NSBezierPath(roundedRect: pill, xRadius: Self.corner, yRadius: Self.corner)
-        NSColor(lit ? QCCornerKeyStyle.litFill : QCColor.hover).setFill()
-        shape.fill()
-        // the hairline, and while lit the 1.5 pt ring, both inside the pill's edge
-        let line = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.corner - 0.5, yRadius: Self.corner - 0.5)
-        line.lineWidth = 1
-        NSColor(QCColor.line).setStroke()
-        line.stroke()
-        if lit {
-            let ring = NSBezierPath(roundedRect: pill.insetBy(dx: 0.75, dy: 0.75), xRadius: Self.corner - 0.75, yRadius: Self.corner - 0.75)
-            ring.lineWidth = 1.5
-            NSColor(QCColor.soft).setStroke()
-            ring.stroke()
-        }
-        let ty = pill.minY + (pill.height - thumb) / 2
-        let t = NSRect(x: pill.minX + Self.leading, y: ty, width: thumb, height: thumb)
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: t, xRadius: thumbCorner, yRadius: thumbCorner).addClip()
-        if let image, image.size.width > 0, image.size.height > 0 {
-            // filled into the square, cropped (as the card does)
-            let k = max(thumb / image.size.width, thumb / image.size.height)
-            let src = NSSize(width: thumb / k, height: thumb / k)
-            let from = NSRect(x: (image.size.width - src.width) / 2, y: (image.size.height - src.height) / 2, width: src.width, height: src.height)
-            image.draw(in: t, from: from, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
-        } else {
-            NSColor(QCColor.line).setFill(); t.fill()
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        let edge = NSBezierPath(roundedRect: t.insetBy(dx: 0.25, dy: 0.25), xRadius: thumbCorner, yRadius: thumbCorner)
-        edge.lineWidth = 0.5
-        NSColor.white.withAlphaComponent(0.24).setStroke()
-        edge.stroke()
-        let nameAttrs: [NSAttributedString.Key: Any] = [.font: Self.nameFont, .foregroundColor: NSColor(QCColor.text)]
-        let sizeAttrs: [NSAttributedString.Key: Any] = [.font: Self.sizeFont, .foregroundColor: NSColor(QCColor.muted)]
-        let nameX = t.maxX + Self.gap
-        func y(_ f: NSFont) -> CGFloat { pill.minY + (pill.height - f.boundingRectForFont.height) / 2 }
-        (w.name as NSString).draw(at: NSPoint(x: nameX, y: y(Self.nameFont)), withAttributes: nameAttrs)
-        (w.size as NSString).draw(at: NSPoint(x: nameX + w.nameWidth + Self.gap, y: y(Self.sizeFont)), withAttributes: sizeAttrs)
-    }
-
-    /// The chip as a picture, for a sent message's text (SwiftUI's Text takes an image in the line), drawn in the dark look.
-    func image(title: String, size: String, thumbnail: NSImage?) -> NSImage {
-        let w = words(title: title, size: size)
-        let frame = NSRect(x: 0, y: 0, width: width(w), height: cellHeight)
-        let img = NSImage(size: frame.size, flipped: true) { r in
-            NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-                self.draw(in: r, words: w, image: thumbnail, lit: false, flipped: true)
-            }
-            return true
-        }
-        return img
+extension QCFieldAnchors: QCChipSource {
+    /// What the chip with this character shows: quick_ui's QCChipCell asks as it draws.
+    func chip(_ tag: Int) -> QCChipValue? {
+        image(tag: tag).map { QCChipValue(title: $0.title, size: $0.sizeText, thumbnail: $0.thumbnail, lit: $0.id == lit) }
     }
 }
 
-/// The chip in the field's text: draws the pill and says how big it is. The picture is looked up as it is drawn (the model's
-/// own, or the stash's), so a picture drawn on in the viewer shows its new size and thumbnail.
-final class QCChipCell: NSTextAttachmentCell {
-    /// The picture's chip character (QCAnchorTags); NSCell has a `tag` of its own.
-    let chipTag: Int
-    weak var anchors: QCFieldAnchors?
-    /// Where it was last drawn, in its text view's own space (top left origin): where a pointer is on it.
-    private(set) var lastFrame: NSRect?
-    /// The size the text view last laid it out at (QCTextField refreshes a chip whose size changed).
-    var sizeShown: NSSize?
-    private let look = QCChipLook.field
-
-    init(tag: Int, anchors: QCFieldAnchors?) {
-        self.chipTag = tag; self.anchors = anchors
-        super.init(imageCell: nil)
-    }
-    required init(coder: NSCoder) { fatalError("QCChipCell is made in code") }
-
-    var picture: QCImage? { anchors?.image(tag: chipTag) }
-    var isLit: Bool { picture.map { $0.id == anchors?.lit } ?? false }
-    private var words: QCChipLook.Words {
-        let p = picture
-        return look.words(title: p?.title ?? "image.png", size: p?.sizeText ?? "")
-    }
-    override func cellSize() -> NSSize { NSSize(width: look.width(words), height: look.cellHeight) }
-    /// The pill sits a little below the baseline, so its middle is level with the middle of the 15 pt text line.
-    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -look.drop(fontSize: 15)) }
-    override func wantsToTrackMouse() -> Bool { false }
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        lastFrame = cellFrame
-        look.draw(in: cellFrame, words: words, image: picture?.thumbnail, lit: isLit, flipped: controlView?.isFlipped ?? true)
-    }
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
-        draw(withFrame: cellFrame, in: controlView)
-    }
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int) {
-        draw(withFrame: cellFrame, in: controlView)
-    }
+extension QCChipCell {
+    /// The picture its chip stands for now.
+    var picture: QCImage? { (source as? QCFieldAnchors)?.image(tag: chipTag) }
 }
 
 // MARK: - A sent message's text
@@ -545,32 +402,30 @@ final class QCChipCell: NSTextAttachmentCell {
 enum QCSentText {
     /// `highlighted`: the question's attributed string with find's marks, when there are any (the same characters as `question`).
     /// The message's own chips are the indices of its `images` (QCAnchorText.localized).
-    static func text(_ question: String, images: [QCImage], highlighted: AttributedString? = nil) -> Text {
-        guard QCAnchorText.hasChips(question) else { return highlighted.map { Text($0) } ?? Text(question) }
+    static func text(_ question: String, images: [QCImage], highlighted: AttributedString? = nil) -> QCText {
+        guard QCAnchorText.hasChips(question) else { return highlighted.map { QCSentLine.text($0) } ?? QCSentLine.text(question) }
         // (a chip with no picture goes with a space beside it; find's marks are by the text as it is, so they keep it whole)
         let question = highlighted == nil ? QCAnchorText.resolved(question, count: images.count) : question
         let attr = highlighted ?? AttributedString(question)
-        var out = Text("")
+        var out: [QCSentLine.Piece] = []
         var placed = Set<Int>()
         var start = 0, n = 0
         func piece(_ from: Int, _ to: Int) {
             guard to > from else { return }
             let a = attr.index(attr.startIndex, offsetByCharacters: from), b = attr.index(attr.startIndex, offsetByCharacters: to)
-            out = out + Text(AttributedString(attr[a..<b]))
+            out.append(.marked(AttributedString(attr[a..<b])))
         }
         for ch in question {
             // a chip is the first unit of its character; a combining mark after it joins it into one character, whose rest is words
             if let u = ch.utf16.first, let i = QCAnchorText.tag(of: u) {
                 piece(start, n); start = n + 1
-                if images.indices.contains(i), placed.insert(i).inserted {
-                    out = out + Text(Image(nsImage: chipImage(images[i]))).baselineOffset(-QCChipLook.sent.drop(fontSize: 14))
-                }
-                if ch.utf16.count > 1 { out = out + Text(String(ch.unicodeScalars.dropFirst())) }
+                if images.indices.contains(i), placed.insert(i).inserted { out.append(.chip(chipImage(images[i]))) }
+                if ch.utf16.count > 1 { out.append(.plain(String(ch.unicodeScalars.dropFirst()))) }
             }
             n += 1
         }
         piece(start, n)
-        return out
+        return QCSentLine.text(out)
     }
 
     /// The chip pictures made, by picture, name and size (drawn on the main thread; a few dozen at most are kept, then it starts
@@ -584,7 +439,7 @@ enum QCSentText {
     static func chipImage(_ img: QCImage) -> NSImage {
         let key = "\(img.id.uuidString)|\(img.title)|\(img.sizeText)"
         if let c = chips[key] { return c }
-        let c = QCChipLook.sent.image(title: img.title, size: img.sizeText, thumbnail: img.thumbnail)
+        let c = QCSentLine.chip(title: img.title, size: img.sizeText, thumbnail: img.thumbnail)
         if chips.count >= 64 { chips = [:] }
         chips[key] = c
         return c
@@ -594,11 +449,4 @@ enum QCSentText {
     /// chip's picture (or the object character) with the words; a message with chips is copied by its Copy key, which gives the
     /// words with the pictures' names (QuickChatModel.copyQuestion).
     static func selectable(_ question: String) -> Bool { !QCAnchorText.hasChips(question) }
-}
-
-extension View {
-    /// `.textSelection(.enabled)`, or `.disabled` (QCSentText.selectable).
-    @ViewBuilder func qcSelectable(_ on: Bool) -> some View {
-        if on { textSelection(.enabled) } else { textSelection(.disabled) }
-    }
 }

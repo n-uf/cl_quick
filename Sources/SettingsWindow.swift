@@ -606,10 +606,10 @@ struct SwitchNotice: View {
                 // Sign in again…; after a wrong account, Keep the one it is on now
                 let again = SwitchWords.retry(m)
                 Button { retry(m.goal) } label: {
-                    if let a = again.address { AddressKeyLabel(title: again.title, address: a) } else { Text(again.title + (again.opens ? "…" : "")) }
+                    if let a = again.address { AddressKeyLabel(title: again.title, address: a, privacy: .shared) } else { Text(again.title + (again.opens ? "…" : "")) }
                 }
                 if let keep = SwitchWords.keep(m) {
-                    Button(action: drop) { AddressKeyLabel(title: keep.title, address: keep.address) }
+                    Button(action: drop) { AddressKeyLabel(title: keep.title, address: keep.address, privacy: .shared) }
                 } else {
                     Button("OK", action: drop)
                 }

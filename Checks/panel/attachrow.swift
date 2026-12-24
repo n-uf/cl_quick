@@ -1,4 +1,4 @@
-// The attachment row's checks (Sources/ImageViews.swift, FileViews.swift): the cards' size and the row's one height, the ✕
+// The attachment row's checks (quick_ui's ImageViews.swift and FileViews.swift): the cards' size and the row's one height, the ✕
 // that is there only while a card is hovered (through state: QCAttachCard's environment override, no pointer), the "Remove"
 // accessibility action, and the sent message's small tiles left at 44. Drawn offscreen (ImageRenderer, NSHostingView with no
 // window): nothing is shown, no mouse, no key, no clipboard. With QC_PNG_DIR set it also writes a picture of the row.
@@ -6,7 +6,7 @@
 
 import AppKit
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 @MainActor func attachRowChecks() {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
