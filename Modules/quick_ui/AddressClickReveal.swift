@@ -8,25 +8,25 @@
 import AddressPrivacy
 import AppKit
 
-public struct AddressClickReveal {
+struct AddressClickReveal {
     private var gate: AddressRevealGate
     private let counter: () -> Int
     private var handSet = false
 
     /// `counter`: AddressPrivacy's count of cut-off pointers (`hoverEnded`), as the app reads it (the module names no
     /// singleton); a change of it ends a reveal.
-    public init(counter: @escaping () -> Int) {
+    init(counter: @escaping () -> Int) {
         self.counter = counter
         gate = AddressRevealGate(seen: counter())
     }
 
     /// A click has shown the address, and nothing has cut it off since.
-    public var on: Bool { gate.isOn(at: counter()) }
+    var on: Bool { gate.isOn(at: counter()) }
 
     /// The pointer is at the row: `over` the address or not. Leaving the address ends a reveal; true when the reveal
     /// ended by this (the row redraws).
     @discardableResult
-    public mutating func pointer(over: Bool) -> Bool {
+    mutating func pointer(over: Bool) -> Bool {
         guard !over, on else { return false }
         gate.pointerLeft()
         return true
@@ -35,22 +35,22 @@ public struct AddressClickReveal {
     /// A click, with `onAddress` saying whether it is on the address. A blurred address that is not shown yet is shown by it
     /// (true: the click is used up, the row does nothing else). Anything else (a readable address, a click beside it, the
     /// blur off) is false: the row does what it does.
-    public mutating func click(onAddress: Bool, blurred: Bool) -> Bool {
+    mutating func click(onAddress: Bool, blurred: Bool) -> Bool {
         guard onAddress, blurred, !on else { return false }
         gate.click(counter: counter())
         return true
     }
 
     /// The menu closed or the row left its window: the reveal ends.
-    public mutating func reset() { gate.reset() }
+    mutating func reset() { gate.reset() }
 
     /// The pointing hand over a blurred address (the one hint of the click). AppKit sets it for as long as the pointer stays
     /// over the address; leaving puts the arrow back. Whether a menu's window honours it is AppKit's: it was never seen
     /// here in a real menu.
-    public mutating func hand(_ on: Bool) {
+    mutating func hand(_ on: Bool) {
         if on { NSCursor.pointingHand.set(); handSet = true }
         else if handSet { NSCursor.arrow.set(); handSet = false }
     }
     /// Whether this row has put the hand over the pointer (checks read it).
-    public var handShown: Bool { handSet }
+    var handShown: Bool { handSet }
 }

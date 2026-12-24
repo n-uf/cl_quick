@@ -93,30 +93,30 @@ final class WaitingKeyLink {
     var live: Bool { view?.isLive == true }
 }
 
-/// The catcher's AppKit view (public only so the checks can drive it offscreen with events they build themselves, in a window that is
-/// never shown). It draws nothing and takes no click.
-public final class WaitingKeyView: NSView {
-    public var active = false
-    public var onKey: (WaitingKey) -> Bool = { _ in false }
+/// The catcher's AppKit view (the checks drive it offscreen with events they build themselves, in a window that is never
+/// shown). It draws nothing and takes no click.
+final class WaitingKeyView: NSView {
+    var active = false
+    var onKey: (WaitingKey) -> Bool = { _ in false }
     /// ⌘ or ↩ came up, the list lost the keyboard, or its window stopped being key or visible: a held chord is over.
-    public var onRelease: () -> Void = {}
-    public var onFocus: (Bool) -> Void = { _ in }
+    var onRelease: () -> Void = {}
+    var onFocus: (Bool) -> Void = { _ in }
     /// Whether the D key is down (the system's state; a check passes its own).
-    public var dIsDown: () -> Bool = waitingDIsDown
+    var dIsDown: () -> Bool = waitingDIsDown
     var tick = 0
     private var observers: [Any] = []
 
-    public override var acceptsFirstResponder: Bool { active }
-    public override func becomeFirstResponder() -> Bool { onFocus(true); return super.becomeFirstResponder() }
-    public override func resignFirstResponder() -> Bool { onFocus(false); onRelease(); return super.resignFirstResponder() }
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var acceptsFirstResponder: Bool { active }
+    override func becomeFirstResponder() -> Bool { onFocus(true); return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { onFocus(false); onRelease(); return super.resignFirstResponder() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// The list has the keyboard for a held chord: open, first responder, and its window key and on screen.
-    public var isLive: Bool { active && window?.firstResponder === self && window?.isKeyWindow == true && window?.isVisible == true }
+    var isLive: Bool { active && window?.firstResponder === self && window?.isKeyWindow == true && window?.isVisible == true }
 
     /// A window that stops being key (another app, a click elsewhere, ⌘W hiding it), is minimised, closed or covered ends a held chord: the
     /// first responder doesn't change then, so resignFirstResponder isn't called.
-    public override func viewDidMoveToWindow() {
+    override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
@@ -131,7 +131,7 @@ public final class WaitingKeyView: NSView {
     }
     deinit { for o in observers { NotificationCenter.default.removeObserver(o) } }
 
-    public override func keyDown(with event: NSEvent) {
+    override func keyDown(with event: NSEvent) {
         if active, let key = Self.key(event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers) {
             // a held key does nothing again: only ↑ ↓ repeat (a held chord is timed by the clock, never by repeats)
             if !waitingKeyActs(key, isRepeat: event.isARepeat) { return }
@@ -143,18 +143,18 @@ public final class WaitingKeyView: NSView {
     }
     /// ⌘↩ and ⌘⌫ are key equivalents: AppKit offers them to every view first, so the catcher takes them here, and only while it
     /// is the first responder (the field never gives them up to a list that does not have the keyboard).
-    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard active, event.type == .keyDown, window?.firstResponder === self,
               let key = Self.key(event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers),
               key == .allow || key == .deny else { return super.performKeyEquivalent(with: event) }
         if waitingKeyActs(key, isRepeat: event.isARepeat), !dIsDown() { _ = onKey(key) }
         return true
     }
-    public override func keyUp(with event: NSEvent) {
+    override func keyUp(with event: NSEvent) {
         if Self.returnCodes.contains(event.keyCode) { onRelease() }
         super.keyUp(with: event)
     }
-    public override func flagsChanged(with event: NSEvent) {
+    override func flagsChanged(with event: NSEvent) {
         if !event.modifierFlags.contains(.command) { onRelease() }
         super.flagsChanged(with: event)
     }
@@ -208,11 +208,11 @@ public final class WaitingKeyView: NSView {
 }
 
 /// The key codes the list reads, for the checks (the same table the catcher uses); `chars` is the key's character without modifiers.
-public func waitingKey(forKeyCode code: UInt16, flags: NSEvent.ModifierFlags = [], chars: String? = nil) -> WaitingKey? { WaitingKeyView.key(code, flags: flags, chars: chars) }
+func waitingKey(forKeyCode code: UInt16, flags: NSEvent.ModifierFlags = [], chars: String? = nil) -> WaitingKey? { WaitingKeyView.key(code, flags: flags, chars: chars) }
 
 /// Whether ⌘ and ↩ are both still down right now (the system's own state, read without an event): the held chord's clock asks it, since
 /// a key-up with ⌘ down is not always delivered. A check passes its own answer instead.
-public func waitingChordIsDown() -> Bool {
+func waitingChordIsDown() -> Bool {
     NSEvent.modifierFlags.contains(.command) && !waitingDIsDown()
         && (CGEventSource.keyState(.combinedSessionState, key: 36) || CGEventSource.keyState(.combinedSessionState, key: 76))
 }

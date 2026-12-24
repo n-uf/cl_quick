@@ -20,7 +20,7 @@ import ClaudeHooks
 import Combine
 import Foundation
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 private typealias Row = WaitingRowValue
 private typealias Q = WaitingQuestionValue

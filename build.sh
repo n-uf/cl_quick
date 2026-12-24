@@ -49,7 +49,7 @@ fi
 # unreleased cl_kit, cl_ui or agent-usage fails here, in any normal build, and never ships.
 "$here/scripts/vendor.sh" --check
 
-# New UI goes in Modules/quick_ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
+# All UI is in Modules/quick_ui/ and none in Sources/ (scripts/ui-guard.sh): fails the build here
 "$here/scripts/ui-guard.sh"
 # build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
 [ "$modules_clean" = 1 ] && rm -rf "$out"
@@ -65,7 +65,7 @@ echo "compiling the shared modules, cl_ui and the UI module…"
 build_modules "$out/modules" -O
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules")
 echo "compiling…"
-swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name" "$here"/Sources/*.swift "${link[@]}" \
+swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name" "$here"/Sources/*.swift "${link[@]}" \
   -Xlinker -dead_strip -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
 
 app="$out/$name.app"

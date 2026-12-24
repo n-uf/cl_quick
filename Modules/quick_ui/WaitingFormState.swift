@@ -15,31 +15,31 @@ public enum WaitingAnswer: Equatable {
 }
 
 /// What the person has done in one row's form.
-public struct WaitingForm: Equatable {
+struct WaitingForm: Equatable {
     /// Question → the options picked (ascending places).
-    public var chosen: [Int: [Int]] = [:]
+    var chosen: [Int: [Int]] = [:]
     /// Question → the text in its field (as typed, line breaks and all).
-    public var typed: [Int: String] = [:]
+    var typed: [Int: String] = [:]
     /// The questions whose answer is the typed text (typing in a field says so; a pick takes it back).
-    public var typedOn: Set<Int> = []
+    var typedOn: Set<Int> = []
     /// The question that is open (the others are one line each).
-    public var current = 0
+    var current = 0
     /// The question whose typed field has the keyboard (nil: the list has it).
-    public var focus: Int?
+    var focus: Int?
     /// Counts up each time the keyboard is asked to go to the field of `focus`.
-    public var focusTick = 0
-    public init() {}
+    var focusTick = 0
+    init() {}
 }
 
 /// The most an answer may be, in bytes: the session's helper takes no more (cl_kit's `Waiting.Ask.maxAnswerBytes`, which the panel's
 /// checks hold this to).
-public let waitingMaxAnswerBytes = 2000
+let waitingMaxAnswerBytes = 2000
 
 /// A typed text as it would go to the session, or nil when it can't go: line breaks and tabs become spaces (an answer is one line) and
 /// the spaces at its ends are dropped; what is left must not be empty, only white space or only invisible format characters, must hold
 /// no other control character and no byte order mark, and must be at most `waitingMaxAnswerBytes` bytes. The same rule as the kit's
 /// `Waiting.Ask.validAnswer`, which the app applies again before anything is written.
-public func waitingTypedAnswer(_ text: String) -> String? {
+func waitingTypedAnswer(_ text: String) -> String? {
     guard case .ok(let t) = waitingTypedCheck(text) else { return nil }
     return t
 }
@@ -75,7 +75,7 @@ func waitingTypedCheck(_ text: String) -> WaitingTyped {
 }
 
 /// Why a typed text can't go, in plain words; nil when it can, or when it is only blank.
-public func waitingTypedProblem(_ text: String) -> String? {
+func waitingTypedProblem(_ text: String) -> String? {
     switch waitingTypedCheck(text) {
     case .tooLong: return "Too long: at most \(waitingMaxAnswerBytes) bytes"
     case .badCharacter: return "It has a character that can't be sent"
@@ -84,12 +84,12 @@ public func waitingTypedProblem(_ text: String) -> String? {
 }
 
 /// A typed text that a line break or a tab (or another line-ending character) was folded in.
-public func waitingTypedFolds(_ text: String) -> Bool { text.unicodeScalars.contains { waitingFolded.contains($0.value) } }
+func waitingTypedFolds(_ text: String) -> Bool { text.unicodeScalars.contains { waitingFolded.contains($0.value) } }
 
 /// A text made safe to draw, as the kit's `Display.escape` does for what a session wrote: every control, bidi, invisible or format
 /// character, odd space or unassigned character shown as its code in the form ⟦U+202E⟧, so it can't reorder or hide what is read. The panel's
 /// checks hold this to the kit's own.
-public func waitingEscaped(_ text: String) -> String {
+func waitingEscaped(_ text: String) -> String {
     var out = ""
     for u in text.unicodeScalars {
         if waitingHidden(u) { out += "⟦U+" + String(format: "%04X", u.value) + "⟧" } else { out.unicodeScalars.append(u) }
@@ -112,38 +112,38 @@ func waitingHidden(_ u: Unicode.Scalar) -> Bool {
 }
 
 /// What goes under the choices once every question has an answer.
-public enum WaitingFormWords {
-    public static let final = "it cannot be taken back."
-    public static let readFirst = "Answer every question first. Send works once each one has an answer."
+enum WaitingFormWords {
+    static let final = "it cannot be taken back."
+    static let readFirst = "Answer every question first. Send works once each one has an answer."
 }
 
 extension WaitingListState {
-    public func form(_ id: String) -> WaitingForm { forms[id] ?? WaitingForm() }
+    func form(_ id: String) -> WaitingForm { forms[id] ?? WaitingForm() }
 
     /// Tab is the list's only while the chosen row is the opened question the app can answer; anywhere else it goes on up the responder chain.
-    public func takesTab(_ all: [WaitingRowValue]) -> Bool {
+    func takesTab(_ all: [WaitingRowValue]) -> Bool {
         guard open, let s = selected, expanded == s, let row = filtered(all).first(where: { $0.id == s }) else { return false }
         return canSend(row)
     }
 
     /// The typed field of the chosen, opened row has the keyboard (the hint line then names the field's own keys).
-    public var fieldHasKeys: Bool { selected.map { $0 == expanded && form($0).focus != nil } ?? false }
+    var fieldHasKeys: Bool { selected.map { $0 == expanded && form($0).focus != nil } ?? false }
 
     /// A question row the app can answer (the keys and Send's click): terminal session, its request with a digest, not answered
     /// already, no note on it, and not clicked already.
-    public func canSend(_ row: WaitingRowValue) -> Bool {
+    func canSend(_ row: WaitingRowValue) -> Bool {
         row.kind == .question && !(row.questions ?? []).isEmpty && row.place == .terminal && row.note?.isEmpty != false
             && row.digest != nil && effectiveActions(row) == .ready
     }
 
     /// A question row that is only read here: its words (the form's, or the transcript's) can be copied. Not a row that was just answered.
-    public func canCopy(_ row: WaitingRowValue) -> Bool {
+    func canCopy(_ row: WaitingRowValue) -> Bool {
         row.kind == .question && !canSend(row) && row.actions != .answered && row.actions != .answeredInSession
             && row.actions != .sending && row.actions != .sent && waitingQuestionCopyText(row) != nil
     }
 
     /// The answer to question `q` as the form holds it, or nil when it has none yet (nothing picked, or a typed text that can't go).
-    public func answer(_ row: WaitingRowValue, question q: Int) -> WaitingAnswer? {
+    func answer(_ row: WaitingRowValue, question q: Int) -> WaitingAnswer? {
         Self.answer(row, question: q, in: form(row.id))
     }
 
@@ -155,18 +155,18 @@ extension WaitingListState {
     }
 
     /// The answers of every question, or nil while one has none.
-    public func answers(_ row: WaitingRowValue) -> [WaitingAnswer]? {
+    func answers(_ row: WaitingRowValue) -> [WaitingAnswer]? {
         guard let qs = row.questions, !qs.isEmpty else { return nil }
         let all = qs.indices.map { answer(row, question: $0) }
         return all.contains { $0 == nil } ? nil : all.compactMap { $0 }
     }
 
-    public func answeredCount(_ row: WaitingRowValue) -> Int {
+    func answeredCount(_ row: WaitingRowValue) -> Int {
         (row.questions ?? []).indices.filter { answer(row, question: $0) != nil }.count
     }
 
     /// An answer in the words the person reads: the picked labels joined with ", " in the order of the options, or the typed text.
-    public func answerWords(_ row: WaitingRowValue, question q: Int) -> String? {
+    func answerWords(_ row: WaitingRowValue, question q: Int) -> String? {
         guard let qs = row.questions, qs.indices.contains(q), let a = answer(row, question: q) else { return nil }
         switch a {
         case .chose(let at): return at.sorted().map { qs[q].options[$0].label }.joined(separator: ", ")
@@ -176,18 +176,18 @@ extension WaitingListState {
 
     /// Why a question's typed answer can't go, when it has words that can't (the first such question's): "Too long: at most 2000 bytes", "It
     /// has a character that can't be sent". nil: none has that problem.
-    public func typedProblem(_ row: WaitingRowValue) -> String? {
+    func typedProblem(_ row: WaitingRowValue) -> String? {
         let f = form(row.id)
         for q in (row.questions ?? []).indices where f.typedOn.contains(q) { if let p = waitingTypedProblem(f.typed[q] ?? "") { return p } }
         return nil
     }
 
     /// Send is lit: the row can be answered, is the opened one and every question has an answer.
-    public func sendEnabled(_ row: WaitingRowValue) -> Bool { expanded == row.id && canSend(row) && answers(row) != nil }
+    func sendEnabled(_ row: WaitingRowValue) -> Bool { expanded == row.id && canSend(row) && answers(row) != nil }
 
     /// The line under the choices. Every question answered: exactly what goes and that it is final. Otherwise how far the form is, or (one
     /// question, nothing answered) nil: the row's own line about the folder shows instead.
-    public func formLine(_ row: WaitingRowValue) -> String? {
+    func formLine(_ row: WaitingRowValue) -> String? {
         guard canSend(row), let qs = row.questions else { return nil }
         let n = qs.count, k = answeredCount(row)
         if let problem = typedProblem(row) { return problem }
@@ -208,7 +208,7 @@ extension WaitingListState {
 
     /// A pick (a click on an option, or its digit): a single question takes it as its answer, a several-answer question ticks or unticks it.
     /// It is the question's answer, not the typed text. After an answer to a single question the next one that has none opens.
-    public mutating func pick(_ row: WaitingRowValue, question q: Int, option o: Int) {
+    mutating func pick(_ row: WaitingRowValue, question q: Int, option o: Int) {
         guard canSend(row), let qs = row.questions, qs.indices.contains(q), qs[q].options.indices.contains(o) else { return }
         var f = form(row.id)
         if qs[q].multiple {
@@ -229,7 +229,7 @@ extension WaitingListState {
     }
 
     /// The text in a question's field changed. Words in it make it the question's answer (an empty or blank field gives the choice back).
-    public mutating func setTyped(_ row: WaitingRowValue, question q: Int, text: String) {
+    mutating func setTyped(_ row: WaitingRowValue, question q: Int, text: String) {
         guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
         var f = form(row.id)
         f.typed[q] = text
@@ -240,7 +240,7 @@ extension WaitingListState {
     }
 
     /// A question's field took the keyboard, or lost it.
-    public mutating func fieldFocus(_ row: WaitingRowValue, question q: Int, has: Bool) {
+    mutating func fieldFocus(_ row: WaitingRowValue, question q: Int, has: Bool) {
         guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
         var f = form(row.id)
         if has { f.focus = q; f.current = q } else if f.focus == q { f.focus = nil } else { return }
@@ -248,7 +248,7 @@ extension WaitingListState {
     }
 
     /// The question to open (a click on its line).
-    public mutating func openQuestion(_ row: WaitingRowValue, question q: Int) {
+    mutating func openQuestion(_ row: WaitingRowValue, question q: Int) {
         guard canSend(row), let qs = row.questions, qs.indices.contains(q) else { return }
         var f = form(row.id)
         f.current = q
@@ -266,7 +266,7 @@ extension WaitingListState {
     }
 
     /// The keyboard goes back from the field to the list (Esc in the field).
-    public mutating func leaveField(_ row: WaitingRowValue) {
+    mutating func leaveField(_ row: WaitingRowValue) {
         var f = form(row.id)
         guard f.focus != nil else { return }
         f.focus = nil
@@ -276,7 +276,7 @@ extension WaitingListState {
     /// Send, by key or click: the row says Sending… at once (a second press is for nothing) and the effect carries the row's id, the digest
     /// it was drawn with and the answers. Nothing goes unless the row is the opened one, can be answered and every question has an answer.
     /// By key the ring moves on to the next row on screen, as it does after an Allow.
-    public mutating func sendAnswer(_ id: String, _ all: [WaitingRowValue], moveRing: Bool) -> WaitingEffect? {
+    mutating func sendAnswer(_ id: String, _ all: [WaitingRowValue], moveRing: Bool) -> WaitingEffect? {
         see(all)
         guard open, expanded == id, let row = filtered(all).first(where: { $0.id == id }), canSend(row), let digest = row.digest,
               let given = answers(row) else { return nil }

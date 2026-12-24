@@ -5,12 +5,12 @@
 import SwiftUI
 
 /// The tag on the chat's header while the chat runs on the profile's API key.
-public struct QCKeyTag: View {
+struct QCKeyTag: View {
     let text: String
 
-    public init(text: String = "API key") { self.text = text }
+    init(text: String = "API key") { self.text = text }
 
-    public var body: some View {
+    var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
             .foregroundColor(QCColor.inlineCode)
@@ -24,12 +24,12 @@ public struct QCKeyTag: View {
 
 /// A quiet line in the chat about the key: a small dot and plain words, in a faint box. It says what happened once and is not a
 /// problem (the stop for a full limit is the other thing).
-public struct QCKeyNote: View {
+struct QCKeyNote: View {
     let text: String
 
-    public init(text: String) { self.text = text }
+    init(text: String) { self.text = text }
 
-    public var body: some View {
+    var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Circle().fill(QCColor.accent).frame(width: 7, height: 7).padding(.top, 5)
             Text(text).font(.system(size: 12.5)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)

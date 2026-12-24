@@ -6,26 +6,26 @@
 import AppKit
 import SwiftUI
 
-/// The field's text view: the keys that are not text. Public only so the checks can drive it offscreen with events they build themselves.
-public final class WaitingAnswerTextView: NSTextView {
+/// The field's text view: the keys that are not text. The checks drive it offscreen with events they build themselves.
+final class WaitingAnswerTextView: NSTextView {
     /// ⌘↩ (exactly ⌘): send the answers.
-    public var onSend: () -> Void = {}
+    var onSend: () -> Void = {}
     /// Esc: the keyboard goes back to the list.
-    public var onLeave: () -> Void = {}
+    var onLeave: () -> Void = {}
     /// Tab: leave for the next question.
-    public var onTab: () -> Void = {}
+    var onTab: () -> Void = {}
     /// The text changed (by the person).
-    public var onChange: (String) -> Void = { _ in }
+    var onChange: (String) -> Void = { _ in }
     /// The field took the keyboard or lost it.
-    public var onFocus: (Bool) -> Void = { _ in }
+    var onFocus: (Bool) -> Void = { _ in }
 
-    public override func becomeFirstResponder() -> Bool { let ok = super.becomeFirstResponder(); if ok { onFocus(true) }; return ok }
-    public override func resignFirstResponder() -> Bool { let ok = super.resignFirstResponder(); if ok { onFocus(false) }; return ok }
-    public override func didChangeText() { super.didChangeText(); onChange(string) }
+    override func becomeFirstResponder() -> Bool { let ok = super.becomeFirstResponder(); if ok { onFocus(true) }; return ok }
+    override func resignFirstResponder() -> Bool { let ok = super.resignFirstResponder(); if ok { onFocus(false) }; return ok }
+    override func didChangeText() { super.didChangeText(); onChange(string) }
 
     /// ⌘↩ is a key equivalent: AppKit offers it to every view first, so the field takes it here, and only while it is the first responder.
     /// A held key does not send twice.
-    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard event.type == .keyDown, window?.firstResponder === self, mods == [.command], event.keyCode == 36 || event.keyCode == 76 else {
             return super.performKeyEquivalent(with: event)
@@ -34,17 +34,17 @@ public final class WaitingAnswerTextView: NSTextView {
         return true
     }
     /// Esc leaves the field (not while an input method is composing: its Esc is its own), by the key itself and by the command it makes.
-    public override func keyDown(with event: NSEvent) {
+    override func keyDown(with event: NSEvent) {
         if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !hasMarkedText() {
             if !event.isARepeat { onLeave() }
             return
         }
         super.keyDown(with: event)
     }
-    public override func cancelOperation(_ sender: Any?) { if hasMarkedText() { super.cancelOperation(sender) } else { onLeave() } }
+    override func cancelOperation(_ sender: Any?) { if hasMarkedText() { super.cancelOperation(sender) } else { onLeave() } }
     /// Tab is not text here: it moves on.
-    public override func insertTab(_ sender: Any?) { onTab() }
-    public override func insertBacktab(_ sender: Any?) {}
+    override func insertTab(_ sender: Any?) { onTab() }
+    override func insertBacktab(_ sender: Any?) {}
 }
 
 /// The field in the form: text in, changes out. `wantsFocus` asks the keyboard for it (once per `focusTick`).

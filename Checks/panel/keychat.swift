@@ -9,7 +9,7 @@
 import AppKit
 import Foundation
 import ProfileCore
-import quick_ui
+@testable import quick_ui
 import SwiftUI
 
 @MainActor func apiKeyChatChecks() {

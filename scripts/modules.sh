@@ -108,6 +108,11 @@ build_address_privacy() { kit_build_privacy "$@"; }
 # and the speech module, cl_quick's own too (Modules/cl_speech/, not vendored): the voice engines, listen (speech to
 # text) and speak (text to speech), with no UI and no app state (its import rule is scripts/module-lint.sh speech). It imports
 # only Apple's frameworks, so it depends on no other stamp; the UI module and the app import it.
+#
+# ship_flags: how the program that ships compiles the app and its UI module (build.sh, scripts/build-render.sh, Checks/markdown.sh):
+# optimised for size and each as a whole, which keeps it well under its ceiling (scripts/check-binary.sh); Checks/markdown.sh's
+# times are the same as with -O. The other modules stay -O and file by file: a library in one piece is linked in whole.
+ship_flags=(-Osize -wmo)
 speech_module_name="cl_speech"
 speech_module_dir="Modules/$speech_module_name"
 . "$repo/scripts/ui-module.sh"
@@ -191,7 +196,11 @@ build_modules() {
   # cl_speech, the voice engines: Apple's frameworks only (its own import lint), so no other stamp; before the UI module, which
   # imports its plain value types
   MODULE_LINT=speech MODULE_DEPS="" build_module "$speech_module_name" "$speech_module_dir" "$out" "$@" || return 1
-  MODULE_DEPS="kit AddressPrivacy MenuRows cl_ui $speech_module_name" build_module "$ui_module_name" "$ui_module_dir" "$out" "$@"
+  # an optimised build (-O) compiles the UI module as the app itself is compiled (ship_flags); the suites' -Onone builds stay so
+  local ship=()
+  for d in "$@"; do [ "$d" != -O ] || ship=("${ship_flags[@]}"); done
+  MODULE_DEPS="kit AddressPrivacy MenuRows cl_ui $speech_module_name" \
+    build_module "$ui_module_name" "$ui_module_dir" "$out" "$@" ${ship[@]+"${ship[@]}"}
 }
 
 ui_module_link() { printf '%s\n' -I "$1" -L "$1" "-l$ui_module_name" -framework AppKit -framework SwiftUI; }

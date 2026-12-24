@@ -26,15 +26,15 @@ private struct QCControl: ViewModifier {
     }
 }
 
-public final class QCControlMarkView: NSView {
+final class QCControlMarkView: NSView {
     struct Mark: NSViewRepresentable {
         func makeNSView(context: Context) -> NSView { QCControlMarkView() }
         func updateNSView(_ view: NSView, context: Context) {}
     }
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 extension View {
     /// This view is a control: all of its frame takes the press, never the drag surface behind it.
-    public func qcControl() -> some View { modifier(QCControl()) }
+    func qcControl() -> some View { modifier(QCControl()) }
 }

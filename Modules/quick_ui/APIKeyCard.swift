@@ -65,27 +65,26 @@ public struct QCAPIKeyValue: Equatable {
 }
 
 /// The words of the card, apart from the key's own states.
-public enum QCAPIKeyWords {
-    public static func intro(profile: String, hasKey: Bool) -> String {
+enum QCAPIKeyWords {
+    static func intro(profile: String, hasKey: Bool) -> String {
         "Lets chats on \(profile) run on the API credit when the plan can't." + (hasKey ? "" : " Paste a key from the Console.")
     }
     /// The compact row's line, with no key.
-    public static let short = "Lets chats go on the API credit when the plan can't."
-    public static let kept = "The key is kept in cl_quick's own Keychain entry, never in a file."
-    public static let spentTitle = "Spent on this key through cl_quick"
-    public static let spentNote = "cl_quick can only add up what its own chats cost. Use of the same key elsewhere (other tools, the Console) isn't counted here, so the Console's figure can be higher."
+    static let short = "Lets chats go on the API credit when the plan can't."
+    static let kept = "The key is kept in cl_quick's own Keychain entry, never in a file."
+    static let spentTitle = "Spent on this key through cl_quick"
+    static let spentNote = "cl_quick can only add up what its own chats cost. Use of the same key elsewhere (other tools, the Console) isn't counted here, so the Console's figure can be higher."
 }
 
 /// Whether the card's paste field is open while there is no key: Add key opens it, Cancel closes it, a key that appears closes
 /// it for good (so after Remove the card is the compact row again), and a refused paste (a remark under it) keeps it open.
-public struct QCAPIKeyFieldState: Equatable {
-    public var opened = false
-    public init() {}
-    public mutating func keyChanged(hasKey: Bool) { if hasKey { opened = false } }
-    public func shows(_ value: QCAPIKeyValue) -> Bool { value.mask == nil && (opened || value.problem != nil || value.fieldOpen) }
+struct QCAPIKeyFieldState: Equatable {
+    var opened = false
+    mutating func keyChanged(hasKey: Bool) { if hasKey { opened = false } }
+    func shows(_ value: QCAPIKeyValue) -> Bool { value.mask == nil && (opened || value.problem != nil || value.fieldOpen) }
 }
 
-public struct QCAPIKeyCard: View {
+struct QCAPIKeyCard: View {
     let value: QCAPIKeyValue
     let add: (String) -> Void
     let remove: () -> Void
@@ -95,11 +94,11 @@ public struct QCAPIKeyCard: View {
     @State private var field = QCAPIKeyFieldState()
     @Environment(\.face) private var face
 
-    public init(value: QCAPIKeyValue, add: @escaping (String) -> Void, remove: @escaping () -> Void, setUse: @escaping (QCKeyUse) -> Void) {
+    init(value: QCAPIKeyValue, add: @escaping (String) -> Void, remove: @escaping () -> Void, setUse: @escaping (QCKeyUse) -> Void) {
         self.value = value; self.add = add; self.remove = remove; self.setUse = setUse
     }
 
-    public var body: some View {
+    var body: some View {
         Group {
             if let mask = value.mask {
                 SCard(title: "API key", line: QCAPIKeyWords.intro(profile: value.profile, hasKey: true)) { keyed(mask) }
