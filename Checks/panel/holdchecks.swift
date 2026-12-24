@@ -13,7 +13,7 @@ import AppKit
 import Carbon.HIToolbox
 import cl_speech
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 /// A scheduled job of the stand-in scheduler.
 final class HoldJob {

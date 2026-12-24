@@ -18,6 +18,6 @@ link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modu
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
 echo "compiling ${name}…"
-swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name" "${sources[@]}" "$repo"/Tools/render/*.swift "${link[@]}" \
+swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name" "${sources[@]}" "$repo"/Tools/render/*.swift "${link[@]}" \
   -Xlinker -dead_strip -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
 echo "built build/$name ($(stat -f%z "$out/$name") bytes), a tool of this repo: never shipped"

@@ -20,7 +20,7 @@ public enum QCMicEngine: Equatable {
 /// the glyph's lower-right corner in every state, and the resting button's tooltip and VoiceOver label say "Dictation
 /// (macOS)"; with SpeechTranscriber there is no mark and the words are the same as before. A control: a press never moves
 /// the window.
-public struct QCMicButton: View {
+struct QCMicButton: View {
     let state: QCMicState
     let engine: QCMicEngine
     let language: QCVoiceLanguageShown?
@@ -30,7 +30,7 @@ public struct QCMicButton: View {
 
     /// `language`: the language fixed in Settings ▸ General ▸ Speech (its two-letter code at the lower right, the tooltip in full); nil with
     /// Follow keyboard, when the mic is as it always was. `holdToTalk`: the switch in Settings ▸ General ▸ Speech is on, the resting tooltip says so.
-    public init(state: QCMicState, engine: QCMicEngine = .transcriber, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false,
+    init(state: QCMicState, engine: QCMicEngine = .transcriber, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false,
                 action: @escaping () -> Void) {
         self.state = state
         self.engine = engine
@@ -40,7 +40,7 @@ public struct QCMicButton: View {
     }
 
     /// The words of the tooltip and of VoiceOver's label for a state and engine.
-    public static func words(state: QCMicState, engine: QCMicEngine, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false)
+    static func words(state: QCMicState, engine: QCMicEngine, language: QCVoiceLanguageShown? = nil, holdToTalk: Bool = false)
         -> (help: String, label: String) {
         let hold = holdToTalk ? " · hold to talk" : ""
         switch state {
@@ -56,10 +56,10 @@ public struct QCMicButton: View {
     }
 
     /// The mark's size, and how far its edge is from the button's lower-right corner.
-    public static let markSize: CGFloat = 4
-    public static let markInset = CGSize(width: 6, height: 5)
+    static let markSize: CGFloat = 4
+    static let markInset = CGSize(width: 6, height: 5)
 
-    public var body: some View {
+    var body: some View {
         let on = state == .on, starting = state == .starting
         let words = Self.words(state: state, engine: engine, language: language, holdToTalk: holdToTalk)
         Button(action: action) {

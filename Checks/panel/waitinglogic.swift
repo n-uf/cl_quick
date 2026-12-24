@@ -14,7 +14,7 @@ import ClaudeAuth
 @testable import ClaudeHooks          // (a listener's looks made here: Waiting.Ask.Update, Ended)
 import Combine
 import Foundation
-import quick_ui
+@testable import quick_ui
 
 func waitingLogicChecks() {
     let fm = FileManager.default

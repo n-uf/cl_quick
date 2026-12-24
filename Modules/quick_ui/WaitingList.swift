@@ -9,7 +9,7 @@
 import AppKit
 import SwiftUI
 
-public struct WaitingSectionView: View {
+struct WaitingSectionView: View {
     let strip: WaitingStripValue
     let rows: [WaitingRowValue]
     let onOpen: (String) -> Void
@@ -50,7 +50,7 @@ public struct WaitingSectionView: View {
     @Environment(\.qcRendering) private var rendering
 
     /// `state` is the list's starting state (closed, nothing chosen); a picture starts from any.
-    public init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
+    init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
                 onOpen: @escaping (String) -> Void, onAllow: @escaping (String, String?) -> Void, onDeny: @escaping (String, String?) -> Void,
                 onAsk: @escaping (String) -> Void, onToggle: @escaping (String) -> Void, onShowAll: @escaping () -> Void,
                 onClose: @escaping () -> Void = {}, notice: String? = nil, listHeight: CGFloat? = nil,
@@ -71,7 +71,7 @@ public struct WaitingSectionView: View {
     /// The open list fills the room it is given (the chat's whole answers' zone) unless the host fixed its height.
     private var fills: Bool { state.open && !rows.isEmpty && listHeight == nil && !rendering }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let text = waitingStripText(strip) {
                 VStack(spacing: 0) {

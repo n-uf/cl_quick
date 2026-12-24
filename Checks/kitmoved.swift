@@ -5,7 +5,7 @@
 //   - AccountKey (D1 and D2) and the running claude's trail, "risk" (v26.11.9 Checks/auth/main.swift, 4b),
 //   - the AddressKeyLabel's walk (v26.11.9 Checks/addressprivacy/main.swift).
 // Sample data only: example.com addresses, zero-pattern ids, stand-in files and programs under QC_WORK; no real claude, no
-// Keychain. Changed from the originals: the checks run in cl_quick's module (no @testable).
+// Keychain. Changed from the originals: the checks run in cl_quick's module (@testable only for quick_ui's label).
 
 import AddressPrivacy
 import AppKit
@@ -14,7 +14,7 @@ import Foundation
 import ProfileCore
 import Runs
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 func kitMovedChecks() {
     func ck(_ name: String, _ ok: Bool, _ got: @autoclosure () -> Any = "") { check("moved: " + name, ok, got()) }

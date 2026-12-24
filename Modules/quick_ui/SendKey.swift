@@ -2,23 +2,23 @@
 
 import SwiftUI
 
-public enum QCSendKeyWords {
+enum QCSendKeyWords {
     /// What the Send key says while ⌘D is held to talk: letting go will send.
-    public static let releasing = "Release to send"
+    static let releasing = "Release to send"
 }
 
 /// The face of the Send key. At rest the arrow, in Send's size (dimmed with nothing to send); while a key is held to talk a light
 /// key that says Release to send, so the person sees that letting go will fire it.
-public struct QCSendKey: View {
+struct QCSendKey: View {
     let empty: Bool
     let releasing: Bool
 
-    public init(empty: Bool, releasing: Bool) {
+    init(empty: Bool, releasing: Bool) {
         self.empty = empty
         self.releasing = releasing
     }
 
-    public var body: some View {
+    var body: some View {
         if releasing {
             Text(QCSendKeyWords.releasing).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 .foregroundColor(QCColor.bubble)
@@ -38,7 +38,7 @@ public struct QCSendKey: View {
 
 extension View {
     /// A lit hairline round the field box while a key is held to talk (it takes no press).
-    public func qcHoldLit(_ on: Bool, corner: CGFloat) -> some View {
+    func qcHoldLit(_ on: Bool, corner: CGFloat) -> some View {
         overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(QCColor.accent.opacity(on ? 0.75 : 0), lineWidth: 1)
             .allowsHitTesting(false))
     }

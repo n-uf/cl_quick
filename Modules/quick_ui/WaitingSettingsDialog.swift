@@ -22,29 +22,29 @@ public struct WaitingAllowValue: Equatable {
 }
 
 /// The colours of the surface the box sits on (the settings window's, not the chat's).
-public struct WaitingSettingsInk: Equatable {
-    public var text: Color
-    public var muted: Color
-    public var line: Color
-    public var caution: Color
-    public init(text: Color = QCColor.text, muted: Color = QCColor.muted, line: Color = QCColor.line, caution: Color = QCColor.accent) {
+struct WaitingSettingsInk: Equatable {
+    var text: Color
+    var muted: Color
+    var line: Color
+    var caution: Color
+    init(text: Color = QCColor.text, muted: Color = QCColor.muted, line: Color = QCColor.line, caution: Color = QCColor.accent) {
         self.text = text; self.muted = muted; self.line = line; self.caution = caution
     }
 }
 
 /// The one-time Allow under the "Waiting on you" row: what cl_quick adds, in plain words, with Details collapsed and the two keys
 /// (the app's own, as the window draws its keys: Cancel and Allow) in the slot. Nothing is added before Allow.
-public struct WaitingAllowDialog<Keys: View>: View {
+struct WaitingAllowDialog<Keys: View>: View {
     let value: WaitingAllowValue
     let ink: WaitingSettingsInk
     let keys: Keys
     @State private var detailsOpen = false
 
-    public init(value: WaitingAllowValue, ink: WaitingSettingsInk = WaitingSettingsInk(), @ViewBuilder keys: () -> Keys) {
+    init(value: WaitingAllowValue, ink: WaitingSettingsInk = WaitingSettingsInk(), @ViewBuilder keys: () -> Keys) {
         self.value = value; self.ink = ink; self.keys = keys()
     }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(value.title).font(.system(size: 12.5, weight: .semibold)).foregroundColor(ink.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -82,13 +82,13 @@ public struct WaitingAllowDialog<Keys: View>: View {
 }
 
 /// Why the switch didn't change, under the row: one muted line in the caution colour.
-public struct WaitingSettingsNote: View {
+struct WaitingSettingsNote: View {
     let text: String
     let ink: WaitingSettingsInk
 
-    public init(text: String, ink: WaitingSettingsInk = WaitingSettingsInk()) { self.text = text; self.ink = ink }
+    init(text: String, ink: WaitingSettingsInk = WaitingSettingsInk()) { self.text = text; self.ink = ink }
 
-    public var body: some View {
+    var body: some View {
         Text(text).font(.system(size: 11)).foregroundColor(ink.caution)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 6)
