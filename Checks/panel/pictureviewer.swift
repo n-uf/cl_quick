@@ -1,5 +1,5 @@
-// The image viewer's checks (Sources/ImageViewer.swift, ImageOverlay.swift, ImageEdit.swift): the zoom steps and the fit, where
-// the picture, the ✕ and the toolbar's pills lie (and how far the bar grows), the pointer in every region of the lightbox,
+// The image viewer's checks (Sources/ImageViewer.swift and ImageEdit.swift, quick_ui's ImageOverlay.swift and ViewerLayout.swift): the
+// zoom steps and the fit, where the picture, the ✕ and the toolbar's pills lie (and how far the bar grows), the pointer in every region of the lightbox,
 // the pen's marks (pen, highlighter, box, arrow) flattened into the picture, the
 // attachment replaced in its place, a sent picture with no pencil, the pen's settings, and the keys. The lightbox is a view
 // inside the check panel (which is never on a screen and never key): no window of its own, no posted event (the mouse is
@@ -10,7 +10,7 @@
 import AppKit
 import ImageIO
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 func imageViewerChecks() {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -2208,7 +2208,7 @@ func imageViewerChecks() {
     v.togglePencil()
     v.strokes = [QCStroke(points: [CGPoint(x: 10, y: 30), CGPoint(x: 80, y: 30)])]
     check("viewer (apply): with the marks not yet saved Apply is shown and the ✕ is out; the picture is as it was", v.overlay.map { !$0.applyKey.isHidden && $0.closeKey.isHidden } == true && m.images[2] === c && !near(pixel(c, 45, 30), clay))
-    QCViewerApply(viewer: v).press()
+    v.overlay?.applyKey.rootView.press()
     spinUntil(10) { m.images[2] !== c }
     spin(0.3)
     check("viewer (apply): a press on Apply closes the viewer and the attachment holds the drawn picture (the same id, the line in it), nothing left of the marks",

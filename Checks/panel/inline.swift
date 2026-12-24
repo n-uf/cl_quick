@@ -8,6 +8,7 @@
 import AppKit
 import Network
 import WebKit
+import quick_ui
 
 /// Asked of a loaded page (this one's, and the Preview window's in main.swift): the policy its head begins with (Sources/PagePolicy.swift).
 let policyScript = "(function () { var m = document.head && document.head.firstElementChild; return m && m.httpEquiv === 'Content-Security-Policy' ? m.content : 'none'; })()"

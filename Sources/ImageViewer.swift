@@ -1,5 +1,5 @@
 // ImageViewer: an attached picture, big. A press on a thumbnail (over the field, or above a sent message) opens a lightbox
-// in the chat panel (ImageOverlay.swift: a view inside QuickChatPanel, never a window of its own): the panel's own content
+// in the chat panel (quick_ui's QCViewerOverlay: a view inside QuickChatPanel, never a window of its own): the panel's own content
 // is hidden behind it, and the panel is one window with a clear top strip (QCViewerLayout) and the picture's surface under
 // it, edge to edge with rounded corners, the picture drawn from the bytes that are sent (up to 1568 px, already in memory),
 // never from a thumbnail. In the strip: the tools capsule (the ✕'s look), centred, and the ✕ at its right end. Esc, ⌘W or ✕
@@ -17,7 +17,8 @@
 // no defaults, no log of them.
 
 import AppKit
-import SwiftUI
+import Combine
+import quick_ui
 
 /// What became of a picture drawn on, handed to its attachment's place: put in it, the attachment is gone (sent, removed, a
 /// new chat), or there is no room for it in the chat (or it could not be made): the old one stays.
@@ -57,22 +58,24 @@ final class QCImageViewer: NSObject, ObservableObject {
     /// The card with the colours and thicknesses is out over the picture.
     @Published private(set) var settingsOpen = false
 
-    /// Whether a key of the capsule can be pressed now (it greys the others, and the pointer is the arrow on them).
-    /// The percent is a value, not a key (the arrow; a press on it does nothing), and the divider is none.
-    func enabled(_ item: QCViewerBar.Item) -> Bool {
-        switch item {
-        case .zoomOut: return percent > QCZoom.least + 0.5
-        case .zoomIn: return percent < QCZoom.most - 0.5
-        case .fit: return !fitting
-        case .percent: return false
-        case .pencil, .colour: return true
-        case .tool: return editable && pencil
-        case .undo: return canUndo
-        case .reset: return canReset
-        case .divider, .copyDivider: return false
-        case .copy: return current != nil
-        }
+    /// What the lightbox shows now.
+    private var shown: QCViewerValue {
+        QCViewerValue(percent: percent, fitting: fitting, editable: editable, pencil: pencil, pen: pen, settingsOpen: settingsOpen, marks: hasUnsavedMarks,
+                      canUndo: canUndo, canReset: canReset, canCopy: current != nil, copied: copied, backing: backing)
     }
+    /// What its keys and gestures do here.
+    private var actions: QCViewerActions {
+        QCViewerActions(close: { [unowned self] in close() }, cancel: { [unowned self] in cancel() },
+                        zoomOut: { [unowned self] in zoomOut() }, zoomIn: { [unowned self] in zoomIn() }, fit: { [unowned self] in fit() },
+                        copy: { [unowned self] in copyPicture() }, togglePencil: { [unowned self] in togglePencil() },
+                        toggleSettings: { [unowned self] in toggleSettings() }, closeSettings: { [unowned self] in closeSettings() },
+                        setPen: { [unowned self] in pen = $0 }, undo: { [unowned self] in undo() }, reset: { [unowned self] in resetAll() },
+                        pinch: { [unowned self] in pinch($0) }, moved: { QuickChat.shared.lightboxMoved() },
+                        screen: { QuickChat.shared.lightboxVisible }, backingChanged: { [unowned self] in backingChanged() })
+    }
+
+    /// Whether a key of the capsule can be pressed now.
+    func enabled(_ item: QCViewerBar.Item) -> Bool { shown.enabled(item) }
 
     // MARK: copy
 
@@ -128,14 +131,10 @@ final class QCImageViewer: NSObject, ObservableObject {
     private func sizePanel() { QuickChat.shared.lightbox(true, ask: ask) }
 
     /// The lightbox, while one is up (in the chat panel's lightbox slot, over its content).
-    private(set) var overlay: QCViewerOverlay?
+    private(set) var overlay: QCViewerOverlay? { didSet { QCViewerOverlay.up = overlay } }
     var isOpen: Bool { overlay != nil }
-    /// Whether the lightbox is up over this view (in its window, and the view is no part of it): the view's own pointer
-    /// (the field's I-beam, a hidden button's hand, a drag surface's open hand) is not shown then; the lightbox's is.
-    func covers(_ view: NSView) -> Bool {
-        guard let o = overlay, let w = view.window, o.window === w else { return false }
-        return view !== o && !view.isDescendant(of: o)
-    }
+    /// Whether the lightbox is up over this view (QCViewerOverlay.covers).
+    func covers(_ view: NSView) -> Bool { QCViewerOverlay.covers(view) }
     private(set) var current: QCImage?
     /// Takes the picture drawn on (nil: its strokes couldn't be flattened) in place of the attachment, and says whether it
     /// did (QuickChatModel.receiveDrawing).
@@ -512,7 +511,9 @@ final class QCImageViewer: NSObject, ObservableObject {
         QCLightboxState.shared.up = true              // the chat's own content is hidden under it (the strip and the corners are clear)
         QuickChat.shared.flushContent()               // …before the panel is sized, so the chat is never drawn stretched for a frame
         sizePanel()                                 // the panel follows the picture (its frame is given back when it closes)
-        let o = QCViewerOverlay(viewer: self, frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
+        let live = QCLive { [unowned self] in shown }.follow(self)
+        let o = QCViewerOverlay(live: live, actions: actions,
+                                frame: slot?.bounds ?? NSRect(x: 0, y: 0, width: QuickChatRoot.width, height: QuickChatRoot.windowHeight))
         o.canvas.onChange = { [weak self] in self?.strokeCount = self?.canvas?.strokes.count ?? 0 }
         slot?.addSubview(o)
         o.takeKeyboard()
@@ -521,4 +522,16 @@ final class QCImageViewer: NSObject, ObservableObject {
     }
 }
 
+extension QCViewerOverlay {
+    /// The chat panel the lightbox lies in (the one on screen, else the one there is).
+    static func panel() -> QuickChatPanel? {
+        let panels = NSApp.windows.compactMap { $0 as? QuickChatPanel }
+        return panels.first { $0.isVisible } ?? panels.first
+    }
+}
+
+extension QCCanvasView {
+    /// The picture drawn from the bytes that are sent.
+    func load(_ image: QCImage) { load(QCImageEdit.decode(image), pixels: image.pixels) }
+}
 

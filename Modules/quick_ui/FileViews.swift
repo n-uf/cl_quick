@@ -1,15 +1,24 @@
-// FileViews: an attached file's card over the field next to the pictures' cards (the same size and corners, so a row of
-// pictures and files is one height whatever it holds), and its small chip in a sent message in the chat (44 pt high).
+// The UI module (Modules/quick_ui): an attached file's card over the field next to the pictures' cards (the same size and corners, so a
+// row of pictures and files is one height whatever it holds), and its small chip in a sent message in the chat (44 pt high).
 
-import AppKit
 import SwiftUI
-import quick_ui
+
+/// What a file's card and chip say.
+public struct QCFileValue: Equatable {
+    /// The file's name, as Finder has it.
+    public var name: String
+    /// Its page count or size.
+    public var detail: String
+    /// The SF Symbol of its kind.
+    public var symbol: String
+    public init(name: String, detail: String, symbol: String) { self.name = name; self.detail = detail; self.symbol = symbol }
+}
 
 /// One file: its symbol, its name (cut in the middle when long, so the extension stays) and under it its page count or
 /// size. `card`: a square card of a picture's size over the field (symbol on top, the name on up to two lines, the
 /// detail at the foot); otherwise a chip, narrower when the name is short, several sharing the row down to `minWidth`.
 struct QCFileChip: View {
-    let file: QCFile
+    let file: QCFileValue
     var card = false
     static let minWidth: CGFloat = 84
     static let maxWidth: CGFloat = 200

@@ -6,37 +6,17 @@
 #   type <file> <TypeName>      a SwiftUI View, ViewModifier, *Style, Layout, Shape or NSViewRepresentable, an AppKit view/panel/window
 #                               or a CALayer, or a subclass of one of the types listed here (the same name twice in a file: Name#2)
 #   file <file>                 a file that imports SwiftUI
-file Sources/AddressKeyLabel.swift
-file Sources/AddressViews.swift
-file Sources/Anchors.swift
 file Sources/Chat.swift
-file Sources/ChatFind.swift
-file Sources/ChatQueue.swift
 file Sources/ChatQuick.swift
 file Sources/ChatScroll.swift
 file Sources/ChatViews.swift
-file Sources/DragSurface.swift
-file Sources/FileViews.swift
 file Sources/HTMLPreview.swift
-file Sources/ImageOverlay.swift
-file Sources/ImageViewer.swift
-file Sources/ImageViews.swift
 file Sources/InlinePage.swift
 file Sources/InstructionsBox.swift
 file Sources/Level.swift
 file Sources/SettingsWindow.swift
-file Sources/TableView.swift
-type Sources/AddressKeyLabel.swift AddressKeyLabel
-type Sources/AddressViews.swift QCFlow
-type Sources/AddressViews.swift QCSentence
-type Sources/Anchors.swift QCChipCell
 type Sources/Chat.swift QuickChatHostingView
 type Sources/Chat.swift QuickChatPanel
-type Sources/ChatFind.swift Marker
-type Sources/ChatFind.swift QCFindAnchor
-type Sources/ChatFind.swift QCFindBar
-type Sources/ChatFind.swift QCFindField
-type Sources/ChatQueue.swift QCQueuedView
 type Sources/ChatQuick.swift QCQuickBar
 type Sources/ChatQuick.swift QCQuickPart
 type Sources/ChatScroll.swift Anchor
@@ -81,34 +61,7 @@ type Sources/ChatViews.swift QCThought
 type Sources/ChatViews.swift QCTurnView
 type Sources/ChatViews.swift QCWindow
 type Sources/ChatViews.swift QuickChatRoot
-type Sources/DragSurface.swift QCCursorArea
-type Sources/DragSurface.swift QCCursorView
-type Sources/DragSurface.swift QCDragSurface
-type Sources/DragSurface.swift QCDragView
-type Sources/DragSurface.swift QCDraggable
-type Sources/DragSurface.swift QCPointingHand
-type Sources/FileViews.swift QCFileChip
 type Sources/HTMLPreview.swift QCPreviewButton
-type Sources/ImageOverlay.swift QCCanvasView
-type Sources/ImageOverlay.swift QCLightboxSlot
-type Sources/ImageOverlay.swift QCLightboxSlotView
-type Sources/ImageOverlay.swift QCPenCard
-type Sources/ImageOverlay.swift QCPenDot
-type Sources/ImageOverlay.swift QCViewerApply
-type Sources/ImageOverlay.swift QCViewerCancel
-type Sources/ImageOverlay.swift QCViewerCapsule
-type Sources/ImageOverlay.swift QCViewerClose
-type Sources/ImageOverlay.swift QCViewerHost
-type Sources/ImageOverlay.swift QCViewerKey
-type Sources/ImageOverlay.swift QCViewerOverlay
-type Sources/ImageViews.swift Probe
-type Sources/ImageViews.swift QCAttachCard
-type Sources/ImageViews.swift QCAttachRow
-type Sources/ImageViews.swift QCCardHover
-type Sources/ImageViews.swift QCImageTile
-type Sources/ImageViews.swift QCRemoveImageButton
-type Sources/ImageViews.swift QCSentAttachments
-type Sources/ImageViews.swift QCWindowProbe
 type Sources/InlinePage.swift QCBottomRounded
 type Sources/InlinePage.swift QCCodePageSwitch
 type Sources/InlinePage.swift QCInlinePage
@@ -144,5 +97,3 @@ type Sources/SettingsWindow.swift SignedOutBox
 type Sources/SettingsWindow.swift StandbyRow
 type Sources/SettingsWindow.swift SwitchNotice
 type Sources/SettingsWindow.swift WrapLayout
-type Sources/TableView.swift QCTableLayout
-type Sources/TableView.swift QCTableView

@@ -5,6 +5,7 @@
 //   (called from Checks/panel/main.swift)
 
 import AppKit
+import quick_ui
 
 func sendQueueChecks() {
     let before = passed, failedBefore = failed

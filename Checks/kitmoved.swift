@@ -1,5 +1,5 @@
 // The checks of what cl_kit 26.11.10 handed to cl_quick, copied from cl_kit v26.11.9's suites (Checks/run.sh builds this file
-// with the app's Engine, Accounts and the moved Sources; Checks/main.swift calls kitMovedChecks()):
+// with the app's Engine, Accounts and the moved Sources, and quick_ui for the label; Checks/main.swift calls kitMovedChecks()):
 //   - the claude finder and its programs' environment and output (v26.11.9 Checks/runs/main.swift, 4e and 4f's last two checks),
 //   - get_usage's reading (ClaudeLimits; the same file, 4g), and the short ask that brings it (ShortAsk, once the kit's ClaudeAsk),
 //   - AccountKey (D1 and D2) and the running claude's trail, "risk" (v26.11.9 Checks/auth/main.swift, 4b),
@@ -14,6 +14,7 @@ import Foundation
 import ProfileCore
 import Runs
 import SwiftUI
+import quick_ui
 
 func kitMovedChecks() {
     func ck(_ name: String, _ ok: Bool, _ got: @autoclosure () -> Any = "") { check("moved: " + name, ok, got()) }
@@ -360,7 +361,7 @@ func kitMovedChecks() {
         }
         if #available(macOS 14, *) {
             MainActor.assumeIsolated { AddressPrivacy.shared.apply(blur: true) }
-            let key = walk(AddressKeyLabel(title: "Try again as ", address: one))
+            let key = walk(MainActor.assumeIsolated { AddressKeyLabel(title: "Try again as ", address: one, privacy: .shared) })
             // SwiftUI builds its accessibility tree only for an assistive client (VoiceOver); a headless check has none, so the
             // walk of a SwiftUI view finds nothing here. When the tree IS exposed the walk is asserted; otherwise what the view
             // declares (the label string it attaches, which the walk would read) is.
