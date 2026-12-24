@@ -28,7 +28,7 @@ done
 # what the binary is made of, as one hash: a prebuilt one is only run on the sources it was built from. The vendored copies count by
 # their pins; a folder that CL_UI_LOCAL or AGENT_USAGE_LOCAL names has none and may be edited meanwhile, so its files count
 inputs() {
-  { cat "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/Vendor/[A-Z]*_[A-Z]* "$here"/*.swift "$here"/panel/*.swift "$here/silence/silence.c" "$here/panel.sh"
+  { cat "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo/Vendor/AGENT_USAGE" "$repo/Vendor/CL_KIT" "$repo/Vendor/CL_UI" "$here"/*.swift "$here"/panel/*.swift "$here/silence/silence.c" "$here/panel.sh"
     echo "${CL_UI_LOCAL:-} ${AGENT_USAGE_LOCAL:-}"
     [ -z "${CL_UI_LOCAL:-}" ] || shasum -a 256 "$ui_root/scripts/modules.sh" "$ui_root"/Sources/*.swift
     [ -z "${AGENT_USAGE_LOCAL:-}" ] || shasum -a 256 "$usage_dir"/{libagent_usage.a,agent_usage.h,module.modulemap}
