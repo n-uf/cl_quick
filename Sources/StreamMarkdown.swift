@@ -191,7 +191,11 @@ struct StreamPace {
 
     /// How long from `now` (seconds of a clock that only goes on) the next drawing is to wait.
     func delay(_ now: TimeInterval) -> TimeInterval { max(0, max(began + Self.interval, ended + min(ended - began, Self.longestRest)) - now) }
-    /// The pieces were put in the chat; `settled`: all that this changed is laid out and on its way to the screen.
+    /// The pieces were put in the chat; `settled`: all that this changed is laid out and on its way to the screen. (Nothing drawn since the
+    /// pace began anew, nothing to settle: a drawing of the answer before it, told late, never holds the next one's first words back.)
     mutating func drew(_ now: TimeInterval) { began = now; ended = now }
-    mutating func settled(_ now: TimeInterval) { ended = max(began, now) }
+    mutating func settled(_ now: TimeInterval) {
+        guard began >= 0 else { return }
+        ended = max(began, now)
+    }
 }
