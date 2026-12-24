@@ -1,5 +1,5 @@
-// QCOldNumbers: when the numbers were read, said as cl_audit says it (its StatusRecord.swift, OldNumbers): the muted
-// "Updated 14:02 · 12 min ago" while they are recent, and once they are old (more than 15 minutes: QuickChatLevel.ages) the
+// The UI module (Modules/quick_ui): when the numbers were read, said as cl_audit says it (its StatusRecord.swift, OldNumbers): the muted
+// "Updated 14:02 · 12 min ago" while they are recent, and once they are old (more than 15 minutes: the app's QuickChatLevel.ages) the
 // amber "43 min old" in the header, "Numbers from 14:02 · the last read failed" under the bars and the menu bar icon's "43m".
 // Words only (no view, no clock of its own: the time comes in as `now`), so the menu, the icon and their checks say them the same
 // way. cl_audit's words for why a read failed (busy, no internet, the next try) are left out: cl_quick names only what it
@@ -10,8 +10,8 @@ import Foundation
 
 /// Why the last background read of a profile's numbers ended with no numbers, as the menu says it in plain words (never the
 /// names of Claude Code's requests or answers). Kept in memory only, beside the time of the failure
-/// (QCMenuUsageRefresher.lastFailureWhy).
-enum QCReadFailure: Equatable {
+/// (the app's QCMenuUsageRefresher.lastFailureWhy).
+public enum QCReadFailure: Equatable {
     /// Claude Code answered, but with no numbers (its usage answer was empty or had no limits). Why it had none is not
     /// known: the words never say it was Anthropic.
     case noNumbers
@@ -39,7 +39,7 @@ enum QCReadFailure: Equatable {
     }
 }
 
-enum QCOldNumbers {
+public enum QCOldNumbers {
     /// A span in minutes as every age reads it: "43 min", "2 h 10 min"; from 10 hours the hours alone ("14 h"), from a day the days
     /// ("2 d"), cl_audit's.
     static func span(_ minutes: Int) -> String {
@@ -48,13 +48,13 @@ enum QCOldNumbers {
     }
 
     /// The menu bar icon's age, at most three characters: "48m", from an hour "3h", from a day "2d" (to "99d").
-    static func tiny(_ at: Date, now: Date = Date()) -> String {
+    public static func tiny(_ at: Date, now: Date = Date()) -> String {
         let m = max(0, Int(now.timeIntervalSince(at) / 60))
         return m < 60 ? "\(m)m" : m < 1440 ? "\(m / 60)h" : "\(min(m / 1440, 99))d"
     }
 
     /// "43 min old": the header's amber age, and what VoiceOver reads for the icon.
-    static func age(_ at: Date, now: Date = Date()) -> String { span(Int(now.timeIntervalSince(at) / 60)) + " old" }
+    public static func age(_ at: Date, now: Date = Date()) -> String { span(Int(now.timeIntervalSince(at) / 60)) + " old" }
 
     /// "12 min ago"; under a minute "just now".
     static func ago(_ at: Date, now: Date = Date()) -> String {
@@ -63,7 +63,7 @@ enum QCOldNumbers {
     }
 
     /// When the numbers were read: "14:02" today, "Sat 14:02" within 6 days, "5 Dec 14:02" before that.
-    static func time(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    public static func time(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let f = DateFormatter()
         f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
         f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : now.timeIntervalSince(at) < 6 * 86400 ? "EEE HH:mm" : "d MMM HH:mm"
@@ -71,7 +71,7 @@ enum QCOldNumbers {
     }
 
     /// "Updated 14:02 · 12 min ago": the muted line under the bars, always shown for numbers that are not old.
-    static func updatedAgo(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    public static func updatedAgo(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         "Updated " + time(at, now: now, calendar: calendar) + " · " + ago(at, now: now)
     }
 
@@ -80,13 +80,13 @@ enum QCOldNumbers {
     static let failedLine = QCReadFailure.other.recent
 
     /// The same for the reason the last try failed (QCReadFailure): "Claude Code had no new numbers", "No answer from Claude Code".
-    static func failedLine(_ why: QCReadFailure) -> String { why.recent }
+    public static func failedLine(_ why: QCReadFailure) -> String { why.recent }
 
     /// The amber line for old numbers: "Numbers from 14:02 · the last read failed" (or the reason's words, QCReadFailure:
     /// "· Claude Code had no new numbers", "· no answer from Claude Code"), "Numbers from 14:02 · reading now…", or
     /// "Numbers from 14:02" when it isn't known whether the last try failed (after a restart). `at` nil (numbers kept before their
     /// report time was): "Last known numbers".
-    static func line(from at: Date?, failed: Bool, why: QCReadFailure = .other, reading: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {
+    public static func line(from at: Date?, failed: Bool, why: QCReadFailure = .other, reading: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {
         let head = at.map { "Numbers from " + time($0, now: now, calendar: calendar) } ?? "Last known numbers"
         return head + (reading ? " · " + readingTail : failed ? " · " + why.old : "")
     }

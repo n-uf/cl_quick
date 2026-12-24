@@ -11,6 +11,7 @@ import ClaudeHooks
 import Foundation
 import ProfileCore
 import Runs
+@testable import quick_ui
 
 /// The notices' name in this run.
 private let notices = "test." + UUID().uuidString.lowercased()

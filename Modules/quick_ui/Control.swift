@@ -1,6 +1,6 @@
 // The UI module (Modules/quick_ui): what a control needs from its surroundings, so the capsule keys (CornerKey.swift) can live here. `qcRendering`
 // is the environment flag a picture sets while drawing; `qcControl()` marks a view as a control. No state, no app types: the
-// drag surface that sits behind a control stays in the app (Sources/DragSurface.swift) and finds a control by its mark view.
+// drag surface that sits behind a control (DragSurface.swift) finds a control by its mark view.
 
 import AppKit
 import SwiftUI

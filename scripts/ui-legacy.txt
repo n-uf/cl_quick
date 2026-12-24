@@ -7,18 +7,13 @@
 #                               or a CALayer, or a subclass of one of the types listed here (the same name twice in a file: Name#2)
 #   file <file>                 a file that imports SwiftUI
 file Sources/Chat.swift
-file Sources/ChatQuick.swift
 file Sources/ChatScroll.swift
 file Sources/ChatViews.swift
-file Sources/HTMLPreview.swift
 file Sources/InlinePage.swift
 file Sources/InstructionsBox.swift
-file Sources/Level.swift
 file Sources/SettingsWindow.swift
 type Sources/Chat.swift QuickChatHostingView
 type Sources/Chat.swift QuickChatPanel
-type Sources/ChatQuick.swift QCQuickBar
-type Sources/ChatQuick.swift QCQuickPart
 type Sources/ChatScroll.swift Anchor
 type Sources/ChatScroll.swift Probe
 type Sources/ChatScroll.swift QCAnchor
@@ -61,7 +56,6 @@ type Sources/ChatViews.swift QCThought
 type Sources/ChatViews.swift QCTurnView
 type Sources/ChatViews.swift QCWindow
 type Sources/ChatViews.swift QuickChatRoot
-type Sources/HTMLPreview.swift QCPreviewButton
 type Sources/InlinePage.swift QCBottomRounded
 type Sources/InlinePage.swift QCCodePageSwitch
 type Sources/InlinePage.swift QCInlinePage
@@ -74,10 +68,6 @@ type Sources/InstructionsBox.swift SJumpLink
 type Sources/InstructionsBox.swift SJumpLinks
 type Sources/InstructionsBox.swift SProtectedTextView
 type Sources/InstructionsBox.swift SScrollView
-type Sources/Level.swift QCUsageCard
-type Sources/Level.swift QCUsageView
-type Sources/MenuRow.swift QCProfileMenuRow
-type Sources/MenuUsage.swift QCMenuUsageBlock
 type Sources/SettingsWindow.swift AddContent
 type Sources/SettingsWindow.swift AddPage
 type Sources/SettingsWindow.swift ChatCard

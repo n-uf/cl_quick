@@ -15,11 +15,8 @@
 
 import AppKit
 import Carbon.HIToolbox
-import SwiftUI
-import cl_ui
+import Combine
 import quick_ui
-
-enum QCQuickAction { case explain, shorter, ask }
 
 /// What goes into the chat for a selection.
 enum QCQuickText {
@@ -254,7 +251,7 @@ final class QCQuick: ObservableObject {
         } else {
             return hideBar()
         }
-        if Self.float.show(AnyView(QCQuickBar(quick: self)), above: frame, align: .center, interactive: true) { shown = true }
+        if Self.float.show(QCQuickBar { [weak self] in self?.run($0) }.float, above: frame, align: .center, interactive: true) { shown = true }
     }
 
     // MARK: Acting
@@ -272,47 +269,6 @@ final class QCQuick: ObservableObject {
         case .ask:
             model.quoteIntoField(s)
         }
-    }
-}
-
-/// The bar: three words, side by side, in one small outline.
-struct QCQuickBar: View {
-    @ObservedObject var quick: QCQuick
-    static let height: CGFloat = 28
-
-    var body: some View {
-        HStack(spacing: 0) {
-            QCQuickPart(title: "Explain", help: "Explain this selection") { quick.run(.explain) }
-            Rectangle().fill(QCColor.line).frame(width: 1, height: 14)
-            QCQuickPart(title: "Shorter", help: "Say this more briefly") { quick.run(.shorter) }
-            Rectangle().fill(QCColor.line).frame(width: 1, height: 14)
-            QCQuickPart(title: "Ask about this", help: "Quote this in the field and ask") { quick.run(.ask) }
-        }
-        .frame(height: Self.height)
-        .fixedSize()
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(QCColor.hex(0x2B2B29)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(QCColor.line))
-        .environment(\.colorScheme, .dark)
-    }
-}
-
-private struct QCQuickPart: View {
-    let title: String
-    let help: String
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 12.5, weight: .medium)).foregroundColor(hover ? QCColor.text : QCColor.soft).lineLimit(1)
-                .padding(.horizontal, 10).frame(height: QCQuickBar.height)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover ? QCColor.hover : .clear).padding(2))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .qcPointingHand()
-        .help(help)
-        .onHover { hover = $0 }
     }
 }
 

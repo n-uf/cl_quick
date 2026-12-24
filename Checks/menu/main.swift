@@ -9,7 +9,7 @@ import MenuRows
 import ProfileCore
 import Runs
 import cl_ui
-import quick_ui
+@testable import quick_ui
 
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/menu.sh), before anything of the app
 Files.readOnly = true
