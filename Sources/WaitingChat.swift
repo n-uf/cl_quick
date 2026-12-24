@@ -40,7 +40,7 @@ extension QuickChatModel {
             return .sent
         }
         field = QCQuickText.draft(context, after: field) + question
-        focusTick += 1
+        focus(.input)
         return .putInField
     }
 }

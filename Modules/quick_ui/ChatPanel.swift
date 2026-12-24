@@ -358,13 +358,7 @@ public final class QuickChatPanel: NSPanel {
     }
 
     /// The field takes the keyboard (the window's one QCTextView), unless it has it already.
-    public func focusField() {
-        guard let content = contentView else { return }
-        var field: QCTextView?
-        func walk(_ v: NSView) { if field == nil { if let t = v as? QCTextView { field = t } else { v.subviews.forEach(walk) } } }
-        walk(content)
-        if let field, firstResponder !== field { makeFirstResponder(field) }
-    }
+    public func focusField() { focus(.input) }
 
     /// Key again (after a menu, Settings, a resize or a move took the keyboard elsewhere): the keyboard goes back to the
     /// field, unless some other text (a selected answer) has it.
@@ -379,7 +373,7 @@ public final class QuickChatPanel: NSPanel {
     public override func cancelOperation(_ sender: Any?) { onEscape() }
 
     /// While the picture viewer's lightbox is up in this panel it keeps the keyboard: whatever outside it is handed the
-    /// keyboard (the field on opening, its focus tick, ⌘F, a model choice) is remembered as where it goes back to when the
+    /// keyboard (the field on opening, a request for it, ⌘F, a model choice) is remembered as where it goes back to when the
     /// lightbox closes (QCViewerOverlay.remember), and nothing else changes.
     public override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if let o = QCViewerOverlay.up, o.window === self {

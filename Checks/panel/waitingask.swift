@@ -203,7 +203,7 @@ func waitingAskStateChecks() {
     _ = cleared.handle(.pick(3), [one], now: t0); cleared.setTyped(one, question: 0, text: "x"); cleared.setTyped(one, question: 0, text: "")
     check("waiting answer typed: emptying the field gives the choice back", cleared.answer(one, question: 0) == .chose([2]))
     check("waiting answer typed: Esc in the field gives the keyboard back to the list, Tab with one question goes to the field",
-          { var c = openState("q1"); _ = c.handle(.nextQuestion, [one], now: t0); let tab = c.form("q1"); c.fieldFocus(one, question: 0, has: true); c.leaveField(one); return tab.focus == 0 && tab.focusTick == 1 && c.form("q1").focus == nil }())
+          { var c = openState("q1"); _ = c.handle(.nextQuestion, [one], now: t0); let tab = c.form("q1"); c.fieldFocus(one, question: 0, has: true); c.leaveField(one); return tab.focus == 0 && tab.asked.isAsked && c.form("q1").focus == nil }())
 
     // ── the hint line and the keys on the chosen row, only the ones that work now ─────────────────────────────────────────
     func line(_ s: WaitingListState, _ rows: [Row]) -> [String] { s.hintLine(rows, canClear: true).map { "\($0.key) \($0.words)" } }

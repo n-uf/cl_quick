@@ -93,12 +93,12 @@ final class QCFindState: ObservableObject {
     @Published private(set) var current = 0
     /// The matches per turn, as its views read them.
     @Published private(set) var marks: [UUID: QCFindMarks] = [:]
-    /// Asks the field to take the keyboard (⌘F again does too) and select what it holds.
-    @Published private(set) var focusTick = 0
     private var token = 0
 
     /// The chat's turns (set by QuickChat).
     var turns: () -> [QuickChatTurn] = { [] }
+    /// ⌘F, the bar open already or not: its field is to take the keyboard and select what it holds (set by QuickChat).
+    var onOpened: () -> Void = {}
     /// The bar went: the keyboard goes back to the chat's field (set by QuickChat).
     var onClosed: () -> Void = {}
 
@@ -113,7 +113,7 @@ final class QCFindState: ObservableObject {
     /// ⌘F: the bar opens (or, open already, takes the keyboard and selects its text).
     func open() {
         isOpen = true
-        focusTick += 1
+        onOpened()
         if hasQuery { recompute(reveal: false) }
     }
 

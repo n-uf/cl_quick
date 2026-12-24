@@ -80,10 +80,10 @@ public struct QCFindValue {
     let count: String
     /// There are matches to step through.
     let steps: Bool
-    /// A new number asks the field to take the keyboard and select what it holds.
-    let focusTick: Int
-    public init(now: @escaping () -> String, count: String, steps: Bool, focusTick: Int) {
-        query = now(); self.now = now; self.count = count; self.steps = steps; self.focusTick = focusTick
+    /// The latest request for the field to take the keyboard and select what it holds (FocusRouter).
+    let focus: ChatFocusRequest
+    public init(now: @escaping () -> String, count: String, steps: Bool, focus: ChatFocusRequest) {
+        query = now(); self.now = now; self.count = count; self.steps = steps; self.focus = focus
     }
 }
 
@@ -97,7 +97,7 @@ public struct QCFindBar: View {
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundColor(QCColor.muted)
             // (the text is read as it is, not as it was when the bar was drawn: a key typed and deleted at once is both)
-            QCFindField(text: Binding(get: find.now, set: { [act] in act(.findType($0)) }), focusTick: find.focusTick,
+            QCFindField(text: Binding(get: find.now, set: { [act] in act(.findType($0)) }), focus: find.focus,
                         onNext: { act(.findStep(1)) }, onPrevious: { act(.findStep(-1)) }, onClose: { act(.findEscape) })
                 .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
             Text(find.count).font(.system(size: 11.5).monospacedDigit()).foregroundColor(QCColor.muted).lineLimit(1).fixedSize()
@@ -117,7 +117,7 @@ public struct QCFindBar: View {
 /// The bar's search field: Return is the next match, ⇧Return the previous, Esc closes. (⌘G, ⇧⌘G and ⌘F are the panel's.)
 struct QCFindField: NSViewRepresentable {
     @Binding var text: String
-    let focusTick: Int
+    let focus: ChatFocusRequest
     let onNext: () -> Void
     let onPrevious: () -> Void
     let onClose: () -> Void
@@ -141,8 +141,8 @@ struct QCFindField: NSViewRepresentable {
     func updateNSView(_ f: NSTextField, context: Context) {
         context.coordinator.parent = self
         if f.stringValue != text { f.stringValue = text }
-        if context.coordinator.focusTick != focusTick {
-            context.coordinator.focusTick = focusTick
+        if context.coordinator.served != focus {
+            context.coordinator.served = focus
             DispatchQueue.main.async {
                 guard let w = f.window else { return }
                 w.makeFirstResponder(f)
@@ -154,7 +154,7 @@ struct QCFindField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: QCFindField
-        var focusTick = -1
+        var served: ChatFocusRequest?
         init(_ p: QCFindField) { parent = p }
 
         func controlTextDidChange(_ n: Notification) {
