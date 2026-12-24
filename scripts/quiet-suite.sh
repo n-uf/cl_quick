@@ -34,7 +34,7 @@ usage() {
 }
 [ $# -eq 1 ] || usage
 suite="$1"
-case "$suite" in ''|*[!a-z0-9_-]*) usage ;; esac
+case "$suite" in ''|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) usage ;; esac
 [ -f "$wt/Checks/$suite.sh" ] || usage
 name="$(binary_of "$wt/Checks/$suite.sh")"
 if [ -z "$name" ]; then
@@ -53,37 +53,38 @@ mkdir -p "$wt/build/checks" || exit 1
 # (129, 130, 143). When it can't (KILL), the keeper does: it reads a pipe that only the wrapper holds open, so the end of the
 # pipe is the end of the wrapper, however that came.
 tmp="" reader="" watcher="" run="" keeper=""
-# the suite's deadline, 13 s in tenths: heavy.sh gives its own command 10 s to end, then kills it and gives its slot back, and is
+# the suite's deadline, in whole seconds: heavy.sh gives its own command 10 s to end, then kills it and gives its slot back, and is
 # not to be killed before it has
-run_deadline=130
+run_deadline=14
 # whether this pid is still a live child of this script (a reaped one's pid may be another process's by now)
 ours() {
   local p
   for p in $(jobs -pr; jobs -ps); do [ "$p" = "$1" ] && return 0; done
   return 1
 }
-# up to 2 s for a child to end by itself
+# up to ~3 s for a child to end by itself
 grace() {
-  local n=0
-  while ours "$1" && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+  local until=$((SECONDS + 3))
+  while ours "$1" && [ "$SECONDS" -lt "$until" ]; do sleep 0.2; done
 }
-# ends process groups: asked first (TERM), killed when any of them is still there after the deadline (in tenths of a second)
+# ends process groups: asked first (TERM), killed when any of them is still there after the deadline (in whole seconds)
 end_groups() {
-  local deadline="$1" n=0 g left; shift
+  local deadline="$1" until g left; shift
   [ "$#" -gt 0 ] || return 0
   for g in "$@"; do kill -TERM -- "-$g" 2>/dev/null; done
-  while [ "$n" -lt "$deadline" ]; do
+  until=$((SECONDS + deadline))
+  while [ "$SECONDS" -lt "$until" ]; do
     left=""
     for g in "$@"; do kill -0 -- "-$g" 2>/dev/null && left=1; done
     [ -n "$left" ] || return 0
-    sleep 0.1; n=$((n + 1))
+    sleep 0.2
   done
   for g in "$@"; do kill -KILL -- "-$g" 2>/dev/null; done
 }
 # ends a child with its whole group, and reaps it
-stop() { # pid, deadline (2 s)
+stop() { # pid, deadline (3 s)
   [ -n "$1" ] || return 0
-  ours "$1" && end_groups "${2:-20}" "$1"
+  ours "$1" && end_groups "${2:-3}" "$1"
   wait "$1" 2>/dev/null
 }
 # the reader first; then the watcher, which ends by itself at the end of what the reader wrote, unless something else
