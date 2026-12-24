@@ -9,7 +9,7 @@
 //                 in memory only, capped, never kept or written anywhere
 //   WaitingAskText  the context of a row as a quoted block, masked, with the ready question for "Ask Claude"
 
-import ClaudeAuth
+import ClaudeHooks
 import Foundation
 import quick_ui
 

@@ -18,8 +18,7 @@ enum QCResetGate {
     /// The kit's gate: the record read again only when it changed.
     static let gate = WeekReset.Gate()
 
-    /// The folder as the kit names it.
-    static func folder(_ path: String) -> AuthFolder { AuthFolder(path: expand(path), isDefault: ClaudeFolder.isDefault(path)) }
+    static func folder(_ path: String) -> AuthFolder { ClaudeFolder.auth(path) }
 
     /// Whether a profile's Claude Code has the resets on (a seam: the checks and the picture put their own here).
     static var isOn: (Profile) -> Bool = { p in

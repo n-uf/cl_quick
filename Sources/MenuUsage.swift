@@ -22,7 +22,7 @@
 // the bars is always there), so a fresh answer replaces it live while the menu is open. It
 // is only the menu's: the chat, "Ask on …" and the switch offers never act on a number older than 5 minutes
 // (ProfileStore.shownLevel), and a fresh answer replaces it at once. When they are older than a few minutes, QCMenuUsageRefresher asks Claude Code again in the
-// background: cl_kit's short ask (ClaudeAsk) per profile, one at a time, sent `initialize` and `get_usage` and nothing
+// background: a short-lived `claude` per profile, one at a time, sent `initialize` and `get_usage` and nothing
 // else (no message to a model), and stopped as soon as it has answered. Nothing is read from the Keychain; no token is
 // ever seen. The rules the block follows (how old, what holds the account back, the colours, the week-only rule, the
 // time words) are ProfileCore's (QuickChatLevel.display).
@@ -662,27 +662,27 @@ enum QCStatusMenu {
 
     /// A standby account as cl_kit's MenuRows says it: dimmed, a hollow lamp, "<address> · standby" and a quiet "Switch…" at
     /// the right while it is lit. It shows no usage. Off (`waiting`) while a sign-in for the profile is waited for: never lit,
-    /// does nothing. The address is MenuRows': its stand-in blurred until a click on it shows it (ClickRevealAccountRow; never
+    /// does nothing. The address is MenuRows': its stand-in blurred until a click on it shows it (`revealTrigger: .click`; never
     /// the real text, and never because of the pointer or the arrow keys).
     static func standbyRow(address: String, waiting: Bool) -> MenuAccountRow {
         MenuAccountRow(address: address, inUse: false, tag: " · standby", hint: "Switch…", enabled: !waiting, dimmed: true, marker: .hollowLamp,
                        waiting: waiting)
     }
 
-    /// A standby account's row (MenuRows' MenuAccountRowView inside quick_ui's ClickRevealAccountRow), in its profile's group: a
+    /// A standby account's row (MenuRows' MenuAccountRowView), in its profile's group: a
     /// click on its blurred address shows the address and keeps the menu open; a click anywhere else on it (or on the address once
     /// it reads) asks the switch
     /// question (AccountSwitcher.confirmAndSwitch: what it moves, then Claude Code's sign-in in Terminal). Nothing new happens
     /// here: it is the path the chat's and Settings' Switch… take. Off while a sign-in for the profile is waited for.
     /// The item's title and action stay for VoiceOver, the menu's type-ahead and Return (the title has the address masked).
     static func standbyItem(_ p: Profile, _ a: KnownAccount, waiting: Bool, columns: MenuRowColumns = .bar,
-                            switchTo: @escaping (Profile, KnownAccount) -> Void) -> (NSMenuItem, ClickRevealAccountRow) {
+                            switchTo: @escaping (Profile, KnownAccount) -> Void) -> (NSMenuItem, MenuAccountRowView) {
         // the menu was built some time ago: the question is asked only if the account is still on standby
-        let item = ClickRevealAccountRow.item(standbyRow(address: a.email, waiting: waiting), columns: columns,
-                                              addressFont: MenuAccountRowView.quickAddressFont, counter: QCProfileMenuRow.hoverCount) {
+        let item = MenuAccountRowView.item(standbyRow(address: a.email, waiting: waiting), columns: columns,
+                                           addressFont: MenuAccountRowView.quickAddressFont, revealTrigger: .click) {
             if allowSwitch(p, a) { switchTo(p, a) }
         }
-        return (item, item.view as! ClickRevealAccountRow)
+        return (item, item.view as! MenuAccountRowView)
     }
 
     /// Whether a click on Add an account… may open it now: the profile is still there (it may have been removed since the
@@ -800,15 +800,15 @@ enum QCStatusMenu {
 // MARK: - Fresh numbers
 
 /// Keeps the menu's numbers from going stale: when the menu opens and a profile's numbers are no longer fresh (or it has
-/// none), and every 13 minutes in the background while cl_quick runs (`backgroundCheck`, called by QCBackgroundReader's timer), cl_kit's short ask (ClaudeAsk: a `claude` on that folder with nothing kept or loaded) is asked `initialize` and
+/// none), and every 13 minutes in the background while cl_quick runs (`backgroundCheck`, called by QCBackgroundReader's timer), a `claude` on that folder with nothing kept or loaded is asked `initialize` and
 /// `get_usage` (Claude Code's own sign-in; nothing goes to a model; no Keychain, no token) and stopped as soon as it has
 /// answered (its input closed, then SIGTERM, then SIGKILL). One at a time, at most one try per profile every few
 /// minutes (3, and up to 15 after tries that got no numbers: `wait`), so opening the menu again and again starts nothing more. A profile with no account signed in, or whose
 /// sign-in is broken, is left alone. The answer is kept as a report after a chat answer is (ProfileStore.record).
 ///
-/// Before it asks it looks at what this Mac's other usage readers know of the same account (UsageExchange: cl_audit's numbers,
+/// Before it asks it looks at what this Mac's other usage readers know of the same account (SharedUsage: cl_audit's numbers,
 /// when it has any): recent ones there do, and nothing is asked. Else the ask is made once for all of them, by agent-usage's
-/// library in the same way as the kit's; the kit's own ask is for an account the exchange can't be sure of.
+/// library; cl_quick's own (ShortAsk) is for an account the exchange can't be sure of.
 final class QCMenuUsageRefresher {
     static let shared = QCMenuUsageRefresher()
     /// A profile is tried at most this often, answered or not (longer after tries that got no numbers: `wait`).
@@ -830,7 +830,7 @@ final class QCMenuUsageRefresher {
     var onEnd: (String) -> Void = { _ in }
     /// The readings this Mac's usage readers share: looked at before each ask, which is then made once for all of them (the checks
     /// give one of their own).
-    var exchange: UsageExchange = .shared
+    var exchange: SharedUsage = .shared
 
     /// How old a profile's numbers may be for a try to be left out, by who wants it: an open menu, or the background read.
     private enum Wants { case menu, background
@@ -896,7 +896,7 @@ final class QCMenuUsageRefresher {
     func failure(of p: Profile, store: ProfileStore = .shared) -> (at: Date, why: QCReadFailure)? {
         let own = failures[p.id].map { (at: $0, why: reasons[p.id] ?? .other) }
         guard let c = store.sharedReading(of: p)?.reading.asked, let why = c.failure else { return own }
-        return own.map { $0.at >= c.checkedAt } == true ? own : (c.checkedAt, why)
+        return own.map { $0.at >= c.checkedAt.date } == true ? own : (c.checkedAt.date, why)
     }
 
     /// Stops for good (Remove cl_quick data…): what waits its turn is dropped and nothing starts any more. One under way ends as its
@@ -994,7 +994,7 @@ final class QCMenuUsageRefresher {
         return now.timeIntervalSince(at) >= (wants[p.id] ?? .menu).maxAge
     }
 
-    private func begin(_ p: Profile, _ route: UsageExchange.Route, _ store: ProfileStore) {
+    private func begin(_ p: Profile, _ route: SharedUsage.Route, _ store: ProfileStore) {
         guard !stopped else { finish(p.id, store, .held); return }
         let start = { [weak self] (path: String?) in
             guard let self else { return }
@@ -1016,7 +1016,7 @@ final class QCMenuUsageRefresher {
     }
 
     /// Asks Claude Code by cl_quick alone and keeps the answer for its own eyes: for an account the exchange can't be sure of
-    /// (UsageExchange.Route.alone), so nobody else is told, and nobody else's numbers were there to use.
+    /// (SharedUsage.Route.alone), so nobody else is told, and nobody else's numbers were there to use.
     private func askAlone(_ p: Profile, claude: String, _ store: ProfileStore) {
         let folder = workFolder(p)
         guard (try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)) != nil else { finish(p.id, store, .none(.other)); return }
@@ -1031,9 +1031,8 @@ final class QCMenuUsageRefresher {
         // thread; the answer is taken on the main queue, which an open menu's run loop serves too
         asking.enter()
         DispatchQueue.global(qos: .utility).async { [weak self, asking] in
-            let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: folder, also: ["get_usage"], timeout: giveUp)
+            let answer = ShortAsk.ask(claude: claude, environment: env, folder: folder, limits: true, timeout: giveUp)
             asking.leave()
-            let limits = ClaudeAsk.limits(reply: answer.replies["get_usage"])
             DispatchQueue.main.async {
                 guard let self, self.running == p.id else { return }
                 trail.said(SignedInAccount.process(answer.account.map { $0 as [String: Any] }))
@@ -1041,11 +1040,11 @@ final class QCMenuUsageRefresher {
                 // answer that comes after the folder moved to another account stays that account's, never the new one's.
                 // An error answer, or none, keeps nothing (and the try ended with no answer: `failures`, with its reason).
                 var kept = false
-                var why = Self.why(end: answer.end, reply: answer.replies["get_usage"], limits: limits)
-                if let u = limits, let owner = AccountBook.numbersOwner(record: ClaudeFolder.account(p.path), trail: trail) {
+                var why = Self.why(answer)
+                if let u = answer.limits, let owner = AccountBook.numbersOwner(record: ClaudeFolder.account(p.path), trail: trail) {
                     var l = store.base(p.id, for: owner) ?? QuickChatLevel()
                     if l.apply(usage: u) { store.record(p.id, account: owner, l); kept = true }
-                } else if limits != nil {
+                } else if answer.limits != nil {
                     why = .other        // numbers came for an account that is no longer the folder's: never said as "no numbers"
                 }
                 self.finish(p.id, store, kept ? .numbers : .none(why))
@@ -1056,15 +1055,14 @@ final class QCMenuUsageRefresher {
     /// What an ask that ended with no numbers kept says went wrong (QCReadFailure): an answer to `get_usage` that came but
     /// held no limits (`limits` parsed, though nothing was kept from it): Claude Code had no numbers; no answer at all when
     /// the time ran out; anything else (an error answer, `claude` ended or couldn't start) the general one.
-    static func why(end: ClaudeAsk.End, reply: ClaudeAsk.Reply?, limits: ClaudeAsk.Limits?) -> QCReadFailure {
-        if limits != nil { return .noNumbers }
-        if case .error? = reply { return .other }
-        return end == .timedOut ? .noAnswer : .other
+    static func why(_ a: ShortAsk.Answer) -> QCReadFailure {
+        if a.limits != nil { return .noNumbers }
+        return a.end == .timedOut && !a.limitsRefused ? .noAnswer : .other
     }
 
     /// `.numbers`: they came back and were kept; `.none`: the try failed, for that reason; `.held`: Claude Code wasn't asked, so what is
     /// known of the last ask stays. Numbers reset the wait before the next try; no numbers or no answer in time double it (`wait`).
-    private func finish(_ id: String, _ store: ProfileStore, _ outcome: UsageExchange.Outcome) {
+    private func finish(_ id: String, _ store: ProfileStore, _ outcome: SharedUsage.Outcome) {
         guard running == id else { return }
         switch outcome {
         case .held: break

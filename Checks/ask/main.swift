@@ -1,4 +1,4 @@
-// The real-claude check of cl_kit's short ask (Runs' ClaudeAsk.ask), as cl_quick's usage refresher and sign-in word run
+// The real-claude check of the short ask (Sources/ShortAsk.swift), as cl_quick's usage refresher and sign-in word run
 // it: once in a fresh throwaway folder (not signed in), then once in the profile's own folder (QC_ASK_PROFILE). Each run
 // asks `initialize` and `get_usage` and nothing else: no model message is ever sent. It says only pass or fail, how the
 // ask ended, whether an account came (masked: "<address>", never the address itself), whether limits came (no numbers),
@@ -73,10 +73,10 @@ func run(_ name: String, config: String?, wantAccount: Bool) {
     defer { try? FileManager.default.removeItem(atPath: folder) }
     let e = ClaudeEnvironment.make(env, claude: claude, configDir: config, traceless: true)
     let before = Set(children())
-    var answer: ClaudeAsk.Answer?
+    var answer: ShortAsk.Answer?
     var returned: Date?
     DispatchQueue.global().async {
-        let a = ClaudeAsk.ask(claude: claude, environment: e, folder: folder, also: ["get_usage"])
+        let a = ShortAsk.ask(claude: claude, environment: e, folder: folder, limits: true)
         returned = Date()
         DispatchQueue.main.async { answer = a }
     }
@@ -92,8 +92,8 @@ func run(_ name: String, config: String?, wantAccount: Bool) {
     while watch?.ended == nil, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
     let named = a.account?["email"] != nil
     let account = a.account == nil ? "no initialize answer" : named ? "<address>" + (a.account?["organization"] != nil ? " with an organisation" : "") : "names nobody"
-    var limits = ClaudeAsk.limits(reply: a.replies["get_usage"]).map { l in !l.available ? "not available" : [l.fiveHour != nil ? "5-hour" : nil, l.week != nil ? "week" : nil].compactMap { $0 }.joined(separator: " and ") + " given" } ?? "none"
-    if case .error? = a.replies["get_usage"] { limits = "refused" }
+    var limits = a.limits.map { l in !l.available ? "not available" : [l.fiveHour != nil ? "5-hour" : nil, l.week != nil ? "week" : nil].compactMap { $0 }.joined(separator: " and ") + " given" } ?? "none"
+    if a.limitsRefused { limits = "refused" }
     var ok = true
     var step = "not seen"
     if let w = watch, w.registered, let x = w.ended {
@@ -107,18 +107,6 @@ func run(_ name: String, config: String?, wantAccount: Bool) {
     ok = ok && (wantAccount ? named : !named) && (a.end == .answered || (!wantAccount && a.end == .exited))
     if !ok { failures += 1 }
     say("\(ok ? "PASS" : "FAIL") \(name): ended \(a.end), account: \(account), limits: \(limits); stop: \(step)")
-}
-
-// the account is taken from `initialize` with or without a model list (the parse alone, on sample lines: example.com)
-do {
-    let withModels = #"{"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"models":[{"value":"haiku"}],"account":{"email":"sample@example.com"}}}}"#
-    let without = #"{"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"account":{"email":"sample@example.com"}}}}"#
-    let neither = #"{"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"commands":[]}}}"#
-    let ok = ClaudeAsk.event(Data(withModels.utf8)) == .account(["email": "sample@example.com"])
-        && ClaudeAsk.event(Data(without.utf8)) == .account(["email": "sample@example.com"])
-        && ClaudeAsk.event(Data(neither.utf8)) == .ignored
-    if !ok { failures += 1 }
-    say("\(ok ? "PASS" : "FAIL") parse: the account from initialize with or without a model list (sample lines)")
 }
 
 let throwaway = (work as NSString).appendingPathComponent("ask-config-\(UUID().uuidString.prefix(8))")

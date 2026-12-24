@@ -1,12 +1,11 @@
 // The checks of what cl_kit 26.11.10 handed to cl_quick, copied from cl_kit v26.11.9's suites (Checks/run.sh builds this file
 // with the app's Engine, Accounts and the moved Sources; Checks/main.swift calls kitMovedChecks()):
 //   - the claude finder and its programs' environment and output (v26.11.9 Checks/runs/main.swift, 4e and 4f's last two checks),
-//   - get_usage's reading: Limits, Window, isoDate, ClaudeAsk.limits (the same file, 4g),
+//   - get_usage's reading (ClaudeLimits; the same file, 4g), and the short ask that brings it (ShortAsk, once the kit's ClaudeAsk),
 //   - AccountKey (D1 and D2) and the running claude's trail, "risk" (v26.11.9 Checks/auth/main.swift, 4b),
 //   - the AddressKeyLabel's walk (v26.11.9 Checks/addressprivacy/main.swift).
 // Sample data only: example.com addresses, zero-pattern ids, stand-in files and programs under QC_WORK; no real claude, no
-// Keychain. Changed from the originals: the checks run in cl_quick's module (no @testable), and get_usage is asked through
-// `also:` and read from `replies`.
+// Keychain. Changed from the originals: the checks run in cl_quick's module (no @testable).
 
 import AddressPrivacy
 import AppKit
@@ -113,19 +112,23 @@ func kitMovedChecks() {
             """
         fm.createFile(atPath: path, contents: Data(body.utf8), attributes: [.posixPermissions: 0o755])
         let env = ClaudeEnvironment.make(["HOME": home, "PATH": "/usr/bin:/bin"], claude: path, configDir: home + "/.claude-work")
-        let a = ClaudeAsk.ask(claude: path, environment: env, folder: work, also: ["get_usage"], timeout: 10)
-        let limits = ClaudeAsk.limits(reply: a.replies["get_usage"])
-        ck("get_usage: answered, read from the reply (.response)", a.end == .answered && limits != nil, a)
+        let a = ShortAsk.ask(claude: path, environment: env, folder: work, limits: true, timeout: 10)
+        let limits = a.limits
+        ck("get_usage: answered, read from the reply", a.end == .answered && limits != nil && !a.limitsRefused, a)
+        ck("short ask: …and who it is, its named fields only", a.account == ["email": "wu@example.com", "organization": "Example Team"], a)
         ck("get_usage: clamped to 100, any fraction of a second read, a lock seen",
            limits?.available == true && limits?.fiveHour?.used == 100 && limits?.fiveHour?.locked == false
-           && limits?.fiveHour?.resets == ClaudeAsk.isoDate("2026-11-12T18:00:00Z")
-           && limits?.week == ClaudeAsk.Window(used: 68, resets: ClaudeAsk.isoDate("2026-11-14T09:00:00Z"), locked: true, reason: "weekly_limit"), limits as Any)
+           && limits?.fiveHour?.resets == ClaudeLimits.isoDate("2026-11-12T18:00:00Z")
+           && limits?.week == ClaudeLimits.Window(used: 68, resets: ClaudeLimits.isoDate("2026-11-14T09:00:00Z"), locked: true, reason: "weekly_limit"), limits as Any)
         ck("get_usage: not available only when it says so; rate limits null alone is an empty answer",
-           ClaudeAsk.limits(["rate_limits": NSNull(), "rate_limits_available": false]).available == false
-           && ClaudeAsk.limits(["rate_limits": NSNull()]).available && ClaudeAsk.limits([:]).available)
-        // the other replies: an error answer (.error), no reply at all (nil), a response that isn't an object, and a reply over
-        // the kit's replyMax (the ask turns it into .error("too large")): never limits
+           ClaudeLimits.read(["rate_limits": NSNull(), "rate_limits_available": false]).available == false
+           && ClaudeLimits.read(["rate_limits": NSNull()]).available && ClaudeLimits.read([:]).available)
+        // who alone: `get_usage` is not sent at all
+        let who = ShortAsk.ask(claude: path, environment: env, folder: work, timeout: 10)
+        ck("short ask: who alone, with no limits asked for", who.end == .answered && who.account?["email"] == "wu@example.com" && who.limits == nil && !who.limitsRefused, who)
+        // the other replies: an error answer, no reply at all, and a line longer than is read: never limits
         let refuses = home + "/claude-refuses", large = home + "/claude-large", silentUsage = home + "/claude-no-usage"
+        let ends = home + "/claude-ends", deaf = home + "/claude-deaf"
         let refusesBody = """
             #!/bin/sh
             while IFS= read -r line; do
@@ -136,16 +139,31 @@ func kitMovedChecks() {
             done
 
             """
-        // a response over replyMax (256 KB) in one line under lineMax (1 MB): a 300 KB value
+        // a line over lineMax (1 MB), then one that isn't: the first is dropped whole, the second read
         let largeBody = """
             #!/bin/sh
-            pad=$(head -c 300000 /dev/zero | tr '\\0' a)
+            pad=$(head -c 1200000 /dev/zero | tr '\\0' a)
             while IFS= read -r line; do
               case "$line" in
                 *'"initialize"'*) printf '%s\\n' '\(initialize)' ;;
-                *'"get_usage"'*) printf '%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ask-2","response":{"rate_limits_available":true,"pad":"'"$pad"'"}}}' ;;
+                *'"get_usage"'*) printf '%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"ask-2","response":{"rate_limits_available":false,"pad":"'"$pad"'"}}}'
+                                  printf '%s\\n' '\(usage)' ;;
               esac
             done
+
+            """
+        // ends with half an answer; and one that answers nothing and hears neither its input's end nor SIGTERM
+        let endsBody = """
+            #!/bin/sh
+            IFS= read -r line
+            printf '%s' '\(initialize)'
+
+            """
+        let deafBody = """
+            #!/bin/sh
+            trap '' TERM
+            i=0
+            while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 
             """
         let noUsageBody = """
@@ -157,23 +175,33 @@ func kitMovedChecks() {
             done
 
             """
-        for (p, b) in [(refuses, refusesBody), (large, largeBody), (silentUsage, noUsageBody)] {
+        for (p, b) in [(refuses, refusesBody), (large, largeBody), (silentUsage, noUsageBody), (ends, endsBody), (deaf, deafBody)] {
             fm.createFile(atPath: p, contents: Data(b.utf8), attributes: [.posixPermissions: 0o755])
         }
-        let r = ClaudeAsk.ask(claude: refuses, environment: env, folder: work, also: ["get_usage"], timeout: 10)
-        ck("get_usage: an error reply (.error) is no limits", r.end == .answered && r.replies["get_usage"] == .error("not allowed")
-           && ClaudeAsk.limits(reply: r.replies["get_usage"]) == nil, r)
-        let big = ClaudeAsk.ask(claude: large, environment: env, folder: work, also: ["get_usage"], timeout: 10)
-        ck("get_usage: a reply over the kit's replyMax is .error(\"too large\"), no limits",
-           big.replies["get_usage"] == .error("too large") && ClaudeAsk.limits(reply: big.replies["get_usage"]) == nil, big.replies["get_usage"] as Any)
-        let none = ClaudeAsk.ask(claude: silentUsage, environment: env, folder: work, also: ["get_usage"], timeout: 2, grace: 0.5)
-        ck("get_usage: no reply (nil) is no limits", none.replies["get_usage"] == nil && ClaudeAsk.limits(reply: none.replies["get_usage"]) == nil, none)
-        ck("get_usage: no reply argument, or a response that isn't an object, is no limits",
-           ClaudeAsk.limits(reply: nil) == nil && ClaudeAsk.limits(reply: .response(Data("[1]".utf8))) == nil
-           && ClaudeAsk.limits(reply: .response(Data("not json".utf8))) == nil)
+        let r = ShortAsk.ask(claude: refuses, environment: env, folder: work, limits: true, timeout: 10)
+        ck("get_usage: an error reply is an answer, and no limits", r.end == .answered && r.limitsRefused && r.limits == nil, r)
+        let big = ShortAsk.ask(claude: large, environment: env, folder: work, limits: true, timeout: 10)
+        ck("short ask: a line over a megabyte is dropped whole, and the one after it read", big.end == .answered && big.limits?.available == true && big.limits?.week?.used == 68, big)
+        let none = ShortAsk.ask(claude: silentUsage, environment: env, folder: work, limits: true, timeout: 2, grace: 0.5)
+        ck("get_usage: no reply is no limits, the time ran out", none.end == .timedOut && none.limits == nil && !none.limitsRefused && none.account != nil, none)
+        let ended = ShortAsk.ask(claude: ends, environment: env, folder: work, limits: true, timeout: 10)
+        ck("short ask: a claude that ends first: what it said (its last line without an end too) is kept, and it is said so", ended.end == .exited && ended.account?["email"] == "wu@example.com" && ended.limits == nil, ended)
+        let began = Date()
+        let stopped = ShortAsk.ask(claude: deaf, environment: env, folder: work, timeout: 0.5, grace: 0.3)
+        ck("short ask: one that hears nothing is killed, soon", stopped.end == .timedOut && stopped.account == nil && Date().timeIntervalSince(began) < 4, Date().timeIntervalSince(began))
+        ck("short ask: no such claude, or no folder to run it in, is said", ShortAsk.ask(claude: home + "/nowhere", environment: env, folder: work).end == .couldNotStart
+           && ShortAsk.ask(claude: path, environment: env, folder: work + "/none").end == .couldNotStart)
+        // `initialize` without a model list names the account all the same; with neither, it isn't an answer that names nobody
+        func heard(_ response: String) -> [String: String]? {
+            var x = ShortAsk.Answer(end: .exited)
+            ShortAsk.read(Data(#"{"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":\#(response)}}"#.utf8), into: &x)
+            return x.account
+        }
+        ck("short ask: who it is, with or without a model list", heard(#"{"models":[{"value":"haiku"}],"account":{"email":"sample@example.com"}}"#) == ["email": "sample@example.com"]
+           && heard(#"{"account":{"email":"sample@example.com"}}"#) == ["email": "sample@example.com"] && heard(#"{"models":[]}"#) == [:] && heard(#"{"commands":[]}"#) == nil)
         ck("get_usage: ISO dates: an offset, a fraction dropped, words never",
-           ClaudeAsk.isoDate("2026-11-12T18:00:00+01:00") != nil && ClaudeAsk.isoDate("2026-11-12T18:00:00.5Z") == ClaudeAsk.isoDate("2026-11-12T18:00:00Z")
-           && ClaudeAsk.isoDate("soon") == nil)
+           ClaudeLimits.isoDate("2026-11-12T18:00:00+01:00") != nil && ClaudeLimits.isoDate("2026-11-12T18:00:00.5Z") == ClaudeLimits.isoDate("2026-11-12T18:00:00Z")
+           && ClaudeLimits.isoDate("soon") == nil)
     }
 
     // ============ AccountKey (D1, D2) and the running claude's trail ("risk") ============

@@ -31,7 +31,8 @@ All UI is built "the UI library way": first as an internal module inside this re
   the look is a pull request to cl_ui and a new tag, then `vendor.sh ui <tag>` here. To try one first, build against a cl_ui
   worktree: `CL_UI_LOCAL=<worktree> ~/.claude/bin/heavy.sh -- ./build.sh --no-install` (it says so loudly; install and release
   refuse while it is set). A type of cl_quick's own never takes a cl_ui name (it would shadow the import without a word): the
-  settings window's text field in a well is `SWellField`, cl_ui's `SField` is another field. What cl_ui doesn't have stays in
+  settings window's text field in a well is `SWellField` (it commits when the typing leaves it too), cl_ui's `SField` and `WellField`
+  commit on Return alone. What cl_ui doesn't have stays in
   `Modules/quick_ui/` (`SWellField`).
 - Pictures (`--render-*`) are drawn by `cl_quick_render` (`Tools/render/`, built by `scripts/build-render.sh` into
   `build/cl_quick_render`), a tool of this repo that never ships: samples, drawn menus and off-screen page loads go there, never in
@@ -39,14 +40,18 @@ All UI is built "the UI library way": first as an internal module inside this re
 
 ## Usage readings shared with cl_audit
 
-- cl_quick links agent-usage's minimal library (Claude alone), pinned in `Vendor/AGENT_USAGE` by its sha256. `Sources/UsageCore.swift` is
-  the one file that imports it and has only the calls that take no sign-in; `Checks/signin.sh` fails on any other. None of them runs on
-  the main thread. `Sources/UsageExchange.swift` is the flow: what may be written (an account proven three ways), what is looked at, one
-  ask for every program. cl_quick must work the same with cl_audit absent, and never names a missing one.
+- cl_quick links agent-usage's minimal library (Claude alone), pinned in `Vendor/AGENT_USAGE` by its sha256, and reaches it only through
+  cl_kit's `AgentUsageExchange` (what may be written, an account proven three ways; one ask for every program; the notices). cl_kit's
+  `AgentUsageDirect` and the library's consumer variant, which read with a token, never come here: `scripts/modules.sh`,
+  `Checks/signin.sh` and `scripts/check-binary.sh` each refuse them. `Sources/SharedUsage.swift` is the one file that makes an exchange:
+  what is looked at, when, and what the store is told. cl_quick must work the same with cl_audit absent, and never names a missing one.
+- `Sources/ShortAsk.swift` asks a `claude` by cl_quick alone, only for a sign-in's confirmation and for an account the exchange can't be
+  sure of. The kit's own `ClaudeAsk` is going away: never use it.
 - `ProfileStore.level` is for showing (cl_audit's numbers may be in it); `shownLevel` is what a chat acts on, cl_quick's own only. Another
   program's number never goes into `levels.json`.
 - To try an unreleased library: `AGENT_USAGE_LOCAL=<agent-usage worktree>/dist/mac-minimal ~/.claude/bin/heavy.sh -- ./build.sh --no-install`
-  (and the suites the same way). It says so loudly; install and release refuse while it is set.
+  (and the suites the same way), and `CL_KIT_LOCAL=<cl_kit worktree>` for the kit: a library with another header needs both. It says so
+  loudly; install and release refuse while either is set.
 - The app's program stays within 15,487,840 bytes (2 MB over what it was before the library): `build.sh` links with `-dead_strip`.
   `scripts/check-binary.sh` holds it to that after a build (CI runs it), and to having no sign-in call of the library's, no caller of the
   Keychain but `APIKeyStore.swift` and none of `Tools/render/`; `Checks/binarygate.sh` proves the gate.

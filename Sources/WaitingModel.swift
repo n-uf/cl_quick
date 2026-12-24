@@ -14,8 +14,10 @@
 
 import AppKit
 import ClaudeAuth
+import ClaudeHooks
 import Combine
 import Foundation
+import SafeFS
 import quick_ui
 
 /// A profile as the model needs it.
@@ -268,7 +270,7 @@ final class WaitingModel: ObservableObject {
 
     private func saveOnLocked() {
         try? FileManager.default.createDirectory(at: config.paths.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? (onSet.sorted().joined(separator: "\n") + "\n").write(to: config.paths.onFile, atomically: true, encoding: .utf8)
+        try? Folder(config.paths.root.path, followingLink: true).replace(config.paths.onFile.lastPathComponent, Data((onSet.sorted().joined(separator: "\n") + "\n").utf8))
     }
 
     /// One slot per folder with at least one profile on it that has it on: one board, one listener, whatever the number of profiles.
@@ -295,7 +297,7 @@ final class WaitingModel: ObservableObject {
         // the listener opts in (the kit's questions stamp), and `stop()` (the switch off, the folder's last profile gone, the app quitting)
         // takes the stamp away, so the helper leaves a question to Claude Code's own dialog again
         let listener = Waiting.Ask.Listener(folder: config.paths.ask(key), includesQuestions: true, alive: config.alive, now: config.now)
-        let started = listener.start(every: 1, queue: q, beatQueue: config.beatQueue) { [weak self] update in
+        let started = listener.start(queue: q, beatQueue: config.beatQueue) { [weak self] update in
             self?.apply(update, to: key)
         }
         // not started: no one listens, so no request is asked; the board still shows what waits

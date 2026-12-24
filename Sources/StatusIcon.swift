@@ -93,9 +93,9 @@ enum QCStatusIconImage {
 
     /// The icon for a state. Plain (no colour) it is a template image, so macOS draws it in the menu bar's colour; amber
     /// and crimson ones aren't, and draw the outline in the label colour of the menu bar they are drawn on. Old numbers: the
-    /// amber warning triangle (quick_ui's QCOldIcon).
+    /// amber warning triangle (cl_ui's StaleIcon, as cl_audit's).
     static func image(_ s: QCStatusIconState) -> NSImage {
-        if s.old { return QCOldIcon.image(amber: amber, description: s.spoken) }
+        if s.old { return StaleIcon.image(amber: TokenColor(amber), description: s.spoken) }
         let colour: NSColor? = s.full ? LevelInk.crimson : s.warn ? amber : nil
         let img = NSImage(size: size, flipped: true) { _ in
             let ink = colour == nil ? NSColor.black : NSColor.labelColor
@@ -139,7 +139,7 @@ final class QCStatusIcon {
     private var timer: Timer?
     private(set) var state = QCStatusIconState(spoken: "cl_quick")
 
-    /// Looks at the shared readings (UsageExchange.look: files only, off the main thread; what is new there comes back through the
+    /// Looks at the shared readings (SharedUsage.look: files only, off the main thread; what is new there comes back through the
     /// store). Nothing unless the app gives one.
     private let look: () -> Void
 

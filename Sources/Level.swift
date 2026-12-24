@@ -4,9 +4,9 @@
 // holds the account back and the week-only rule are the kit's (ProfileDisplay); the colours themselves are cl_ui's
 // (LevelInk); only the words around them are cl_quick's.
 
+import AgentUsageExchange
 import AppKit
 import ProfileCore
-import Runs
 import SwiftUI
 import cl_ui
 import quick_ui
@@ -171,7 +171,7 @@ struct QuickChatLevel: Codable, Equatable {
     /// Claude Code says the limits aren't available (`rate_limits` null: it returned no limits), nothing
     /// changes and false comes back: the last numbers stay, as old as they were (never made fresh by an empty answer).
     @discardableResult
-    mutating func apply(usage u: ClaudeAsk.Limits, now: Date = Date()) -> Bool {
+    mutating func apply(usage u: ClaudeLimits, now: Date = Date()) -> Bool {
         guard u.available, u.fiveHour?.used != nil || u.week?.used != nil else { return false }
         // a window given is taken whole: its reset as given too (none, for a window that hasn't started), so an old reset
         // already past never hides the number it just gave
@@ -203,36 +203,37 @@ struct QuickChatLevel: Codable, Equatable {
         return true
     }
 
-    // MARK: the numbers shared on this Mac (UsageExchange.swift)
+    // MARK: the numbers shared on this Mac (SharedUsage.swift)
 
     /// The numbers the exchange's selection holds: Claude Code's, whichever program asked it, or cl_audit's own. As old as the
     /// older of the two windows, so nothing looks newer than it was read. nil: it holds none.
-    init?(_ r: AIUsage.Reading) {
+    init?(_ r: UsageResult) {
         self.init()
         guard take(five: r.fiveHour, week: r.week) else { return nil }
     }
 
     /// Claude Code's answer to an ask cl_quick made at `since`, as the exchange has it (cl_quick's own record, or the ask's result):
     /// applied as `get_usage`'s answer is. False: there is nothing of Claude Code's that new, or these numbers are newer already.
-    mutating func take(_ r: AIUsage.Reading, since: Date) -> Bool {
-        func new(_ w: AIUsage.Reading.Window?) -> AIUsage.Reading.Window? {
-            w.flatMap { $0.source == AIUsage.claudeCode && $0.observedAt >= since.addingTimeInterval(-1) ? $0 : nil }
+    mutating func take(_ r: UsageResult, since: Date) -> Bool {
+        func new(_ w: UsageWindow?) -> UsageWindow? {
+            w.flatMap { $0.source == .claudeCode && $0.observedAt.date >= since.addingTimeInterval(-1) ? $0 : nil }
         }
         return take(five: new(r.fiveHour), week: new(r.week))
     }
 
-    private mutating func take(five: AIUsage.Reading.Window?, week: AIUsage.Reading.Window?) -> Bool {
-        func window(_ w: AIUsage.Reading.Window?) -> ClaudeAsk.Window? {
+    private mutating func take(five: UsageWindow?, week: UsageWindow?) -> Bool {
+        func window(_ w: UsageWindow?) -> ClaudeLimits.Window? {
             w.flatMap { w in
+                let used = w.usedPercent.map { min(100, max(0, $0)) }
                 switch w.state {
                 case .inapplicable: return nil
-                case .idle: return .init(used: w.used ?? 0, resets: nil, locked: w.refused)
-                case .active: return .init(used: w.used, resets: w.resets, locked: w.refused)
+                case .idle: return .init(used: used ?? 0, resets: nil, locked: w.refusal != nil)
+                case .active: return .init(used: used, resets: w.resetsAt?.date, locked: w.refusal != nil)
                 }
             }
         }
         let f = window(five), w = window(week)
-        guard let oldest = [f?.used == nil ? nil : five, w?.used == nil ? nil : week].compactMap({ $0?.observedAt }).min(),
+        guard let oldest = [f?.used == nil ? nil : five, w?.used == nil ? nil : week].compactMap({ $0?.observedAt.date }).min(),
               oldest.addingTimeInterval(1) >= at ?? .distantPast else { return false }
         return apply(usage: .init(available: true, fiveHour: f, week: w, noFiveHour: five?.state == .inapplicable), now: oldest)
     }
@@ -242,7 +243,7 @@ struct QuickChatLevel: Codable, Equatable {
     /// there were read; own ones newer than that never went there (the account couldn't be verified, or they are on their way)
     /// and win while they are the newest. A window the selection has no word on (one that has reset since is left out there) and
     /// a refusal that named no window (it has no place there) stay as cl_quick knows them.
-    static func shown(own: QuickChatLevel?, selected: AIUsage.Reading?, sharedAt: Date?, now: Date = Date()) -> QuickChatLevel? {
+    static func shown(own: QuickChatLevel?, selected: UsageResult?, sharedAt: Date?, now: Date = Date()) -> QuickChatLevel? {
         guard let selected, var out = QuickChatLevel(selected), let at = out.at else { return own }
         guard let own, let ownAt = own.at else { return out }
         // (a second's room: levels.json keeps whole seconds)

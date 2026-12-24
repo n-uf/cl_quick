@@ -4,6 +4,7 @@
 // FolderRecordReader), and whose numbers a running claude's are (ProcessTrail, FolderSignIn.answer). Pure functions where
 // it can, so Checks/run.sh checks them.
 
+import AgentUsageExchange
 import ClaudeAuth
 import Foundation
 import ProfileCore
@@ -64,6 +65,17 @@ enum FolderRecords {
             DispatchQueue.main.async { NotificationCenter.default.post(name: accountChanged, object: nil) }
         }
         return l
+    }
+
+    /// The folder's record now, right before a `claude` starts on it, as the kit's proof of whose numbers are begins (AccountBracket).
+    /// Its own look at the record tells nobody of a change, so this one's does: before it, and for a write in between.
+    static func bracket(_ folder: AuthFolder) -> AccountBracket {
+        let seen = look(folder.recordPath).account
+        let bracket = AccountBracket(opening: folder, records: reader)
+        if FolderRecordReader.someoneElse(seen, bracket.before) {
+            DispatchQueue.main.async { NotificationCenter.default.post(name: accountChanged, object: nil) }
+        }
+        return bracket
     }
 
     /// Reads the files again, off the main thread (parsing only those whose stamp moved); `done` comes on the main thread

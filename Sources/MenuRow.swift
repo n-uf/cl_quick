@@ -6,7 +6,7 @@
 //
 // The rule for addresses: blurred on screen everywhere, masked only as words (VoiceOver, an item's title, the checks).
 // This file draws them blurred in the chat's profile menu (QCProfileMenuRow); the menu bar menu's standby rows are cl_kit's
-// MenuRows (MenuAccountRowView inside quick_ui's ClickRevealAccountRow, built in QCStatusMenu.standbyItem). What is blurred
+// MenuRows (MenuAccountRowView with `revealTrigger: .click`, built in QCStatusMenu.standbyItem). What is blurred
 // is a fixed stand-in, never the address (the AddressPrivacy module: AddressInk draws it, AddressLabel is the one in an
 // alert's accessory view); the chat's views do it in AddressViews.swift. The click rule is the kit's AddressRevealGate
 // (quick_ui's AddressClickReveal).

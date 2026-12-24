@@ -5,7 +5,8 @@ import SwiftUI
 import cl_ui
 
 /// A text field in a recessed well. Offscreen pictures (`--render-settings`) can't draw macOS's field, so they get its
-/// text or placeholder printed in the same well. (cl_ui's `SField` is another thing: a line field that commits on Return.)
+/// text or placeholder printed in the same well. (cl_ui's `SField` and `WellField` are another thing: they commit on Return alone. This one
+/// commits also when the typing leaves it, so a profile renamed and clicked away from keeps its new name.)
 public struct SWellField: View {
     let placeholder: String
     @Binding var text: String

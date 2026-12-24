@@ -17,6 +17,7 @@
 // plain: no "hook", no file names, no JSON.
 
 import ClaudeAuth
+import ClaudeHooks
 import Foundation
 
 /// Where the pieces for a Claude Code folder live. Everything is keyed by the folder's real path (links resolved), not by a profile:

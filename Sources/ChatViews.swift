@@ -1896,7 +1896,7 @@ struct QCChip: View {
 
 /// The profile menu: macOS's own, at the pointer. A heading, the profiles (a dot in the level's colour, the week and its
 /// reset in grey under the name, and the address of its account in use, blurred until a click on it: a row of
-/// its own, QCProfileMenuRow), under each its standby accounts (cl_kit's MenuAccountRowView in ClickRevealAccountRow, "<address> · standby", Switch… at the
+/// its own, QCProfileMenuRow), under each its standby accounts (cl_kit's MenuAccountRowView, "<address> · standby", Switch… at the
 /// right) and Add an account… (MenuAccountRow.add), the same rows and flow as the menu bar's menu (QCStatusMenu); then a
 /// line and Settings for the chat's profile, Add a profile…. No footer: what it used to say is the picker's tooltip.
 enum QCMenu {

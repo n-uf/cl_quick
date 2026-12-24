@@ -1,7 +1,7 @@
 // Profiles: the Claude Code folders cl_quick chats on, picked by you (Settings), with the account signed in to each and
 // its week as Claude Code last reported it. cl_quick reads only each folder's own .claude.json for the account (through
 // the kit's FolderRecordReader, Accounts.swift); it never touches the Keychain and reads no usage but through Claude Code.
-// What cl_audit measured of the same account may be shown too (UsageExchange.swift), and is never kept as cl_quick's own.
+// What cl_audit measured of the same account may be shown too (SharedUsage.swift), and is never kept as cl_quick's own.
 //
 // Its files, all in ~/Library/Application Support/cl_quick/: profiles.json, settings.json, levels.json, api-spend.json (what
 // each profile's API key has cost, never the key: APIKey.swift), readings/v2/ (what cl_quick measured, for cl_audit to read:
@@ -62,6 +62,9 @@ enum ClaudeFolder {
     static func json(_ path: String) -> String {
         isDefault(path) ? expand("~/.claude.json") : (expand(path) as NSString).appendingPathComponent(".claude.json")
     }
+
+    /// The folder as the kit names it.
+    static func auth(_ path: String) -> AuthFolder { AuthFolder(path: expand(path), isDefault: isDefault(path)) }
 
     /// Parses the folders' files off the main thread where they changed, so the next look finds the parse done; `done`
     /// comes on the main thread, after those reads, with whether an account changed.
@@ -180,7 +183,7 @@ final class ProfileStore: ObservableObject {
         return QuickChatLevel.shown(own: own, selected: s.reading, sharedAt: s.sharedAt)
     }
 
-    /// By profile id: what this Mac's readers share about the seat signed in to its folder (UsageExchange). In memory only: another
+    /// By profile id: what this Mac's readers share about the seat signed in to its folder (SharedUsage). In memory only: another
     /// program's numbers are never written to levels.json, nor given to anyone as cl_quick's own.
     @Published private(set) var sharedReadings: [String: SharedReading] = [:]
 

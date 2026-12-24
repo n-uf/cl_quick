@@ -28,8 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let chat = QuickChat.shared
     /// The profiles changing: "Waiting on you" follows them (WaitingModel).
     private var waitingWatch: AnyCancellable?
-    /// Another usage program wrote a reading; an account changed: the shared readings are looked at again.
-    private var sharedWatch: NSObjectProtocol?, accountWatch: NSObjectProtocol?
+    /// An account changed: the shared readings are looked at again.
+    private var accountWatch: NSObjectProtocol?
 
     /// Before launch ends, so a Services request that launched the app finds its provider (Sources/Service.swift).
     func applicationWillFinishLaunching(_ note: Notification) {
@@ -80,12 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         waitingWatch = store.$profiles.dropFirst().sink { WaitingModel.shared.profilesChanged($0.map { WaitingProfile($0) }) }
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // the bubble fills with the default profile's fuller limit (amber from 80%, crimson when full)
-        // the readings this Mac's usage programs share: cl_quick tells the others when it wrote one (only the running app does), and
-        // looks again when one of them did, when an account changes and with the icon
-        let exchange = UsageExchange.shared
-        exchange.tell = UsageExchange.post
-        let look = { exchange.look(store) }
-        sharedWatch = DistributedNotificationCenter.default().addObserver(forName: UsageExchange.changed, object: nil, queue: .main) { _ in look() }
+        // the readings this Mac's usage programs share are looked at again when one of them wrote some, when an account changes and
+        // with the icon
+        let shared = SharedUsage.shared
+        let look = { shared.look(store) }
+        shared.follow(store)
         accountWatch = NotificationCenter.default.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { _ in look() }
         icon = QCStatusIcon(button: it.button, look: look) { [chat] in store.profile(chat.settings.defaultProfile) ?? store.profiles.first }
         let menu = NSMenu()
@@ -93,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         it.menu = menu
         item = it
-        UpdateChecker.shared.start()    // a newer release: a line in the menu (nothing at all while Updates is off)
+        AppUpdates.shared.start()    // a newer release: a line in the menu (nothing at all while Updates is off)
         // usage read in the background every 13 minutes (first look a minute from now), so the icon's numbers stay under 15
         // minutes old; only here: no picture and no check starts it (BackgroundReads.swift)
         QCBackgroundReader.shared.start()
@@ -126,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.reload()          // off the main thread; the next look at the menu has what changed
         // numbers older than a few minutes are asked for, in the background: first, so their blocks say "Reading now…"
         // (cl_audit's numbers of the same account, where newer, are what the store has already or has a moment later)
-        UsageExchange.shared.look(store)
+        SharedUsage.shared.look(store)
         let refresher = QCMenuUsageRefresher.shared
         refresher.refresh(store: store)
         icon?.update()
@@ -143,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                            pick: { [chat = self.chat] id in chat.open(profile: id) })
             .forEach(menu.addItem)
         if !store.profiles.isEmpty { menu.addItem(.separator()) }
-        if let u = UpdateChecker.shared.available {
+        if let u = AppUpdates.shared.available {
             let up = NSMenuItem(title: "Update available: \(u.version)", action: #selector(openUpdate(_:)), keyEquivalent: "")
             up.target = self; up.representedObject = u.page
             menu.addItem(up)

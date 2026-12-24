@@ -1,7 +1,7 @@
 // Files: where cl_quick keeps things, and Remove cl_quick data….
 //
 //   ~/Library/Application Support/cl_quick/   profiles.json, settings.json, levels.json, models.json, updates.json, api-spend.json,
-//                                             work/<profile id>/, readings/v2/… (UsageExchange.swift: what cl_quick measured,
+//                                             work/<profile id>/, readings/v2/… (SharedUsage.swift: what cl_quick measured,
 //                                             opaque keys and numbers for cl_audit to read; written by agent-usage's library)
 //
 // Quick chats are incognito: Claude Code runs with --no-session-persistence, so a chat writes nothing. Chats saved by
@@ -15,6 +15,7 @@
 
 import AppKit
 import Darwin
+import SafeFS
 import ServiceManagement
 
 enum Files {
@@ -34,7 +35,9 @@ enum Files {
     static var work: URL { folder.appendingPathComponent("work") }
 
     static func read<T: Decodable>(_ type: T.Type, _ url: URL) -> T? {
-        guard let d = try? Data(contentsOf: url) else { return nil }
+        // (a plain file of this user's, whole or not at all: never through a link, never waiting on a pipe)
+        guard let folder = try? Folder(url.deletingLastPathComponent().path, followingLink: true),
+              let d = try? folder.read(url.lastPathComponent, max: 16 << 20) else { return nil }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         return try? dec.decode(type, from: d)
     }
@@ -42,6 +45,8 @@ enum Files {
     /// True while nothing may be written: in the checks, in cl_quick_render's pictures, and once Remove cl_quick data… has begun.
     static var readOnly = false
 
+    /// Whole or not at all, on the main thread, the instructions at every key typed: so not SafeFS's `replace`, which waits until the drive
+    /// itself has it (8 ms measured, against 0.14).
     @discardableResult
     static func write<T: Encodable>(_ value: T, _ url: URL) -> Bool {
         guard !readOnly else { return false }
@@ -73,13 +78,7 @@ enum Files {
         return (count, bytes)
     }
 
-    static func ownBytes() -> Int64 {
-        var bytes: Int64 = 0
-        if let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
-            for case let f as URL in walk { bytes += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
-        }
-        return bytes
-    }
+    static func ownBytes() -> Int64 { DiskSize.measure([folder.path])?.logical ?? 0 }
 
     /// The profile's old quick chats as a folder that may go to the Trash: only one whose name is exactly cl_quick's own, directly in
     /// the profile's projects/.
@@ -104,7 +103,8 @@ enum Files {
 /// Remove cl_quick data…, one item after the other, each with its own outcome; `run` again tries only what stayed. What writes stops
 /// first, the entries outside cl_quick's folder go next (the ones in Claude Code's settings, the login item, the API keys), then the
 /// old chats and the folder itself, with the readings it shares (readings/v2/), to the Trash. Claude Code's folders with their
-/// sign-ins and sessions, and everything of cl_audit's, are never touched.
+/// sign-ins and sessions, and everything of cl_audit's, are never touched. (Not AppLifecycle's DataRemoval: that one waits for the writers
+/// before its first step, and here the first step is what ends them; nor does it try again what stayed.)
 final class DataRemoval {
     enum Item: Equatable {
         /// Reading in the background, the chat, and every `claude` under way.
@@ -206,9 +206,10 @@ final class DataRemoval {
 
     /// The running app's `stop`: reading, the chat, a sign-in under way (its login and its window too, as at quit) and every `claude`.
     /// Main thread.
-    static func stop(refresher: QCMenuUsageRefresher = .shared, exchange: UsageExchange = .shared,
+    static func stop(refresher: QCMenuUsageRefresher = .shared, exchange: SharedUsage = .shared,
                      closeChat: () -> Void = { QuickChat.shared.closeForRemoval() }, done: @escaping (Bool) -> Void) {
         QCBackgroundReader.shared.stop()
+        AppUpdates.shared.stop()
         refresher.stop()
         exchange.close()
         closeChat()
@@ -261,10 +262,8 @@ enum OwnChildren {
     }
 }
 
-extension UpdateChecker {
+extension AppUpdates {
     /// The app's one update check: this version (the bundle's YY.M.R), Settings ▸ General ▸ App ▸ Updates, updates.json.
-    static let shared = UpdateChecker(
-        current: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0",
-        enabled: { QuickChat.shared.settings.checkForUpdates },
-        file: Files.updates)
+    static let shared = AppUpdates(current: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0",
+                                   file: Files.updates, isOn: QuickChat.shared.settings.checkForUpdates)
 }

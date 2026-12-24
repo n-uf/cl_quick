@@ -5,7 +5,7 @@
 // that started after it is another. (Claude Code's status file has a `procStart` too, but its format is undocumented, so it isn't used.)
 // Everything that touches the system comes in through the closures, so the checks run it with stand-ins.
 
-import ClaudeAuth
+import ClaudeHooks
 import Darwin
 import Foundation
 

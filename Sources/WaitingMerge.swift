@@ -10,7 +10,7 @@
 // or, when no request carries it, a board row (Open, Copy question). A question that just ended shows "Answered" for a few seconds.
 // The longest waiting comes first.
 
-import ClaudeAuth
+import ClaudeHooks
 import Foundation
 import quick_ui
 

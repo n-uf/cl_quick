@@ -111,7 +111,7 @@ lint_file() {
 }
 compiled=("$repo"/Sources/*.swift)
 # every module must yield files: an empty listing would lint nothing
-for m in Core Run Auth Privacy MenuRows; do
+for m in "${kit_folders[@]}"; do
   lintn=$((lintn + 1))
   n=0
   while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(module_sources $m)
@@ -159,11 +159,17 @@ lintn=$((lintn + 1))
 lintn=$((lintn + 1))
 hit="$(grep -l -F 'KeychainAPIKeyStore' "$repo"/Sources/*.swift "$here"/*.swift "$here"/*/*.swift 2>/dev/null | grep -v -E "/(Sources/$keychain_file|Sources/main.swift)\$" || true)"
 [ -z "$hit" ] || fail "KeychainAPIKeyStore is named outside APIKeyStore.swift and main.swift (a check must never reach the real Keychain): $hit"
-# agent-usage's library, built elsewhere, is linked in: one file of the app calls it, and nothing in it reaches the Keychain (no
-# Security call left to link, the security tool not named)
+# agent-usage's library, built elsewhere, is linked in: the app reaches it through cl_kit's AgentUsageExchange alone, never by itself and
+# never through AgentUsageDirect, which reads with a token; one file of the app makes an exchange; and nothing in the library reaches the
+# Keychain (no Security call left to link, the security tool not named)
+usage_reached() { grep -n -E '^[^/]*import +(struct +|enum +|class +|func +)?(C?AgentUsage(V2|Direct)?)([^A-Za-z]|$)' "$@" || true; }
+lintn=$((lintn + 2))
+hit="$(usage_reached "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/Tools/*/*.swift | head -3)"
+[ -z "$hit" ] || fail "agent-usage's library is reached past cl_kit's AgentUsageExchange: $hit"
+hit="$(grep -l -E '[^A-Za-z]UsageExchange\(' "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift | grep -v '/Sources/SharedUsage.swift$' || true)"
+[ -z "$hit" ] || fail "a file beside Sources/SharedUsage.swift makes an exchange: $hit"
 lintn=$((lintn + 1))
-hit="$(grep -l -E '^import AgentUsage$' "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift | grep -v '/Sources/UsageCore.swift$' || true)"
-[ -z "$hit" ] || fail "a file beside Sources/UsageCore.swift imports AgentUsage: $hit"
+[ ! -e "$repo/build/modules/libAgentUsageDirect.a" ] || fail "build/modules holds AgentUsageDirect, which reads with a token"
 usage_ready || fail "agent-usage's library isn't there"
 usage_symbols="$(nm --no-llvm-bc "$usage_dir/libagent_usage.a" 2>/dev/null || true)"
 lintn=$((lintn + 2))
@@ -178,6 +184,14 @@ hit="$(strings -a "$usage_dir/libagent_usage.a" | grep -F -e /usr/bin/security -
 probe="$out/lint-probe"; rm -rf "$probe"; mkdir -p "$probe"
 printf 'import Foundation\n' > "$probe/Keychain.swift"
 printf 'import Foundation\n' > "$probe/DiscoveryApp.swift"
+for p in 'import AgentUsage' 'import CAgentUsageV2' 'import AgentUsageDirect' '@_exported import CAgentUsageDirect' 'internal import AgentUsageDirect'; do
+  lintn=$((lintn + 1))
+  printf '%s\n' "$p" > "$probe/usage.swift"
+  [ -n "$(usage_reached "$probe/usage.swift")" ] || fail "the lint would not catch '$p'"
+done
+printf 'import AgentUsageExchange\n// import AgentUsageDirect\n' > "$probe/usage.swift"
+lintn=$((lintn + 1))
+[ -z "$(usage_reached "$probe/usage.swift")" ] || fail "the lint takes AgentUsageExchange for what is under it"
 for p in Keychain.swift DiscoveryApp.swift; do
   lintn=$((lintn + 1))
   if [ -z "$(lint_file "$probe/$p" 2>&1)" ]; then fail "the lint would not catch a $p compiled in"; fi
@@ -241,7 +255,7 @@ allowed_probe literal-key 'func edit4() { var q = item("x"); q["svce"] = "Other"
 allowed_probe limit-all-var 'func peek5() -> [String: Any] { [kSecMatchLimit as String: kSecMatchLimitOne, kSecMatchLimit as String: 10] }' "a second match limit"
 # a second Security importer in the app's own UI module (a file there is compiled into the app and linted like any other:
 # the list of compiled files holds the UI module's, the voice module's and the vendored cl_ui's files)
-for m in "$repo/Modules/quick_ui/APIKeyCard.swift" "$repo/Modules/cl_speech/Listen.swift" "$ui_root/Sources/$(ls "$ui_root/Sources" | head -1)"; do
+for m in "$repo/Modules/quick_ui/APIKeyCard.swift" "$repo/Modules/cl_speech/Listen.swift" "$ui_root/Sources/CLUITokens/FaceTheme.swift" "$ui_root/Sources/CLUI/Theme.swift"; do
   lintn=$((lintn + 1))
   case " ${compiled[*]} " in *" $m "*) ;; *) fail "the lint doesn't read $m (the app compiles it)";; esac
 done
