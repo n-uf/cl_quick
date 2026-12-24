@@ -11,7 +11,7 @@
 
 import AppKit
 import ClaudeAuth
-import ClaudeHooks
+@testable import ClaudeHooks          // (a listener's looks made here: Waiting.Ask.Update, Ended)
 import Combine
 import Foundation
 import quick_ui
@@ -1222,6 +1222,92 @@ func waitingLogicChecks() {
         rec.start(profiles: []); rec.lookNow(); rec.profilesChanged([]); _ = rec.sync { 0 }
         check("busy: an empty profile list leaves the record of who has it on alone", Set(text(paths.onFile.path).split(separator: "\n").map(String.init)) == ["ba", "bb"], text(paths.onFile.path))
         rec.stop()
+    }
+
+    // ── a request that ends before the listener's look with it is heard: its end, told once, isn't lost ─────────────────────────
+    do {
+        let paths = WaitingPaths(root: tmp.appendingPathComponent("support-late").appendingPathComponent("waiting"))
+        let fL = tmp.appendingPathComponent("claude-late").path
+        mkdir(fL); write(fL + "/settings.json", "{}\n", mode: 0o644)
+        let kL = WaitingPaths.key(folder: fL), ask = paths.ask(kL), fixed = Date()
+        let looked = NSLock()
+        var looks = 0          // how often a look asked whether a helper lives (the model's queue held, only the listener's own do)
+        var cfg = WaitingModel.Config()
+        cfg.paths = paths; cfg.app = nil; cfg.startedAt = { _ in nil }; cfg.beatQueue = DispatchQueue(label: "waiting-late-beat"); cfg.watchesWake = false
+        cfg.alive = { _ in looked.lock(); looks += 1; looked.unlock(); return true }
+        cfg.now = { fixed }          // (the "Answered" rows stay as long as the checks need them)
+        cfg.every = 3600; cfg.settingsEvery = 3600; cfg.claude = { "/fake/claude" }; cfg.version = { _ in "2.1.340 (Claude Code)" }
+        cfg.managed = Waiting.Managed(file: tmp.path + "/none/m.json", dropIns: tmp.path + "/none/d", plists: []); cfg.noticeSeconds = 0.3
+        let m = WaitingModel(config: cfg)
+        m.start(profiles: [WaitingProfile(id: "late", name: "Late", folder: fL, isDefault: false)]); m.lookNow()
+        m.askToTurnOn("late")
+        let on = DispatchSemaphore(value: 0)
+        m.allowTurnOn("late") { _ in on.signal() }
+        spinUntil(20) { on.wait(timeout: .now()) == .success }
+        m.lookNow()
+        check("late: it listens", m.listenerSnapshot == [kL: true])
+
+        func question(_ id: String) -> String {
+            requestFile(id: id, session: id, tool: "AskUserQuestion", input: ["questions": [["question": "Which one?", "options": [["label": "A"], ["label": "B"]]]]], time: fixed.addingTimeInterval(-30))
+        }
+        func ended(_ id: String, _ end: Waiting.Ask.End) -> Waiting.Ask.Update { .init(requests: [], ended: [.init(id: id, end: end)]) }
+        func actions(_ session: String) -> [WaitingRowValue.ActionState] { m.snapshot.rows.filter { $0.id.contains("|\(session)|") }.map(\.actions) }
+        let nothing = Waiting.Ask.Update(requests: [], ended: [])
+
+        // (a) the look made here has the end, and only the late one had the request
+        let a = parsed(question("la"))
+        let partedA = m.applyForChecks(ended("la", .elsewhere), to: kL, alsoSeen: [a])
+        check("late: a question whose end is read in the same look says \"Answered in the session\", and nothing is waited for", actions("la") == [.answeredInSession] && partedA.isEmpty, "\(actions("la")) \(partedA)")
+        // …and a permission's: the board's row of the same wait goes with it
+        write(paths.log(kL), Waiting.Event(time: fixed.addingTimeInterval(-24), hook: "Notification", kind: .wait(.needsPermission), session: "lp", pid: getpid(), attended: true, cwd: "/work/website").line + "\n")
+        m.lookNow()
+        let boardRow = actions("lp")
+        let partedP = m.applyForChecks(ended("lp", .answered), to: kL, alsoSeen: [parsed(requestFile(id: "lp", session: "lp", input: ["command": "ls"], time: fixed.addingTimeInterval(-30)))])
+        check("late: a permission's end read in the same look takes the board's row of that wait away", boardRow == [ActionNone] && actions("lp").isEmpty && partedP.isEmpty, "\(boardRow) \(actions("lp")) \(partedP)")
+
+        // (b) the end was read by a look before the late one came
+        let b = parsed(question("lb"))
+        let first = m.applyForChecks(ended("lb", .answered), to: kL), before = actions("lb")
+        let second = m.applyForChecks(nothing, to: kL, alsoSeen: [b])
+        check("late: an end read before its request is heard of is kept for it: \"Answered\" once it comes, and nothing is waited for",
+              first.isEmpty && before.isEmpty && actions("lb") == [.answered] && second.isEmpty, "\(first) \(before) \(actions("lb")) \(second)")
+
+        // (c) a late look with a request that has ended, its end told
+        let c = parsed(question("lc"))
+        _ = m.applyForChecks(.init(requests: [c], ended: []), to: kL)
+        let shown = actions("lc")
+        let told = m.applyForChecks(ended("lc", .elsewhere), to: kL), stale = m.applyForChecks(nothing, to: kL, alsoSeen: [a, b, c])
+        check("late: a look with requests whose ends are told brings none of them back", shown == [.ready] && told.isEmpty && stale.isEmpty && actions("lc") == [.answeredInSession], "\(shown) \(told) \(stale) \(actions("lc"))")
+        // …while one whose end is still to come is waited for, and told when it does
+        let d = parsed(question("ld"))
+        let waited = m.applyForChecks(nothing, to: kL, alsoSeen: [d]), heard = m.applyForChecks(ended("ld", .answered), to: kL)
+        check("late: one that is gone with its end still to come is waited for until it does", waited == ["ld"] && heard.isEmpty && actions("ld") == [.answered], "\(waited) \(heard) \(actions("ld"))")
+
+        // a question answered here, gone from a look before its end is told: the answer's words are kept for its "Answered" row
+        // (its row is there once the listener's own look was heard, so none is on its way any more)
+        write(ask + "/req/ls", question("ls"))
+        spinUntil(10) { !actions("ls").isEmpty }
+        func sentRow() -> WaitingRowValue? { m.snapshot.rows.first { $0.id.hasSuffix("|ls") } }
+        m.send(sentRow()?.id ?? "", digest: sentRow()?.digest, answers: [.chose([0])]); _ = m.sync { 0 }
+        let sent = sentRow(), gone = m.applyForChecks(nothing, to: kL), over = m.applyForChecks(ended("ls", .answered), to: kL)
+        check("late: …and one answered here still says with what, once its end is told", sent?.actions == .sent && gone == ["ls"] && over.isEmpty
+              && sentRow()?.actions == .answered && sentRow()?.summary == "Which one? · A", "\(String(describing: sent?.actions)) \(gone) \(over) \(String(describing: sentRow()))")
+
+        // the real listener: the model's queue held while it looks, so the request has ended when its look is heard
+        let sawIt: Bool = m.sync {
+            looked.lock(); looks = 0; looked.unlock()
+            write(ask + "/req/lr", question("lr"))
+            let end = Date().addingTimeInterval(10)
+            var saw = false
+            while !saw, Date() < end { usleep(2000); looked.lock(); saw = looks > 0; looked.unlock() }
+            // (whole at once, as the helper leaves its word: a look never reads half of it)
+            write(ask + "/end/.tlr", "elsewhere\n"); rename(ask + "/end/.tlr", ask + "/end/lr")
+            try? fm.removeItem(atPath: ask + "/req/lr")
+            return saw
+        }
+        spinUntil(10) { !actions("lr").isEmpty }
+        check("late: a question that came and ended while the model was busy says \"Answered in the session\"", sawIt && actions("lr") == [.answeredInSession], "\(sawIt) \(actions("lr"))")
+        m.stop()
     }
 
     // ── Ask Claude through the chat's own model ──────────────────────────────────────────────────────────────────────────

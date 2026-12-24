@@ -14,7 +14,7 @@ import Foundation
 import os
 
 /// The app's one update check. Main thread (`@unchecked Sendable`: what changes is touched there alone, but for `on`, which has its lock).
-/// It stays until `stop`.
+/// It looks until `stop`, or until nothing holds it.
 final class AppUpdates: @unchecked Sendable {
     static let repository = UpdateChecker.Repository("n-uf/cl_quick")!
 
@@ -37,7 +37,12 @@ final class AppUpdates: @unchecked Sendable {
         set {
             guard newValue != isOn else { return }
             on.withLock { $0 = newValue }
-            if newValue { Task { @MainActor in known = await checker.available } }
+            guard newValue else { return }
+            let checker = self.checker
+            Task { @MainActor [weak self] in
+                let update = await checker.available
+                self?.known = update
+            }
         }
     }
 
@@ -47,7 +52,12 @@ final class AppUpdates: @unchecked Sendable {
     /// Looks a little after a launch, then once an hour whether a day has passed.
     func start(firstAfter delay: TimeInterval = .random(in: 45...90)) {
         guard running == nil else { return }
-        running = Task { await checker.run(firstAfter: delay) { update in Task { @MainActor in self.known = update } } }
+        // (the task runs until it is cancelled, so it holds the checker alone: holding this too, neither would ever go)
+        let checker = self.checker
+        running = Task { [weak self] in
+            await checker.run(firstAfter: delay) { [weak self] update in Task { @MainActor [weak self] in self?.known = update } }
+        }
     }
     func stop() { running?.cancel(); running = nil }
+    deinit { running?.cancel() }
 }

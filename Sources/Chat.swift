@@ -191,16 +191,18 @@ struct QuickChatTurn: Identifiable, Equatable {
     /// The files (PDFs, text) that went with it, the same.
     var files: [QCFile] = []
     /// Its text so far. A piece that streams in is added by `append(answer:)`, which reads its Markdown as it goes.
-    var answer = "" { didSet { streamed = nil } }
+    var answer = "" { didSet { streamedCache.value = nil } }
     /// The answer's blocks as read piece by piece; nil when its text was set another way (then they are read from the text).
-    private(set) var streamed: StreamedBlocks?
+    var streamed: StreamedBlocks? { streamedCache.value }
+    /// (not `private`: Swift before 6.4 would then make the turn's own initializer private too)
+    private(set) var streamedCache = StreamedCache()
     mutating func append(answer piece: String) {
         // (taken out for the while, so that nothing of it is copied)
-        var blocks = streamed ?? StreamedBlocks(answer)
-        streamed = nil
+        var blocks = streamedCache.value ?? StreamedBlocks(answer)
+        streamedCache.value = nil
         blocks.append(piece)
         answer += piece
-        streamed = blocks
+        streamedCache.value = blocks
     }
     /// The message has text of its own to copy (pictures or files alone have none).
     var hasQuestionText: Bool { !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -2084,6 +2086,8 @@ final class QuickChatModel: ObservableObject {
         trail = nil; bracket = nil
         processKeyed = false
         keyCost.reset()
+        // (a drawing still waited for is for the pieces dropped here: the next answer's first piece asks for its own, at once)
+        flushWork?.cancel(); flushWork = nil; pace = StreamPace()
         pending = ""; pendingThinking = ""; toolBreak = false; thinkBreak = false
     }
 

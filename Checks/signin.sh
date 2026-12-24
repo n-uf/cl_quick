@@ -166,7 +166,8 @@ usage_reached() { grep -n -E '^[^/]*import +(struct +|enum +|class +|func +)?(C?
 lintn=$((lintn + 2))
 hit="$(usage_reached "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/Tools/*/*.swift | head -3)"
 [ -z "$hit" ] || fail "agent-usage's library is reached past cl_kit's AgentUsageExchange: $hit"
-hit="$(grep -l -E '[^A-Za-z]UsageExchange\(' "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift | grep -v '/Sources/SharedUsage.swift$' || true)"
+makes_exchange() { grep -l -E '(^|[^A-Za-z0-9_])UsageExchange\(' "$@" || true; }
+hit="$(makes_exchange "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift | grep -v '/Sources/SharedUsage.swift$' || true)"
 [ -z "$hit" ] || fail "a file beside Sources/SharedUsage.swift makes an exchange: $hit"
 lintn=$((lintn + 1))
 [ ! -e "$repo/build/modules/libAgentUsageDirect.a" ] || fail "build/modules holds AgentUsageDirect, which reads with a token"
@@ -192,6 +193,15 @@ done
 printf 'import AgentUsageExchange\n// import AgentUsageDirect\n' > "$probe/usage.swift"
 lintn=$((lintn + 1))
 [ -z "$(usage_reached "$probe/usage.swift")" ] || fail "the lint takes AgentUsageExchange for what is under it"
+# an exchange made at the very start of a line, or after anything that isn't part of a name; a longer name's end is none
+for p in 'UsageExchange(folder: f)' 'let x = UsageExchange(folder: f)'; do
+  lintn=$((lintn + 1))
+  printf '%s\n' "$p" > "$probe/exchange.swift"
+  [ -n "$(makes_exchange "$probe/exchange.swift")" ] || fail "the lint would not catch '$p'"
+done
+printf 'let x = MyUsageExchange(folder: f)\n' > "$probe/exchange.swift"
+lintn=$((lintn + 1))
+[ -z "$(makes_exchange "$probe/exchange.swift")" ] || fail "the lint takes MyUsageExchange( for UsageExchange("
 for p in Keychain.swift DiscoveryApp.swift; do
   lintn=$((lintn + 1))
   if [ -z "$(lint_file "$probe/$p" 2>&1)" ]; then fail "the lint would not catch a $p compiled in"; fi
