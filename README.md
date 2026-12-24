@@ -668,6 +668,8 @@ ways to another program on stand-ins of its own. `Checks/silence.sh` fails a sui
 the arguments with Links and search on and off, and web answers (a tool call between two pieces of text, as a real
 stream has it) with Stop in the middle of a tool. `Checks/panel.sh` runs the whole chat on the stand-in for those: the
 whole answer, the activity line shown and then gone, Stop mid-tool, ⌘⇧C copying the full answer, the setting.
+`Checks/markdown.sh` checks an answer's Markdown as it streams: thousands of random texts cut anywhere read as the whole text
+does, the work for a piece doesn't grow with the answer, and it prints how long an update of a 50-turn chat takes.
 `Checks/instructions.sh` checks Custom instructions on the stand-in: what is stored and read back (the user's text only),
 the box in the real text view (the built-in part above the user's is never changed by an edit or a paste, the caret stays out
 of it, Links and search swaps it live, and the 1,000-character cap counts the user's part alone), the prompt a chat starts with (an empty box changes nothing, the text comes

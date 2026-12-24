@@ -571,7 +571,7 @@ struct QCTurnView: View {
             if let n = turn.keyNote, !n.above { QCKeyNote(text: n.text).padding(.top, 10) }
             if turn.thinkingTitle != nil { QCThought(turn: turn).padding(.top, 12) }
             if !turn.answer.isEmpty {
-                QCAnswer(text: turn.answer, marks: marks).equatable().background(anchor(.answer))
+                QCAnswer(text: turn.answer, blocks: turn.streamed?.blocks, marks: marks).equatable().background(anchor(.answer))
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(answerFlashing ? QCColor.lit : .clear).padding(-6))
                     .padding(.top, turn.thinkingTitle != nil ? 4 : 10)            }
             if turn.phase == .waiting || turn.phase == .streaming {
@@ -691,17 +691,31 @@ enum QCFormat {
 }
 
 /// An answer's Markdown, block by block (QuickChatMarkdown.swift). Equatable on its text, so an answer that's done isn't
-/// parsed and drawn again while a later one streams.
+/// parsed and drawn again while a later one streams. Each of its blocks is one of these too (`place`), equatable on the block, so
+/// while an answer streams only the block that grows is drawn again.
 struct QCAnswer: View, Equatable {
     let text: String
+    /// The text's blocks where they are known already (an answer that streamed in: QuickChatTurn.streamed); nil: read from the text.
+    var blocks: [QuickChatBlock]? = nil
+    /// This is one block of an answer, `blocks`' only one, and its place there; nil: a whole answer.
+    var place: Int? = nil
     /// Find in chat: the matches in this answer, painted into its texts (equal marks: nothing is drawn again).
     var marks = QCFindMarks()
 
+    static func == (a: QCAnswer, b: QCAnswer) -> Bool {
+        a.place == b.place && a.marks == b.marks && (a.place == nil ? a.text == b.text : a.blocks == b.blocks)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(QuickChatMarkdown.blocks(text).enumerated()), id: \.offset) { i, b in block(b, i) }
+        if let place, let b = blocks?.first { block(b, place) }
+        else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array((blocks ?? QuickChatMarkdown.blocks(text)).enumerated()), id: \.offset) { i, b in
+                    QCAnswer(text: "", blocks: [b], place: i, marks: marks).equatable()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func block(_ b: QuickChatBlock, _ i: Int) -> some View {

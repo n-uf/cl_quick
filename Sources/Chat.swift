@@ -190,7 +190,18 @@ struct QuickChatTurn: Identifiable, Equatable {
     var images: [QCImage] = []
     /// The files (PDFs, text) that went with it, the same.
     var files: [QCFile] = []
-    var answer = ""
+    /// Its text so far. A piece that streams in is added by `append(answer:)`, which reads its Markdown as it goes.
+    var answer = "" { didSet { streamed = nil } }
+    /// The answer's blocks as read piece by piece; nil when its text was set another way (then they are read from the text).
+    private(set) var streamed: StreamedBlocks?
+    mutating func append(answer piece: String) {
+        // (taken out for the while, so that nothing of it is copied)
+        var blocks = streamed ?? StreamedBlocks(answer)
+        streamed = nil
+        blocks.append(piece)
+        answer += piece
+        streamed = blocks
+    }
     /// The message has text of its own to copy (pictures or files alone have none).
     var hasQuestionText: Bool { !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var thinking = ""
@@ -816,6 +827,7 @@ final class QuickChatModel: ObservableObject {
         have.isEmpty || have.hasSuffix("\n\n") ? "" : have.hasSuffix("\n") ? "\n" : "\n\n"
     }
     private var flushWork: DispatchWorkItem?
+    private var pace = StreamPace()
     private var idleTimer: Timer?
     /// The account line last drawn as full: a limit that resets is drawn again even though its numbers didn't change.
     private var drawnBlocked = false
@@ -2075,24 +2087,33 @@ final class QuickChatModel: ObservableObject {
         pending = ""; pendingThinking = ""; toolBreak = false; thinkBreak = false
     }
 
-    /// Answer pieces are drawn at most every 50 ms.
+    /// Answer pieces are drawn together, 45 times a second at most (StreamPace).
     private func scheduleFlush() {
         guard flushWork == nil else { return }
         let w = DispatchWorkItem { [weak self] in self?.flush() }
         flushWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + pace.delay(ProcessInfo.processInfo.systemUptime), execute: w)
     }
 
     private func flush() {
         flushWork?.cancel(); flushWork = nil
         guard let i = turns.indices.last, !pending.isEmpty || !pendingThinking.isEmpty else { return }
+        pace.drew(ProcessInfo.processInfo.systemUptime)
         if turns[i].busy {
-            turns[i].answer += pending
-            turns[i].thinking += pendingThinking
-            if !pending.isEmpty { turns[i].phase = .streaming; scroll.textArrived() }
+            // one change of `turns`, so that what watches it is told once
+            var t = turns[i]
+            if !pending.isEmpty { t.append(answer: pending); t.phase = .streaming }
+            t.thinking += pendingThinking
+            turns[i] = t
+            if !pending.isEmpty { scroll.textArrived() }
             scrollTick += 1
         }
         pending = ""; pendingThinking = ""
+        // once the run loop has nothing left to do for it, after SwiftUI's layout and the commit to the screen (both observers of its rest too)
+        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, .max) { [weak self] _, _ in
+            self?.pace.settled(ProcessInfo.processInfo.systemUptime)
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
     }
 
     /// Shut down (cl_quick quits).

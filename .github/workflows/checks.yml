@@ -156,6 +156,10 @@ jobs:
       - name: Checks/pagepolicy.sh
         if: ${{ !cancelled() }}
         run: Checks/pagepolicy.sh
+      # without its times: they say nothing on a shared machine
+      - name: Checks/markdown.sh
+        if: ${{ !cancelled() }}
+        run: QC_NO_BENCH=1 Checks/markdown.sh
       # the pictures' program never ships: that it builds is all that is asked here
       - name: scripts/build-render.sh
         if: ${{ !cancelled() }}

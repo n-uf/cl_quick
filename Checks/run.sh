@@ -18,7 +18,7 @@ build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 chmod +x "$here/stub-claude"
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/checks" \
-  "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$repo/Sources/ShortAsk.swift" "$repo/Sources/Markdown.swift" "$repo/Sources/Accounts.swift" \
+  "$repo/Sources/Engine.swift" "$repo/Sources/ClaudeLimits.swift" "$repo/Sources/ShortAsk.swift" "$repo/Sources/Markdown.swift" "$repo/Sources/StreamMarkdown.swift" "$repo/Sources/Accounts.swift" \
   "$repo/Sources/AccountKey.swift" "$repo/Sources/Trail.swift" "$repo/Sources/Updates.swift" \
   "$repo/Sources/ClaudeFinder.swift" "$repo/Sources/AddressKeyLabel.swift" "$repo/Sources/APIKey.swift" "$here/kitmoved.swift" \
   "$here/apikeychecks.swift" "$here/updatechecks.swift" "$here/home.swift" "$here/main.swift" \
