@@ -3,6 +3,7 @@
 // Part of cl_quick_render only (scripts/build-render.sh), never of the app.
 
 import AppKit
+import quick_ui
 
 enum QCTableRender {
     static func turn(_ state: String) -> QuickChatTurn {
@@ -119,8 +120,9 @@ extension QCInlinePages {
         _ = NSApplication.shared
         let w = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: width, height: cap), styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        let host = QCInlinePageView(html: html)
-        host.managed = false
+        let host = QCLivePage.host(html)
+        guard let page = host.runner as? QCLivePage else { return }
+        page.managed = false
         host.capOverride = cap
         host.frame = NSRect(x: 0, y: 0, width: width, height: cap)
         w.contentView = host
@@ -130,14 +132,14 @@ extension QCInlinePages {
             while !until(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         }
         var ready = false
-        host.goLive { ready = true }
+        page.goLive { ready = true }
         spin { ready }
         if scrollY > 0 {
-            host.scrollPage(to: scrollY)
+            page.scrollPage(to: scrollY)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
         var done = false
-        host.retire { done = true }
+        page.retire { done = true }
         spin { done }
         w.orderOut(nil)
         w.contentView = nil

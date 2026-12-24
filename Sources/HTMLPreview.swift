@@ -44,11 +44,6 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
     private(set) var allowInitialLoad = false
     private var generation = 0
 
-    /// "html" or "htm", in any case: the code blocks that get the control.
-    static func isHTML(_ language: String) -> Bool {
-        ["html", "htm"].contains(language.trimmingCharacters(in: .whitespaces).lowercased())
-    }
-
     /// Blocks every load: images, styles, scripts, frames, fonts, anything with a URL.
     static let blockAll = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
     static let ruleListName = "cl_quick.preview.block-all"
@@ -279,11 +274,6 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         return .allow
     }
 
-    /// An html block's fence says what it is first: ```html code is a snippet to paste (its code first), ```html a page.
-    static func codeFirst(_ meta: String) -> Bool {
-        meta.split(whereSeparator: { $0 == " " || $0 == "\t" }).contains { $0.lowercased() == "code" }
-    }
-
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         preferences.allowsContentJavaScript = false
@@ -381,9 +371,4 @@ final class QCPreviewWebView: WKWebView {
         }
         while let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
     }
-}
-
-extension QCPreviewButton {
-    /// ⤢ on a block's text: its page in the Preview window.
-    init(html: String) { self.init(keys: .app, marks: .app) { QCHTMLPreview.shared.show(html) } }
 }

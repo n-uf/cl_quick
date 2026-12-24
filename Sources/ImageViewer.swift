@@ -31,13 +31,6 @@ struct QCViewerAsk: Equatable {
     var editable: Bool
 }
 
-/// Whether the lightbox is up: the chat's own content (the bar's card, the chat) is then hidden under it, so the strip and
-/// the surface's rounded corners are clear (QuickChatRoot). Its own object, so the root is not redrawn for every zoom step.
-final class QCLightboxState: ObservableObject {
-    static let shared = QCLightboxState()
-    @Published var up = false
-}
-
 final class QCImageViewer: NSObject, ObservableObject {
     static let shared = QCImageViewer()
 

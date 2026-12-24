@@ -8,7 +8,22 @@
 import AppKit
 import Network
 import WebKit
-import quick_ui
+@testable import quick_ui
+
+/// A page's host in the chat (quick_ui's) with what runs it (Sources/InlinePage.swift): the checks look at the two as one.
+extension QCInlinePageView {
+    var run: QCLivePage { runner as! QCLivePage }
+    var html: String { run.html }
+    var state: QCLivePage.State { run.state }
+    var page: QCPreviewWebView? { run.page }
+    var hasWebView: Bool { run.hasWebView }
+    var crashes: Int { run.crashes }
+    var atTop: Bool { run.atTop }
+    var atBottom: Bool { run.atBottom }
+    var scrollable: Bool { run.scrollable }
+    func scrollPage(to y: CGFloat) { run.scrollPage(to: y) }
+    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { run.webViewWebContentProcessDidTerminate(v) }
+}
 
 /// Asked of a loaded page (this one's, and the Preview window's in main.swift): the policy its head begins with (Sources/PagePolicy.swift).
 let policyScript = "(function () { var m = document.head && document.head.firstElementChild; return m && m.httpEquiv === 'Content-Security-Policy' ? m.content : 'none'; })()"
@@ -73,8 +88,8 @@ func inlinePageChecks() {
             && v.configuration.userContentController.userScripts.contains { $0.source == QCHTMLPreview.guardScript } } == true)
     show(["Paste:\n```html code\n\(short)\n```"])
     check("inline: ```html code shows the code (no page), and still has the switch", hosts().isEmpty && mark("page-switch") != nil && liveViews() == 0)
-    check("inline: the fence's meta is read: code first only for `code`", QCHTMLPreview.codeFirst("code") && QCHTMLPreview.codeFirst("Code x")
-          && !QCHTMLPreview.codeFirst("") && !QCHTMLPreview.codeFirst("page") && !QCHTMLPreview.codeFirst("codes"))
+    check("inline: the fence's meta is read: code first only for `code`", QCFence.codeFirst("code") && QCFence.codeFirst("Code x")
+          && !QCFence.codeFirst("") && !QCFence.codeFirst("page") && !QCFence.codeFirst("codes"))
     show(["```swift\nlet a = 1\n```"])
     check("inline: another language has no switch, no ⤢ and no page", mark("page-switch") == nil && mark("preview") == nil && hosts().isEmpty)
 
@@ -337,9 +352,9 @@ func inlinePageChecks() {
         CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0).flatMap { NSEvent(cgEvent: $0) }
     }
     var handed: [NSScrollView] = []
-    let realHandOn = QCInlinePageView.handOn
-    QCInlinePageView.handOn = { sv, _ in handed.append(sv) }
-    defer { QCInlinePageView.handOn = realHandOn }
+    let realHandOn = QCLivePage.handOn
+    QCLivePage.handOn = { sv, _ in handed.append(sv) }
+    defer { QCLivePage.handOn = realHandOn }
     if let h = toPage(1), let v = h.page, let down = wheel(-30) {
         handed = []
         v.scrollWheel(with: down); spin(0.2)

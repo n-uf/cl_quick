@@ -1,17 +1,9 @@
 // The UI module (Modules/quick_ui): the account's limits in the bar's row, and the card over them while the pointer is there. What holds (the
-// numbers, what is full, the week-only rule) comes in as ProfileCore's ProfileDisplay; the little window the card is shown in is the app's.
+// numbers, what is full, the week-only rule) comes in as ProfileCore's ProfileDisplay; the card is shown in a little window of its own (QCFloat).
 
 import AppKit
 import ProfileCore
 import SwiftUI
-
-/// The small window over the panel that a part of the row shows a card in (the app's QCFloat).
-public struct QCHoverCard {
-    let show: (AnyView, CGRect) -> Void
-    let hide: () -> Void
-    /// `show`: a view, above this frame of the panel, its right edge on the frame's.
-    public init(show: @escaping (AnyView, CGRect) -> Void, hide: @escaping () -> Void) { self.show = show; self.hide = hide }
-}
 
 /// The account's limits in the bar's row, small: two thin bars, the 5-hour window over the week, each in its level's
 /// colour, and on the row of the higher one its label before the bars and its share after them, both in that level's
@@ -24,17 +16,15 @@ public struct QCUsageView: View {
     public enum Says { case all, label, bars }
     /// The numbers as they show at the time asked.
     let display: () -> ProfileDisplay
-    /// What VoiceOver reads, at the time asked.
-    let spoken: () -> String
     var says = Says.all
-    let card: QCHoverCard
-    let marks: QCMarks
+    let card: QCFloat
+    let targets: QCStepTargets
     @State private var frame: CGRect = .zero
     @State private var hovering = false
     @Environment(\.qcRendering) private var rendering
 
-    public init(display: @escaping () -> ProfileDisplay, spoken: @escaping () -> String, says: Says = .all, card: QCHoverCard, marks: QCMarks) {
-        self.display = display; self.spoken = spoken; self.says = says; self.card = card; self.marks = marks
+    public init(display: @escaping () -> ProfileDisplay, says: Says = .all, card: QCFloat, targets: QCStepTargets) {
+        self.display = display; self.says = says; self.card = card; self.targets = targets
     }
 
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
@@ -81,7 +71,7 @@ public struct QCUsageView: View {
                 .onAppear { frame = g.frame(in: .global) }
                 .onChange(of: g.frame(in: .global)) { frame = $0 }
         })
-        .qcMarked("usage", marks)
+        .qcMark("usage", targets)
         .onHover { inside in
             hovering = inside
             if inside { showCard(display()) } else { card.hide() }
@@ -90,10 +80,10 @@ public struct QCUsageView: View {
         .onChange(of: d) { now in if hovering { showCard(now) } }
         .onDisappear { if hovering { hovering = false; card.hide() } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken())
+        .accessibilityLabel(QCHeaderLine.spoken(d))
     }
 
-    private func showCard(_ d: ProfileDisplay) { card.show(AnyView(QCUsageCard(display: d, rowShowsShare: says == .all)), frame) }
+    private func showCard(_ d: ProfileDisplay) { card.show(QCUsageCard(display: d, rowShowsShare: says == .all), above: frame, align: .trailing) }
 
     /// A column's two cells, the 5-hour window's over the week's, each a track tall; the week's alone, centred, for an
     /// account with no 5-hour window (ProfileDisplay.hasFiveHour, the week-only rule).
@@ -114,7 +104,7 @@ public struct QCUsageView: View {
             Capsule().strokeBorder(QCColor.text.opacity(p == nil ? 0.16 : 0), lineWidth: 0.75)
         }
         .frame(width: Self.bar, height: Self.track)
-        .qcMarked("usage-\(id)", marks)
+        .qcMark("usage-\(id)", targets)
     }
 
     /// A fixed-width slot: the words in the level's colour, centred on its cell (they stand out of it above and below,
@@ -122,7 +112,7 @@ public struct QCUsageView: View {
     @ViewBuilder private func slot(_ words: String?, width: CGFloat, align: Alignment, colour p: Double?, mark: String) -> some View {
         Group {
             if let words {
-                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QCShareLook.color(p)).qcMarked(mark, marks)
+                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QCShareLook.color(p)).qcMark(mark, targets)
             } else {
                 Color.clear
             }
@@ -133,12 +123,12 @@ public struct QCUsageView: View {
 
 /// Both windows under the pointer, in the header's words: each with its bar, share and reset; the share the row
 /// already shows is left out (with no share on the row, both shares are given).
-public struct QCUsageCard: View {
+struct QCUsageCard: View {
     let display: ProfileDisplay
     var rowShowsShare = true
     /// The window whose share the row already shows, left out of the card: none when the row has the bars alone.
-    public static func leftOut(_ d: ProfileDisplay, rowShowsShare: Bool) -> String? { rowShowsShare ? d.binding?.id : nil }
-    public var body: some View {
+    static func leftOut(_ d: ProfileDisplay, rowShowsShare: Bool) -> String? { rowShowsShare ? d.binding?.id : nil }
+    var body: some View {
         let d = display
         let b = Self.leftOut(d, rowShowsShare: rowShowsShare)
         Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {

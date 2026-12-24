@@ -6,6 +6,7 @@
 import AppKit
 import Carbon.HIToolbox
 @testable import cl_speech
+@testable import quick_ui
 
 // ── ↑ recalls your last message ──────────────────────────────────────────────────────────────────────────────────────────
 func recallChecks() {

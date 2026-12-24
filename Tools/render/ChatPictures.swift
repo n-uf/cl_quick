@@ -134,7 +134,7 @@ enum QuickChatRender {
         // the keys list alone, on each of its pages: keys-model (the first page, as it first opens), keys-move, keys-write
         if state.hasPrefix("keys-") {
             QCKeys.shared.page = state == "keys-move" ? .move : state == "keys-write" ? .write : .modelWindow
-            let v = QCKeysView(opener: "⌃⇧Space").fixedSize().padding(20).background(Color(white: 0.1)).environment(\.colorScheme, .dark)
+            let v = QCKeysView(opener: "⌃⇧Space", keys: .shared).fixedSize().padding(20).background(Color(white: 0.1)).environment(\.colorScheme, .dark)
                 .environment(\.qcRendering, true)          // a picture has no pointer (and draws no AppKit marker)
             let r = ImageRenderer(content: v)
             r.scale = 3
@@ -153,7 +153,7 @@ enum QuickChatRender {
             case "indicator-full": l.fiveHour = 100; l.fiveHourResets = Date().addingTimeInterval(7200); l.week = 64
             default: break
             }
-            let v = QCUsageView(level: l).padding(.horizontal, 12).padding(.vertical, 4).background(QCBar.fill)
+            let v = QCUsageView(display: { l.current() }, card: .shared, targets: .shared).padding(.horizontal, 12).padding(.vertical, 4).background(QCBar.fill)
                 .environment(\.qcRendering, true).environment(\.colorScheme, .dark)
             let r = ImageRenderer(content: v)
             r.scale = 4
@@ -413,7 +413,7 @@ enum QuickChatRender {
             if state.contains("full") { l.week = 100; l.weekResets = Date().addingTimeInterval(26 * 3600) }
             m.level = l
             let width = ProcessInfo.processInfo.environment["QC_RENDER_WIDTH"].flatMap { Double($0) }.map { CGFloat($0) } ?? QuickChatRoot.width
-            let header = QCHeader(model: m).environment(\.qcRendering, true).environment(\.qcHover, state.contains("hover-meter"))
+            let header = QCHeader(value: m.headerValue, act: m.actions, targets: .shared).environment(\.qcRendering, true).environment(\.qcHover, state.contains("hover-meter"))
                 .environment(\.qcCornerHover, ["hover-new", "hover-close", "press-new", "press-close"].first { state.contains($0) })
                 .frame(width: width).background(QCColor.window).padding(.bottom, 80)       // room for the meters' card under it
                 .environment(\.colorScheme, .dark).padding(20).background(Color(white: 0.1))

@@ -3,6 +3,7 @@
 // Only what tells a line's kind (a fence, a heading, a table's cells) is shared with the app.
 
 import Foundation
+import quick_ui
 
 enum ReferenceMarkdown {
     static func blocks(_ source: String) -> [QuickChatBlock] {

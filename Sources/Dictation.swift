@@ -31,6 +31,7 @@
 
 import AppKit
 import cl_speech
+import quick_ui
 
 extension QCDictation {
     static let start = Selector(("startDictation:"))

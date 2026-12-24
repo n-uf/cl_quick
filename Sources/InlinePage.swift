@@ -1,6 +1,10 @@
-// InlinePage: an html block's page shown in place, inside its code block (QCCodeBlock in ChatViews.swift), once the block
+// InlinePage: an html block's page shown in place, inside its code block (QCCodeBlock in quick_ui), once the block
 // is complete (its fence closed: never while it streams, never reloaded per token). ```html shows the page first,
 // ```html code the code first; the block's Code | Page switch decides after that, and Copy copies the code either way.
+//
+// The views are quick_ui's (Modules/quick_ui/InlinePage.swift: the host in the chat, its still picture, the switch), which know nothing of
+// WebKit. This is the page itself: QCLivePage runs one host, makes the web view, loads, measures and photographs it, and puts it into
+// the host as a plain view; QCInlinePages keeps them all and says which one is live.
 //
 // The page is the Preview window's isolated document (HTMLPreview.swift: `makeWebView`, the same block-all rule list
 // compiled once per run, the same page policy, the same navigation rule), in a host of its own:
@@ -25,17 +29,10 @@
 // Nothing about a page is written anywhere: the memos (height, still picture, scroll position) are in memory only.
 
 import AppKit
-import SwiftUI
 import quick_ui
 import WebKit
 
-enum QCInlinePageLayout {
-    /// The most a page shows before it scrolls inside its block: about half the chat panel's height (and 160 at least).
-    static func cap(panelHeight h: CGFloat) -> CGFloat { max(160, (h / 2).rounded()) }
-    /// A page not measured yet (its first load is under way).
-    static let placeholder: CGFloat = 120
-    /// The least height of a page: an empty one still shows as a page.
-    static let least: CGFloat = 24
+extension QCInlinePageLayout {
     /// The chat still for this long after a scroll (or a change) before the page in view goes live.
     static var settle: TimeInterval = 0.2
     /// A load, a measure or a snapshot that hasn't answered in this long is given up (the web process is gone).
@@ -97,34 +94,34 @@ final class QCInlinePages {
     }
     /// By the page's text (two identical blocks share a memo: they look the same).
     private(set) var memos: [String: Memo] = [:]
-    private struct Weak { weak var host: QCInlinePageView? }
+    private struct Weak { weak var page: QCLivePage? }
     private var registered: [Weak] = []
-    /// The host whose web view is live (or loading to be): one at most.
-    private(set) weak var live: QCInlinePageView?
+    /// The page whose web view is live (or loading to be): one at most.
+    private(set) weak var live: QCLivePage?
     /// Checks: every step ("live", "still", "dropped", "failed"), with the page's first characters.
     var trace: (String) -> Void = { _ in }
     /// Checks: web views of pages alive now, the most alive at once, and the loads started, in this run.
     private(set) var alive = 0, mostAlive = 0, loads = 0
     private var pending: DispatchWorkItem?
     private var switching = false, again = false
-    private weak var wanted: QCInlinePageView?
+    private weak var wanted: QCLivePage?
 
-    var hosts: [QCInlinePageView] { registered.compactMap(\.host) }
+    var pages: [QCLivePage] { registered.compactMap(\.page) }
 
-    func register(_ h: QCInlinePageView) {
-        registered.removeAll { $0.host == nil || $0.host === h }
-        registered.append(Weak(host: h))
+    func register(_ p: QCLivePage) {
+        registered.removeAll { $0.page == nil || $0.page === p }
+        registered.append(Weak(page: p))
         scheduleUpdate()
     }
-    func unregister(_ h: QCInlinePageView) {
-        registered.removeAll { $0.host == nil || $0.host === h }
-        if live === h { live = nil }
+    func unregister(_ p: QCLivePage) {
+        registered.removeAll { $0.page == nil || $0.page === p }
+        if live === p { live = nil }
         scheduleUpdate()
     }
 
-    /// A host let its web view go outside a switch (a crash, its text replaced, a load given up): it is no longer the live
+    /// A page let its web view go outside a switch (a crash, its text replaced, a load given up): it is no longer the live
     /// one, so the next update can make a page live again.
-    func lost(_ h: QCInlinePageView) { if live === h { live = nil } }
+    func lost(_ p: QCLivePage) { if live === p { live = nil } }
 
     func memo(_ html: String) -> Memo? { memos[html] }
     func setMemo(_ html: String, _ m: Memo) { memos[html] = m }
@@ -157,20 +154,20 @@ final class QCInlinePages {
     private var pendingSince: Date?
 
     /// The pointer came to a still picture: that page goes live now.
-    func wake(_ h: QCInlinePageView) {
-        guard h !== live, h.inView else { return }
-        wanted = h
+    func wake(_ p: QCLivePage) {
+        guard p !== live, p.inView else { return }
+        wanted = p
         update()
     }
 
     /// The page that should be live: one never shown before, first; else the live one while it is in view; else the one
     /// most in view (or the one the pointer woke). None in view: none.
-    func pick() -> QCInlinePageView? {
-        let shown = hosts.filter { $0.inView && !$0.failed && $0.crashes < 2 }
+    func pick() -> QCLivePage? {
+        let shown = pages.filter { $0.inView && !$0.failed && $0.crashes < 2 }
         if let w = wanted, shown.contains(where: { $0 === w }) { return w }
         if let fresh = shown.first(where: { memos[$0.html] == nil && $0.tries == 0 }) { return fresh }
         if let l = live, shown.contains(where: { $0 === l }) { return l }
-        return shown.max { $0.visibleRect.height * $0.visibleRect.width < $1.visibleRect.height * $1.visibleRect.width }
+        return shown.max { $0.areaInView < $1.areaInView }
     }
 
     /// Makes the picked page live: the live one is photographed and let go first, so there is never a second web view.
@@ -205,19 +202,19 @@ final class QCInlinePages {
     /// Pictures (cl_quick_render): a picture can't draw a web view, so it draws the still pictures its own tool makes off screen
     /// (Tools/render/SamplePictures.swift); the width each page's block had in the picture's layout pass is noted here for it.
     var renderWidths: [String: CGFloat] = [:]
+
+    /// What quick_ui's views of a page ask.
+    var source: QCPageSource {
+        QCPageSource(kept: { [unowned self] in memo($0).map { ($0.shown, $0.still) } }, host: { QCLivePage.host($0) },
+                     drawn: { [unowned self] in renderWidths[$0] = $1 })
+    }
 }
 
-/// The page's host in the chat: its web view while it is live, its still picture otherwise (or the block's own fill before
-/// the first one), clipped to its bounds with the block's bottom corners rounded. A control: no press here moves the panel.
-final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+/// One page in the chat: it runs its host (quick_ui's QCInlinePageView, which holds it), whose web view it makes while the page is the live
+/// one and whose still picture it leaves there otherwise.
+final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private(set) var html: String
-    /// Told the height the block should be (content, capped); main thread, never inside a SwiftUI update.
-    var report: (CGFloat) -> Void = { _ in }
-    /// Told when the rule list can't be compiled: the block shows its code.
-    var onFail: () -> Void = {}
-    weak var scroll: QCChatScroll?
-    /// Renders: the cap to measure against (else half the window's height).
-    var capOverride: CGFloat?
+    private(set) weak var host: QCInlinePageView?
     /// False for a render's page: it is driven by hand, never picked.
     var managed = true
     /// Loads begun (a page whose load failed isn't put first again as "never shown").
@@ -229,7 +226,6 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
     private(set) var state = State.idle
     private(set) var failed = false
     private(set) var page: QCPreviewWebView?
-    private let still = NSImageView()
     private var allowInitialLoad = false
     private var ready: (() -> Void)?
     private var generation = 0
@@ -238,49 +234,32 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
     /// Who takes the rest of the wheel gesture under way: the chat (true) or the page (false); nil between gestures.
     private var wheelToChat: Bool?
     private var observers: [NSObjectProtocol] = []
-    private var tracking: NSTrackingArea?
     private var remeasure: DispatchWorkItem?
 
     var hasWebView: Bool { page != nil }
 
-    init(html: String) {
-        self.html = html
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.cornerRadius = 7
-        // the block's bottom corners (a plain, unflipped view: min Y is the bottom); the top edge meets the header's line
-        layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        still.imageScaling = .scaleNone
-        still.imageAlignment = .alignTopLeft
-        still.isEditable = false
-        still.setAccessibilityLabel("The page, as it last looked")
-        still.autoresizingMask = [.width, .height]
-        still.frame = bounds
-        addSubview(still)
-        showStill()
-    }
-    required init?(coder: NSCoder) { fatalError("not from a nib") }
+    private init(html: String, host: QCInlinePageView) { self.html = html; self.host = host }
 
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// A host in the chat for a page, with what runs it.
+    static func host(_ html: String) -> QCInlinePageView {
+        let v = QCInlinePageView()
+        let page = QCLivePage(html: html, host: v)
+        v.runner = page
+        page.showStill()
+        return v
+    }
 
     // MARK: where it is
 
-    /// Shown in a window that is on show and not covered, with some of it inside the chat's visible area.
-    var inView: Bool {
-        guard let w = window, w.isVisible, Self.uncovered(w) else { return false }
-        let r = visibleRect
-        return r.height >= 1 && r.width >= 1
-    }
+    var window: NSWindow? { host?.window }
+    private var cap: CGFloat { host?.cap ?? 0 }
+    private var width: CGFloat { host?.bounds.width ?? 0 }
+    private var height: CGFloat { host?.frame.height ?? 0 }
+    var inView: Bool { host?.inView ?? false }
+    /// How much of it is in view.
+    var areaInView: CGFloat { host.map { $0.visibleRect.height * $0.visibleRect.width } ?? 0 }
 
-    /// Whether any of the window can be seen (a check stands in for the window server: its panel is off every screen).
-    static var uncovered: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
-
-    var cap: CGFloat { capOverride ?? QCInlinePageLayout.cap(panelHeight: window?.frame.height ?? QuickChatRoot.windowHeight) }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+    func moved(to window: NSWindow?) {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         let pages = QCInlinePages.shared
@@ -294,7 +273,7 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
         let changed: (Notification) -> Void = { _ in pages.scheduleUpdate() }
         observers.append(nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main, using: changed))
         observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in self?.capChanged() })
-        if let clip = enclosingScrollView?.contentView {
+        if let clip = host?.enclosingScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
             observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main, using: changed))
         }
@@ -303,37 +282,13 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
 
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        let wider = abs(newSize.width - frame.width) > 0.5
-        super.setFrameSize(newSize)
-        still.frame = bounds
-        placePage()
+    func resized(wider: Bool) {
         if wider, state == .live { scheduleRemeasure() }
         if managed { QCInlinePages.shared.scheduleUpdate() }
     }
 
-    /// Being measured (the first load, or again after the width changed).
-    private var measuring = false
-
-    /// The web view: as wide as the host, its top at the host's top; as tall as the host once measured, the cap while it is
-    /// being measured (the part below the host clipped off).
-    private func placePage() {
-        guard let p = page else { return }
-        let h = measuring ? max(cap, bounds.height) : bounds.height
-        p.frame = NSRect(x: 0, y: bounds.height - h, width: bounds.width, height: h)
-    }
-
-    // MARK: the pointer
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-    }
     /// A still picture under the pointer wakes its page.
-    override func mouseEntered(with event: NSEvent) { if managed, state == .idle, !failed { QCInlinePages.shared.wake(self) } }
+    func pointed() { if managed, state == .idle, !failed { QCInlinePages.shared.wake(self) } }
 
     // MARK: live and still
 
@@ -374,12 +329,10 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
             view.wheel = { [weak self] e in self?.wheel(e) ?? false }
             view.key = { [weak self] e in self?.typed(e) ?? false }
             view.clicked = { [weak self] in self?.clickEnded() }
-            view.alphaValue = 0                      // under the picture, not on show, until it is measured
             self.page = view
             QCInlinePages.shared.madeWebView()
-            self.addSubview(view, positioned: .below, relativeTo: self.still)
-            self.measuring = true
-            self.placePage()
+            self.host?.measuring = true
+            self.host?.put(view)                     // under the picture, not on show, until it is measured
             self.atTop = true; self.atBottom = true; self.wheelToChat = nil
             self.allowInitialLoad = true
             QCInlinePages.shared.trace("load \(self.traceName)")
@@ -393,27 +346,18 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
         let pages = QCInlinePages.shared
         let before = pages.memo(html)
         let shown = min(max(content, QCInlinePageLayout.least), cap)
-        pages.setMemo(html, .init(content: content, shown: shown, width: bounds.width, still: before?.still, scrollY: before?.scrollY ?? 0))
-        setShown(shown)
+        pages.setMemo(html, .init(content: content, shown: shown, width: width, still: before?.still, scrollY: before?.scrollY ?? 0))
+        host?.setShown(shown)
         state = .live
         DispatchQueue.main.async { [weak self] in          // after the block has its height: the page, then no picture
             guard let self, self.page === p else { return }
-            self.measuring = false
-            self.placePage()
+            self.host?.measuring = false
             if let y = before?.scrollY, y > 0 { self.scrollPage(to: y) }
-            p.alphaValue = 1
-            self.still.isHidden = true
+            self.host?.showLive()
         }
         pages.trace("live \(traceName)")
         let r = ready; ready = nil
         r?()
-    }
-
-    /// The block's height changes to `h`: the chat is told first, so a change above the view doesn't pull the reader.
-    private func setShown(_ h: CGFloat) {
-        let current = frame.height
-        if abs(h - current) > 0.5, current > 0 { scroll?.heightWillChange(of: self, by: h - current) }
-        report(h)
     }
 
     /// No longer the page in view: photographed (with its scroll position), then the web view goes; the picture stays.
@@ -456,7 +400,7 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
             p.wheel = nil; p.key = nil; p.clicked = nil
             if let w = window as? QuickChatPanel, w.firstResponder === p { w.focusField() }      // the keyboard isn't lost with it
             p.configuration.userContentController.removeAllScriptMessageHandlers()
-            p.removeFromSuperview()
+            host?.takeOut()
             page = nil
             QCInlinePages.shared.releasedWebView()
             QCInlinePages.shared.trace("dropped \(traceName)")
@@ -474,13 +418,10 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
         QCInlinePages.shared.trace("failed \(traceName)")
         let r = ready; ready = nil
         r?()
-        onFail()
+        host?.onFail()
     }
 
-    private func showStill() {
-        still.image = QCInlinePages.shared.memo(html)?.still
-        still.isHidden = false
-    }
+    private func showStill() { host?.show(still: QCInlinePages.shared.memo(html)?.still) }
 
     /// Checks and renders: the page's document scrolled to `y` (our world; the page's JavaScript stays off).
     func scrollPage(to y: CGFloat) {
@@ -493,7 +434,7 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
         if state == .live { return scheduleRemeasure() }
         guard let m = QCInlinePages.shared.memo(html) else { return }
         let shown = min(max(m.content, QCInlinePageLayout.least), cap)
-        if abs(shown - frame.height) > 0.5 { setShown(shown) }
+        if abs(shown - height) > 0.5 { host?.setShown(shown) }
     }
 
     private func scheduleRemeasure() {
@@ -505,18 +446,14 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
 
     private func measureAgain() {
         guard let p = page, state == .live else { return }
-        measuring = true
-        placePage()
+        host?.measuring = true
         p.evaluateJavaScript(QCInlinePageLayout.measureScript, in: nil, in: .defaultClient) { [weak self] r in
             guard let self, self.page === p else { return }
-            let content = QCInlinePageLayout.number(r) ?? self.frame.height
+            let content = QCInlinePageLayout.number(r) ?? self.height
             let shown = min(max(content, QCInlinePageLayout.least), self.cap)
-            QCInlinePages.shared.edit(self.html) { m in m.content = content; m.shown = shown; m.width = self.bounds.width }
-            self.setShown(shown)
-            DispatchQueue.main.async { [weak self] in
-                self?.measuring = false
-                self?.placePage()
-            }
+            QCInlinePages.shared.edit(self.html) { m in m.content = content; m.shown = shown; m.width = self.width }
+            self.host?.setShown(shown)
+            DispatchQueue.main.async { [weak self] in self?.host?.measuring = false }
         }
     }
 
@@ -526,7 +463,7 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
     // MARK: the wheel
 
     /// Whether the page has more than it shows (its content taller than the block).
-    var scrollable: Bool { (QCInlinePages.shared.memo(html)?.content ?? 0) > frame.height + 1 }
+    var scrollable: Bool { (QCInlinePages.shared.memo(html)?.content ?? 0) > height + 1 }
 
     /// When the trackpad gesture this view saw ended (its momentum may follow, at once).
     private var gestureEnded: Date?
@@ -559,7 +496,7 @@ final class QCInlinePageView: NSView, WKNavigationDelegate, WKUIDelegate, WKScri
         if plain || e.phase.contains(.cancelled) || e.momentumPhase.contains(.ended) || e.momentumPhase.contains(.cancelled) {
             wheelToChat = nil; gestureEnded = nil
         } else if e.phase.contains(.ended) { gestureEnded = Date() }
-        guard toChat, let chat = enclosingScrollView else { return false }
+        guard toChat, let chat = host?.enclosingScrollView else { return false }
         Self.handOn(chat, e)
         return true
     }
@@ -659,150 +596,5 @@ final class QCWeakScriptHandler: NSObject, WKScriptMessageHandler {
     init(_ t: WKScriptMessageHandler) { target = t }
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(c, didReceive: message)
-    }
-}
-
-/// The host in SwiftUI.
-struct QCInlinePage: NSViewRepresentable {
-    let html: String
-    @Binding var shown: CGFloat?
-    @Binding var failed: Bool
-    let scroll: QCChatScroll?
-
-    func makeNSView(context: Context) -> QCInlinePageView {
-        let v = QCInlinePageView(html: html)
-        wire(v)
-        return v
-    }
-    func updateNSView(_ v: QCInlinePageView, context: Context) {
-        wire(v)
-        v.replace(html)
-    }
-    static func dismantleNSView(_ v: QCInlinePageView, coordinator: ()) { v.drop() }
-
-    private func wire(_ v: QCInlinePageView) {
-        let shown = $shown, failed = $failed
-        v.report = { h in if shown.wrappedValue != h { shown.wrappedValue = h } }
-        v.onFail = { failed.wrappedValue = true }
-        v.scroll = scroll
-    }
-}
-
-/// The page part of an html block: the host at the page's height (its memo's, until measured), inside the block's outline.
-struct QCInlinePageBlock: View {
-    let html: String
-    @Binding var failed: Bool
-    @State private var shown: CGFloat?
-    @Environment(\.qcRendering) private var rendering
-    @Environment(\.qcChatScroll) private var scroll
-
-    var body: some View {
-        let memo = QCInlinePages.shared.memo(html)
-        let h = shown ?? memo?.shown ?? QCInlinePageLayout.placeholder
-        Group {
-            if rendering {
-                // a picture can't draw a web view: the page's still picture (QCInlinePages.prime), its width noted for it
-                GeometryReader { g in
-                    let _ = QCInlinePages.shared.renderWidths[html] = g.size.width
-                    if let img = memo?.still {
-                        Image(nsImage: img).frame(width: g.size.width, height: g.size.height, alignment: .topLeading).clipped()
-                    }
-                }
-                .clipShape(QCBottomRounded(radius: 7))
-            } else {
-                QCInlinePage(html: html, shown: $shown, failed: $failed, scroll: scroll)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: h)
-        .padding([.horizontal, .bottom], 1)          // inside the block's outline
-        .qcControl()
-        .qcMark("inline-page")
-    }
-}
-
-/// A rectangle with its bottom corners rounded (macOS 13 has no uneven rounded rectangle): a picture's page, as the host
-/// clips it.
-struct QCBottomRounded: Shape {
-    let radius: CGFloat
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let k = min(radius, r.width / 2, r.height / 2)
-        p.move(to: CGPoint(x: r.minX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - k))
-        p.addArc(center: CGPoint(x: r.maxX - k, y: r.maxY - k), radius: k, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        p.addLine(to: CGPoint(x: r.minX + k, y: r.maxY))
-        p.addArc(center: CGPoint(x: r.minX + k, y: r.maxY - k), radius: k, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// Code | Page in an html block's top row: the side on show is marked (a raised fill), the other muted; a click on either
-/// picks it for that block.
-struct QCCodePageSwitch: View {
-    @Binding var page: Bool
-    /// What the block's Copy copies (the code): for the checks' hook below.
-    var copyText = ""
-
-    var body: some View {
-        HStack(spacing: 0) {
-            side("Code", on: !page) { page = false }
-            side("Page", on: page) { page = true }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(QCColor.hover))
-        .qcMark("page-switch")
-        .onAppear {
-            // checks only (no pointer can press a SwiftUI button there): this block's Code, Page and Copy
-            if QCQuiet.on {
-                QCBlockActions.last = ["code": { page = false }, "page": { page = true }, "copy": { [copyText] in QCCopy.put(copyText) }]
-                QCBlockActions.pageMarked = page
-            }
-        }
-        .onChange(of: page) { if QCQuiet.on { QCBlockActions.pageMarked = $0 } }
-    }
-
-    private func side(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        QCSwitchSide(title: title, on: on, action: action)
-    }
-}
-
-private struct QCSwitchSide: View {
-    let title: String
-    let on: Bool
-    let action: () -> Void
-    @State private var hover = false
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 11, weight: on ? .semibold : .medium))
-                .padding(.horizontal, 7)
-                .frame(height: QCSpace.small - 4)
-                .foregroundColor(on || hover ? QCColor.text : QCColor.muted)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? QCColor.line : .clear))
-                .qcControl()
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help(title == "Code" ? "Show the code" : "Show the page")
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// Checks (QCQuiet) only: the top-row actions of the html block drawn last, by name ("code", "page", "copy").
-enum QCBlockActions {
-    static var last: [String: () -> Void] = [:]
-    /// Whether that block's switch marks Page (else Code).
-    static var pageMarked: Bool?
-}
-
-/// The chat's scroll controller, for a page that changes height (it tells it first).
-private struct QCChatScrollKey: EnvironmentKey { static let defaultValue: QCChatScroll? = nil }
-extension EnvironmentValues {
-    var qcChatScroll: QCChatScroll? {
-        get { self[QCChatScrollKey.self] }
-        set { self[QCChatScrollKey.self] = newValue }
     }
 }

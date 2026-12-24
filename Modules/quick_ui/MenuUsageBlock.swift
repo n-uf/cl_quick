@@ -120,10 +120,11 @@ public struct QCMenuProfile: Equatable {
     /// "Claude Main"; a name that starts with Claude as it is.
     public static func title(_ name: String) -> String { name.lowercased().hasPrefix("claude") ? name : "Claude " + name }
 
-    /// The address as words (VoiceOver, the checks): masked. On screen it is blurred everywhere, masked only as words.
-    var accountWords: String {
+    /// The address as words (VoiceOver, the checks): masked while addresses are blurred (`blur`). On screen it is blurred everywhere,
+    /// masked only as words.
+    func accountWords(blur: Bool) -> String {
         switch account {
-        case .inUse(let a): return AddressPrivacy.words(a) + " · in use"
+        case .inUse(let a): return AddressText.sentence(address: a, blur: blur) + " · in use"
         case .problem(let w): return w
         }
     }
@@ -137,10 +138,10 @@ public struct QCMenuProfile: Equatable {
     }
 
     /// Every line the block shows, top to bottom, with the address masked.
-    var lines: [String] { words(rows.map(\.text)) }
+    func lines(blur: Bool) -> [String] { words(rows.map(\.text), blur) }
 
-    private func words(_ rowWords: [String]) -> [String] {
-        var l = [title + (headNote.map { "  " + $0 } ?? ""), accountWords]
+    private func words(_ rowWords: [String], _ blur: Bool) -> [String] {
+        var l = [title + (headNote.map { "  " + $0 } ?? ""), accountWords(blur: blur)]
         if noUsage { l.append(noUsageText) }
         l += rowWords
         if let updated { l.append(updated) }
@@ -150,7 +151,7 @@ public struct QCMenuProfile: Equatable {
     }
 
     /// The same words for VoiceOver, each row with how much of its window has gone and the pace.
-    var spoken: String { words(rows.map(\.spoken)).joined(separator: ". ") }
+    func spoken(blur: Bool) -> String { words(rows.map(\.spoken), blur).joined(separator: ". ") }
 
     /// What sets the block's height (see QCMenuUsageBlock.height): a live update that changes it waits for the next time
     /// the menu opens (but for the reading words: `notReading`; and a failed-try line that goes: `fits`). The header note doesn't
@@ -248,7 +249,7 @@ public final class QCMenuUsageBlock: NSView {
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
     /// What VoiceOver reads, worked out on each call (so a change of the Blur addresses setting reaches it).
-    public override func accessibilityLabel() -> String? { model.spoken }
+    public override func accessibilityLabel() -> String? { model.spoken(blur: privacy.blur) }
 
     public override var isFlipped: Bool { true }
 

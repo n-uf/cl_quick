@@ -27,7 +27,7 @@ enum QCFindEngine {
     static func segments(question: String, answer: String) -> [(key: QCSegKey, text: String)] {
         var out: [(key: QCSegKey, text: String)] = []
         func add(_ block: Int, _ sub: Int, _ text: String) { out.append((QCSegKey(block: block, sub: sub), text)) }
-        func plain(_ s: String) -> String { String(QCAnswer.inline(s).characters) }
+        func plain(_ s: String) -> String { String(QuickChatMarkdown.inline(s).characters) }
         if !question.isEmpty { add(-1, 0, question) }
         for (i, b) in QuickChatMarkdown.blocks(answer).enumerated() {
             switch b {
@@ -37,7 +37,7 @@ enum QCFindEngine {
                 for (j, it) in items.enumerated() { add(i, j, plain(it)) }
             case .code(let lang, let code, let meta, let closed):
                 // an html block whose page shows by default is not searched: its code is not on screen, so n of m counts what is seen
-                if QCHTMLPreview.isHTML(lang), closed, !QCHTMLPreview.codeFirst(meta) { break }
+                if QCFence.isHTML(lang), closed, !QCFence.codeFirst(meta) { break }
                 add(i, 0, code)
             case .rule: break
             case .table(let header, _, let rows):
@@ -188,19 +188,6 @@ final class QCFindState: ObservableObject {
     }
 }
 
-// MARK: - The bar
-
-extension QCFindBar {
-    /// The bar (quick_ui's) on the find state: it follows it, and its keys work it.
-    init(find: QCFindState) {
-        self.init(find: QCLive { QCFindValue(query: find.query, count: find.count, steps: !find.matches.isEmpty, focusTick: find.focusTick) }.follow(find),
-                  actions: QCFindActions(type: { find.query = $0 }, step: { find.step($0) },
-                                         escape: { QuickChat.shared.escape() },       // Esc: the keys list first, as everywhere else, then this bar
-                                         close: { find.close() }),
-                  keys: .app)
-    }
-}
-
 // MARK: - Reaching a match
 
 /// Reading a text's lines from the view SwiftUI draws it in (an AppKit text interaction view behind every selectable Text: it
@@ -245,7 +232,7 @@ enum QCTextLines {
 }
 
 extension QCChatScroll {
-    /// (The view behind the match's text asks the panel, which asks here: QuickChatPanel.revealMatch, ChatWiring.swift.)
+    /// (The view behind the match's text asks the panel, which asks here: QuickChatPanel.onReveal, QuickChat.makePanel.)
     /// The match at a utf16 offset of the text that `anchor` is behind: its line is brought into view (see `reveal`).
     func revealMatch(in anchor: NSView, utf16: Int, length: Int) {
         if let t = QCTextLines.interaction(under: anchor), case let l = QCTextLines.line(of: utf16, in: t), l.lines > 0 {

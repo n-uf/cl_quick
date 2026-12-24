@@ -18,6 +18,12 @@ CheckQuiet.start()          // nothing on any screen, never the keyboard, never 
 /// The user's clipboard: this suite never reads or writes it, and the last check says so.
 let clipboardAtStart = NSPasteboard.general.changeCount
 
+extension QCMenuProfile {
+    /// The block's lines, and its words for VoiceOver, with cl_quick's own blur setting (as the block in the menu has them).
+    var lines: [String] { lines(blur: AddressPrivacy.shared.blur) }
+    var spoken: String { spoken(blur: AddressPrivacy.shared.blur) }
+}
+
 var failed = 0, passed = 0
 func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
     CheckQuiet.region(name)

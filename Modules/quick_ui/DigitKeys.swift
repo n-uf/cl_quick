@@ -1,21 +1,21 @@
-// The digit keys of the chat panel, one table: ⌘ digits size the panel, ⌃ digits place it on its screen. They are matched
-// by KEY CODE (the number row and the keypad), never by the character, so they work on every layout (Cyrillic and the
-// rest) and with Caps Lock. The panel (QuickChatPanel) reads the table, QuickChat does what a key says, and the keys list
-// (QCKeysView) is drawn from the same rows.
+// The UI module (Modules/quick_ui): the digit keys of the chat panel, one table: ⌘ digits size the panel, ⌃ digits place it on
+// its screen, and where that is (plain functions of frames). They are matched by KEY CODE (the number row and the keypad), never
+// by the character, so they work on every layout (Cyrillic and the rest) and with Caps Lock. The panel (QuickChatPanel) reads the
+// table, QuickChat does what a key says, and the keys list (QCKeysView) is drawn from the same rows.
 
 import AppKit
-import Carbon.HIToolbox
 
 /// Where on its screen the panel sits: one of six places (⌃1 … ⌃6).
-struct QCSpot: Equatable {
-    enum Across { case left, centre, right }
-    enum Down { case bottom, top }
+public struct QCSpot: Equatable {
+    public enum Across { case left, centre, right }
+    public enum Down { case bottom, top }
     var across: Across
     var down: Down
+    public init(across: Across, down: Down) { self.across = across; self.down = down }
 }
 
 /// The panel's size (⌘1 … ⌘5).
-enum QCPanelSize: Equatable, CaseIterable {
+public enum QCPanelSize: Equatable, CaseIterable {
     case small, standard, large, tall, wide
 
     var title: String {
@@ -30,7 +30,7 @@ enum QCPanelSize: Equatable, CaseIterable {
 
     /// The size asked for, before any clamping, on a screen whose visible frame is `vis`; `current` is the panel's now.
     /// Tall keeps the width and takes the screen's height; Wide is 960 wide and 70% of the screen's height.
-    func target(current: NSSize, in vis: NSRect) -> NSSize {
+    public func target(current: NSSize, in vis: NSRect) -> NSSize {
         switch self {
         case .small: return NSSize(width: 420, height: 440)
         case .standard: return NSSize(width: QuickChatRoot.width, height: QuickChatRoot.windowHeight)
@@ -41,7 +41,7 @@ enum QCPanelSize: Equatable, CaseIterable {
     }
 }
 
-enum QCDigitAction: Equatable {
+public enum QCDigitAction: Equatable {
     case place(QCSpot)
     case size(QCPanelSize)
 }
@@ -50,12 +50,7 @@ enum QCDigitKeys {
     /// The digit a key code is: the number row and the keypad (the keypad's keys carry the numeric-pad flag, which the
     /// modifiers compared below leave out).
     static func digit(keyCode: UInt16) -> Int? {
-        let row: [Int: Int] = [kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
-                               kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9, kVK_ANSI_0: 0,
-                               kVK_ANSI_Keypad1: 1, kVK_ANSI_Keypad2: 2, kVK_ANSI_Keypad3: 3, kVK_ANSI_Keypad4: 4,
-                               kVK_ANSI_Keypad5: 5, kVK_ANSI_Keypad6: 6, kVK_ANSI_Keypad7: 7, kVK_ANSI_Keypad8: 8,
-                               kVK_ANSI_Keypad9: 9, kVK_ANSI_Keypad0: 0]
-        return row[Int(keyCode)]
+        QCKeyCode.row.firstIndex(of: Int(keyCode)) ?? QCKeyCode.keypad.firstIndex(of: Int(keyCode))
     }
 
     /// One modifier combination and what its digits do. Another group (the next set of keys) is another row here.
@@ -97,14 +92,14 @@ enum QCDigitKeys {
 }
 
 /// Where the panel goes on a screen, and how a resize keeps its place: plain functions, for the checks.
-enum QCGeometry {
+public enum QCGeometry {
     /// The gap above the bottom of the visible frame the panel first opens at (just above the Dock).
     static let bottomGap: CGFloat = 85
 
     /// The origin that puts a panel of `size` at `spot` in `vis`: its corner or edge centre at the frame's edge (the sides
     /// and the top flush with the visible frame, as the app's clamps leave them; the bottom `bottomGap` above it, as the
     /// first opening does), never outside `vis`.
-    static func origin(for spot: QCSpot, size: NSSize, in vis: NSRect) -> NSPoint {
+    public static func origin(for spot: QCSpot, size: NSSize, in vis: NSRect) -> NSPoint {
         let x: CGFloat
         switch spot.across {
         case .left: x = vis.minX
@@ -121,7 +116,7 @@ enum QCGeometry {
     /// Only a frame touching none falls back to its centre's third of the screen across and its half down. A frame that
     /// touches both ends of an axis (as tall as the screen, as wide) is no place on that axis: `hint`, the last place
     /// the keys put it at, decides there, else the top and the centre.
-    static func nearest(_ f: NSRect, in vis: NSRect, hint: QCSpot? = nil) -> QCSpot {
+    public static func nearest(_ f: NSRect, in vis: NSRect, hint: QCSpot? = nil) -> QCSpot {
         let eps: CGFloat = 1
         let left = f.minX <= vis.minX + eps, right = f.maxX >= vis.maxX - eps
         let top = f.maxY >= vis.maxY - eps, bottom = f.minY <= vis.minY + bottomGap + eps
@@ -142,7 +137,7 @@ enum QCGeometry {
     /// (QuickChatRoot.margin), the corner or edge centre of its place (`spot`, else its nearest) staying where it is (a
     /// bottom-right panel keeps its bottom-right corner), and the whole frame inside `vis`. `height` nil: the height stays
     /// (the bar's follows its content).
-    static func resized(_ f: NSRect, width: CGFloat, height: CGFloat?, in vis: NSRect, minWidth: CGFloat, minHeight: CGFloat,
+    public static func resized(_ f: NSRect, width: CGFloat, height: CGFloat?, in vis: NSRect, minWidth: CGFloat, minHeight: CGFloat,
                         spot: QCSpot? = nil) -> NSRect {
         let margin = QuickChatRoot.margin
         let w = min(max(width, minWidth), vis.width - 2 * margin)

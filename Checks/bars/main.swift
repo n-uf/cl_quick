@@ -373,10 +373,10 @@ func scenario(_ name: String, families: [QuickChatModelChoice]) {
     // the pages: Model & window first, then Move, then Write, turned by clicking the track (← and → are the field's, open or
     // closed); the last page is remembered; the list is as tall and wide on every page
     check("\(name): the keys list's pages are Model & window, Move, Write, in that order, and the first time it shows the first",
-          QCKeysPage.allCases.map(\.title) == ["Model & window", "Move", "Write"] && QCKeys().page == .modelWindow)
+          QCKeysPage.allCases.map(\.title) == ["Model & window", "Move", "Write"] && QCKeys(float: .keys, targets: .shared, opener: { "" }).page == .modelWindow)
     let sizes = QCKeysPage.allCases.map { pg -> CGSize in
         QCKeys.shared.page = pg
-        return NSHostingView(rootView: AnyView(QCKeysView(opener: "⌃⇧Space"))).fittingSize
+        return NSHostingView(rootView: AnyView(QCKeysView(opener: "⌃⇧Space", keys: .shared))).fittingSize
     }
     check("\(name): the keys list is the same size on every page", sizes.dropFirst().allSatisfy { $0 == sizes[0] } && sizes[0].height > 0, "\(sizes)")
     QCKeys.shared.page = .modelWindow
@@ -578,7 +578,7 @@ for w in [CGFloat(320), 440, 640] {
 do {
     var l = QuickChatLevel(); l.fiveHour = 78; l.fiveHourResets = Date().addingTimeInterval(7200); l.week = 20
     l.weekResets = Date().addingTimeInterval(3 * 86400); m.level = l
-    let probe = NSHostingView(rootView: QCControls(model: m, inBar: true))
+    let probe = NSHostingView(rootView: QCControls(value: m.controlsValue, inBar: true, parts: m.parts))
     p.contentView?.addSubview(probe)
     probe.frame = NSRect(x: 0, y: 0, width: 640, height: QCSpace.row); spin()
     let wide: CGFloat? = targets.controls["m"]?.frame.width
@@ -599,7 +599,7 @@ do {
     }
     check("a narrow enough row keeps the usage bars alone", barsAt != nil)
     check("with the bars alone the card gives both shares, else the one the row lacks",
-          QCUsageCard.leftOut(l, rowShowsShare: false) == nil && QCUsageCard.leftOut(l, rowShowsShare: true) == "5h")
+          QCUsageCard.leftOut(l.current(), rowShowsShare: false) == nil && QCUsageCard.leftOut(l.current(), rowShowsShare: true) == "5h")
     probe.removeFromSuperview(); spin()
     // the probe took the row's names: the panel's own row lays out again and has them back
     width(440); width(320)

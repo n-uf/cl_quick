@@ -199,22 +199,5 @@ struct QuickChatLevel: Codable, Equatable {
         return out
     }
 
-    /// A share's colour (never grey: the chat draws only numbers that are the account's now).
-    static func color(_ p: Double?) -> QCPaint { QCShareLook.color(p) }
     static func pct(_ p: Double?) -> String { QCShareLook.pct(p) }
-}
-
-// MARK: the bar's indicator
-
-extension QCUsageView {
-    /// The indicator on an account's numbers: they show as the account's now, at the time it is drawn. Its card is QCFloat's window.
-    init(level: QuickChatLevel, says: Says = .all) {
-        self.init(display: { level.current() }, spoken: { QCHeaderLine.tooltip(level).replacingOccurrences(of: "\n", with: ". ") }, says: says,
-                  card: QCHoverCard(show: { QCFloat.shared.show($0, above: $1, align: .trailing) }, hide: { QCFloat.shared.hide() }), marks: .app)
-    }
-}
-
-extension QCUsageCard {
-    /// The window whose share the row already shows, left out of the card.
-    static func leftOut(_ level: QuickChatLevel, rowShowsShare: Bool) -> String? { leftOut(level.current(), rowShowsShare: rowShowsShare) }
 }

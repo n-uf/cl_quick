@@ -55,7 +55,7 @@ enum QCQuickText {
 /// The selection's state and its bar. Main thread only.
 final class QCQuick: ObservableObject {
     /// The bar's own window (QCFloat makes it the first time).
-    static let float = QCFloat()
+    static let float = QCFloat { QuickChatPanel.onScreen }
     /// There is a selection in an answer that the actions can work on (the right-click items are dimmed without one).
     @Published private(set) var available = false
     /// The bar is on screen.
@@ -251,7 +251,7 @@ final class QCQuick: ObservableObject {
         } else {
             return hideBar()
         }
-        if Self.float.show(QCQuickBar { [weak self] in self?.run($0) }.float, above: frame, align: .center, interactive: true) { shown = true }
+        if Self.float.show(bar: QCQuickBar { [weak self] in self?.run($0) }, above: frame) { shown = true }
     }
 
     // MARK: Acting
