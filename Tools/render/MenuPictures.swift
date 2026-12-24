@@ -38,10 +38,10 @@ enum QCMenuRender {
                                                        failedAt: failed ? now.addingTimeInterval(-10) : nil, now: now),
                                     joined: joined) {}
         }
-        func standby(_ address: String, waiting: Bool = false, lit: Bool = false, clicked: Bool = false) -> ClickRevealAccountRow {
-            let r = ClickRevealAccountRow(row: QCStatusMenu.standbyRow(address: address, waiting: waiting), columns: .bar,
-                                          addressFont: MenuAccountRowView.quickAddressFont, counter: QCProfileMenuRow.hoverCount) {}
-            r.litStandIn = lit
+        func standby(_ address: String, waiting: Bool = false, lit: Bool = false, clicked: Bool = false) -> MenuAccountRowView {
+            let r = MenuAccountRowView(row: QCStatusMenu.standbyRow(address: address, waiting: waiting), columns: .bar,
+                                       addressFont: MenuAccountRowView.quickAddressFont, revealTrigger: .click) {}
+            r.standInMenuLit(lit)
             // a click on the address (the menu stays open): the address reads while the row is lit
             if clicked { r.click(at: NSPoint(x: r.addressRect.midX, y: r.addressRect.midY)) }
             return r

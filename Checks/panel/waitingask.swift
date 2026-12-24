@@ -16,6 +16,7 @@
 
 import AppKit
 import ClaudeAuth
+import ClaudeHooks
 import Combine
 import Foundation
 import SwiftUI

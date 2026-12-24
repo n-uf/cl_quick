@@ -1038,8 +1038,8 @@ if part("window") {
                             addAccount: add ? { addedFor.append($0.id) } : nil,
                             showWaiting: showWaiting ? { shown += 1 } : nil, pick: { _ in }, add: {})
         }
-        /// The kit's row inside a menu item's view (a standby row is quick_ui's ClickRevealAccountRow around it; Add an account… is the kit's row).
-        func kitRow(_ v: NSView?) -> MenuAccountRowView? { (v as? ClickRevealAccountRow)?.inner ?? v as? MenuAccountRowView }
+        /// A standby row or Add an account…: both are the kit's row.
+        func kitRow(_ v: NSView?) -> MenuAccountRowView? { v as? MenuAccountRowView }
         /// t a title only, P a profile row, R a standby row, A Add an account…, - a line.
         func shape(_ m: NSMenu) -> String {
             m.items.map { $0.isSeparatorItem ? "-" : $0.view is QCProfileMenuRow ? "P" : kitRow($0.view) != nil ? kitRow($0.view)!.row.isAdd ? "A" : "R" : "t" }.joined()
@@ -1053,18 +1053,18 @@ if part("window") {
               acc.items.suffix(2).map(\.title) == ["Settings for Main…", "Add a profile…"] && acc.items[acc.items.count - 3].isSeparatorItem)
         let views = acc.items.compactMap(\.view)
         check("accounts: every row of the menu is as wide as the widest", Set(views.map(\.frame.width)).count == 1, "\(views.map(\.frame.width))")
-        let srows = acc.items.compactMap { $0.view as? ClickRevealAccountRow }
+        let srows = acc.items.compactMap { kitRow($0.view) }.filter { !$0.row.isAdd }
         check("accounts: the standby rows are the menu bar's (address, '· standby', Switch…), in the chat's columns under the in-use row's name",
               srows.map(\.row.address) == ["alex.studio@example.com", "alex.old@example.org"] && srows.allSatisfy { $0.columns == .chat }
               && MenuRowColumns.chat.addressX == QCProfileMenuRow.textX, "\(srows.map(\.row.address))")
         check("accounts: at rest an address is blurred and the row is not lit; the title and label hold it masked, never in full",
               srows.allSatisfy { !$0.sharp && !$0.lit } && acc.items.filter { kitRow($0.view)?.row.isAdd == false }.allSatisfy { !$0.title.contains("alex.") && $0.title.hasSuffix(" · standby") }
               && srows[0].accessibilityLabel() == AddressText.mask("alex.studio@example.com") + " · standby")
-        srows[0].litStandIn = true
+        srows[0].standInMenuLit(true)
         check("accounts: lit by the menu (the pointer or the arrow keys on it) the address stays blurred", srows[0].lit && !srows[0].sharp && srows[0].drawnAddress == AddressText.standIn)
         srows[0].click(at: NSPoint(x: srows[0].addressRect.midX, y: srows[0].addressRect.midY))
         check("accounts: a click on the lit row's address makes it clear, and the other is not", srows[0].sharp && srows[0].lit && !srows[1].sharp)
-        srows[0].litStandIn = nil
+        srows[0].standInMenuLit(nil)
         AddressPrivacy.shared.endHover()
         check("accounts: unlit, and the reveal cut off, it is blurred again", !srows[0].sharp)
         // choosing one goes the menu bar's way: the same guard, then the switch path given
@@ -1166,12 +1166,12 @@ if part("window") {
         }
         // while a switch is waited for on the profile its rows are off, the other profile's are on
         let wait = accounts(waiting: ["main"])
-        let wRows = wait.items.compactMap { $0.view as? ClickRevealAccountRow }
+        let wRows = wait.items.compactMap { kitRow($0.view) }.filter { !$0.row.isAdd }
         let wAdds = wait.items.compactMap { $0.view as? MenuAccountRowView }.filter { $0.row.isAdd }
         check("accounts waiting: Main's standby rows and Add an account… are off (items too), Work's is on",
               wRows.allSatisfy { !$0.row.enabled } && !wAdds[0].row.enabled && wAdds[1].row.enabled
               && wait.items.filter { kitRow($0.view) != nil && $0.view !== wAdds[1] }.allSatisfy { !$0.isEnabled } && wait.items.first { $0.view === wAdds[1] }?.isEnabled == true)
-        wRows[0].litStandIn = true; wAdds[0].highlighted = true
+        wRows[0].standInMenuLit(true); wAdds[0].highlighted = true
         switchedTo = []; addedFor = []
         wRows[0].press(); wAdds[0].press(); _ = wRows[0].accessibilityPerformPress(); _ = wAdds[0].accessibilityPerformPress(); spin(0.1)
         check("accounts waiting: a dimmed row is never lit and does nothing, by click or VoiceOver", !wRows[0].lit && !wAdds[0].lit && switchedTo.isEmpty && addedFor.isEmpty, "\(switchedTo) \(addedFor)")
@@ -2353,9 +2353,9 @@ if part("window") {
 // a window get_usage gives is taken whole: an old reset already past never hides the number it just gave
 if part("window") {
     var l = QuickChatLevel(); l.fiveHour = 80; l.fiveHourResets = Date().addingTimeInterval(-3600); l.week = 50
-    l.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: .init(used: 0, resets: nil, locked: false), week: .init(used: 62, resets: Date().addingTimeInterval(86400), locked: false)))
+    l.apply(usage: ClaudeLimits(available: true, fiveHour: .init(used: 0, resets: nil, locked: false), week: .init(used: 62, resets: Date().addingTimeInterval(86400), locked: false)))
     check("usage: a window with no reset yet still shows its number", l.current().number("5h") == 0 && l.current().number("wk") == 62, "\(l)")
-    var kept = l; kept.apply(usage: ClaudeAsk.Limits(available: false, fiveHour: nil, week: nil))
+    var kept = l; kept.apply(usage: ClaudeLimits(available: false, fiveHour: nil, week: nil))
     check("usage: not available keeps the last numbers", kept.fiveHour == 0 && kept.week == 62)
 }
 
@@ -2370,26 +2370,26 @@ if part("window") {
     check("fresh: numbers given a minute ago are", { var l = day; l.at = now.addingTimeInterval(-60); return l.age(now) == .fresh }())
     // get_usage as Claude Code 2.1.318 answers when it returns no limits: rate_limits null
     var empty = day
-    let took = empty.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: nil, week: nil), now: now)
+    let took = empty.apply(usage: ClaudeLimits(available: true, fiveHour: nil, week: nil), now: now)
     check("fresh: an answer with rate_limits null takes nothing and makes nothing fresh", !took && empty == day && empty.age(now) != .fresh)
     // get_usage with numbers (week 11%, the 5-hour window not started): the day-old refusal is over
     var fresh = day
-    fresh.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: nil, week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
+    fresh.apply(usage: ClaudeLimits(available: true, fiveHour: nil, week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
     check("fresh: a get_usage with room lifts a refusal said a day ago",
           fresh.display(now).heldBack == nil && fresh.display(now).number("wk") == 11 && fresh.age(now) == .fresh, "\(fresh)")
     // a partial answer (five_hour null, as get_usage gives at times) lifts only a refusal on the window it gave
     var partial = day
     partial.refusedOn = "5h"
-    partial.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: nil, week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
+    partial.apply(usage: ClaudeLimits(available: true, fiveHour: nil, week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
     check("fresh: a get_usage that gave only the week doesn't lift a refusal on the 5-hour window", partial.refusedUntil != nil && partial.refusedOn == "5h", "\(partial)")
     var unknownWindow = day
     unknownWindow.refusedOn = nil
-    unknownWindow.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: nil, week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
+    unknownWindow.apply(usage: ClaudeLimits(available: true, fiveHour: nil, week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
     check("fresh: …nor one whose window isn't known, from a single window", unknownWindow.refusedUntil != nil, "\(unknownWindow)")
-    unknownWindow.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: .init(used: 5, resets: nil, locked: false), week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
+    unknownWindow.apply(usage: ClaudeLimits(available: true, fiveHour: .init(used: 5, resets: nil, locked: false), week: .init(used: 11, resets: day.weekResets, locked: false)), now: now)
     check("fresh: both windows given with room lift it whichever refused", unknownWindow.refusedUntil == nil && unknownWindow.refusedOn == nil, "\(unknownWindow)")
     var locking = QuickChatLevel()
-    locking.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: .init(used: 100, resets: now.addingTimeInterval(3600), locked: true),
+    locking.apply(usage: ClaudeLimits(available: true, fiveHour: .init(used: 100, resets: now.addingTimeInterval(3600), locked: true),
                                           week: .init(used: 20, resets: now.addingTimeInterval(86400), locked: false)), now: now.addingTimeInterval(-3600))
     check("fresh: a lock on one window records that window", locking.refusedOn == "5h" && locking.refusedUntil != nil, "\(locking)")
     var evRefused = QuickChatLevel()
@@ -2398,7 +2398,7 @@ if part("window") {
     // a refusal said a minute ago stays (it may be a limit get_usage doesn't show)
     var recent = QuickChatLevel()
     recent.apply(type: "seven_day", used: 1.0, status: "rejected", resets: now.addingTimeInterval(86400), now: now.addingTimeInterval(-60))
-    recent.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: .init(used: 20, resets: nil, locked: false), week: .init(used: 40, resets: nil, locked: false)), now: now)
+    recent.apply(usage: ClaudeLimits(available: true, fiveHour: .init(used: 20, resets: nil, locked: false), week: .init(used: 40, resets: nil, locked: false)), now: now)
     check("fresh: a refusal said a minute ago stays through a get_usage with room", recent.display(now).heldBack != nil, "\(recent)")
     // a per-model week (Opus) refusing holds back that model, not the account
     var opus = QuickChatLevel(); opus.week = 11; opus.weekResets = now.addingTimeInterval(86400); opus.at = now
@@ -2413,7 +2413,7 @@ if part("window") {
     ev.apply(type: "seven_day", used: 0.11, status: "allowed", resets: now.addingTimeInterval(86400), now: now)
     check("scale: a rate_limit_event's 0.11 is 11%", ev.week.map { abs($0 - 11) < 0.001 } == true, "\(ev)")
     var gu = QuickChatLevel()
-    gu.apply(usage: ClaudeAsk.Limits(available: true, fiveHour: nil, week: .init(used: 11, resets: nil, locked: false)), now: now)
+    gu.apply(usage: ClaudeLimits(available: true, fiveHour: nil, week: .init(used: 11, resets: nil, locked: false)), now: now)
     check("scale: get_usage's 11 is 11%", gu.week == 11)
 }
 

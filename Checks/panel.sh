@@ -26,11 +26,13 @@ done
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 # what the binary is made of, as one hash: a prebuilt one is only run on the sources it was built from. The vendored copies count by
-# their pins; a folder that CL_UI_LOCAL or AGENT_USAGE_LOCAL names has none and may be edited meanwhile, so its files count
+# their pins; a folder that CL_KIT_LOCAL, CL_UI_LOCAL or AGENT_USAGE_LOCAL names has none and may be edited meanwhile, so its files count
+hashes() { while IFS= read -r f; do shasum -a 256 "$f"; done; }
 inputs() {
   { cat "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo/Vendor/AGENT_USAGE" "$repo/Vendor/CL_KIT" "$repo/Vendor/CL_UI" "$here"/*.swift "$here"/panel/*.swift "$here/silence/silence.c" "$here/panel.sh"
-    echo "${CL_UI_LOCAL:-} ${AGENT_USAGE_LOCAL:-}"
-    [ -z "${CL_UI_LOCAL:-}" ] || shasum -a 256 "$ui_root/scripts/modules.sh" "$ui_root"/Sources/*.swift
+    echo "${CL_KIT_LOCAL:-} ${CL_UI_LOCAL:-} ${AGENT_USAGE_LOCAL:-}"
+    [ -z "${CL_KIT_LOCAL:-}" ] || { echo "$modules_kit/scripts/modules.sh"; for f in "${kit_folders[@]}"; do module_sources "$f"; done; } | hashes
+    [ -z "${CL_UI_LOCAL:-}" ] || { echo "$ui_root/scripts/modules.sh"; ui_sources; } | hashes
     [ -z "${AGENT_USAGE_LOCAL:-}" ] || shasum -a 256 "$usage_dir"/{libagent_usage.a,agent_usage.h,module.modulemap}
   } | shasum -a 256 | cut -d' ' -f1
 }

@@ -166,7 +166,7 @@ final class AccountSwitcher {
     /// cl_quick's ClaudeSignIn: the real Mac's tools (Terminal, the folder's own guard; no Keychain reader), its files in
     /// cl_quick's folder (sign-in/), the account confirmed by a short `claude` on the folder.
     static func realSignIn(folder: String, wanted: SignedInAccount?, claude: String) -> ClaudeSignIn {
-        let f = AuthFolder(path: expand(folder), isDefault: ClaudeFolder.isDefault(folder))
+        let f = ClaudeFolder.auth(folder)
         return ClaudeSignIn(folder: f, wanted: wanted, tools: .system, claude: claude,
                             confirm: SignInWord.confirm(claude: claude, workFolder: Files.work.appendingPathComponent("sign-in").path),
                             work: signInWork, title: "cl_quick", shown: tilde(f.path))
@@ -610,7 +610,7 @@ enum SignInWords {
     }
 }
 
-/// cl_quick's verified word on a folder's account, for ClaudeSignIn: cl_kit's short ask (ClaudeAsk: a `claude` on the
+/// cl_quick's verified word on a folder's account, for ClaudeSignIn: a short ask (ShortAsk: a `claude` on the
 /// folder with nothing kept or loaded, in the work folder), asked `initialize` only (nothing goes to a model), and its
 /// answer's `account` (SignedInAccount.process); then stopped. nil when it says nobody or doesn't answer in 20 seconds.
 /// Never the Keychain. Blocks: ClaudeSignIn calls it off the main thread.
@@ -620,7 +620,7 @@ enum SignInWord {
             guard (try? FileManager.default.createDirectory(atPath: workFolder, withIntermediateDirectories: true)) != nil else { return nil }
             let env = ClaudeEnvironment.make(ProcessInfo.processInfo.environment, claude: claude,
                                              configDir: folder.isDefault ? nil : folder.path, traceless: true)
-            let answer = ClaudeAsk.ask(claude: claude, environment: env, folder: workFolder, timeout: wait)
+            let answer = ShortAsk.ask(claude: claude, environment: env, folder: workFolder, timeout: wait)
             return SignedInAccount.process(answer.account.map { $0 as [String: Any] })
         }
     }

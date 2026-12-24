@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The real-claude check of cl_kit's short ask (ClaudeAsk), the one cl_quick's usage refresher and sign-in word run: the
+# The real-claude check of the short ask (Sources/ShortAsk.swift), the one cl_quick's usage refresher and sign-in word run: the
 # installed `claude`, asked `initialize` and `get_usage` only (never a model message), in a fresh throwaway folder (not
 # signed in: no account, a clean stop) and, only for a folder you name, once more in that folder. It never looks for an
 # account of its own. It prints pass or fail, how each ask ended and the stop step that ended `claude`; an address shows
@@ -19,7 +19,7 @@ link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modu
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
 build_silence "$out"
 while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
-swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/ask" "$repo/Sources/ClaudeFinder.swift" "$repo/Sources/ClaudeLimits.swift" "$here/home.swift" "$here/ask/main.swift" "${link[@]}"
+swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/ask" "$repo/Sources/ClaudeFinder.swift" "$repo/Sources/ClaudeLimits.swift" "$repo/Sources/ShortAsk.swift" "$here/home.swift" "$here/ask/main.swift" "${link[@]}"
 
 claude="${QC_CLAUDE:-$(command -v claude || true)}"       # found here: the throwaway home has none of the person's places
 unset QC_ASK_PROFILE QC_ASK_WORK                           # set below, never taken from the environment

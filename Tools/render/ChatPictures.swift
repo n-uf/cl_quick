@@ -97,19 +97,15 @@ enum QuickChatRender {
                 l.sizeToFit()
                 l.frame.origin = NSPoint(x: x, y: y + (22 - l.frame.height) / 2); box.addSubview(l); y += 22
             }
-            var standbyRows: [ClickRevealAccountRow] = []
+            var standbyRows: [MenuAccountRowView] = []
             for it in menu.items {
                 if it.view is QCProfileMenuRow, let r = nextRow.next() {
                     r.frame = NSRect(x: 0, y: y, width: w, height: QCProfileMenuRow.height); box.addSubview(r); y += QCProfileMenuRow.height
-                } else if let s = it.view as? ClickRevealAccountRow {
-                    // a standby row, fresh like the profile rows (a view an item holds is kept in place by the item)
-                    let c = ClickRevealAccountRow(row: s.row, columns: s.columns, addressFont: s.addressFont, counter: QCProfileMenuRow.hoverCount, pick: {})
-                    c.frame = NSRect(x: 0, y: y, width: w, height: c.inner.height); box.addSubview(c); y += c.inner.height
-                    standbyRows.append(c)
                 } else if let s = it.view as? MenuAccountRowView {
-                    // Add an account…
-                    let c = MenuAccountRowView(row: s.row, columns: s.columns, addressFont: s.addressFont, pick: {})
+                    // a standby row or Add an account…, fresh like the profile rows (a view an item holds is kept in place by the item)
+                    let c = MenuAccountRowView(row: s.row, columns: s.columns, addressFont: s.addressFont, revealTrigger: s.revealTrigger, pick: {})
                     c.frame = NSRect(x: 0, y: y, width: w, height: c.height); box.addSubview(c); y += c.height
+                    if !s.row.isAdd { standbyRows.append(c) }
                 } else if it.isSeparatorItem {
                     let line = NSBox(frame: NSRect(x: 14, y: y + 5, width: w - 28, height: 1)); line.boxType = .separator; box.addSubview(line); y += 11
                 } else if !it.isEnabled || it.title == "Profile" {
@@ -118,7 +114,7 @@ enum QuickChatRender {
                     words(it.title, NSFont.menuFont(ofSize: 0), .labelColor, x: QCProfileMenuRow.textX, attributed: it.attributedTitle)
                 }
             }
-            if state.contains("lit") || state.contains("clicked") { standbyRows.first?.litStandIn = true }
+            if state.contains("lit") || state.contains("clicked") { standbyRows.first?.standInMenuLit(true) }
             if state.contains("clicked"), let s = standbyRows.first { s.click(at: NSPoint(x: s.addressRect.midX, y: s.addressRect.midY)) }
             box.frame.size.height = y + 5
             page.frame.size.height = y + 50

@@ -8,8 +8,8 @@
 // lives only in that process and ends with it. Nothing else is sent anywhere.
 //
 // Everything here but `QuickChatProcess` is a plain function of its input, for the checks (Checks/quick-chat). The
-// environment a run gets (the allow-list, the PATH) and the reading of `get_usage`'s answer are cl_kit's (Runs:
-// ClaudeEnvironment, ClaudeAsk), the same as cl_audit's; the stream engine and its control requests are cl_quick's.
+// environment a run gets (the allow-list, the PATH) is cl_kit's (Runs: ClaudeEnvironment), the same as cl_audit's; the stream
+// engine and its control requests are cl_quick's.
 
 import Foundation
 import Runs
@@ -39,10 +39,10 @@ enum QuickChatEvent: Equatable {
     /// (`email`, `organization`; empty when it names no one), as ClaudeAuth's SignedInAccount.process takes them.
     case models([QuickChatModelEntry], account: [String: String])
     /// The account's limits now, from Claude Code's answer to `get_usage` (sent when `claude` starts, after each answer
-    /// and when the panel opens again; nothing goes to a model), read as cl_kit's short ask reads it (ClaudeAsk.limits).
+    /// and when the panel opens again; nothing goes to a model).
     /// Experimental in Claude Code, so `rate_limit_event` after each answer stays as well; when it says the limits aren't
     /// available, nothing changes.
-    case usage(ClaudeAsk.Limits)
+    case usage(ClaudeLimits)
     /// Claude calls a web tool (WebFetch, WebSearch): the short line to show while it runs ("Reading example.com…").
     /// Never what the tool returns: a `tool_result` is ignored.
     case tool(line: String)
@@ -326,7 +326,7 @@ enum QuickChatParse {
             }
             // the answer to `get_usage`: the account's limits (an error is just a control answer: nothing changes)
             if error == nil, let u = r["response"] as? [String: Any], u["rate_limits"] != nil || u["rate_limits_available"] != nil {
-                return .usage(ClaudeAsk.limits(u))
+                return .usage(ClaudeLimits.read(u))
             }
             return .control(id: id, error: error, model: (r["response"] as? [String: Any])?["model"] as? String)
         case "result":

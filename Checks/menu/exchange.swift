@@ -1,16 +1,32 @@
-// The readings this Mac's usage programs share (Sources/UsageCore.swift, UsageExchange.swift), as the menu, the icon, the background
-// read and a chat use them, and Remove cl_quick data… (Sources/Files.swift, DataRemoval). Called by Checks/menu/main.swift, with its
-// `check` and `spin`. Sample accounts at example.com, made-up ids, the stand-in `claude`, and folders under the throwaway home:
-// "cl_audit" here is a folder this file writes records into, as cl_audit would. The library's own locks are in the checks'
-// temporary folder (Checks/home.sh). No distributed notification is posted: only the running app installs that (main.swift).
+// The readings this Mac's usage programs share (Sources/SharedUsage.swift, over cl_kit's AgentUsageExchange), as the menu, the icon, the
+// background read and a chat use them, and Remove cl_quick data… (Sources/Files.swift, DataRemoval). Called by Checks/menu/main.swift, with
+// its `check` and `spin`. Sample accounts at example.com, made-up ids, the stand-in `claude`, and folders under the throwaway home:
+// "cl_audit" here is an exchange of this file's on a folder of its own, as cl_audit has one. The library's own locks are in the checks'
+// temporary folder (Checks/home.sh). The notices between programs go under a name of these checks' own: no running app hears one.
 
+import AgentUsageExchange
 import AppKit
 import ClaudeAuth
+import ClaudeHooks
 import Foundation
 import ProfileCore
 import Runs
 
-/// Runs `body` off the main thread and waits (the library's calls may not be made on it).
+/// The notices' name in this run.
+private let notices = "test." + UUID().uuidString.lowercased()
+
+private func url(_ path: String) -> URL { URL(fileURLWithPath: path, isDirectory: true) }
+
+/// Runs `body` to its end and waits, the main thread too (nothing in the exchange needs it); nil: it threw.
+private func wait<T>(_ body: @escaping () async throws -> T) -> T? {
+    var out: T?
+    let done = DispatchSemaphore(value: 0)
+    Task.detached { out = try? await body(); done.signal() }
+    done.wait()
+    return out
+}
+
+/// Runs `body` off the main thread and waits (`settle` may not be called on it).
 private func off<T>(_ body: @escaping () -> T) -> T {
     var out: T?
     let done = DispatchSemaphore(value: 0)
@@ -19,14 +35,17 @@ private func off<T>(_ body: @escaping () -> T) -> T {
     return out!
 }
 
+/// `check`, where a parameter has its name.
+private func menuCheck(_ name: String, _ ok: Bool, _ detail: String) { check(name, ok, detail) }
+
 private let files = FileManager.default
 private let homeFolder = NSHomeDirectory()
 
 /// A place of its own for one check: cl_quick's folder, the other program's, and the stand-in's settings.
 private final class Bench {
     let base: String, owner: String, audit: String
-    let exchange: UsageExchange
-    /// How often cl_quick told the others.
+    let exchange: SharedUsage
+    /// How often cl_quick wrote a reading (the kit tells the others at each).
     private(set) var told = 0
     /// The stand-in's settings lie above the folder it runs in: the library runs it in the temporary folder.
     static let conf = NSTemporaryDirectory() + "stub.conf"
@@ -36,10 +55,12 @@ private final class Bench {
         base = homeFolder + "/exchange/" + name; owner = base + "/Application Support/cl_quick"; audit = base + "/Application Support/usage-n-uf"
         try? files.removeItem(atPath: base)
         try? files.createDirectory(atPath: base + "/Application Support", withIntermediateDirectories: true)
-        exchange = UsageExchange(place: .init(owner: owner, peers: [audit, base + "/tmp/n-uf-au/v2/cli"], home: homeFolder))
-        exchange.tell = { [weak self] in DispatchQueue.main.async { self?.told += 1 } }
+        exchange = SharedUsage(.init(owner: url(owner), peers: [url(audit), url(base + "/tmp/n-uf-au/v2/cli")], notificationPrefix: notices))
+        exchange.wrote = { [weak self] in self?.told += 1 }
         stub("")
     }
+    /// The other program: cl_quick's folder is one of its peers.
+    func other() -> SharedUsage { SharedUsage(.init(owner: url(audit), peers: [url(owner)], notificationPrefix: notices)) }
     func stub(_ settings: String) { try? "mode=ok\nargs=\(args)\n\(settings)".write(toFile: Self.conf, atomically: true, encoding: .utf8) }
 
     /// How often the stand-in was asked for the limits.
@@ -54,21 +75,25 @@ private final class Bench {
         return r
     }
 
-    func record(_ root: String, _ seat: String) -> [String: Any]? {
-        files.contents(atPath: root + "/readings/v2/claude/" + seat + ".json").flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+    func record(_ root: String, _ seat: SeatKey) -> [String: Any]? {
+        files.contents(atPath: root + "/readings/v2/claude/" + seat.rawValue + ".json").flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
     }
 
     /// cl_audit wrote a reading of its own (its direct source dates the numbers itself) at `at`.
-    func auditWrote(_ p: Profile, seat: String, week: Double, five: Double? = nil, at: Date, check: [String: Any]? = nil) {
-        var meters = [AIUsage.Meter(name: .week, used: week, resets: at.addingTimeInterval(3 * 86400))]
-        if let five { meters.append(.init(name: .fiveHour, used: five, resets: at.addingTimeInterval(4 * 3600))) }
-        var r = AIUsage.record(seat: seat, meters: meters, outcome: "ok", at: at)
-        r["windows"] = (r["windows"] as? [[String: Any]])?.map { w in w.merging(["source": "subscription_api", "timeBasis": "source"]) { $1 } }
-        r["checks"] = [check ?? ["source": "subscription_api", "outcome": "ok", "checkedAt": AIUsage.text(at)]]
-        let audit = audit
-        check_(off { AIUsage.observe(r, owner: audit, configDir: p.path, home: homeFolder, now: Date()) })
+    func auditWrote(_ p: Profile, seat: SeatKey, week: Double, five: Double? = nil, at: Date, check: SourceCheck? = nil) {
+        var meters = [ClaudeMeter(.weekly, usedPercent: week, resetsAt: at.addingTimeInterval(3 * 86400))]
+        if let five { meters.append(.init(.fiveHour, usedPercent: five, resetsAt: at.addingTimeInterval(4 * 3600))) }
+        var r = UsageRecord.claude(seat, meters: meters, source: .subscriptionAPI, timeBasis: .source, at: at)!
+        if let check { r.checks = [check] }
+        let theirs = UsageExchange(.init(owner: url(audit), notificationPrefix: notices)), folder = ClaudeFolder.auth(p.path)
+        let done = wait { [r] () -> PublishOutcome in
+            let b = try await theirs.bracket(folder)
+            guard case .proven(let proof) = try await theirs.verify(b, said: .init(email: b.before?.email, organizationName: b.before?.organizationName, origin: .process), others: [])
+            else { return .refused(.notProven) }
+            return try await theirs.publish(r, verifiedBy: proof)
+        }
+        if done != .published { menuCheck("exchange: (the sample record of cl_audit's was written)", false, "\(String(describing: done))") }
     }
-    private func check_(_ ok: Bool) { if !ok { check("exchange: (the sample record of cl_audit's was written)", false) } }
 
     func look(_ store: ProfileStore) {
         exchange.look(store)
@@ -90,7 +115,12 @@ private struct Sample {
     var json: String { #"{"oauthAccount":{"emailAddress":"\#(email)","accountUuid":"\#(account)","organizationUuid":"\#(organization)","organizationName":"\#(org)"},"projects":{}}"# }
     var record: SignedInAccount { .init(accountID: account, email: email, organizationID: organization, organizationName: org, origin: .record) }
     var word: SignedInAccount { .init(email: email, organizationName: org, origin: .process) }
-    var seat: String { let s = self; return off { AIUsage.seatKey(account: s.account, organization: s.organization) } ?? "" }
+    var seat: SeatKey { seatKey(account, organization)! }
+}
+/// The library, asked with folders of nobody's.
+private let library = UsageExchange(.init(owner: url(homeFolder + "/exchange/none"), notificationPrefix: notices))
+private func seatKey(_ account: String, _ organization: String) -> SeatKey? {
+    wait { try await library.seatKey(for: .account(vendor: "anthropic", id: account, organization: organization)) }
 }
 private let ann = Sample(email: "ann@example.com", org: "Ann's Organization", account: "acct-ann", organization: "org-ann")
 private let ben = Sample(email: "ben@example.com", org: "Ben's Organization", account: "acct-ben", organization: "org-ben")
@@ -137,72 +167,115 @@ func exchangeChecks(_ store: ProfileStore, identity: String) {
 
 // ── the library's calls ────────────────────────────────────────────────────────────────────────────────
 private func facade() {
-    check("library: its version is the pinned one, and it knows Claude alone", AIUsage.version == "0.3.0" && off { AIUsage.providers() } == ["anthropic/claude"], AIUsage.version)
-    check("library: the contract's own sample ids give the contract's key", off { AIUsage.seatKey(account: "acct-example", organization: "org-personal") } == "anthropic/s-9de432187002a1d3")
-    check("library: no key without an organisation", off { AIUsage.seatKey(account: "acct-example", organization: "") } == nil)
-    check("library: a folder with no record has no seat, and none is made", off { AIUsage.folderSeat(configDir: homeFolder + "/.claude-none", home: homeFolder) } == nil && !files.fileExists(atPath: homeFolder + "/.claude-none"))
-    check("library: shares are exact decimals (0.07 of a window is 7)", AIUsage.decimal(0.07 * 100) == "7" && AIUsage.decimal(62.5) == "62.5" && AIUsage.decimal(0) == "0" && AIUsage.decimal(100) == "100")
-    let app = UsageExchange.Place.app
+    let provider = wait { try await library.providers() }
+    check("library: its version is the pinned one, and it knows Claude alone", UsageExchange.libraryVersion == "0.3.0" && provider?.map { $0.vendor + "/" + $0.product.rawValue } == ["anthropic/claude"],
+          "\(UsageExchange.libraryVersion) \(String(describing: provider))")
+    check("library: the contract's own sample ids give the contract's key", seatKey("acct-example", "org-personal")?.rawValue == "anthropic/s-9de432187002a1d3")
+    check("library: no key without an organisation", seatKey("acct-example", "") == nil)
+    let none = wait { try await library.seat(of: ClaudeFolder.auth(homeFolder + "/.claude-none")) }
+    check("library: a folder with no record has no seat, and none is made", none?.seatKey == nil && none?.problem == .noRecord && !files.fileExists(atPath: homeFolder + "/.claude-none"))
+    let app = SharedUsage.shared.configuration
     check("library: the app writes in its own folder and only reads cl_audit's and the command's (that one in the system's temporary folder)",
-          app.owner == Files.folder.path && app.peers == [homeFolder + "/Library/Application Support/usage-n-uf", (NSTemporaryDirectory() as NSString).standardizingPath + "/n-uf-au/v2/cli"] && app.home == homeFolder, "\(app)")
-    let t = Date(timeIntervalSince1970: 1_800_000_000.25)
-    check("library: times are UTC to the millisecond, and read with any fraction", AIUsage.date(AIUsage.text(t)) == t && AIUsage.date("2027-01-15T08:00:00Z") == Date(timeIntervalSince1970: 1_800_000_000)
-          && AIUsage.date("2027-01-15T08:00:00.123456789Z").map { abs($0.timeIntervalSince1970 - 1_800_000_000.123456) < 0.001 } == true && AIUsage.date("soon") == nil && AIUsage.date(NSNull()) == nil)
+          app.owner == Files.folder && app.peers.map(\.path) == [homeFolder + "/Library/Application Support/usage-n-uf", (NSTemporaryDirectory() as NSString).standardizingPath + "/n-uf-au/v2/cli"]
+          && app.home == homeFolder && app.notificationPrefix == "local.n-uf" && app.isReadOnly, "\(app)")
 }
 
-// ── whose numbers they are: the contract's own cases (Checks/menu/identity.json is agent-usage's contract/v2/fixtures/identity.json) ──
+// ── whose numbers they are: the contract's own cases (Checks/menu/identity.json is agent-usage's contract/v2/fixtures/identity.json), each
+// with real folders: the record as the process started, its word, the record as it answered, and the other folders of the Mac ──
 private func bracket(_ path: String) {
     let all = files.contents(atPath: path).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
     let cases = all?["bracket"] as? [[String: Any]] ?? []
     check("bracket: the contract's cases are there", cases.count >= 8, "\(cases.count)")
-    func account(_ o: Any?) -> SignedInAccount? { SignedInAccount.record((o as? [String: Any])?["oauthAccount"] as? [String: Any]) }
-    for c in cases {
-        let ids = QCSeatBracket.verified(before: account(c["pre"]), word: SignedInAccount.process(c["process"] as? [String: Any]), after: account(c["post"]),
-                                         others: (c["others"] as? [Any] ?? []).compactMap(account))
-        let key = ids.flatMap { i in off { AIUsage.seatKey(account: i.account, organization: i.organization) } }
-        let want = c["seatKey"] as? String
-        check("bracket: \(c["name"] as? String ?? "?"): \(want == nil ? "nobody's" : "its seat")", key == want, "\(key ?? "none") for \(want ?? "none")")
+    let root = homeFolder + "/exchange/bracket"
+    defer { try? files.removeItem(atPath: root) }
+    /// A folder whose record is `o`'s (nil: it has none).
+    func folder(_ name: String, _ o: Any?) -> AuthFolder {
+        let f = root + "/" + name
+        try? files.createDirectory(atPath: f, withIntermediateDirectories: true)
+        try? files.removeItem(atPath: f + "/.claude.json")
+        if let o = o as? [String: Any], let d = try? JSONSerialization.data(withJSONObject: o) { try? d.write(to: URL(fileURLWithPath: f + "/.claude.json")) }
+        signIns += 1
+        try? files.setAttributes([.modificationDate: Date().addingTimeInterval(signIns)], ofItemAtPath: f + "/.claude.json")
+        return ClaudeFolder.auth(f)
     }
-    check("bracket: a record passed off as the process's word proves nothing", QCSeatBracket.verified(before: ann.record, word: ann.record, after: ann.record, others: []) == nil)
+    func verdict(_ pre: Any?, word: SignedInAccount?, _ post: Any?, others: [Any] = []) -> BracketVerdict? {
+        let own = folder("own", pre)
+        guard let b = wait({ try await library.bracket(own) }) else { return nil }
+        _ = folder("own", post)
+        let rest = others.enumerated().map { folder("other-\($0.offset)", $0.element) }
+        return wait { try await library.verify(b, said: word, others: rest) }
+    }
+    func seat(_ v: BracketVerdict?) -> String? { if case .proven(let p)? = v { return p.seat.rawValue }; return nil }
+    for c in cases {
+        let v = verdict(c["pre"], word: SignedInAccount.process(c["process"] as? [String: Any]), c["post"], others: c["others"] as? [Any] ?? [])
+        let want = c["seatKey"] as? String
+        check("bracket: \(c["name"] as? String ?? "?"): \(want == nil ? "nobody's" : "its seat")", v != nil && seat(v) == want, "\(String(describing: v)) for \(want ?? "none")")
+    }
+    let annJSON = try? JSONSerialization.jsonObject(with: Data(ann.json.utf8))
+    check("bracket: a record passed off as the process's word proves nothing", verdict(annJSON, word: ann.record, annJSON) == .refused(.notKnown))
+    // whether an ask could prove it is known beforehand
     var twin = ann; twin.organization = "org-twin"
-    check("bracket: whether an ask could prove it is known beforehand", QCSeatBracket.canTell(ann.record, others: [ben.record, ann.record]) && !QCSeatBracket.canTell(ann.record, others: [twin.record])
-          && !QCSeatBracket.canTell(.init(accountID: "a", email: ann.email, organizationID: "o", origin: .record), others: []) && !QCSeatBracket.canTell(nil, others: []))
+    let sample = SharedUsage(library.configuration)
+    func tells(_ record: Any?, _ others: [Sample] = []) -> Bool? {
+        let own = folder("own", record), rest = others.enumerated().map { folder("other-\($0.offset)", try? JSONSerialization.jsonObject(with: Data($0.element.json.utf8))) }
+        return wait { await sample.canTell(own.path, others: rest) }
+    }
+    check("bracket: whether an ask could prove it is known beforehand", tells(annJSON, [ben, ann]) == true && tells(annJSON, [twin]) == false
+          && tells(["oauthAccount": ["accountUuid": "a", "emailAddress": ann.email, "organizationUuid": "o"]]) == false && tells(nil) == false)
 }
+
+/// What the library would answer with these windows and checks, as cl_quick gets it.
+private func result(windows: [[String: Any]], checks: [SourceCheck] = []) -> UsageResult {
+    func json<T: Encodable>(_ v: T) -> Any { (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(v))) ?? NSNull() }
+    let o: [String: Any] = ["resultVersion": 1, "product": "claude", "asOf": UTCInstant(Date())!.text, "refresh": "not_requested", "checks": json(checks),
+                            "snapshot": ["credits": [Any](), "windows": windows.map { $0.merging(["ageSeconds": 0, "freshness": "fresh"]) { $1 } }]]
+    return try! JSONDecoder().decode(UsageResult.self, from: JSONSerialization.data(withJSONObject: o))
+}
+private func json(_ w: UsageWindow) -> [String: Any] { (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(w))) as? [String: Any] ?? [:] }
 
 // ── which numbers show ─────────────────────────────────────────────────────────────────────────────────
 private func selection() {
     let t = Date()
     func at(_ ago: TimeInterval) -> Date { t.addingTimeInterval(-ago) }
-    func window(_ used: Double?, ago: TimeInterval, resets: TimeInterval? = 3600, _ state: AIUsage.Reading.Window.State = .active, refused: Bool = false) -> AIUsage.Reading.Window {
-        .init(state: state, used: used, resets: resets.map { t.addingTimeInterval($0) }, refused: refused, observedAt: at(ago))
+    typealias Shown = (used: Double?, at: Date, resets: Date?, state: UsageWindow.State, refused: Bool)
+    func window(_ used: Double?, ago: TimeInterval, resets: TimeInterval? = 3600, _ state: UsageWindow.State = .active, refused: Bool = false) -> Shown {
+        (used, at(ago), resets.map { t.addingTimeInterval($0) }, state, refused)
     }
+    func reading(fiveHour: Shown? = nil, week: Shown? = nil, checks: [SourceCheck] = []) -> UsageResult {
+        func one(_ limit: ClaudeMeter.Limit, _ w: Shown?) -> [String: Any]? {
+            w.flatMap { ClaudeMeter(limit, state: $0.state, usedPercent: $0.used, resetsAt: $0.resets, refusal: $0.refused ? .other : nil)
+                .window(observedAt: UTCInstant($0.at)!, timeBasis: .capture, source: .claudeCode) }.map(json)
+        }
+        return result(windows: [one(.fiveHour, fiveHour), one(.weekly, week)].compactMap { $0 }, checks: checks)
+    }
+    func near(_ a: Date?, _ b: Date) -> Bool { a.map { abs($0.timeIntervalSince(b)) < 0.001 } ?? false }
     func own(five: Double?, week: Double?, ago: TimeInterval, fiveIn: TimeInterval = 3600) -> QuickChatLevel {
         var l = QuickChatLevel()
         l.fiveHour = five; l.fiveHourResets = five == nil ? nil : t.addingTimeInterval(fiveIn); l.week = week; l.weekResets = week == nil ? nil : t.addingTimeInterval(86400); l.at = at(ago)
         return l
     }
-    let theirs = AIUsage.Reading(fiveHour: window(20, ago: 180), week: window(62, ago: 180))
+    let theirs = reading(fiveHour: window(20, ago: 180), week: window(62, ago: 180))
     check("shown: with nothing shared, cl_quick's own numbers as they are", QuickChatLevel.shown(own: own(five: 1, week: 2, ago: 9), selected: nil, sharedAt: nil, now: t) == own(five: 1, week: 2, ago: 9)
           && QuickChatLevel.shown(own: nil, selected: nil, sharedAt: nil) == nil)
     let s = QuickChatLevel.shown(own: own(five: 10, week: 54, ago: 7200), selected: theirs, sharedAt: at(7200), now: t)
-    check("shown: another program's newer numbers win, with their own time", s?.week == 62 && s?.fiveHour == 20 && s?.at == at(180), "\(String(describing: s))")
+    check("shown: another program's newer numbers win, with their own time", s?.week == 62 && s?.fiveHour == 20 && near(s?.at, at(180)), "\(String(describing: s))")
     check("shown: numbers of cl_quick's own that went nowhere (an account not proven) win while they are the newest",
           QuickChatLevel.shown(own: own(five: 30, week: 65, ago: 60), selected: theirs, sharedAt: nil, now: t)?.week == 65
           && QuickChatLevel.shown(own: own(five: 30, week: 65, ago: 600), selected: theirs, sharedAt: nil, now: t)?.week == 62)
     check("shown: numbers it did share don't outvote the pick made from them (the same one cl_audit makes)",
           QuickChatLevel.shown(own: own(five: 18, week: 60, ago: 60), selected: theirs, sharedAt: at(60), now: t)?.week == 62)
-    let weekOnly = AIUsage.Reading(week: window(62, ago: 180))
+    let weekOnly = reading(week: window(62, ago: 180))
     let past = QuickChatLevel.shown(own: own(five: 30, week: 54, ago: 7200, fiveIn: -60), selected: weekOnly, sharedAt: at(7200), now: t)
-    check("shown: a 5-hour window that has reset since keeps its row ('–'), and makes nothing older", past?.fiveHour == 30 && past?.at == at(180) && past?.display(t).number("5h") == nil && past?.display(t).hasFiveHour == true)
-    let none = QuickChatLevel.shown(own: own(five: 30, week: 54, ago: 7200), selected: .init(fiveHour: window(nil, ago: 180, resets: nil, .inapplicable), week: window(62, ago: 180)), sharedAt: at(7200), now: t)
+    check("shown: a 5-hour window that has reset since keeps its row ('–'), and makes nothing older", past?.fiveHour == 30 && near(past?.at, at(180)) && past?.display(t).number("5h") == nil && past?.display(t).hasFiveHour == true)
+    let none = QuickChatLevel.shown(own: own(five: 30, week: 54, ago: 7200), selected: reading(fiveHour: window(nil, ago: 180, resets: nil, .inapplicable), week: window(62, ago: 180)), sharedAt: at(7200), now: t)
     check("shown: a plan that has no 5-hour limit any more takes the old number away", none?.fiveHour == nil && none?.week == 62)
-    let idle = QuickChatLevel(.init(fiveHour: window(nil, ago: 20, resets: nil, .idle), week: window(62, ago: 180)))
-    check("shown: a 5-hour window not started yet is 0% with no reset; the pair is as old as its older window", idle?.fiveHour == 0 && idle?.fiveHourResets == nil && idle?.at == at(180))
-    let full = QuickChatLevel(.init(fiveHour: window(12, ago: 20), week: window(100, ago: 20, refused: true)))
-    check("shown: a refusal holds the account back until that window's reset", full?.refusedOn == "wk" && full?.refusedUntil == t.addingTimeInterval(3600) && full?.display(t).heldBack?.window == .week)
+    let idle = QuickChatLevel(reading(fiveHour: window(nil, ago: 20, resets: nil, .idle), week: window(62, ago: 180)))
+    check("shown: a 5-hour window not started yet is 0% with no reset; the pair is as old as its older window", idle?.fiveHour == 0 && idle?.fiveHourResets == nil && near(idle?.at, at(180)))
+    let full = QuickChatLevel(reading(fiveHour: window(12, ago: 20), week: window(100, ago: 20, refused: true)))
+    check("shown: a refusal holds the account back until that window's reset", full?.refusedOn == "wk" && near(full?.refusedUntil, t.addingTimeInterval(3600)) && full?.display(t).heldBack?.window == .week)
     var said = own(five: 30, week: 40, ago: 30); said.refusedUntil = t.addingTimeInterval(600); said.refusedAt = at(30)
-    check("shown: a refusal that named no window (it has no place there) stands beside newer numbers", QuickChatLevel.shown(own: said, selected: .init(week: window(41, ago: 5)), sharedAt: at(30), now: t)?.refusedUntil == said.refusedUntil)
-    check("shown: nothing to show from checks alone", QuickChatLevel(.init(checks: [.init(source: "claude_code", outcome: "empty", checkedAt: t)])) == nil)
+    check("shown: a refusal that named no window (it has no place there) stands beside newer numbers", QuickChatLevel.shown(own: said, selected: reading(week: window(41, ago: 5)), sharedAt: at(30), now: t)?.refusedUntil == said.refusedUntil)
+    check("shown: nothing to show from checks alone", QuickChatLevel(reading(checks: [.init(source: .claudeCode, outcome: .empty, checkedAt: UTCInstant(t)!)])) == nil)
 }
 
 // ── the example this is for: cl_audit read 62% three minutes ago; Claude Code answers cl_quick with nothing ─────────────────────
@@ -243,7 +316,12 @@ private func threeMinutes(_ store: ProfileStore) {
     check("three minutes: a missed notice costs nothing: the files are looked at before Claude Code is asked", started == 0 && b.asks == 1 && store.level(of: p)?.week == 62 && fresh.lastFailure("three") == nil, "\(started) \(b.asks)")
     // the chat acts on what Claude Code told cl_quick itself
     check("three minutes: what the chat acts on is not another program's (a full plan there could spend an API key's money)", store.shownLevel(of: p) == nil && store.pickerLevel(of: p)?.week == 62)
-    check("three minutes: cl_audit's number is never written as cl_quick's own", !"\(String(describing: b.record(b.owner, seat)))".contains("62") && store.ownLevel(of: p)?.week == 54)
+    check("three minutes: cl_audit's number is never written as cl_quick's own", (b.record(b.owner, seat)?["windows"] as? [Any])?.isEmpty == true && store.ownLevel(of: p)?.week == 54)
+    // the running app hears of a reading as another program writes it, with no look asked for
+    b.exchange.follow(store)
+    b.auditWrote(p, seat: seat, week: 63, at: read.addingTimeInterval(1))
+    spin(until: { store.level(of: p)?.week == 63 }, max: 5)
+    check("three minutes: a reading cl_audit writes later shows by itself", store.level(of: p)?.week == 63, "\(String(describing: store.level(of: p)))")
     // thirteen minutes on it is old for the background read too
     check("three minutes: the background read counts from cl_audit's reading", !fresh.backgroundDue(p, store: store, now: read.addingTimeInterval(12 * 60)) && fresh.backgroundDue(p, store: store, now: read.addingTimeInterval(13 * 60 + 1)))
 }
@@ -258,9 +336,9 @@ private func ownAnswer(_ store: ProfileStore) {
     check("own: nothing of cl_audit's is made", !files.fileExists(atPath: b.audit) && !files.fileExists(atPath: b.base + "/tmp"))
     check("own: the block says nothing about another program", !block(p, r, store).lines.joined().lowercased().contains("audit"))
     check("own: the others are told once", b.told == 1, "\(b.told)")
-    let path = b.owner + "/readings/v2/claude/" + seat + ".json"
+    let path = b.owner + "/readings/v2/claude/" + seat.rawValue + ".json"
     func mode(_ p: String) -> Int { ((try? files.attributesOfItem(atPath: p))?[.posixPermissions] as? NSNumber)?.intValue ?? 0 }
-    check("own: one file, under the seat's opaque key, for this user alone", tree(b.owner + "/readings").filter { $0.hasSuffix(".json") } == ["v2/claude/" + seat + ".json"] && mode(path) == 0o600
+    check("own: one file, under the seat's opaque key, for this user alone", tree(b.owner + "/readings").filter { $0.hasSuffix(".json") } == ["v2/claude/" + seat.rawValue + ".json"] && mode(path) == 0o600
           && ["/readings", "/readings/v2", "/readings/v2/claude", "/readings/v2/claude/anthropic"].allSatisfy { mode(b.owner + $0) == 0o700 }, "\(tree(b.owner))")
     let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
     check("own: no address, name, id or path in it", !text.isEmpty && ![ann.email, "example", "Ann", "Organization", ann.account, ann.organization, "claude-own", homeFolder, "Users", NSUserName()].contains { text.contains($0) }, text)
@@ -268,9 +346,9 @@ private func ownAnswer(_ store: ProfileStore) {
     func cadence(_ id: String) -> [String: Any]? { windows.first { $0["id"] as? String == id }?["cadence"] as? [String: Any] }
     check("own: the windows are fixed ones of 5 hours and 7 days", cadence("five_hour")?["kind"] as? String == "fixed" && cadence("five_hour")?["seconds"] as? Int == 18000 && cadence("weekly")?["kind"] as? String == "fixed" && cadence("weekly")?["seconds"] as? Int == 604800)
     // cl_audit's side: the same file, the same rules
-    let audit = UsageExchange(place: .init(owner: b.audit, peers: [b.owner], home: homeFolder))
+    let audit = b.other()
     audit.look(store); _ = off { audit.settle(5) }; spin(0.05)
-    check("own: a program that reads cl_quick's folder shows the same numbers, and writes nothing by looking", store.sharedReading(of: p)?.reading.week?.used == 12 && !files.fileExists(atPath: b.audit))
+    check("own: a program that reads cl_quick's folder shows the same numbers, and writes nothing by looking", store.sharedReading(of: p)?.reading.week?.usedPercent == 12 && !files.fileExists(atPath: b.audit))
     // a place that can't be written to (a file is in the folder's place): the read still works, by itself
     let c = Bench("own-unwritable"), q = profile("unwritable", ben)
     store.save([q])
@@ -304,18 +382,18 @@ private func parity(_ store: ProfileStore) {
         let r = b.refresher(); r.readAgain("parity")          // (whatever the case before left)
         b.run(r, store)
         let library = b.record(b.owner, seat)?["windows"] as? [[String: Any]] ?? []
-        let parsed = ClaudeAsk.limits(["rate_limits_available": true, "rate_limits": (try? JSONSerialization.jsonObject(with: Data(limits.utf8))) ?? [:]])
-        let chat = AIUsage.record(seat: seat, meters: AIUsage.Meter.of(parsed), outcome: "ok", at: Date())["windows"] as? [[String: Any]] ?? []
+        let parsed = ClaudeLimits.read(["rate_limits_available": true, "rate_limits": (try? JSONSerialization.jsonObject(with: Data(limits.utf8))) ?? [:]])
+        let chat = UsageRecord.claude(seat, meters: ClaudeMeter.of(parsed), at: Date())?.windows.map(json) ?? []
         // everything but when it was read; the reset as an instant
         func same(_ w: [[String: Any]]) -> [NSDictionary] {
             w.map { w in
                 var o = w; o["observedAt"] = nil
-                if let d = AIUsage.date(o["resetsAt"]) { o["resetsAt"] = d.timeIntervalSince1970.rounded(.down) }
+                if let d = (o["resetsAt"] as? String).flatMap({ UTCInstant($0)?.date }) { o["resetsAt"] = d.timeIntervalSince1970.rounded(.down) }
                 return o as NSDictionary
             }.sorted { "\($0["id"] ?? "")" < "\($1["id"] ?? "")" }
         }
         check("parity: \(name): a chat's record is the library's", !library.isEmpty && same(library) == same(chat), "\n library \(same(library))\n chat \(same(chat))")
-        let own = QuickChatLevel(AIUsage.Reading(["resultVersion": 1, "refresh": "not_requested", "snapshot": ["windows": library]])!)
+        let own = QuickChatLevel(result(windows: library))
         var direct = QuickChatLevel(); direct.apply(usage: parsed)
         check("parity: \(name): and shows the same numbers", own?.fiveHour == direct.fiveHour && own?.week == direct.week && (own?.refusedUntil == nil) == (direct.refusedUntil == nil) && own?.refusedOn == direct.refusedOn,
               "\(String(describing: own)) \(direct)")
@@ -329,19 +407,20 @@ private func parity(_ store: ProfileStore) {
         let library = (b.record(b.owner, seat)?["checks"] as? [[String: Any]])?.first?["outcome"] as? String
         try? files.createDirectory(atPath: b.base + "/work", withIntermediateDirectories: true)
         try? "mode=ok\nusage=\(usage)\n".write(toFile: b.base + "/stub.conf", atomically: true, encoding: .utf8)
-        var said: [UsageExchange.Measurement] = []
+        var said: [SharedUsage.Measurement] = []
         let m = QuickChatModel()
         var t = QuickChatTarget(p); t.workFolder = b.base + "/work"
         m.target = t; m.resolveClaude = { $0(stubPath) }; m.freshTarget = { _, done in done(t) }
         m.measured = { said.append($0) }
         m.warm()
         spin(until: { !said.isEmpty }, max: 10)
-        check("parity: no limits (\(usage)): both say \(want)", library == want && said.first?.outcome == want && said.first?.meters.isEmpty == true, "library \(library ?? "none"), chat \(said)")
+        check("parity: no limits (\(usage)): both say \(want)", library == want && said.first?.outcome.rawValue == want && said.first?.meters.isEmpty == true, "library \(library ?? "none"), chat \(said)")
         m.newChat()
     }
-    let e = AIUsage.Meter.of(event: "seven_day", used: 0.07, status: "allowed", resets: nil), f = AIUsage.Meter.of(event: "five_hour", used: 1, status: "rejected", resets: nil)
-    check("parity: what Claude Code says after an answer is a fraction, its refusal the window's", e.map { AIUsage.decimal($0.used ?? 0) } == "7" && e?.refused == false && f?.refused == true && f?.reason == "five_hour_limit")
-    check("parity: …and only of the plan's own two windows", AIUsage.Meter.of(event: "seven_day_opus", used: 1, status: "rejected", resets: nil) == nil && AIUsage.Meter.of(event: nil, used: nil, status: "rejected", resets: nil) == nil)
+    let e = ClaudeMeter.of(event: "seven_day", used: 0.07, status: "allowed", resets: nil), f = ClaudeMeter.of(event: "five_hour", used: 1, status: "rejected", resets: nil)
+    check("parity: what Claude Code says after an answer is a fraction (0.07 of a window is exactly 7), its refusal the window's",
+          e?.window(observedAt: UTCInstant(Date())!, timeBasis: .capture, source: .claudeCode)?.used?.text == "7" && e?.refusal == nil && f?.refusal == .fiveHourLimit)
+    check("parity: …and only of the plan's own two windows", ClaudeMeter.of(event: "seven_day_opus", used: 1, status: "rejected", resets: nil) == nil && ClaudeMeter.of(event: nil, used: nil, status: "rejected", resets: nil) == nil)
 }
 
 // ── both programs want numbers at the same moment ────────────────────────────────────────────────────────────
@@ -349,9 +428,9 @@ private func oneAsk(_ store: ProfileStore) {
     let b = Bench("one-ask"), p = profile("one", ann)
     store.save([p])
     b.stub("usagedelay=1\n")
-    let audit = UsageExchange(place: .init(owner: b.audit, peers: [b.owner], home: homeFolder)), seat = ann.seat
+    let audit = b.other(), seat = ann.seat
     let r = b.refresher()
-    var theirs: UsageExchange.Outcome?
+    var theirs: SharedUsage.Outcome?
     audit.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 20, store) { theirs = $0 }
     r.readAgain("one")          // (a person asked: that starts no second one either)
     b.run(r, store)
@@ -362,20 +441,20 @@ private func oneAsk(_ store: ProfileStore) {
     // an empty answer is shared as well: the other one doesn't try right after
     let c = Bench("one-empty")
     c.stub("usage=null\nusagedelay=1\n")
-    let other = UsageExchange(place: .init(owner: c.audit, peers: [c.owner], home: homeFolder))
-    var empty: UsageExchange.Outcome?
+    let other = c.other()
+    var empty: SharedUsage.Outcome?
     other.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 20, store) { empty = $0 }
     let q = c.refresher(); q.readAgain("one")
     store.share("one", nil)
     c.run(q, store)
     spin(until: { empty != nil }, max: 20)
-    check("one ask: an answer with no numbers does for both too, and both say why", c.asks == 1 && empty == UsageExchange.Outcome.none(.noNumbers) && q.lastFailureWhy("one") == .noNumbers, "\(c.asks) \(String(describing: empty)) \(String(describing: q.lastFailureWhy("one")))")
+    check("one ask: an answer with no numbers does for both too, and both say why", c.asks == 1 && empty == SharedUsage.Outcome.none(.noNumbers) && q.lastFailureWhy("one") == .noNumbers, "\(c.asks) \(String(describing: empty)) \(String(describing: q.lastFailureWhy("one")))")
     // waiting for the other one's ask comes out of cl_quick's own time: the other's takes 4 of the 6 seconds there are and leaves nothing
     // to use (its claude was someone else's), then cl_quick's own claude never answers
     let d = Bench("one-late")
     d.stub("account=\(ben.email)\norg=\(ben.org)\nusagedelay=4\n")
-    let slow = UsageExchange(place: .init(owner: d.audit, peers: [d.owner], home: homeFolder))
-    var first: UsageExchange.Outcome?, second: UsageExchange.Outcome?
+    let slow = d.other()
+    var first: SharedUsage.Outcome?, second: SharedUsage.Outcome?
     slow.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 20, store) { first = $0 }
     spin(until: { d.asks == 1 }, max: 10)
     d.stub("usage=none\n")
@@ -383,7 +462,7 @@ private func oneAsk(_ store: ProfileStore) {
     d.exchange.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 6, store) { second = $0 }
     spin(until: { second != nil }, max: 20)
     let took = Date().timeIntervalSince(began)
-    check("one ask: the wait for another program and cl_quick's own ask share one limit", first == UsageExchange.Outcome.none(.other) && second == UsageExchange.Outcome.none(.noAnswer) && d.asks == 2 && took > 3 && took < 8.5,
+    check("one ask: the wait for another program and cl_quick's own ask share one limit", first == SharedUsage.Outcome.none(.other) && second == SharedUsage.Outcome.none(.noAnswer) && d.asks == 2 && took > 3 && took < 8.5,
           "\(took) s, \(d.asks) asks, \(String(describing: first)) \(String(describing: second))")
 }
 
@@ -392,10 +471,11 @@ private func busy(_ store: ProfileStore) {
     let b = Bench("busy"), p = profile("busy", ann), seat = ann.seat
     store.save([p])
     let at = Date().addingTimeInterval(-60)
-    func said(_ until: TimeInterval, _ more: [String: Any] = [:]) -> [String: Any] {
-        ["source": "claude_code", "outcome": "busy", "checkedAt": AIUsage.text(at), "nextTryAt": AIUsage.text(Date().addingTimeInterval(until))].merging(more) { $1 }
+    func said(_ until: TimeInterval, _ source: UsageSource = .claudeCode, whole: Bool = false, at: Date? = nil) -> SourceCheck {
+        SourceCheck(source: source, outcome: .busy, checkedAt: UTCInstant(at ?? Date().addingTimeInterval(-60))!, nextTryAt: UTCInstant(Date().addingTimeInterval(until)),
+                    throttleScope: whole ? .quotaDomain : nil)
     }
-    b.auditWrote(p, seat: seat, week: 40, at: Date().addingTimeInterval(-3600), check: said(3 * 3600))
+    b.auditWrote(p, seat: seat, week: 40, at: Date().addingTimeInterval(-3600), check: said(3 * 3600, at: at))
     b.look(store)
     let r = b.refresher()
     r.readAgain("busy")
@@ -408,10 +488,10 @@ private func busy(_ store: ProfileStore) {
     check("busy: …and nothing was asked, nor said to have failed", b.asks == 0 && r.lastFailure("busy") == nil && r.wait("busy") == QCMenuUsageRefresher.retryAfter, "\(b.asks)")
     // busy at a source of cl_audit's own says nothing about Claude Code
     let c = Bench("busy-other")
-    c.auditWrote(p, seat: seat, week: 40, at: Date().addingTimeInterval(-3600), check: said(300, ["source": "subscription_api"]))
+    c.auditWrote(p, seat: seat, week: 40, at: Date().addingTimeInterval(-3600), check: said(300, .subscriptionAPI))
     c.look(store)
     check("busy: cl_audit's own source being told to wait doesn't stop Claude Code from being asked", c.refresher().needs(p, store: store))
-    c.auditWrote(p, seat: seat, week: 40, at: Date().addingTimeInterval(-3590), check: said(300, ["source": "subscription_api", "throttleScope": "quota_domain", "checkedAt": AIUsage.text(Date())]))
+    c.auditWrote(p, seat: seat, week: 40, at: Date().addingTimeInterval(-3590), check: said(300, .subscriptionAPI, whole: true, at: Date()))
     c.look(store)
     check("busy: …unless the wait is the whole allowance's", !c.refresher().needs(p, store: store))
 }
@@ -461,7 +541,7 @@ private func switches(_ store: ProfileStore) {
     let q = profile("alike", ann)
     signIn(homeFolder + "/.claude-twin", twin)
     store.save([q])
-    var measured = UsageExchange.Measurement(folder: q.path, before: ann.record, word: ann.word, meters: [.init(name: .week, used: 5)], at: Date())
+    var measured = SharedUsage.Measurement(bracket: FolderRecords.bracket(ClaudeFolder.auth(q.path)), word: ann.word, meters: [.init(.weekly, usedPercent: 5)], at: Date())
     c.exchange.publish(measured, store: store)
     _ = off { c.exchange.settle(5) }
     check("alike: a chat's numbers aren't written while another folder's account goes by the same words", tree(c.owner).isEmpty && c.told == 0, "\(tree(c.owner))")
@@ -475,10 +555,11 @@ private func switches(_ store: ProfileStore) {
     check("alike: with the other folder gone they are", (c.record(c.owner, a)?["windows"] as? [Any])?.count == 1 && c.told == 1)
     // each of the three looks that disagrees
     let d = Bench("looks")
-    for (name, before, word, now) in [("the folder was on another account as it started", ben.record, ann.word, ann), ("Claude Code says it is someone else", ann.record, ben.word, ann),
-                                      ("the folder is on another account now", ann.record, ann.word, ben), ("Claude Code hasn't said who it is", ann.record, nil as SignedInAccount?, ann)] {
+    for (name, before, word, now) in [("the folder was on another account as it started", ben, ann.word, ann), ("Claude Code says it is someone else", ann, ben.word, ann),
+                                      ("the folder is on another account now", ann, ann.word, ben), ("Claude Code hasn't said who it is", ann, nil as SignedInAccount?, ann)] {
+        signIn(q.path, before)
+        measured.bracket = FolderRecords.bracket(ClaudeFolder.auth(q.path)); measured.word = word
         signIn(q.path, now)
-        measured.before = before; measured.word = word
         d.exchange.publish(measured, store: store)
         _ = off { d.exchange.settle(5) }
         check("looks: \(name): nothing is written", tree(d.owner).isEmpty, "\(tree(d.owner))")
@@ -528,14 +609,14 @@ private func chat(_ store: ProfileStore) {
     let c = Bench("chat-error")
     try? files.createDirectory(atPath: c.base + "/work", withIntermediateDirectories: true)
     try? "mode=ok\nusage=error\nargs=\(c.args)\n".write(toFile: c.base + "/stub.conf", atomically: true, encoding: .utf8)
-    var said: [UsageExchange.Measurement] = []
+    var said: [SharedUsage.Measurement] = []
     let x = QuickChatModel()
     var t = QuickChatTarget(p); t.workFolder = c.base + "/work"
     x.target = t; x.resolveClaude = { $0(stubPath) }; x.freshTarget = { _, done in done(t) }
     x.measured = { said.append($0) }
     x.warm()
     spin(until: { !said.isEmpty }, max: 10)
-    check("chat: an error answer is told as one, with where it failed and never its words", said.first?.outcome == "invalid_response" && said.first?.stage == "answer" && said.first?.meters.isEmpty == true && said.first?.word == ann.word && said.first?.before == ann.record, "\(said)")
+    check("chat: an error answer is told as one, with where it failed and never its words", said.first?.outcome == .invalidResponse && said.first?.stage == "answer" && said.first?.meters.isEmpty == true && said.first?.word == ann.word && said.first?.bracket.before == ann.record, "\(said)")
     x.newChat()
 }
 
@@ -579,7 +660,7 @@ private func removal(_ store: ProfileStore) {
     defer { Files.readOnly = true; try? files.removeItem(at: Files.folder) }
     let support = homeFolder + "/Library/Application Support", bin = homeFolder + "/trash"
     let audit = support + "/usage-n-uf"
-    let exchange = UsageExchange(place: .init(owner: Files.folder.path, peers: [audit], home: homeFolder))
+    let exchange = SharedUsage(.init(owner: Files.folder, peers: [url(audit)], notificationPrefix: notices))
     func setUp() {
         for d in [bin, audit, Files.folder.path] { try? files.removeItem(atPath: d) }
         try? files.createDirectory(atPath: bin, withIntermediateDirectories: true)
@@ -696,7 +777,7 @@ private func removal(_ store: ProfileStore) {
     spin(until: { lock.lock(); defer { lock.unlock() }; return opens == 1 }, max: 20)
     check("remove: (a sign-in is under way)", sw.active != nil && sw.isSigningIn(folder: z.path))
     var quiet: Bool?
-    DataRemoval.stop(refresher: QCMenuUsageRefresher(), exchange: UsageExchange(place: exchange.place), closeChat: {}) { quiet = $0 }
+    DataRemoval.stop(refresher: QCMenuUsageRefresher(), exchange: SharedUsage(exchange.configuration), closeChat: {}) { quiet = $0 }
     check("remove: a sign-in under way is ended with the rest", sw.active == nil && !sw.isSigningIn(folder: z.path))
     spin(until: { quiet != nil }, max: 12)
     check("remove: …and then all is quiet", quiet == true, "\(String(describing: quiet)) \(OwnChildren.pids)")
