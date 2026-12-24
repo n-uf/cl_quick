@@ -1,41 +1,29 @@
-// SettingsWindow: cl_quick's settings, in cl_audit's look (Faces, Style, Parts): General, a tile per profile with its
-// lamp, and the + tile to add one. A profile's page in three layers: its name and folder; its accounts (the one in use
-// with its 5 hours and week, standby ones with their week as last reported, Add an account…); how the chat uses it
+// SettingsWindow: cl_quick's settings: what the pages show and what their keys do. The window and its pages are drawn by quick_ui
+// (SettingsTiles, SettingsProfile, SettingsAdd and SettingsGeneral there), in cl_audit's look, from the values made here:
+// General, a tile per profile with its lamp, and the + tile to add one. A profile's page in three layers: its name and folder; its
+// accounts (the one in use with its 5 hours and week, standby ones with when they were last in use, Add an account…); how the chat uses it
 // (the default, the picker); then Remove. General has three sub-pages, chosen on a track (APP | CHAT | SPEECH) under the
 // tiles in the same tray: APP, one grid for the shortcut, Blur addresses, Open at login and Updates (the daily look for a
 // newer release); CHAT, what new chats start with (the model and thinking, Links and search, Instructions); SPEECH, how
 // you talk to the chat (Dictation, Hold to talk, Voice input and its language); then, under all three, one strip for
-// cl_quick's own data. No (i): a plain line where something needs saying.
+// cl_quick's own data.
 
 import AddressPrivacy
 import AppKit
 import Carbon.HIToolbox
 import ClaudeAuth
+import Combine
 import ProfileCore
 import Runs
 import ServiceManagement
-import SwiftUI
 import cl_speech
-import cl_ui
 import quick_ui
 
-enum SettingsPage: Hashable {
-    case general, profile(String), add
-}
-
-/// General's three sub-pages: the app's own settings, what new chats start with, and how you talk to the chat.
-enum GeneralTab: String, CaseIterable {
-    case app, chat, speech
-    var title: String {
-        switch self {
-        case .app: return "App"
-        case .chat: return "Chat"
-        case .speech: return "Speech"
-        }
-    }
-}
 final class SettingsState: ObservableObject {
-    @Published var page: SettingsPage = .general
+    @Published var page: SettingsPage = .general {
+        // (a remark about a key belongs to the profiles' pages: gone with them)
+        didSet { if case .profile = page {} else if keyProblem != nil { keyProblem = nil } }
+    }
     @Published var settings = QuickChat.shared.settings
     /// The sub-page of General last shown (APP first; the window remembers it while cl_quick runs). Leaving the shortcut's
     /// page ends a recording.
@@ -43,6 +31,10 @@ final class SettingsState: ObservableObject {
     /// Folders being signed in (Sign in another account…): the box says so until their sign-in (ClaudeSignIn) has ended.
     @Published var signingIn: Set<String> = []
     @Published var tick = 0
+    /// The last Add of an API key that didn't take, in words (kept until the next Add or another page).
+    @Published var keyProblem: String?
+    /// What General shows of this Mac.
+    let facts = GeneralFacts()
     private var switchWatch: NSObjectProtocol?
 
     init() {
@@ -155,15 +147,6 @@ enum QCEditKeys {
     }
 }
 
-/// The settings window: the Edit keys reach the text field or box that has the keyboard (the Instructions box takes ⌘A, ⌘C,
-/// ⌘V, ⌘X, ⌘Z and ⇧⌘Z).
-final class SettingsNSWindow: NSWindow {
-    override func performKeyEquivalent(with e: NSEvent) -> Bool {
-        if let action = QCEditKeys.action(for: e), firstResponder?.tryToPerform(action, with: self) == true { return true }
-        return super.performKeyEquivalent(with: e)
-    }
-}
-
 final class SettingsWindow {
     static let shared = SettingsWindow()
     let state = SettingsState()
@@ -183,10 +166,11 @@ final class SettingsWindow {
         if window == nil {
             let w = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660), styleMask: [.titled, .closable, .resizable],
                              backing: .buffered, defer: false)
+            w.editAction = QCEditKeys.action(for:)
             w.title = "cl_quick Settings"
             w.isReleasedWhenClosed = false
             w.appearance = NSAppearance(named: .darkAqua)
-            w.contentView = NSHostingView(rootView: SettingsRoot(state: state, store: ProfileStore.shared).face(.std))
+            w.contentView = SettingsRoot(state: state, store: ProfileStore.shared).hosted()
             w.center()
             window = w
             state.window = w
@@ -202,34 +186,32 @@ final class SettingsWindow {
     }
 }
 
-struct SettingsRoot: View {
-    @ObservedObject var state: SettingsState
-    @ObservedObject var store: ProfileStore
-    @Environment(\.face) private var face
+// MARK: - The window's value
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                let _ = state.tick           // a switch or a sign-in moved: the lamps are drawn again
-                SettingsTiles(profiles: store.profiles.map { tile(for: $0) }, page: state.page, tab: $state.generalTab) { state.page = $0 }
-                switch state.page {
-                case .general: GeneralPage(state: state, store: store)
-                case .add: AddPage(state: state, store: store)
-                case .profile(let id):
-                    if let p = store.profile(id) { ProfilePage(state: state, store: store, profile: p) }
-                    else { GeneralPage(state: state, store: store) }
-                }
+extension SettingsRoot {
+    /// The window on cl_quick's own state: it follows the settings, the profiles, "Waiting on you", the API keys and what is looked up
+    /// about this Mac (and `state.tick`: a switch or a sign-in moved).
+    init(state: SettingsState, store: ProfileStore) {
+        let general = GeneralWiring(state: state, store: store, sample: nil)
+        let live = QCLive { () -> SettingsValue in
+            var content = SettingsValue.Content.general(general.value)
+            switch state.page {
+            case .general: break
+            case .add: content = .add(AddValue(found: AddPage(state: state, store: store).found))
+            case .profile(let id): if let p = store.profile(id) { content = .profile(ProfilePage(state: state, store: store, profile: p).value) }
             }
-            .padding(18)
+            return SettingsValue(tiles: store.profiles.map { Self.tile(for: $0, state, store) }, page: state.page, content: content)
         }
-        .frame(minWidth: 600, minHeight: 460)          // the shortcut's seven choices in one row
-        .background(RaisedShape(finish: face.chassis, radius: 0))
+        live.follow(state).follow(store).follow(state.facts).follow(WaitingModel.shared).follow(APIKeys.shared)
+        self.init(live: live, tab: { state.generalTab }, setTab: { state.generalTab = $0 },
+                  actions: SettingsActions(open: { state.page = $0 }, general: general.actions, add: AddPage(state: state, store: store).actions,
+                                           profile: { id in store.profile(id).map { ProfilePage(state: state, store: store, profile: $0).pageActions } ?? ProfilePageActions() }),
+                  privacy: .shared)
     }
 
-    private var defaultID: String? { state.settings.defaultProfile ?? store.profiles.first?.id }
-
     /// A profile's tile: its lamp (signed in, waiting for a sign-in, or broken), its name, and the account in use.
-    private func tile(for p: Profile) -> SettingsTiles.Item {
+    private static func tile(for p: Profile, _ state: SettingsState, _ store: ProfileStore) -> SettingsTiles.Item {
+        let defaultID = state.settings.defaultProfile ?? store.profiles.first?.id
         let waiting = AccountSwitcher.shared.waiting[p.id] != nil || state.signingIn.contains(p.path)
         let problem = store.signInProblem(p)
         let lamp: Lamp = waiting ? .waiting : problem != nil ? .broken : .ok
@@ -239,99 +221,7 @@ struct SettingsRoot: View {
     }
 }
 
-/// A profile's health, the same lamp wherever the profile is drawn: green signed in, amber waiting for a sign-in, red
-/// when its sign-in is broken.
-enum Lamp { case ok, waiting, broken
-    func color(_ face: FaceTheme) -> Color { self == .ok ? face.ok : self == .waiting ? face.caution : face.danger }
-}
-
-/// The strip: General, a tile per profile with its lamp, and + for Add a profile.
-struct SettingsTiles: View {
-    struct Item: Identifiable { let id: String; let name: String; let sub: String; let lamp: Lamp }
-    let profiles: [Item]
-    let page: SettingsPage
-    /// General's sub-page (APP | CHAT | SPEECH), under the tiles while General is the page.
-    var tab: Binding<GeneralTab> = .constant(.app)
-    var pick: (SettingsPage) -> Void = { _ in }
-    @Environment(\.face) private var face
-
-    /// The sub-pages as the Card style selector of cl_audit is drawn (PillPicker, compact): small capitals on a recessed
-    /// track, the chosen one a raised key, the others muted; the segments the same width. On a profile's page the row is
-    /// not shown but keeps its room, so the tray never changes height.
-    static let tabSize: CGFloat = 10.5
-    /// The track's height: the key (20) and the track's padding (3 each side).
-    static let trackHeight: CGFloat = 26
-    @ViewBuilder private var subPages: some View {
-        if page == .general {
-            PillPicker(options: GeneralTab.allCases, selection: tab, compact: true, size: Self.tabSize,
-                       segmentWidth: PillPicker<GeneralTab>.equalWidth(GeneralTab.allCases.map(\.title), size: Self.tabSize, padding: 16),
-                       title: { $0.title })
-        } else {
-            // not drawn (so not in the key loop or VoiceOver either), with its room kept
-            Color.clear.frame(width: 1, height: Self.trackHeight)
-        }
-    }
-
-    var body: some View {
-        // the strip spans the page's width (as cl_audit's does); the tiles keep their own width, on the left
-        VStack(alignment: .leading, spacing: 8) { tiles; subPages }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(9)
-            .background(SurfaceShape(surface: face.strip, radius: 8))
-    }
-
-    private var tiles: some View {
-        FlowTiles {
-            TileKey(selected: page == .general) { TileText(title: "General", sub: "shortcut · new chats") }
-                .onTapGesture { pick(.general) }
-            ForEach(profiles) { p in
-                TileKey(selected: page == .profile(p.id), leading: 10) {
-                    HStack(spacing: 8) {
-                        LED(color: p.lamp.color(face), size: 7)
-                        TileText(title: p.name, sub: p.sub)
-                    }
-                }
-                .onTapGesture { pick(.profile(p.id)) }
-            }
-            TileKey(selected: page == .add) { Text("+").font(.system(size: 20, weight: .light)).frame(minWidth: 14) }
-                .onTapGesture { pick(.add) }
-                .help("Add a profile")
-        }
-    }
-}
-
-/// The tiles in rows that wrap.
-struct FlowTiles<Content: View>: View {
-    @ViewBuilder let content: Content
-    var body: some View {
-        if #available(macOS 13, *) { WrapLayout(spacing: 8) { content } } else { HStack(spacing: 8) { content } }
-    }
-}
-
-struct WrapLayout: Layout {
-    var spacing: CGFloat
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
-        for s in subviews {
-            let d = s.sizeThatFits(.unspecified)
-            if x > 0, x + d.width > width { y += row + spacing; x = 0; row = 0 }
-            x += d.width + spacing; row = max(row, d.height); widest = max(widest, x - spacing)
-        }
-        return CGSize(width: min(widest, width), height: y + row)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
-        for s in subviews {
-            let d = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + d.width > bounds.maxX { y += row + spacing; x = bounds.minX; row = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(d))
-            x += d.width + spacing; row = max(row, d.height)
-        }
-    }
-}
-
-// MARK: - Pages
+// MARK: - A profile's page
 
 /// One account of a profile, as its card draws it.
 struct AccountEntry: Identifiable, Equatable {
@@ -349,222 +239,26 @@ struct AccountEntry: Identifiable, Equatable {
     var signing = false
     /// The account in use, when its sign-in is broken: said in a line, with Sign in again…. Nil: it works, no button.
     var problem: SignInProblem? = nil
-}
 
-/// The 5-hour limit and the week in cl_audit's twelve segments, each with its number and when it resets, as Claude
-/// Code reported them after the last answer.
-struct LimitBars: View {
-    let level: QuickChatLevel
-    var now = Date()
-    @Environment(\.face) private var face
-
-    /// Drawn without its colours: the numbers are old, more than 15 minutes (the menu's rule, QuickChatLevel.ages' greyAfter).
-    /// Up to then they show as they were read, in colour; the caption says when.
-    static func greyed(_ level: QuickChatLevel, now: Date = Date()) -> Bool { level.display(now).tier == .stale }
-
-    var body: some View {
-        // numbers older than a few minutes are shown as reported (the caption says when), never as a full limit now
-        let d = level.display(now)
-        let fresh = d.tier == .fresh
-        VStack(alignment: .leading, spacing: 8) {
-            if d.hasFiveHour { bar("5 hours", "5h", d, fresh: fresh) }
-            bar("Week", "wk", d, fresh: fresh)
-        }
-    }
-
-    /// A window's bar: what holds the account back only while the numbers are fresh, else the number as reported.
-    private func bar(_ name: String, _ id: String, _ d: ProfileDisplay, fresh: Bool) -> some View {
-        let full = fresh && d.held(id) != nil
-        let own = id == "5h" ? d.usage?.fiveHourResets : d.usage?.weeklyResets
-        return bar(name, full ? 100 : d.number(id), full ? d.resets(id) : own, full: full)
-    }
-
-    private func bar(_ name: String, _ p: Double?, _ resets: Date?, full: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(name).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(face.text)
-                if let resets, resets > now { Text("· resets \(TimeWords.when(resets, now: now))").font(.system(size: 11)).foregroundStyle(face.muted) }
-                Spacer()
-                Text(full ? "full" : QuickChatLevel.pct(p)).font(.system(size: 12, weight: .bold).monospacedDigit())
-                    .foregroundStyle(p == nil ? face.muted : QuickChatLevel.color(p))
-            }
-            HStack(spacing: 2) {
-                let lit = (p ?? 0) > 0 ? max(1, Int(((p ?? 0) / 100 * 12).rounded())) : 0
-                ForEach(0..<12, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(i < lit ? Color(nsColor: LevelInk.segment(i)) : face.segOff)
-                        .frame(height: 7)
-                }
-            }
-        }
-    }
-}
-
-/// A sentence in a tinted box, with its keys: what went wrong or what's under way, and what to do about it.
-struct NoticeBox<Keys: View>: View {
-    enum Tone { case ok, waiting, bad }
-    let tone: Tone
-    var title: String = ""
-    var text: String = ""
-    /// A sentence with an account address in it, instead of `title` and `text`: the address is blurred until it is
-    /// clicked (Blur addresses), like everywhere but the account rows.
-    var words: QCWords? = nil
-    /// Short lines under it, numbered.
-    var steps: [QCWords] = []
-    @ViewBuilder let keys: Keys
-    @Environment(\.face) private var face
-
-    var body: some View {
-        let c = tone == .ok ? face.ok : tone == .waiting ? face.caution : face.danger
-        VStack(alignment: .leading, spacing: 8) {
-            if let words {
-                HStack(alignment: .top, spacing: 8) {
-                    LED(color: c, size: 7).padding(.top, 4)
-                    VStack(alignment: .leading, spacing: 4) {
-                        QCSentence(words: words, size: 12, color: face.soft, strongColor: face.text)
-                            .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                        ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
-                            HStack(alignment: .top, spacing: 6) {
-                                Text("\(i + 1).").foregroundColor(face.muted).frame(width: 14, alignment: .trailing)
-                                QCSentence(words: step, size: 12, color: face.soft, strongColor: face.text)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .font(.system(size: 12))
-                        }
-                    }
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    LED(color: c, size: 7).alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
-                    (Text(title).fontWeight(.semibold).foregroundColor(face.text) + Text(text.isEmpty ? "" : " " + text).foregroundColor(face.soft))
-                        .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack(spacing: 6) { keys }.buttonStyle(.sentenceKey()).padding(.leading, 15)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(c.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(c.opacity(0.4), lineWidth: 1))
-    }
-}
-
-/// The account in use: the big one, first, on the same dark well as the standby rows; its lamp, address, plan, the
-/// "In use" tag and both limits. Sign in again… is here only while its sign-in is broken.
-struct InUseBox: View {
-    let entry: AccountEntry
-    let profileName: String
-    var busy = false
-    var signInAgain: () -> Void = {}
-    @Environment(\.face) private var face
-
-    var body: some View {
-        let broken = entry.problem != nil
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 9) {
-                LED(color: broken ? face.danger : entry.signing ? face.caution : face.ok, size: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.email).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(face.text).lineLimit(1).truncationMode(.middle)
-                    Text(detail).font(.system(size: 11)).foregroundStyle(face.muted).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                DisplayWindow(text: entry.signing ? "Signing in" : broken ? "Sign-in broken" : "In use",
-                              tone: entry.signing ? .amber : broken ? .warn : .ok, height: 18, size: 9)
-            }
-            if broken, !entry.signing {
-                NoticeBox(tone: .bad, title: entry.problem?.words ?? "", text: "The chat can't answer on \(profileName) until you sign in again.") {
-                    Button("Sign in again…", action: signInAgain).buttonStyle(.sentenceKey(next: true)).disabled(busy)
-                }
-            }
-            if let level = entry.level, level.at != nil {
-                // what Claude Code said last (the caption says when): in colour until the numbers are old (15 minutes, as in the menu),
-                // then without its colours
-                LimitBars(level: level).saturation(broken || LimitBars.greyed(level) ? 0 : 1).opacity(broken ? 0.6 : 1)
-            } else {
-                Text("No limits yet: Claude Code reports them with the first answer.").font(.system(size: 11)).foregroundStyle(face.muted)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(WellShape(well: face.win, radius: 7))
+    /// As its card shows it (no limits: Claude Code hasn't reported any).
+    var value: AccountValue {
+        AccountValue(id: id, email: email, inUse: inUse, detail: detail, limits: level.flatMap { $0.at == nil ? nil : $0.display() }, signing: signing,
+                     problem: problem?.words)
     }
 
     private var detail: String {
-        let at = entry.level?.at.map { "as Claude Code reported after the last answer, \(TimeWords.when($0))" }
-        return ([entry.plan, at].compactMap { $0 }).joined(separator: " · ")
+        if inUse {
+            let at = level?.at.map { "as Claude Code reported after the last answer, \(TimeWords.when($0))" }
+            return ([plan, at].compactMap { $0 }).joined(separator: " · ")
+        }
+        if signing { return "Waiting for its sign-in…" }
+        return (["On standby", plan, lastSeen.map { "last in use " + AccountBook.ago($0) }].compactMap { $0 }).joined(separator: " · ")
     }
 }
 
-/// A folder with no account signed in: said plainly, with Sign in again… (or the sign-in being waited for).
-struct SignedOutBox: View {
-    let path: String
-    let profileName: String
-    var signing = false
-    var busy = false
-    var signIn: () -> Void = {}
-    var showTerminal: () -> Void = {}
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 9) {
-                LED(color: signing ? face.caution : face.danger, size: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("No account signed in").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(face.text)
-                    Text(tilde(path)).font(.system(size: 11, design: .monospaced)).foregroundStyle(face.muted)
-                }
-                Spacer(minLength: 8)
-                DisplayWindow(text: signing ? "Signing in" : "Signed out", tone: signing ? .amber : .warn, height: 18, size: 9)
-            }
-            if signing {
-                NoticeBox(tone: .waiting, title: "Waiting for the sign-in.", text: "Finish it in Terminal and the browser.") {
-                    Button("Show Terminal", action: showTerminal)
-                }
-            } else {
-                NoticeBox(tone: .bad, title: "Signed out.", text: "Claude Code on this folder isn't signed in, so the chat can't answer on \(profileName).") {
-                    Button("Sign in again…", action: signIn).buttonStyle(.sentenceKey(next: true)).disabled(busy)
-                }
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(WellShape(well: face.win, radius: 7))
-    }
-}
-
-/// An account on standby: a slim row on the same dark well, when it was last in use, and Switch… and Forget…. No usage:
-/// one folder holds one sign-in, so a standby account's limits aren't known here, and an old week isn't shown.
-struct StandbyRow: View {
-    let entry: AccountEntry
-    var busy = false
-    var switchTo: () -> Void = {}
-    var forget: () -> Void = {}
-    var now = Date()
-    @Environment(\.face) private var face
-
-    var body: some View {
-        HStack(spacing: 9) {
-            LED(color: face.caution, lit: entry.signing, size: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.email).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text).lineLimit(1).truncationMode(.middle)
-                Text(detail).font(.system(size: 11)).foregroundStyle(entry.signing ? face.caution : face.muted).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if !entry.signing {
-                HStack(spacing: 6) {
-                    Button("Switch…", action: switchTo)
-                    Button("Forget…", action: forget)
-                }
-                .buttonStyle(.sentenceKey()).disabled(busy)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(WellShape(well: face.win, radius: 7))
-    }
-
-    private var detail: String {
-        if entry.signing { return "Waiting for its sign-in…" }
-        return (["On standby", entry.plan, entry.lastSeen.map { "last in use " + AccountBook.ago($0, now: now) }]
-            .compactMap { $0 }).joined(separator: " · ")
-    }
+extension LimitBars {
+    /// Whether the settings draw these numbers without their colours: they are more than 15 minutes old (QuickChatLevel.ages' greyAfter).
+    static func greyed(_ level: QuickChatLevel, now: Date = Date()) -> Bool { greyed(level.display(now)) }
 }
 
 /// What the Forget… question says (the alert and its picture for checking).
@@ -575,64 +269,50 @@ enum ForgetWords {
     }
 }
 
-/// At the top of a profile's accounts, one notice at a time: a sign-in being waited for (Show Terminal, Stop), a switch
-/// that ended without the account wanted, each way with its own words (SwitchWords.ended; Try again as …, and Keep … or
-/// OK; an add whose browser came back on the account in use is amber, not red), a sign-in again that worked (OK), or an
-/// add that worked (SwitchWords.added; OK). Addresses in the notes are blurred until they are clicked.
-struct SwitchNotice: View {
-    var waiting: SwitchGoal?
-    var ended: SwitchEnded?
-    /// The address a sign-in again just ended on: the same account.
-    var signedAgain: String?
-    /// What an add came to (an account added, or one back from standby).
-    var added: SwitchAdded?
-    var showTerminal: () -> Void = {}
-    var drop: () -> Void = {}
-    var retry: (SwitchGoal) -> Void = { _ in }
-
-    var body: some View {
+extension SwitchNoticeValue {
+    /// At the top of a profile's accounts, one notice at a time: a sign-in being waited for (Show Terminal, Stop), a switch
+    /// that ended without the account wanted, each way with its own words (SwitchWords.ended; Try again as …, and Keep … or
+    /// OK; an add whose browser came back on the account in use is amber, not red), a sign-in again that worked (OK), or an
+    /// add that worked (SwitchWords.added; OK). nil: nothing to say.
+    /// `signedAgain`: the address a sign-in again just ended on, the same account. `added`: what an add came to (an account added, or one
+    /// back from standby).
+    init?(waiting: SwitchGoal?, ended: SwitchEnded?, signedAgain: String?, added: SwitchAdded?,
+          showTerminal: @escaping () -> Void, drop: @escaping () -> Void, retry: @escaping (SwitchGoal) -> Void) {
         if let waiting {
             // the lead, then what to do in the browser in order (the address blurred in both); an add names no address
-            NoticeBox(tone: .waiting,
-                      words: lead(waiting) + .text(" " + SwitchWords.foot),
-                      steps: SwitchWords.steps(wanted: waiting.wantedEmail)) {
-                Button("Show Terminal", action: showTerminal)
-                Button("Stop", action: drop)
-            }
+            self.init(tone: .waiting, words: Self.lead(waiting) + .text(" " + SwitchWords.foot), steps: SwitchWords.steps(wanted: waiting.wantedEmail),
+                      keys: [Key("Show Terminal", press: showTerminal), Key("Stop", press: drop)])
         } else if let m = ended {
             let words = SwitchWords.ended(m)
-            NoticeBox(tone: m.isCaution ? .waiting : .bad, words: words.lead.strong + words.rest) {
-                // the same switch again, named after the account it was for, so it doesn't read as the in-use account's own
-                // Sign in again…; after a wrong account, Keep the one it is on now
-                let again = SwitchWords.retry(m)
-                Button { retry(m.goal) } label: {
-                    if let a = again.address { AddressKeyLabel(title: again.title, address: a, privacy: .shared) } else { Text(again.title + (again.opens ? "…" : "")) }
-                }
-                if let keep = SwitchWords.keep(m) {
-                    Button(action: drop) { AddressKeyLabel(title: keep.title, address: keep.address, privacy: .shared) }
-                } else {
-                    Button("OK", action: drop)
-                }
-            }
+            // the same switch again, named after the account it was for, so it doesn't read as the in-use account's own
+            // Sign in again…; after a wrong account, Keep the one it is on now
+            let again = SwitchWords.retry(m)
+            let key = again.address.map { a in Key(again.title, address: a) { retry(m.goal) } } ?? Key(again.title + (again.opens ? "…" : "")) { retry(m.goal) }
+            let keep = SwitchWords.keep(m).map { Key($0.title, address: $0.address, press: drop) } ?? Key("OK", press: drop)
+            self.init(tone: m.isCaution ? .waiting : .bad, words: words.lead.strong + words.rest, keys: [key, keep])
         } else if let signedAgain {
             // the address a piece of its own (blurred until it is clicked, and in the accessibility text), like the others
-            NoticeBox(tone: .ok, words: (QCWords.text("Signed in again as ") + .address(signedAgain) + .text(".")).strong) {
-                Button("OK", action: drop)
-            }
+            self.init(tone: .ok, words: (QCWords.text("Signed in again as ") + .address(signedAgain) + .text(".")).strong, keys: [Key("OK", press: drop)])
         } else if let added {
             let words = SwitchWords.added(added)
-            NoticeBox(tone: .ok, words: words.lead.strong + words.rest) {
-                Button("OK", action: drop)
-            }
-        }
+            self.init(tone: .ok, words: words.lead.strong + words.rest, keys: [Key("OK", press: drop)])
+        } else { return nil }
     }
 
     /// The bold lead of the waiting note: "Adding an account to Main." (an add), "Signing in again as <address>." or
     /// "Switching to <address>.".
-    private func lead(_ g: SwitchGoal) -> QCWords {
+    private static func lead(_ g: SwitchGoal) -> QCWords {
         guard let wanted = g.wantedEmail else { return QCWords.text("Adding an account to \(g.profileName).").strong }
         return (g.again ? QCWords.text("Signing in again as ") : .text("Switching to ")).strong
             + QCWords.address(wanted).strong + QCWords.text(".").strong
+    }
+}
+
+extension SwitchNotice {
+    init(waiting: SwitchGoal? = nil, ended: SwitchEnded? = nil, signedAgain: String? = nil, added: SwitchAdded? = nil,
+         showTerminal: @escaping () -> Void = {}, drop: @escaping () -> Void = {}, retry: @escaping (SwitchGoal) -> Void = { _ in }) {
+        self.init(value: SwitchNoticeValue(waiting: waiting, ended: ended, signedAgain: signedAgain, added: added, showTerminal: showTerminal, drop: drop, retry: retry),
+                  privacy: .shared)
     }
 }
 
@@ -657,6 +337,18 @@ struct ProfileModel {
     var apiKey: QCAPIKeyValue? = nil
     /// A sign-in is being waited for: switching and adding wait.
     var busy: Bool { waiting != nil || folderSigning }
+
+    /// As quick_ui's page takes it; the notice's keys do what `actions` say.
+    func value(id: String = "", actions: ProfileActions) -> ProfileValue {
+        ProfileValue(id: id, name: name, path: tilde(path),
+                     moves: ClaudeFolder.isDefault(path) ? "Claude Code in Terminal and editors" : "Claude Code pointed at \(tilde(path))",
+                     accounts: entries.map(\.value), folderSignedOut: folderSignedOut, folderSigning: folderSigning, switching: waiting != nil, busy: busy,
+                     notice: SwitchNoticeValue(waiting: waiting, ended: ended, signedAgain: signedAgain, added: added,
+                                               showTerminal: actions.showTerminal, drop: actions.drop, retry: actions.retry),
+                     isDefault: isDefault, inPicker: inPicker,
+                     waitOnYou: waitOnYou.map { WaitingSwitchValue(title: $0.title, sub: $0.sub, lit: $0.lit, busy: $0.busy, asking: $0.asking ? $0.dialog : nil, problem: $0.problem) },
+                     apiKey: apiKey)
+    }
 }
 
 /// What a profile's page does: the page's own actions, handed in so its pictures can draw it with none.
@@ -684,146 +376,25 @@ struct ProfileActions {
     var remove: () -> Void = {}
 }
 
-/// A profile's page in three layers: who it is (its name and folder), its accounts, and how the chat uses it; then
-/// Remove, alone and quiet, with what it leaves behind.
-struct ProfileContent<Name: View>: View {
-    let model: ProfileModel
-    var actions = ProfileActions()
-    @ViewBuilder let nameField: Name
-    @Environment(\.face) private var face
-
-    var body: some View {
-        // (10 pt between its blocks, not 14: the strip's track row, which every page keeps, takes 34 pt, and a profile's
-        // page must stay no taller than General was: 666 pt in its picture)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    nameField
-                    Text(tilde(model.path)).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(face.muted).padding(.leading, 2)
-                }
-                Spacer(minLength: 8)
-                Button("Show in Finder", action: actions.reveal).buttonStyle(.sentenceKey())
-            }
-            SCard(title: "Accounts", line: "One account is signed in to this folder at a time. Switching moves "
-                  + (ClaudeFolder.isDefault(model.path) ? "Claude Code in Terminal and editors" : "Claude Code pointed at \(tilde(model.path))")
-                  + " to the other account, sessions running now included; the Claude app keeps its own sign-in.") {
-                VStack(alignment: .leading, spacing: 8) {
-                    SwitchNotice(waiting: model.waiting, ended: model.ended, signedAgain: model.signedAgain, added: model.added,
-                                 showTerminal: actions.showTerminal, drop: actions.drop, retry: actions.retry)
-                    if model.folderSignedOut {
-                        SignedOutBox(path: model.path, profileName: model.name, signing: model.folderSigning, busy: model.waiting != nil,
-                                     signIn: actions.signInSignedOut, showTerminal: actions.showTerminal)
-                    }
-                    ForEach(model.entries) { e in
-                        if e.inUse { InUseBox(entry: e, profileName: model.name, busy: model.busy, signInAgain: actions.signInAgain) }
-                        else { StandbyRow(entry: e, busy: model.busy, switchTo: { actions.switchTo(e) }, forget: { actions.forget(e) }) }
-                    }
-                    if model.entries.allSatisfy(\.inUse), !model.folderSignedOut {
-                        Text("No other account on this folder yet. Add one to switch between them here.")
-                            .font(.system(size: 11.5)).foregroundStyle(face.muted)
-                    }
-                    // (dimmed while a sign-in is waited for: nothing may start a second one)
-                    Button("Add an account…", action: actions.addAccount).buttonStyle(.sentenceKey()).disabled(model.busy)
-                }
-                .padding(.bottom, 4)
-            }
-            if let k = model.apiKey { QCAPIKeyCard(value: k, add: actions.addKey, remove: actions.removeKey, setUse: actions.setKeyUse) }
-            SCard(title: "In the chat") {
-                LineRow(title: "The shortcut opens on \(model.name)", sub: "One profile is the default; the chat can change it for one chat.", first: true) {
-                    if model.isDefault { DisplayWindow(text: "Default", tone: .ok, height: 20, size: 9) }
-                    else { Button("Make default", action: actions.makeDefault).buttonStyle(.sentenceKey()) }
-                }
-                LineRow(title: "Offered in the chat's picker", sub: "And suggested when another profile's week is full.") {
-                    SSwitch(isOn: Binding(get: { model.inPicker }, set: actions.setInPicker), on: "", off: "")
-                }
-                if let w = model.waitOnYou {
-                    LineRow(title: w.title, sub: w.sub) {
-                        SSwitch(isOn: Binding(get: { w.lit }, set: actions.setWaiting), on: "", off: "").disabled(w.busy)
-                    }
-                    if w.asking {
-                        WaitingAllowDialog(value: w.dialog, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: Color.white.opacity(0.08), caution: face.caution)) {
-                            Button("Cancel", action: actions.cancelWaiting).buttonStyle(.sentenceKey())
-                            Button("Allow", action: actions.allowWaiting).buttonStyle(.sentenceKey(next: true))
-                        }
-                        .padding(.bottom, 8)
-                    }
-                    if let p = w.problem { WaitingSettingsNote(text: p, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: face.muted, caution: face.caution)) }
-                }
-            }
-            HStack(spacing: 12) {
-                Text("Removing leaves the folder, its sign-in and its sessions as they are.").font(.system(size: 11)).foregroundStyle(face.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button("Remove from cl_quick…", action: actions.remove).buttonStyle(.sentenceKey())
-            }
-            .padding(.horizontal, 2)
-        }
+extension ProfileContent {
+    /// A page of sample or real state that does nothing (pictures).
+    init(model: ProfileModel, nameField: () -> Name) {
+        self.init(value: model.value(actions: ProfileActions()), privacy: .shared, nameField: nameField)
     }
 }
 
-/// A row with its words on the left (a title and a short line under it) and its control on the right.
-struct LineRow<Control: View>: View {
-    let title: String
-    var sub: String? = nil
-    var first = false
-    @ViewBuilder let control: Control
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if !first { EngravedRule() }
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 12.5)).foregroundStyle(face.text)
-                    if let sub { Text(sub).font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true) }
-                }
-                Spacer(minLength: 8)
-                control
-            }
-            .padding(.vertical, 7)
-        }
-    }
-}
-
-/// A row of General's grid: the label in a fixed column, the control right beside it, every row the same.
-struct GridLine<Control: View>: View {
-    let label: String
-    var first = false
-    /// A wide control (a text box) takes the rest of the row instead of its own width.
-    var fill = false
-    @ViewBuilder let control: Control
-    @Environment(\.face) private var face
-    static var labelWidth: CGFloat { 104 }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if !first { EngravedRule() }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(label).font(.system(size: 12.5)).foregroundStyle(face.text).frame(width: Self.labelWidth, alignment: .leading)
-                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] }
-                control.alignmentGuide(.firstTextBaseline) { _ in 14 }      // the middle of the first control's 28 pt
-                if !fill { Spacer(minLength: 0) }
-            }
-            .padding(.vertical, 8)
-        }
-    }
-}
-
-struct ProfilePage: View {
-    @ObservedObject var state: SettingsState
-    @ObservedObject var store: ProfileStore
-    @ObservedObject private var waitingModel = WaitingModel.shared
-    /// The profile's API key (the card shows its stand-in, its status and what it has cost; never the key).
-    @ObservedObject private var keys = APIKeys.shared
-    /// The last Add that didn't take, in words (kept until the next Add or another page).
-    @State private var keyProblem: String?
+/// A profile's page wired up: what it shows (`model`) and what its keys do (`actions`), with the real store and switcher. (quick_ui draws it.)
+struct ProfilePage {
+    let state: SettingsState
+    let store: ProfileStore
     let profile: Profile
-    @State private var name = ""
-    @Environment(\.face) private var face
 
+    private var waitingModel: WaitingModel { .shared }
+    /// The profile's API key (the card shows its stand-in, its status and what it has cost; never the key).
+    private var keys: APIKeys { .shared }
     private var switcher: AccountSwitcher { .shared }
 
-    /// What the page draws: the profile's account list and the switcher's goal and notes for it (internal so the checks read
+    /// What the page draws: the profile's account list and the switcher's goal and notes for it (the checks read
     /// what the page is handed).
     var model: ProfileModel {
         let waiting = switcher.waiting[profile.id]
@@ -834,18 +405,11 @@ struct ProfilePage: View {
             added: switcher.added[profile.id],
             isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
             waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()),
-            apiKey: APIKeyWords.card(profile: profile, keys: keys, problem: keyProblem))
+            apiKey: APIKeyWords.card(profile: profile, keys: keys, problem: state.keyProblem))
     }
+    var value: ProfileValue { model.value(id: profile.id, actions: actions) }
 
-    var body: some View {
-        ProfileContent(model: model, actions: actions) {
-            SWellField(placeholder: "Name", text: $name, width: 240, size: 16, weight: .semibold, onCommit: rename)
-                .onAppear { name = profile.name; store.noteAccount(of: profile.id); WaitingModel.shared.reload() }
-                .onChange(of: profile.id) { _ in name = profile.name }
-        }
-    }
-
-    /// What the page's keys do (internal so the checks press them as they are wired, with the page's real store and switcher).
+    /// What the page's keys do (the checks press them as they are wired, with the page's real store and switcher).
     var actions: ProfileActions {
         ProfileActions(
             reveal: { Files.reveal(URL(fileURLWithPath: profile.path)) },
@@ -864,14 +428,31 @@ struct ProfilePage: View {
             allowWaiting: { WaitingModel.shared.allowTurnOn(profile.id) },
             addKey: { text in
                 switch keys.add(text, profile: profile.id) {
-                case .added: keyProblem = nil
-                case .notAKey: keyProblem = APIKeyWords.notAKey
-                case .couldNotKeep: keyProblem = APIKeyWords.couldNotKeep
+                case .added: state.keyProblem = nil
+                case .notAKey: state.keyProblem = APIKeyWords.notAKey
+                case .couldNotKeep: state.keyProblem = APIKeyWords.couldNotKeep
                 }
             },
-            removeKey: { keyProblem = keys.remove(profile: profile.id) ? nil : APIKeyWords.couldNotRemove },
+            removeKey: { state.keyProblem = keys.remove(profile: profile.id) ? nil : APIKeyWords.couldNotRemove },
             setKeyUse: { use in var p = profile; p.apiKeyUse = use.use; store.update(p) },
             remove: { confirmRemove() })
+    }
+
+    /// The same as quick_ui's page takes them, an account named by its id.
+    var pageActions: ProfilePageActions {
+        let a = actions
+        func entry(_ id: String, _ then: @escaping (AccountEntry) -> Void) { if let e = model.entries.first(where: { $0.id == id }) { then(e) } }
+        var p = ProfilePageActions()
+        p.appeared = { store.noteAccount(of: profile.id); WaitingModel.shared.reload() }
+        p.rename = { n in var p = profile; p.name = n; store.update(p) }
+        p.reveal = a.reveal; p.showTerminal = a.showTerminal
+        p.switchTo = { entry($0, a.switchTo) }; p.forget = { entry($0, a.forget) }
+        p.signInAgain = a.signInAgain; p.addAccount = a.addAccount; p.signInSignedOut = a.signInSignedOut
+        p.makeDefault = a.makeDefault; p.setInPicker = a.setInPicker
+        p.setWaiting = a.setWaiting; p.cancelWaiting = a.cancelWaiting; p.allowWaiting = a.allowWaiting
+        p.addKey = a.addKey; p.removeKey = a.removeKey; p.setKeyUse = a.setKeyUse
+        p.remove = a.remove
+        return p
     }
 
     /// Sign in again… on a folder with no account: Claude Code's sign-in in Terminal, "signing in" until it ends (the same
@@ -896,12 +477,6 @@ struct ProfilePage: View {
             out.append(AccountEntry(id: a.id, email: a.email, inUse: false, level: nil, lastSeen: a.lastSeen, signing: signing))
         }
         return out
-    }
-
-    private func rename() {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty, n != profile.name else { name = profile.name; return }
-        var p = profile; p.name = n; store.update(p)
     }
 
     /// Forget… on a standby account: asks first.
@@ -939,115 +514,30 @@ struct ProfilePage: View {
     }
 }
 
-/// A Claude Code folder found on this Mac and not a profile yet: the account signed in there, and the profile already
-/// using that account, if one is (then it can't be added: one account, one profile).
-struct FoundFolder: Identifiable {
-    var path: String
-    var email: String?
-    var plan: String?
-    var takenBy: String?
-    var id: String { path }
-}
+// MARK: - Add a profile
 
-/// Add a profile, in two parts: the folders found on this Mac (Add, Sign in… for one that isn't signed in, or why it
-/// can't be added), and somewhere else (Choose a folder…, or a new account in a new folder you name).
-struct AddContent<NewName: View>: View {
-    let found: [FoundFolder]
-    var problem: String? = nil
-    var newFolder = "~/.claude-<name>"
-    var canSignIn = false
-    var add: (String) -> Void = { _ in }
-    var signInFound: (String) -> Void = { _ in }
-    var choose: () -> Void = {}
-    var signInNew: () -> Void = {}
-    var dismiss: () -> Void = {}
-    @ViewBuilder let newName: NewName
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Add a profile").font(.system(size: 16, weight: .semibold)).foregroundStyle(face.text)
-                Text("A profile is one Claude Code folder, with the account signed in there.").font(.system(size: 11.5)).foregroundStyle(face.muted)
-            }
-            .padding(.horizontal, 2)
-            SCard(title: "Found on this Mac") {
-                VStack(alignment: .leading, spacing: 8) {
-                    if found.isEmpty {
-                        Text("Every Claude Code folder on this Mac is a profile already.").font(.system(size: 11.5)).foregroundStyle(face.muted)
-                    }
-                    ForEach(found) { f in row(f) }
-                }
-                .padding(.bottom, 4)
-            }
-            SCard(title: "Somewhere else") {
-                LineRow(title: "A folder Claude Code uses elsewhere", sub: "One set with CLAUDE_CONFIG_DIR, say.", first: true) {
-                    Button("Choose a folder…", action: choose).buttonStyle(.sentenceKey())
-                }
-                if let problem {
-                    NoticeBox(tone: .bad, title: problem) { Button("OK", action: dismiss) }.padding(.bottom, 6)
-                }
-                EngravedRule()
-                VStack(alignment: .leading, spacing: 7) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("A new account, in a new folder").font(.system(size: 12.5)).foregroundStyle(face.text)
-                        Text("Makes the folder and opens Claude Code's sign-in in Terminal.").font(.system(size: 11)).foregroundStyle(face.muted)
-                    }
-                    HStack(spacing: 8) {
-                        newName
-                        Text(newFolder).font(.system(size: 11, design: .monospaced)).foregroundStyle(face.muted).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Button("Sign in…", action: signInNew).buttonStyle(.sentenceKey()).disabled(!canSignIn)
-                    }
-                }
-                .padding(.vertical, 7)
-            }
-        }
-    }
-
-    private func row(_ f: FoundFolder) -> some View {
-        HStack(spacing: 9) {
-            LED(color: face.ok, lit: f.email != nil && f.takenBy == nil, size: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tilde(f.path)).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundStyle(face.text).lineLimit(1)
-                Text(detail(f)).font(.system(size: 11)).foregroundStyle(face.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            if f.takenBy == nil {
-                if f.email != nil { Button("Add") { add(f.path) }.buttonStyle(.sentenceKey(next: true)) }
-                else { Button("Sign in…") { signInFound(f.path) }.buttonStyle(.sentenceKey()) }
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(WellShape(well: face.win, radius: 7))
-        .opacity(f.takenBy == nil ? 1 : 0.6)
-    }
-
-    private func detail(_ f: FoundFolder) -> String {
-        guard let email = f.email else { return "Not signed in" }
-        if let other = f.takenBy { return "\(email) is already on \(other): one account, one profile" }
-        return ([email, f.plan].compactMap { $0 }).joined(separator: " · ")
+extension FoundFolder {
+    init(path: String, email: String?, plan: String? = nil, takenBy: String? = nil) {
+        self.init(path: path, shown: tilde(path), email: email, plan: plan, takenBy: takenBy)
     }
 }
 
-/// The + tile: the Claude Code folders found and not used yet, Choose a folder…, and a new account in a new folder.
-struct AddPage: View {
-    @ObservedObject var state: SettingsState
-    @ObservedObject var store: ProfileStore
-    @State private var newName = ""
-    @State private var problem: String?
-    @Environment(\.face) private var face
+/// The + tile wired up: the Claude Code folders found and not used yet, Choose a folder…, and a new account in a new folder. (quick_ui
+/// draws it, and holds the name typed and what went wrong: `say`.)
+struct AddPage {
+    let state: SettingsState
+    let store: ProfileStore
+    typealias Say = (String?) -> Void
 
-    var body: some View {
-        let found = ClaudeFolder.found().filter { !store.uses($0) }.map { f -> FoundFolder in
+    var found: [FoundFolder] {
+        ClaudeFolder.found().filter { !store.uses($0) }.map { f -> FoundFolder in
             let a = ClaudeFolder.account(f)
             return FoundFolder(path: f, email: a?.email, plan: ClaudeFolder.plan(f), takenBy: a.flatMap { store.nameUsing($0) })
         }
-        AddContent(found: found, problem: problem, newFolder: AddPage.folder(for: newName),
-                   canSignIn: !newName.trimmingCharacters(in: .whitespaces).isEmpty,
-                   add: { add($0) }, signInFound: signInFound, choose: choose, signInNew: signIn, dismiss: { problem = nil }) {
-            SWellField(placeholder: "Name, e.g. Personal", text: $newName, width: 150, onCommit: { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { signIn() } })
-        }
+    }
+
+    var actions: AddActions {
+        AddActions(folder: AddPage.folder(for:), add: { add($0, say: $1) }, signInFound: signInFound, choose: choose, signInNew: signIn)
     }
 
     /// A folder refused because its account is already on another profile: why, and what to do instead.
@@ -1063,24 +553,24 @@ struct AddPage: View {
 
     /// A folder found that isn't signed in: Claude Code's sign-in on it in Terminal, then it's a profile, "signing in",
     /// until an account is in it (10 minutes at most).
-    private func signInFound(_ f: String) {
-        state.signIn(folder: f, opened: { add(f) }, couldNotStart: { problem = $0 })
+    private func signInFound(_ f: String, say: @escaping Say) {
+        state.signIn(folder: f, opened: { add(f, say: say) }, couldNotStart: { say($0) })
     }
 
-    private func add(_ folder: String, name: String? = nil) {
-        guard !store.uses(folder) else { problem = "\(tilde(expand(folder))) is a profile already."; return }
+    private func add(_ folder: String, name: String? = nil, say: Say) {
+        guard !store.uses(folder) else { say("\(tilde(expand(folder))) is a profile already."); return }
         // one account, one profile: the folder's file is read as it is now, not as it was when the list was drawn
         if let a = ClaudeFolder.account(folder), let other = store.nameUsing(a) {
-            problem = AddPage.refusedWords(folder: folder, email: a.email ?? "this account", profile: other)
+            say(AddPage.refusedWords(folder: folder, email: a.email ?? "this account", profile: other))
             return
         }
         let p = Profile(id: ProfileStore.newID(folder, taken: store.profiles.map(\.id)), name: name ?? ClaudeFolder.suggestedName(folder), folder: tilde(expand(folder)))
         store.add(p)
-        problem = nil
+        say(nil)
         state.page = .profile(p.id)
     }
 
-    private func choose() {
+    private func choose(say: @escaping Say) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.showsHiddenFiles = true
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
@@ -1088,38 +578,40 @@ struct AddPage: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         // only a Claude Code folder that is signed in: any other would get Claude Code's files written into it
         guard ClaudeFolder.usable(url.path) else {
-            problem = "\(tilde(url.path)) isn't a signed-in Claude Code folder. Choose one that is signed in, or sign a new account in, below."
+            say("\(tilde(url.path)) isn't a signed-in Claude Code folder. Choose one that is signed in, or sign a new account in, below.")
             return
         }
-        add(url.path)
+        add(url.path, say: say)
     }
 
     /// A new folder, and Claude Code in Terminal on it to sign in. The profile is there at once, "signing in".
-    private func signIn() {
-        let n = newName.trimmingCharacters(in: .whitespaces)
+    private func signIn(name: String, say: @escaping Say, opened: @escaping () -> Void) {
+        let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty else { return }
         let folder = AddPage.folder(for: n)
-        guard !FileManager.default.fileExists(atPath: expand(folder)) else { problem = "\(folder) is there already: add it with Choose a folder…."; return }
+        guard !FileManager.default.fileExists(atPath: expand(folder)) else { say("\(folder) is there already: add it with Choose a folder…."); return }
         // the full look for claude can take a few seconds (the login shell): off the main thread
         DispatchQueue.global(qos: .userInitiated).async {
             let claude = ClaudeFinder.find()?.path
-            DispatchQueue.main.async { startSignIn(name: n, folder: folder, claude: claude) }
+            DispatchQueue.main.async { startSignIn(name: n, folder: folder, claude: claude, say: say, opened: opened) }
         }
     }
 
-    private func startSignIn(name n: String, folder: String, claude: String?) {
+    private func startSignIn(name n: String, folder: String, claude: String?, say: @escaping Say, opened: @escaping () -> Void) {
         // no claude: no folder made for nothing
-        guard claude != nil else { problem = ClaudeInstall.missing + "."; return }
+        guard claude != nil else { say(ClaudeInstall.missing + "."); return }
         // the new profile's one folder, made here first (ClaudeSignIn never makes one)
         do { try FileManager.default.createDirectory(atPath: expand(folder), withIntermediateDirectories: true) } catch {
-            problem = "\(folder) can't be made: \(error.localizedDescription)"; return
+            say("\(folder) can't be made: \(error.localizedDescription)"); return
         }
         state.signIn(folder: folder, opened: {
-            add(folder, name: n)
-            newName = ""
-        }, couldNotStart: { problem = $0 })
+            add(folder, name: n, say: say)
+            opened()
+        }, couldNotStart: { say($0) })
     }
 }
+
+// MARK: - General
 
 /// What a picture of General draws in place of this Mac's own state.
 struct GeneralSample {
@@ -1137,183 +629,95 @@ struct GeneralSample {
     var voiceLists: QCVoiceLanguageLists?
 }
 
-/// General: the sub-page the strip's track chose, APP (one card, one grid: every label on the left, every control in the
-/// column beside them), CHAT (ChatCard) or SPEECH (speechCard, below), then one quiet strip for cl_quick's own data.
-struct GeneralPage: View {
-    @ObservedObject var state: SettingsState
-    @ObservedObject var store: ProfileStore
-    var sample: GeneralSample? = nil
-    @State private var loginOn = SMAppService.mainApp.status == .enabled
-    @State private var chats: [(Profile, Int, Int64)] = []
-    @State private var own: Int64 = 0
+/// What General shows of this Mac, looked up while it is on screen and forgotten when it goes.
+final class GeneralFacts: ObservableObject {
+    /// What the login item came to after the switch was flicked here; nil: as macOS has it.
+    @Published fileprivate(set) var login: Bool?
+    /// The profiles with old chats of earlier versions (how many, how many bytes), and the size of cl_quick's own files.
+    @Published fileprivate(set) var chats: [(Profile, Int, Int64)] = []
+    @Published fileprivate(set) var own: Int64 = 0
     /// Remove… was confirmed: it is at work, and once is enough.
-    @State private var removing = false
+    fileprivate var removing = false
     /// Which Voice input choices can work here, once looked at (everything can until then, and in pictures and checks).
-    @State private var voiceAvailability = QCVoiceInputAvailability()
+    @Published fileprivate(set) var voice = QCVoiceInputAvailability()
     /// The voice languages each engine has on this Mac, and the language Dictation itself is set to, looked at the same time.
-    @State private var voiceLists = QCVoiceLanguageLists()
-    @Environment(\.face) private var face
+    @Published fileprivate(set) var voiceLists = QCVoiceLanguageLists()
+    /// Claude Code gave a new list of models: drawn again.
+    @Published private var modelsTick = 0
+    private var models: NSObjectProtocol?
+    /// While the Speech page is on screen: the keyboard's language (what "On this Mac" works for) and cl_quick coming forward (Dictation or
+    /// the microphone switched on in System Settings: the row's link opens it) look again.
+    fileprivate var speech: [AnyCancellable] = []
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // (no page title: the tile and the APP | CHAT | SPEECH track in the strip say where this is)
-            switch state.generalTab {
-            case .app: appCard
-            case .chat: ChatCard(state: state, store: store, sample: sample)
-            case .speech: speechCard
-            }
-            HStack(spacing: 10) {
-                Text(dataWords).font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button("Show in Finder") { Files.reveal(Files.folder) }
-                Button("Remove…") { confirmRemove() }
-            }
-            .buttonStyle(.sentenceKey())
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.14)))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.05), lineWidth: 1))
+    init() {
+        models = NotificationCenter.default.addObserver(forName: ModelCatalog.changed, object: nil, queue: .main) { [weak self] _ in self?.modelsTick += 1 }
+    }
+    deinit { if let models { NotificationCenter.default.removeObserver(models) } }
+
+    fileprivate func forget() {
+        login = nil; chats = []; own = 0; removing = false
+        voice = QCVoiceInputAvailability(); voiceLists = QCVoiceLanguageLists()
+    }
+}
+
+/// General wired up: what the chosen sub-page shows and what its controls do. (quick_ui draws it: SettingsGeneral.swift.)
+struct GeneralWiring {
+    let state: SettingsState
+    let store: ProfileStore
+    var sample: GeneralSample? = nil
+    private var facts: GeneralFacts { state.facts }
+
+    var value: GeneralValue {
+        let tab: GeneralValue.Tab
+        switch state.generalTab {
+        case .app: tab = .app(app)
+        case .chat: tab = .chat(chat)
+        case .speech: tab = .speech(speech)
         }
-        .onAppear(perform: count)
-        .onDisappear { state.stopRecording() }
+        return GeneralValue(tab: tab, data: dataWords)
     }
 
-    /// App: one card, one grid (the shortcut, Blur addresses, Open at login, Updates).
-    private var appCard: some View {
-        SCard(title: "") {
-            GridLine(label: "Shortcut", first: true) {
-                VStack(alignment: .leading, spacing: 7) {
-                    if let r = state.recording { recorderRow(r) }
-                    else {
-                        KeySegments(choices: shortcutChoices, selected: shortcutSelected, pick: pick)
-                        shortcutNote
-                    }
-                }
-            }
-            GridLine(label: "Blur addresses") {
-                VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { state.settings.blurAddresses },
-                                          set: { state.settings.blurAddresses = $0; state.save() }), on: "", off: "")
-                    note(state.settings.blurAddresses
-                         ? "Account addresses stay blurred until you click one."
-                         : "Account addresses show in full.", face.muted)
-                }
-            }
-            GridLine(label: "Open at login") {
-                SSwitch(isOn: Binding(get: { sample?.login ?? loginOn }, set: { setLogin($0) }), on: "", off: "")
-            }
-            GridLine(label: "Updates") {
-                VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { state.settings.checkForUpdates },
-                                          set: { state.settings.checkForUpdates = $0; state.save() }), on: "", off: "")
-                    note(state.settings.checkForUpdates
-                         ? "About once a day, asks GitHub for a newer version; the menu says so. Nothing is downloaded."
-                         : "No check: cl_quick makes no request to GitHub.", face.muted)
-                }
-            }
-        }
+    var actions: GeneralActions {
+        var a = GeneralActions()
+        a.appeared = count
+        a.disappeared = { state.stopRecording(); facts.forget() }
+        a.pickShortcut = pick
+        a.keepShortcut = { if let r = state.recording, let keys = r { state.settings.shortcutOn = true; state.stopRecording(keep: keys) } }
+        a.recordAgain = { state.recording = .some(nil) }
+        a.cancelRecording = { state.stopRecording() }
+        a.setBlur = { state.settings.blurAddresses = $0; state.save() }
+        a.setLogin = setLogin
+        a.setUpdates = { state.settings.checkForUpdates = $0; state.save() }
+        a.pickModel = { if let m = QuickChatModelChoice(rawValue: $0) { state.settings.model = m; state.save() } }
+        a.pickThinking = { if let t = QuickChatThinking(rawValue: $0) { state.settings.thinking = t; state.save() } }
+        a.setWebLinks = { state.settings.webLinks = $0; state.save() }
+        a.setInstructions = { state.settings.instructions = $0; state.save() }
+        a.pickReturn = { if let r = QuickChatDictationReturn(rawValue: $0) { state.settings.dictationReturn = r; state.save() } }
+        a.setHold = { state.settings.holdToTalk = $0; state.save() }
+        a.pickVoice = { state.settings.voiceInput = $0; state.save() }
+        a.openVoiceSettings = { QCVoice.openSettings($0) }
+        a.speechShown = watchVoice
+        a.revealData = { Files.reveal(Files.folder) }
+        a.removeData = confirmRemove
+        return a
     }
 
-    /// Speech: how you talk to the chat. One card: what Return does after dictation, the hold-to-talk key, and Voice input with
-    /// its language. Each applies at once; the Voice input row looks at this Mac (macOS, the keyboard's language, the
-    /// microphone, Dictation) while this page is on screen.
-    private var speechCard: some View {
-        SCard(title: "", line: "How you talk to the chat.") {
-            GridLine(label: "Dictation", first: true) {
-                VStack(alignment: .leading, spacing: 7) {
-                    KeySegments(choices: [.init(id: QuickChatDictationReturn.showFirst.rawValue, title: "Shows text first"),
-                                          .init(id: QuickChatDictationReturn.sendAtOnce.rawValue, title: "Sends at once")],
-                                selected: state.settings.dictationReturn.rawValue) { id in
-                        if let r = QuickChatDictationReturn(rawValue: id) { state.settings.dictationReturn = r; state.save() }
-                    }
-                    note(state.settings.dictationReturn == .showFirst
-                         ? "Return after dictation shows the text; Return again sends it."
-                         : "Return after dictation sends the text at once.", face.muted)
-                }
-            }
-            // the second line of the Dictation row: one switch, off until chosen (a key that sends is a change in behaviour)
-            GridLine(label: QCHoldWords.label) {
-                VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { state.settings.holdToTalk },
-                                          set: { state.settings.holdToTalk = $0; state.save() }),
-                            on: QCHoldWords.line, off: QCHoldWords.line)
-                    note(QCHoldWords.note, face.muted)
-                }
-            }
-            // the row is quick_ui's (QCVoiceInputRow): the choices drawn like the rows above (this page's track and key), a choice
-            // that can't work here dimmed, and a quiet line under them
-            GridLine(label: "Voice input") {
-                QCVoiceInputRow(choice: state.settings.voiceInput, availability: voiceNow,
-                                look: QCVoiceInputLook(legend: face.legend, trackLegend: face.trackLegend, legendShadow: face.legendShadow,
-                                                       legendShadowY: face.legendShadowY, note: face.muted, link: face.soft),
-                                language: voiceLanguage,
-                                track: { WellShape(well: face.track, radius: 5) },
-                                key: { RaisedShape(finish: face.key, radius: 3) },
-                                pick: { c in state.settings.voiceInput = c; state.save() },
-                                open: { QCVoice.openSettings($0) })
-            }
-        }
-        .task { await lookAtVoice() }
-        // the keyboard's language is what "On this Mac" works for: a change of input source while the page is open looks again
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))) { _ in
-            Task { await lookAtVoice() }
-        }
-        // Dictation or the microphone switched on in System Settings (the row's link opens it): coming back looks again
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await lookAtVoice() }
-        }
-    }
+    // MARK: App
 
-    /// Which Voice input choices can work here, looked at when the page opens (macOS, the language, the microphone's permission,
-    /// whether Dictation is on): a choice that can't is dimmed and its reason is in the row. Not in a picture of the settings or
-    /// in a check (they hold no Mac's facts).
-    private func lookAtVoice() async {
-        guard sample == nil, !QCQuiet.on else { return }
-        voiceAvailability = await QCVoice.availability(QuickChat.voiceSystem, fixed: state.settings.voiceLanguage)
-        voiceLists = await QCVoiceLanguageLists.look(QuickChat.voiceSystem)
-    }
-
-    /// What the row shows: a picture's own sample, else what was looked at.
-    private var voiceNow: QCVoiceInputAvailability { sample?.voice ?? voiceAvailability }
-
-    /// The language pop-up beside the engine keys: the list of each engine's languages, the choice, and the note when Dictation
-    /// speaks another language than the one chosen. A picture holds its own sample lists.
-    private var voiceLanguage: QCVoiceInputLanguage {
-        let lists = sample?.voiceLists ?? voiceLists
-        let engine = state.settings.voiceInput, current = state.settings.voiceLanguage
-        let list = QCVoiceLanguages.list(supported: lists.supported, installed: lists.installed, dictation: lists.dictation, engine: engine)
-        let usesDictation = current.map { QCVoiceLanguages.usesDictation($0, engine: engine) } ?? false
-        return QCVoiceInputLanguage(
-            shown: current.map { QCVoiceLanguages.shown($0, dictation: usesDictation) }, current: current, list: list,
-            note: QCVoiceLanguages.dictationNote(current, engine: engine, own: lists.dictationOwn, availability: voiceNow), asPicture: sample != nil,
-            pick: { l in
-                state.settings.voiceLanguage = l; state.save()
-                Task { await lookAtVoice() }          // what On this Mac can do for the new language
-            },
-            openDictation: { QCVoice.openSettings(.dictation) })
-    }
-
-    /// Incognito in one sentence, the size of cl_quick's own files, and old chats from earlier versions while any are left.
-    private var dataWords: String {
-        let n = chats.reduce(0) { $0 + $1.1 }, b = chats.reduce(Int64(0)) { $0 + $1.2 }
-        return "Quick chats are incognito: nothing is saved on this Mac. cl_quick's own settings, \(Files.size(sample?.own ?? own))."
-            + (n == 0 ? "" : " Old quick chats from earlier versions: \(n), \(Files.size(b)).")
-    }
-
-    // MARK: The shortcut (Record another…'s listening is SettingsState's, so closing the window ends it)
-
-    /// The three Space shortcuts, Other… (the recorded one, when it's none of them: a ⌃Space kept from an older version shows
-    /// as itself there) and Off.
-    private var shortcutChoices: [KeySegments.Choice] { Self.shortcutChoices(for: state.settings.shortcut) }
-    /// (a check reads them)
-    static func shortcutChoices(for s: QuickChatShortcut) -> [KeySegments.Choice] {
-        QuickChatShortcut.presets.map { .init(id: $0.id, title: $0.title) }
-            + [.init(id: "record", title: s.isPreset ? "Other…" : s.title), .init(id: "off", title: "Off")]
+    private var app: GeneralAppValue {
+        let s = state.settings
+        let login = sample?.login ?? facts.login ?? (SMAppService.mainApp.status == .enabled)
+        return GeneralAppValue(shortcuts: GeneralPage.shortcutChoices(for: s.shortcut), shortcut: shortcutSelected,
+                               recorder: state.recording.map { r in .init(keys: r?.title, refused: r?.refused, clash: r?.refused == nil ? r?.clash() : nil) },
+                               note: state.recording == nil ? shortcutNote : nil,
+                               blurAddresses: s.blurAddresses, openAtLogin: login, checkForUpdates: s.checkForUpdates)
     }
 
     private var shortcutSelected: String {
         !state.settings.shortcutOn ? "off" : state.settings.shortcut.isPreset ? state.settings.shortcut.id : "record"
     }
 
+    // (Record another…'s listening is SettingsState's, so closing the window ends it)
     private func pick(_ id: String) {
         if id == "off" { state.settings.shortcutOn = false; state.save(); return }
         // a recorded shortcut that is off comes back on with one click, as the old on/off switch did; on, it records again
@@ -1325,84 +729,125 @@ struct GeneralPage: View {
         state.settings.shortcut = s; state.settings.shortcutOn = true; state.save()
     }
 
-    @ViewBuilder private func recorderRow(_ r: QuickChatShortcut?) -> some View {
-        HStack(spacing: 6) {
-            DisplayWindow(text: r?.title ?? "Press the shortcut…", tone: r == nil ? .amber : .normal, height: 22, size: 10)
-            if let r, r.refused == nil {
-                Button(r.clash() == nil ? "Keep" : "Keep anyway") { state.settings.shortcutOn = true; state.stopRecording(keep: r) }
-                    .buttonStyle(.sentenceKey(next: true))
-            }
-            if r != nil { Button("Record again") { state.recording = .some(nil) } }
-            Button("Cancel") { state.stopRecording() }
-        }
-        .buttonStyle(.sentenceKey())
-        if let r {
-            if let why = r.refused { note(why, face.danger, lamp: true) }
-            else if let c = r.clash() { note(c + " Keep it anyway, or record another.", face.caution, lamp: true) }
-        } else {
-            note("Hold ⌘, ⌃ or ⌥ and press a key. Esc cancels.", face.muted)
-        }
-    }
-
     /// Only what needs saying, with a one-click way out: macOS refused the key when it was registered (what it said, as
-    /// it is), or one of macOS's own shortcuts uses it. Other apps' shortcuts can't be read, so nothing is guessed.
-    @ViewBuilder private var shortcutNote: some View {
+    /// it is), or one of macOS's own shortcuts uses it. Other apps' shortcuts can't be read, so nothing is guessed. The way out is the
+    /// first preset none of macOS's own shortcuts uses (another app may still use it: those can't be read).
+    private var shortcutNote: GeneralAppValue.Note? {
         let s = state.settings.shortcut
-        if state.settings.shortcutOn {
-            if let st = sample != nil ? sample?.registered : QuickChat.shared.shortcutState, st != "on" {
-                wayOut(st, face.danger, from: s)
-            } else if let c = sample != nil ? sample?.clash : s.clash() {
-                wayOut(c, face.caution, from: s)
-            } else if let i = s.info {
-                wayOut(i, face.caution, from: s)
-            }
+        guard state.settings.shortcutOn else { return nil }
+        func note(_ words: String, refused: Bool = false) -> GeneralAppValue.Note {
+            let free = QuickChatShortcut.presets.first { $0 != s && $0.clash() == nil }
+            return .init(words: words, refused: refused, instead: free.map { .init(id: $0.id, title: $0.title) })
         }
-    }
-
-    /// A line under the shortcut and, under it, the first preset none of macOS's own shortcuts uses (another app may
-    /// still use it: those can't be read).
-    private func wayOut(_ words: String, _ color: Color, from s: QuickChatShortcut) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            note(words, color, lamp: true)
-            if let free = QuickChatShortcut.presets.first(where: { $0 != s && $0.clash() == nil }) {
-                Button("Pick \(free.title) instead") { pick(free.id) }
-                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.hex(0x9cc7ff))
-                    .padding(.leading, 12)
-            }
-        }
-    }
-
-    private func note(_ t: String, _ c: Color, lamp: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if lamp { LED(color: c, size: 6).alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 } }
-            Text(t).font(.system(size: 11)).foregroundStyle(c == face.muted ? c : c.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
-        }
+        if let st = sample != nil ? sample?.registered : QuickChat.shared.shortcutState, st != "on" { return note(st, refused: true) }
+        if let c = sample != nil ? sample?.clash : s.clash() { return note(c) }
+        return s.info.map { note($0) }
     }
 
     private func setLogin(_ on: Bool) {
         guard sample == nil else { return }
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch {}
-        loginOn = SMAppService.mainApp.status == .enabled
+        facts.login = SMAppService.mainApp.status == .enabled
+    }
+
+    // MARK: Chat
+
+    private var chat: GeneralChatValue {
+        let s = state.settings
+        // the newest of each family the default profile's account has, by name; its model's thinking steps
+        let list = models, family = QuickChatModels.resolve(s.model, in: list).family
+        let think = ModelCatalog.thinking(s.thinking, family: family, list: list)
+        return GeneralChatValue(models: ModelCatalog.choices(list).map { .init(id: $0.choice.rawValue, title: $0.title) }, model: family.rawValue,
+                                steps: think.steps.map { .init(id: $0.rawValue, title: $0.title) }, step: think.now.rawValue, webLinks: s.webLinks,
+                                instructions: { state.settings.instructions }, builtIn: QuickChatCommand.fixedPrompt(web: s.webLinks), part: sample?.part)
+    }
+
+    /// Claude Code's list for the default profile's account in use (new chats start there), as last given; nil before
+    /// a chat on it has started once.
+    private var models: [QuickChatModelEntry]? {
+        if let sample { return sample.models }
+        guard let p = store.profile(state.settings.defaultProfile) ?? store.profiles.first else { return nil }
+        return ModelCatalog.shared.list(profile: p.id, account: AccountBook.processAccount(store.inUse(p)?.key))
+    }
+
+    // MARK: Speech
+
+    private var speech: GeneralSpeechValue {
+        let s = state.settings
+        return GeneralSpeechValue(returns: [.init(id: QuickChatDictationReturn.showFirst.rawValue, title: "Shows text first"),
+                                            .init(id: QuickChatDictationReturn.sendAtOnce.rawValue, title: "Sends at once")],
+                                  return: s.dictationReturn.rawValue, showsFirst: s.dictationReturn == .showFirst,
+                                  holdLabel: QCHoldWords.label, holdLine: QCHoldWords.line, holdNote: QCHoldWords.note, holdToTalk: s.holdToTalk,
+                                  voice: s.voiceInput, availability: voiceNow, language: voiceLanguage)
+    }
+
+    /// What the row shows: a picture's own sample, else what was looked at.
+    private var voiceNow: QCVoiceInputAvailability { sample?.voice ?? facts.voice }
+
+    /// The Speech page came on screen: this Mac is looked at, and again when the keyboard's language changes or cl_quick comes forward.
+    private func watchVoice(_ on: Bool) {
+        facts.speech = []
+        guard on else { return }
+        look()
+        facts.speech = [
+            DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)).sink { _ in look() },
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { _ in look() }]
+    }
+    private func look() { Task { await lookAtVoice() } }
+
+    /// Which Voice input choices can work here (macOS, the language, the microphone's permission,
+    /// whether Dictation is on): a choice that can't is dimmed and its reason is in the row. Not in a picture of the settings or
+    /// in a check (they hold no Mac's facts).
+    @MainActor private func lookAtVoice() async {
+        guard sample == nil, !QCQuiet.on else { return }
+        facts.voice = await QCVoice.availability(QuickChat.voiceSystem, fixed: state.settings.voiceLanguage)
+        facts.voiceLists = await QCVoiceLanguageLists.look(QuickChat.voiceSystem)
+    }
+
+    /// The language pop-up beside the engine keys: the list of each engine's languages, the choice, and the note when Dictation
+    /// speaks another language than the one chosen. A picture holds its own sample lists.
+    private var voiceLanguage: QCVoiceInputLanguage {
+        let lists = sample?.voiceLists ?? facts.voiceLists
+        let engine = state.settings.voiceInput, current = state.settings.voiceLanguage
+        let list = QCVoiceLanguages.list(supported: lists.supported, installed: lists.installed, dictation: lists.dictation, engine: engine)
+        let usesDictation = current.map { QCVoiceLanguages.usesDictation($0, engine: engine) } ?? false
+        return QCVoiceInputLanguage(
+            shown: current.map { QCVoiceLanguages.shown($0, dictation: usesDictation) }, current: current, list: list,
+            note: QCVoiceLanguages.dictationNote(current, engine: engine, own: lists.dictationOwn, availability: voiceNow), asPicture: sample != nil,
+            pick: { l in
+                state.settings.voiceLanguage = l; state.save()
+                look()          // what On this Mac can do for the new language
+            },
+            openDictation: { QCVoice.openSettings(.dictation) })
+    }
+
+    // MARK: cl_quick's own data
+
+    /// Incognito in one sentence, the size of cl_quick's own files, and old chats from earlier versions while any are left.
+    private var dataWords: String {
+        let n = facts.chats.reduce(0) { $0 + $1.1 }, b = facts.chats.reduce(Int64(0)) { $0 + $1.2 }
+        return "Quick chats are incognito: nothing is saved on this Mac. cl_quick's own settings, \(Files.size(sample?.own ?? facts.own))."
+            + (n == 0 ? "" : " Old quick chats from earlier versions: \(n), \(Files.size(b)).")
     }
 
     private func count() {
         guard sample == nil else { return }
-        let list = store.profiles
+        let list = store.profiles, facts = facts
         DispatchQueue.global(qos: .utility).async {
             let c = list.map { p -> (Profile, Int, Int64) in let x = Files.chats(p); return (p, x.count, x.bytes) }
             let o = Files.ownBytes()
-            DispatchQueue.main.async { chats = c.filter { $0.1 > 0 }; own = o }
+            DispatchQueue.main.async { facts.chats = c.filter { $0.1 > 0 }; facts.own = o }
         }
     }
 
     private func confirmRemove() {
-        let n = chats.reduce(0) { $0 + $1.1 }
+        let n = facts.chats.reduce(0) { $0 + $1.1 }
         let a = NSAlert()
         a.messageText = "Move cl_quick's data to the Trash?"
         a.informativeText = DataRemoval.question(oldChats: n, keys: store.profiles.contains { APIKeys.shared.has($0.id) })
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn, !removing else { return }
-        removing = true
+        guard a.runModal() == .alertFirstButtonReturn, !facts.removing else { return }
+        facts.removing = true
         state.dataRemoved()         // the custom instructions go with the rest (the window's own copy, never saved again)
         remove(DataRemoval.app(store))
     }
@@ -1422,88 +867,17 @@ struct GeneralPage: View {
     }
 }
 
-/// General ▸ CHAT: what new chats start with. One card: the model and thinking, links and search, and the user's own
-/// instructions. Each applies to a new chat; an open chat keeps what it started with. It never changes the window's
-/// height with what is typed: the box has a fixed height and scrolls inside itself, with the built-in text above the user's.
-struct ChatCard: View {
-    @ObservedObject var state: SettingsState
-    @ObservedObject var store: ProfileStore
-    var sample: GeneralSample? = nil
-    /// Claude Code gave a new list of models: drawn again.
-    @State private var modelsTick = 0
-    /// The part of the Instructions box in view (it opens on Custom), which link is lit; and the last jump asked for.
-    @State private var active: QuickChatInstructions.Part = .custom
-    @State private var jump: SJump?
-    @State private var jumpID = 0
-    @Environment(\.face) private var face
-
-    var body: some View {
-        SCard(title: "", line: "What new chats start with. Changes apply to new chats; open chats keep theirs.") {
-            // the newest of each family the default profile's account has, by name; its model's thinking steps
-            let list = models, family = QuickChatModels.resolve(state.settings.model, in: list).family
-            let think = ModelCatalog.thinking(state.settings.thinking, family: family, list: list)
-            GridLine(label: "Model", first: true) {
-                KeySegments(choices: ModelCatalog.choices(list).map { .init(id: $0.choice.rawValue, title: $0.title) },
-                            selected: family.rawValue) { id in
-                    if let m = QuickChatModelChoice(rawValue: id) { state.settings.model = m; state.save() }
-                }
-            }
-            GridLine(label: "Thinking") {
-                KeySegments(choices: think.steps.map { .init(id: $0.rawValue, title: $0.title) },
-                            selected: think.now.rawValue) { id in
-                    if let t = QuickChatThinking(rawValue: id) { state.settings.thinking = t; state.save() }
-                }
-            }
-            GridLine(label: "Links and search") {
-                SSwitch(isOn: Binding(get: { state.settings.webLinks },
-                                      set: { state.settings.webLinks = $0; state.save() }),
-                        on: "Claude can open links and search; pages count toward usage.",
-                        off: "Claude can't open links or search; links stay text.")
-            }
-            GridLine(label: "Instructions", fill: true) { instructionsField }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ModelCatalog.changed)) { _ in modelsTick += 1 }
+extension GeneralPage {
+    /// General on its own (a picture of it, with `sample` in place of this Mac's state).
+    init(state: SettingsState, store: ProfileStore, sample: GeneralSample? = nil) {
+        let wiring = GeneralWiring(state: state, store: store, sample: sample)
+        self.init(live: QCLive { wiring.value }.follow(state).follow(store).follow(state.facts), actions: wiring.actions)
     }
 
-    /// Claude Code's list for the default profile's account in use (new chats start there), as last given; nil before
-    /// a chat on it has started once.
-    private var models: [QuickChatModelEntry]? {
-        _ = modelsTick
-        if let sample { return sample.models }
-        guard let p = store.profile(state.settings.defaultProfile) ?? store.profiles.first else { return nil }
-        return ModelCatalog.shared.list(profile: p.id, account: AccountBook.processAccount(store.inUse(p)?.key))
-    }
-
-    /// The user's own lines, added after the fixed instructions of a new chat: saved as they are typed, in a box of about
-    /// seven lines that scrolls and shows the built-in text read-only above them (the web or the no-web one, by Links and
-    /// search, swapped live); at most 1,000 characters of their own, with a live counter.
-    private var instructionsField: some View {
-        let n = state.settings.instructions.count
-        let counter: Color = { switch QuickChatInstructions.level(n) {
-            case .plain: return face.muted
-            case .near: return Color.hex(0xffb24a)
-            case .full: return Color.hex(0xff7b7b) } }()
-        // a picture draws the box scrolled to the part its page names (chat-custom: Custom; chat-builtin: Built in)
-        let shownPart = sample?.part ?? active
-        return VStack(alignment: .leading, spacing: 7) {
-            SJumpLinks(active: shownPart) { part in jumpID += 1; jump = SJump(part: part, id: jumpID) }
-                .frame(height: 28, alignment: .center)
-            SInstructionsBox(placeholder: "For example: “Answer in Ukrainian.” “Prefer tables for comparisons.”",
-                             text: Binding(get: { state.settings.instructions },
-                                           set: { state.settings.instructions = QuickChatInstructions.clamp($0); state.save() }),
-                             builtIn: QuickChatCommand.fixedPrompt(web: state.settings.webLinks),
-                             active: $active, jump: jump, limit: QuickChatInstructions.limit, label: "Instructions",
-                             drawnAt: shownPart)
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                // one line always (the counter's words change at the limit, and nothing here may change the page's height)
-                Text("Built-in text is sent first, then yours. Applies to new chats.").font(.system(size: 11)).foregroundStyle(face.muted)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
-                Text(QuickChatInstructions.counter(n)).font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(counter).fixedSize()
-                    .accessibilityLabel("\(n) of \(QuickChatInstructions.limit) characters")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    /// The three Space shortcuts, Other… (the recorded one, when it's none of them: a ⌃Space kept from an older version shows
+    /// as itself there) and Off.
+    static func shortcutChoices(for s: QuickChatShortcut) -> [GeneralAppValue.Key] {
+        QuickChatShortcut.presets.map { .init(id: $0.id, title: $0.title) }
+            + [.init(id: "record", title: s.isPreset ? "Other…" : s.title), .init(id: "off", title: "Off")]
     }
 }

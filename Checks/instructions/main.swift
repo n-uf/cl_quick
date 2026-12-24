@@ -12,6 +12,7 @@ import AppKit
 import ClaudeAuth
 import SwiftUI
 import cl_ui
+@testable import quick_ui
 
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/instructions.sh), before anything of the app
 Files.readOnly = true
@@ -358,6 +359,7 @@ do {
         let (scroll, tv) = SProtectedTextView.make(delegate: coord, label: "Instructions")
         let win = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 108), styleMask: [.titled], backing: .buffered, defer: true)
         win.isReleasedWhenClosed = false
+        win.editAction = QCEditKeys.action(for:)          // (as SettingsWindow.show gives it)
         windows.append(win)
         win.contentView = scroll
         scroll.frame = NSRect(x: 0, y: 0, width: 420, height: 108)

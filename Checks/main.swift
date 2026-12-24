@@ -3,6 +3,7 @@
 import ClaudeAuth
 import Foundation
 import Runs
+@testable import quick_ui
 
 CheckHome.require()          // the throwaway home (Checks/run.sh), before anything of the app is used
 var passed = 0, failed = 0

@@ -10,8 +10,6 @@ file Sources/Chat.swift
 file Sources/ChatScroll.swift
 file Sources/ChatViews.swift
 file Sources/InlinePage.swift
-file Sources/InstructionsBox.swift
-file Sources/SettingsWindow.swift
 type Sources/Chat.swift QuickChatHostingView
 type Sources/Chat.swift QuickChatPanel
 type Sources/ChatScroll.swift Anchor
@@ -62,28 +60,3 @@ type Sources/InlinePage.swift QCInlinePage
 type Sources/InlinePage.swift QCInlinePageBlock
 type Sources/InlinePage.swift QCInlinePageView
 type Sources/InlinePage.swift QCSwitchSide
-type Sources/InstructionsBox.swift SInstructionsBox
-type Sources/InstructionsBox.swift SInstructionsTextView
-type Sources/InstructionsBox.swift SJumpLink
-type Sources/InstructionsBox.swift SJumpLinks
-type Sources/InstructionsBox.swift SProtectedTextView
-type Sources/InstructionsBox.swift SScrollView
-type Sources/SettingsWindow.swift AddContent
-type Sources/SettingsWindow.swift AddPage
-type Sources/SettingsWindow.swift ChatCard
-type Sources/SettingsWindow.swift FlowTiles
-type Sources/SettingsWindow.swift GeneralPage
-type Sources/SettingsWindow.swift GridLine
-type Sources/SettingsWindow.swift InUseBox
-type Sources/SettingsWindow.swift LimitBars
-type Sources/SettingsWindow.swift LineRow
-type Sources/SettingsWindow.swift NoticeBox
-type Sources/SettingsWindow.swift ProfileContent
-type Sources/SettingsWindow.swift ProfilePage
-type Sources/SettingsWindow.swift SettingsNSWindow
-type Sources/SettingsWindow.swift SettingsRoot
-type Sources/SettingsWindow.swift SettingsTiles
-type Sources/SettingsWindow.swift SignedOutBox
-type Sources/SettingsWindow.swift StandbyRow
-type Sources/SettingsWindow.swift SwitchNotice
-type Sources/SettingsWindow.swift WrapLayout
