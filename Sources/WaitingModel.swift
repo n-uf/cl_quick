@@ -96,6 +96,9 @@ final class WaitingModel: ObservableObject {
         var listener: Waiting.Ask.Listener
         var boardRows: [Waiting.Row] = []
         var requests: [Waiting.Ask.Request] = []
+        /// Requests that are gone, how they ended not heard yet, by id: the word is told once, to whichever look came first, and that
+        /// may be the listener's own, whose telling is on its way.
+        var parted: [String: Waiting.Ask.Request] = [:]
     }
     private var profiles: [WaitingProfile] = []
     private var slots: [String: Slot] = [:]
@@ -298,7 +301,10 @@ final class WaitingModel: ObservableObject {
         // takes the stamp away, so the helper leaves a question to Claude Code's own dialog again
         let listener = Waiting.Ask.Listener(folder: config.paths.ask(key), includesQuestions: true, alive: config.alive, now: config.now)
         let started = listener.start(queue: q, beatQueue: config.beatQueue) { [weak self] update in
-            self?.apply(update, to: key)
+            // (what it saw may be older than a look made here since: the requests are read again, what ended is told only now)
+            guard let self, var now = self.slots[key]?.listener.poll() else { return }
+            now.ended = update.ended + now.ended
+            self.apply(now, to: key)
         }
         // not started: no one listens, so no request is asked; the board still shows what waits
         _ = started
@@ -318,10 +324,13 @@ final class WaitingModel: ObservableObject {
     /// One look of a listener (on q): the requests waiting now; the ones that ended leave their rows, whatever the end word.
     private func apply(_ update: Waiting.Ask.Update, to profile: String) {
         guard var s = slots[profile] else { return }
-        let before = Dictionary(uniqueKeysWithValues: s.requests.map { ($0.id, $0) })
+        var before = s.parted
+        for r in s.requests { before[r.id] = r }
         for e in update.ended {
-            if let r = before[e.id] { endedAt[profile + "|" + r.session] = WaitingEnd(at: config.now(), word: e.end, question: r.isQuestion ? r : nil) }
+            if let r = before.removeValue(forKey: e.id) { endedAt[profile + "|" + r.session] = WaitingEnd(at: config.now(), word: e.end, question: r.isQuestion ? r : nil) }
         }
+        for r in update.requests { before[r.id] = nil }
+        s.parted = before
         s.requests = update.requests
         slots[profile] = s
         recomputeLocked()
@@ -779,7 +788,8 @@ final class WaitingModel: ObservableObject {
 
     // MARK: for the checks
 
-    /// A look now: the settings, the boards and the listeners (on the model's queue, waited for).
+    /// A look now: the settings, the boards and the listeners (on the model's queue, waited for), and how every request that is gone
+    /// ended (`parted`: when a listener's own look came first, its telling is waited for, a second at most).
     func lookNow() {
         q.sync {
             reloadSettingsLocked()
@@ -789,6 +799,8 @@ final class WaitingModel: ObservableObject {
             }
             refreshLocked()
         }
+        let end = Date().addingTimeInterval(1)
+        while q.sync(execute: { slots.values.contains { !$0.parted.isEmpty } }), Date() < end { usleep(1000) }
     }
 
     /// What the strip and the list draw, set by hand (the checks: the bar and the chat draw these rows, with no board behind them).

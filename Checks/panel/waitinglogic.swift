@@ -904,19 +904,25 @@ func waitingLogicChecks() {
         func rowsOf(_ session: String) -> [WaitingRowValue] { model.snapshot.rows.filter { $0.id.contains("|\(session)|") } }
         write(paths.log(k1), text(paths.log(k1)) + [waitLine("lv1", .needsPermission, pid: 4001), waitLine("lv2", .needsPermission, pid: 4011), waitLine("lv3", .needsPermission, pid: 4021),
                                                     waitLine("lv4", .needsPermission, pid: 4031), waitLine("lv5", .finished, pid: 4041, ago: 60)].joined(separator: "\n") + "\n")
-        _ = put("lv1", session: "lv1", claude: 4001, helper: 4002); _ = put("lv2", session: "lv2", claude: 4011, helper: 4012)
-        _ = put("lv3", session: "lv3", claude: 4021, helper: 4022); _ = put("lv4", session: "lv4", claude: 4031, helper: 4032)
+        // (the listener asks the kernel about a helper itself, so each is a program that runs; the Claudes are made-up numbers, for the
+        // model's stand-ins alone)
+        let helpers = (0..<4).map { _ in Process() }
+        for h in helpers { h.executableURL = URL(fileURLWithPath: "/bin/sleep"); h.arguments = ["600"]; try? h.run() }
+        defer { helpers.forEach { $0.terminate() } }
+        let helperPids = helpers.map(\.processIdentifier)
+        _ = put("lv1", session: "lv1", claude: 4001, helper: helperPids[0]); _ = put("lv2", session: "lv2", claude: 4011, helper: helperPids[1])
+        _ = put("lv3", session: "lv3", claude: 4021, helper: helperPids[2]); _ = put("lv4", session: "lv4", claude: 4031, helper: helperPids[3])
         model.lookNow()
         check("liveness: the requests and the finished turn show, each as its own row", [rowsOf("lv1"), rowsOf("lv2"), rowsOf("lv3"), rowsOf("lv4")].allSatisfy { $0.count == 1 && $0[0].actions == .ready } && rowsOf("lv5").count == 1 && rowsOf("lv5")[0].kind == .finished,
               "\(model.snapshot.rows.map(\.id))")
         deadPids = [4001, 4041]                       // lv1's Claude and lv5's Claude ended
         model.lookNow()
         check("liveness: a request whose Claude process ended is no row, and a finished turn's whose process ended is gone with it", rowsOf("lv1").isEmpty && rowsOf("lv5").isEmpty, "\(model.snapshot.rows.map(\.id))")
-        deadPids.insert(4012)                         // lv2's helper ended, its Claude still waits
+        deadPids.insert(helperPids[1])                        // lv2's helper ended, its Claude still waits
         model.lookNow()
         let lv2 = rowsOf("lv2")
         check("liveness: a request whose helper ended while the session still waits becomes the Open-only row, \"answer in Terminal\"", lv2.count == 1 && lv2[0].actions == WaitingRowValue.ActionState.none && lv2[0].digest == nil && (lv2[0].note ?? "").hasSuffix("answer in Terminal") && lv2[0].kind == .permission, "\(lv2)")
-        startedMap[4022] = Date(); startedMap[4031] = Date()          // another process has lv3's helper's number, and lv4's Claude's
+        startedMap[helperPids[2]] = Date(); startedMap[4031] = Date()          // another process has lv3's helper's number, and lv4's Claude's
         model.lookNow()
         let lv3 = rowsOf("lv3")
         check("liveness: a pid reused by a later process never keeps a row: a helper's number is an Open-only row, a Claude's is no row", lv3.count == 1 && lv3[0].actions == WaitingRowValue.ActionState.none && (lv3[0].note ?? "").hasSuffix("answer in Terminal") && rowsOf("lv4").isEmpty, "\(model.snapshot.rows.map(\.id))")
@@ -926,7 +932,7 @@ func waitingLogicChecks() {
 
         // Clear: hides the row until something new happens in its session; never answers or denies
         write(paths.log(k1), text(paths.log(k1)) + waitLine("cl1", .needsPermission, pid: 4051) + "\n" + waitLine("cl2", .question, pid: 4061, ago: 40) + "\n")
-        _ = put("cl1", session: "cl1", claude: 4051, helper: 4052)
+        _ = put("cl1", session: "cl1", claude: 4051)
         model.lookNow()
         let cl1 = rowsOf("cl1").first
         check("clear: the ask shows with Allow and Deny ready", cl1?.actions == .ready && rowsOf("cl2").count == 1, "\(model.snapshot.rows.map(\.id))")
@@ -939,7 +945,7 @@ func waitingLogicChecks() {
         helperEnds("cl1", "timeout"); model.lookNow()
         check("clear: …and when its request ends by the deadline, its Open-only twin doesn't bring it back", rowsOf("cl1").isEmpty, "\(model.snapshot.rows.map(\.id))")
         spin(0.1)
-        _ = put("cl1b", session: "cl1", ago: 0, claude: 4051, helper: 4052)
+        _ = put("cl1b", session: "cl1", ago: 0, claude: 4051)
         model.lookNow()
         check("clear: something new in the session (another ask) shows it again", rowsOf("cl1").count == 1 && rowsOf("cl1")[0].actions == .ready, "\(model.snapshot.rows.map(\.id))")
         let before = model.snapshot.rows.count
@@ -949,7 +955,7 @@ func waitingLogicChecks() {
         helperEnds("cl1b", "elsewhere"); model.lookNow()
 
         // Clear all hides only the ids the list showed (what its filter hides stays)
-        _ = put("ca1", session: "ca1", claude: 4501, helper: 4502); _ = put("ca2", session: "ca2", claude: 4511, helper: 4512)
+        _ = put("ca1", session: "ca1", claude: 4501); _ = put("ca2", session: "ca2", claude: 4511)
         model.lookNow(); spin(0.1)
         let ca1ID = rowFor("ca1")?.id ?? ""
         model.clearAll([ca1ID]); _ = model.sync { 0 }
@@ -958,7 +964,7 @@ func waitingLogicChecks() {
 
         // a second needs-permission event within 30 s of a cleared ask is a new wait: it shows when the ask ends (the old 30 s lookup hid it)
         write(paths.log(k1), text(paths.log(k1)) + waitLine("sg", .needsPermission, pid: 4401, ago: 24) + "\n")
-        _ = put("sg1", session: "sg", claude: 4401, helper: 4402)
+        _ = put("sg1", session: "sg", claude: 4401)
         model.lookNow(); spin(0.1)
         let sg1 = rowFor("sg1")
         model.clear(sg1?.id ?? ""); _ = model.sync { 0 }
@@ -970,10 +976,10 @@ func waitingLogicChecks() {
         check("clear: a second needs-permission event 14 s after the first (inside the old 30 s window) shows", rowsOf("sg").count == 1 && rowsOf("sg")[0].kind == .permission, "\(model.snapshot.rows.map(\.id))")
 
         // Clear hides only what the view drew: an ask that arrives between the draw and the click is new and shows
-        _ = put("fc1", session: "fc", claude: 4201, helper: 4202)
+        _ = put("fc1", session: "fc", claude: 4201)
         model.lookNow(); spin(0.1)
         let fc1ID = rowFor("fc1")?.id ?? ""
-        _ = put("fc2", session: "fc", ago: 0, claude: 4201, helper: 4202)
+        _ = put("fc2", session: "fc", ago: 0, claude: 4201)
         model.lookNow()                    // (the new ask is in the model; the view hasn't drawn it yet: no spin)
         model.clear(fc1ID); _ = model.sync { 0 }; spin(0.1)
         check("clear: an ask that arrived after the draw and before the click is not hidden with the row that was clicked", rowFor("fc1") == nil && rowFor("fc2")?.actions == .ready, "\(model.snapshot.rows.map(\.id))")
@@ -981,10 +987,10 @@ func waitingLogicChecks() {
 
         // a click racing the recompute: the helper's number went to another process after the row was drawn
         write(paths.log(k1), text(paths.log(k1)) + waitLine("rc", .needsPermission, pid: 4301) + "\n")
-        _ = put("rc1", session: "rc", claude: 4301, helper: 4302)
+        _ = put("rc1", session: "rc", claude: 4301, helper: helperPids[0])
         model.lookNow(); spin(0.1)
         let rc1 = rowFor("rc1")
-        startedMap[4302] = Date()          // no look yet: the model still holds the request as answerable
+        startedMap[helperPids[0]] = Date()          // no look yet: the model still holds the request as answerable
         model.allow(rc1?.id ?? "", digest: rc1?.digest); _ = model.sync { 0 }; spin(0.2)
         check("click race: Allow on a request whose helper's number was reused meanwhile writes no answer and says it wasn't sent", rc1?.actions == .ready && !exists(ask + "/ans/rc1") && (model.notice ?? "").hasPrefix("Not sent"), "\(String(describing: model.notice))")
         helperEnds("rc1", "gone"); model.lookNow()
