@@ -87,7 +87,9 @@ struct QCTurnRow {
             look(!t.attachments.isEmpty || flashing != o.flashing)
         }
         if piece == .whole ? t.answer != u.answer : blocks != o.blocks { return .shape }
-        if piece != .foot { look(t.marks != u.marks || answerFlashing != o.answerFlashing) }
+        // (the row under the answer too: it draws the end of the light)
+        look(answerFlashing != o.answerFlashing)
+        if piece != .foot { look(t.marks != u.marks) }
         if piece.ends {
             if t.busy != u.busy || t.activity != u.activity || t.finished != u.finished || t.retry != u.retry || t.hasAnswerText != u.hasAnswerText
                 || !QCProblemValue.same(t.problem, u.problem) { return .shape }

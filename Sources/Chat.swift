@@ -3130,29 +3130,44 @@ final class QuickChat {
         frames.keep(PanelPlace(p.frame, on: d, chatHeight: chatHeight, barExtra: barExtra), on: d)
     }
 
-    /// The panel goes where the user last put it on a display (true), at the height it has, or the chat at the one kept with the place;
-    /// false: no place is kept there.
+    /// The panel goes where the user last put it on a display (true), the chat at the height kept with the place, the bar at its content's
+    /// and what the user gave it beyond that there; false: no place is kept there.
     private func placeKept(_ p: QuickChatPanel, on d: PanelDisplay) -> Bool {
         guard let kept = frames?.place(on: d) else { return false }
         if let h = kept.chatHeight { chatHeight = CGFloat(h) }
         barExtra = CGFloat(kept.barExtra ?? 0)
-        let f = kept.frame(on: d, height: model.isWindow ? chatHeight ?? p.frame.height : p.frame.height)
+        let height: CGFloat
+        if model.isWindow { height = chatHeight ?? p.frame.height }
+        else if let natural = host?.intrinsicContentSize.height, natural > 0 { height = natural + barExtra }
+        else { height = p.frame.height }          // (not measured yet)
+        let f = kept.frame(on: d, height: height)
         if f != p.frame { p.setFrame(f, display: p.isVisible); p.invalidateShadow() }
         placedOn = d.key
         lastFitHeight = p.frame.height
+        // (a bar of another width may need another height. A hidden one is fitted when it opens: macOS may not say which screen it is on)
+        if !model.isWindow, p.isVisible { fit() }
         return true
     }
 
     /// Displays were plugged in or taken away, or one runs at another size. The one the user last put the panel on is back: the panel goes
     /// back to it. Else, on another display than it was (macOS moved it there, or this one has another size now), it goes to the place
-    /// kept for that one; and whatever is kept, it ends inside the visible frame. A move or a resize under way is the user's: it is kept
-    /// when it ends.
+    /// kept for that one. On none (its display went and macOS left it where that was): the same on the display macOS counts it to, and a
+    /// hidden panel with no place there is placed anew when it opens. Whatever is kept, it ends inside the visible frame. A move or a
+    /// resize under way is the user's: it is kept when it ends.
     func screensChanged() {
         guard let p = panel, placed, p.isIdle, lightboxFrame == nil else { return }
         let all = displays(), on = PanelDisplay.holding(p.frame, of: all)
         let home = all.first { $0.key == frames?.kept.last }
         if let home, on != home { _ = placeKept(p, on: home) }
-        else if let on, on.key != placedOn, !placeKept(p, on: on) { placedOn = on.key }
+        else if let on {
+            if on.key != placedOn, !placeKept(p, on: on) { placedOn = on.key }
+        } else {
+            let fallback = visibleFrame(of: p).flatMap { vis in all.first { $0.visible == vis } } ?? all.first
+            if fallback.map({ placeKept(p, on: $0) }) != true {
+                guard p.isVisible else { placed = false; placedOn = nil; return }
+                placedOn = fallback?.key
+            }
+        }
         keepOnScreen(p)
         screenChanged()
     }

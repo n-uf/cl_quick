@@ -216,7 +216,7 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard look.width > 0 else { return }          // (not laid out yet: `layout` comes here)
         changeRows {
             let old = rows, now = rowsNow()
-            var other = IndexSet()          // the rows of another height, by their place among the new ones
+            var other = IndexSet(), freed = IndexSet()          // the rows of another height, and those that lost their page, by their place among the new ones
             for (i, r) in now.enumerated() {
                 if case .space = r.content { continue }
                 guard let h = hosts[r.id] else {
@@ -237,6 +237,7 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
                     drawn += 1
                     h.measure()
                     keepPage(h)
+                    if dropPage(h) { freed.insert(i) }
                     if h.tall != was { other.insert(i) }
                 }
             }
@@ -256,7 +257,16 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
             for r in old[went] where hosts[r.id] != nil && !now[came].contains(where: { $0.id == r.id }) { hosts.removeValue(forKey: r.id)?.removeFromSuperview() }
             other.subtract(IndexSet(came))
             if !other.isEmpty { table.noteHeightOfRows(withIndexesChanged: other) }
+            if !freed.isEmpty { recell(freed) }
         }
+    }
+
+    /// These rows are cells again, now that their hosting views have left the table itself.
+    private func recell(_ which: IndexSet) {
+        let there = which.filteredIndexSet { $0 < table.numberOfRows }
+        guard !there.isEmpty else { return }
+        // (one that is out of view and still has a cell, as the row that had the keyboard may, AppKit lets go of a moment later)
+        table.reloadData(forRowIndexes: there, columnIndexes: [0])
     }
 
     /// Changes rows, with nothing of AppKit's own animation, and says so to the scroll controller by the text's frame alone.
@@ -275,6 +285,7 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
         CATransaction.commit()
         changing = outer
         scrollView.quiet = outer
+        if !changing, selectionWaits { letSelectionGo() }
     }
 
     /// A row laid itself out at another height (what Claude thought was opened, a page measured, Code for Page).
@@ -310,8 +321,7 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
             let seen = inLiveResize ? table.rows(in: table.visibleRect) : NSRange(location: 0, length: rows.count)
             for (i, r) in rows.enumerated() {
                 guard let h = hosts[r.id] else { continue }
-                h.take(look)
-                if seen.contains(i) || h.stays != nil { h.measure() } else { waiting = true }
+                if seen.contains(i) || h.stays != nil { h.take(look); h.measure() } else { waiting = true }
             }
             table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
         }
@@ -327,7 +337,7 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let top = table.rows(in: table.visibleRect).location, o = scroll.offset()
         let into = rows.indices.contains(top) ? o - table.rect(ofRow: top).minY : 0
         changeRows {
-            for h in hosts.values { h.measure() }
+            for h in hosts.values where h.take(look) { h.measure() }
             table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
         }
         if rows.indices.contains(top) { scroll.hold(at: table.rect(ofRow: top).minY + into) }
@@ -403,6 +413,20 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
         stay(h, .page)
     }
 
+    /// Its page went with the text (Ask again): a row like any other from here on, or the one with the keyboard. True: it is to be a cell again.
+    private func dropPage(_ h: QCRowHost) -> Bool {
+        guard h.stays == .page, !h.content.mayHavePage else { return false }
+        if let r = window?.firstResponder as? NSView, r.isDescendant(of: h) { h.stays = .selection; return false }
+        unpin(h)
+        return true
+    }
+
+    private func unpin(_ h: QCRowHost) {
+        h.stays = nil
+        h.removeFromSuperview()
+        h.fitRoom()
+    }
+
     /// (From its cell, when it was in one: it never leaves the window.)
     private func stay(_ h: QCRowHost, _ why: QCRowHost.Stay) {
         h.stays = why
@@ -410,23 +434,31 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     /// The view moved: the row whose text has the keyboard stays in the window when it goes out of view, and is a cell again once another
-    /// view has the keyboard.
+    /// view has the keyboard. In the middle of a change of the rows (the table moves the view as it takes rows out) the table is asked for
+    /// no row of its own: the one that is to be a cell again waits until the change is made.
     private func keepSelection() {
-        let r = window?.firstResponder as? NSView
-        for (i, row) in rows.enumerated() {
-            guard let h = hosts[row.id], h.stays == .selection, r?.isDescendant(of: h) != true else { continue }
-            h.stays = nil
-            h.removeFromSuperview()
-            h.fitRoom()
-            table.reloadData(forRowIndexes: [i], columnIndexes: [0])
-        }
-        guard let r, r !== table, r.isDescendant(of: table),
-              let i = rows.firstIndex(where: { hosts[$0.id].map { $0.stays == nil && r.isDescendant(of: $0) } ?? false }),
+        if changing { selectionWaits = true } else { letSelectionGo() }
+        guard let r = window?.firstResponder as? NSView, r !== table, r.isDescendant(of: table),
+              let i = rows.firstIndex(where: { hosts[$0.id].map { $0.stays == nil && r.isDescendant(of: $0) } ?? false }), i < table.numberOfRows,
               !table.rect(ofRow: i).intersects(scrollView.contentView.bounds), let h = hosts[rows[i].id] else { return }
         stay(h, .selection)
         placeStaying()
         // (AppKit may take the keyboard from a view that changes places)
         if window?.firstResponder !== r { window?.makeFirstResponder(r) }
+    }
+    private var selectionWaits = false
+
+    /// The row that stayed for a selection and hasn't the keyboard any more.
+    private func letSelectionGo() {
+        selectionWaits = false
+        let r = window?.firstResponder as? NSView
+        var freed = IndexSet()
+        for (i, row) in rows.enumerated() {
+            guard let h = hosts[row.id], h.stays == .selection, r?.isDescendant(of: h) != true else { continue }
+            unpin(h)
+            freed.insert(i)
+        }
+        if !freed.isEmpty { recell(freed) }
     }
 
     private func placeStaying() {
@@ -451,7 +483,8 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = QCRowCell()
         if rows.indices.contains(row), let h = hosts[rows[row].id], h.stays == nil {
-            if h.takeWhatWaits() { drawn += 1 }
+            // (one that came into view while the window's edge is dragged has the width it had; its own layout tells its new height)
+            if h.take(look) || h.takeWhatWaits() { drawn += 1 }
             cell.hold(h)
         }
         return cell
@@ -483,6 +516,15 @@ final class QCTranscriptTable: NSTableView {
     /// The rows were laid out anew.
     var tiled: () -> Void = {}
     private let floor = QCDragView()
+    /// Counts the rows asked for anew in the middle of a change of the rows, for the checks: AppKit isn't made for that, and there are none.
+    private(set) var reloadsInside = 0
+    private var inside = 0
+    override func endUpdates() { inside += 1; super.endUpdates(); inside -= 1 }
+    override func noteHeightOfRows(withIndexesChanged rows: IndexSet) { inside += 1; super.noteHeightOfRows(withIndexesChanged: rows); inside -= 1 }
+    override func reloadData(forRowIndexes rows: IndexSet, columnIndexes columns: IndexSet) {
+        if inside > 0 { reloadsInside += 1 }
+        super.reloadData(forRowIndexes: rows, columnIndexes: columns)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -573,7 +615,13 @@ final class QCRowHost: NSHostingView<QCRowView> {
         draw()
         return true
     }
-    func take(_ l: QCRowLook) { if l != look { look = l; draw() } }
+    /// Another width. True when it was drawn for it (it is to be measured then).
+    @discardableResult func take(_ l: QCRowLook) -> Bool {
+        guard l != look else { return false }
+        look = l
+        draw()
+        return true
+    }
 
     /// Lays the row out at its width, in the window or not: `tall` and the places in it are right when this returns.
     func measure() {

@@ -126,10 +126,64 @@ private func transcriptPanelChecks(_ p: QuickChatPanel) {
     m.turns[50].phase = .done; m.turns[50].seconds = 3; m.scrollTick += 1; settle()
     check("rows: the answer done, the window is told, and its rows are the same ones", told > toldBefore && t.host(.turn(id, 0)) === row0 && t.host(.turn(id, 1)) === row1 && sc.bottom(ofFooter: id) != nil)
     check("rows: a long answer's place is one stretch over all of its rows", t.places.last.map { $0.answer!.height > row0!.tall && $0.footer!.top > $0.answer!.end } == true)
+    // the light behind an answer in several rows: the row of its keys draws its end, and takes it away again with the others
+    func lit(_ id: QCRowID) -> Bool? { if case .turn(let r)? = t.host(id)?.content { return r.answerFlashing } else { return nil } }
+    if case .turn(let foot)? = t.host(.foot(id))?.content {
+        var on = foot; on.answerFlashing.toggle()
+        check("rows: an answer lit, or not any more, is a new look for the row of its keys", foot.piece == .foot && on.change(from: foot) == .look && foot.change(from: on) == .look && foot.change(from: foot) == .none)
+        sc.jumpToLatest(); settle()
+        sc.lightAnswer(id); settle()
+        check("rows: a long answer is lit in all of its rows, the one of its keys too", lit(.turn(id, 0)) == true && lit(.turn(id, 2)) == true && lit(.foot(id)) == true)
+        spinFor("the light to go") { sc.flashAnswer == nil }
+        settle()
+        check("rows: …and in none of them afterwards", lit(.turn(id, 0)) == false && lit(.turn(id, 2)) == false && lit(.foot(id)) == false)
+    } else { check("rows: the row of the long answer's keys is there", false) }
     // the window drawn again for something else has the words that came meanwhile
     m.turns[50].phase = .streaming; settle()
     m.turns[50].append(answer: " Latest words."); m.imageNote = "A note"; settle()
     check("rows: drawn again for a note, the text has the newest words", t.lastWords.hasSuffix(" Latest words."), String(t.lastWords.suffix(30)))
     m.imageNote = nil; m.turns[50].phase = .done
     watch.cancel()
+
+    // an answer with an html page, asked again: without its page the row is one like any other, in a cell, with room to grow
+    var paged = QuickChatTurn(question: "A page?", answer: "Here:\n```html\n<p style=\"margin:0;padding:8px\">Sample page</p>\n```", model: "Haiku 5.5")
+    paged.phase = .done; paged.seconds = 1
+    m.turns.append(paged); m.scrollTick += 1; m.followTick += 1; settle()
+    let pagedRow = t.host(.turn(paged.id, 0))
+    check("rows: (set-up) a row with a page lies in the table itself, as tall as it is", pagedRow?.stays == .page && pagedRow?.superview === sv.documentView && pagedRow.map { abs($0.frame.height - $0.tall) < 0.6 } == true)
+    m.turns[51].answer = ""; m.turns[51].phase = .waiting; m.turns[51].seconds = nil; m.scrollTick += 1; m.followTick += 1; settle()
+    check("rows: asked again, its page gone, it is the same row in a cell, with room to grow", pagedRow != nil && t.host(.turn(paged.id, 0)) === pagedRow && pagedRow?.stays == nil
+          && pagedRow?.superview is QCRowCell && pagedRow?.window === p && (pagedRow?.frame.height ?? 0) >= 1024, "\(String(describing: pagedRow?.stays)) \(String(describing: pagedRow?.superview)) \(String(describing: pagedRow?.frame))")
+    m.turns[51].phase = .streaming; m.turns[51].append(answer: "First"); m.scrollTick += 1; settle()
+    let drawnAgain = t.drawn
+    for i in 0..<10 { m.turns[51].append(answer: " word\(i)"); m.scrollTick += 1; p.contentView?.layoutSubtreeIfNeeded(); nextTurn("the piece") }
+    check("rows: …the new answer's pieces draw it once each, and the view follows", t.drawn - drawnAgain == 10 && sc.isAtBottom && pagedRow?.superview is QCRowCell, "\(t.drawn - drawnAgain)")
+    m.turns[51].append(answer: "\n```html\n<p style=\"margin:0;padding:8px\">Another page</p>\n```"); m.turns[51].phase = .done; m.scrollTick += 1; settle()
+    check("rows: …and a page in the new answer keeps it in the window again", t.host(.turn(paged.id, 0))?.stays == .page)
+
+    // the chat gets shorter at its end while a row far above stayed in the window for a selection the keyboard has left since
+    func pin(_ id: UUID) -> QCRowHost? {
+        sc.goToStart(ofAnswer: id); settle()
+        guard let h = t.host(.turn(id, 0)), let text = texts(h).last else { return nil }
+        p.makeFirstResponder(text)
+        sc.jumpToLatest(); settle()
+        let stayed = p.firstResponder === text && h.stays == .selection
+        p.focusField()
+        return stayed && h.stays == .selection && sc.isAtBottom ? h : nil
+    }
+    if let h = pin(ids[10]) {
+        m.turns = Array(m.turns.prefix(30)); m.scrollTick += 1; settle()
+        check("rows: the chat shorter under a row that stayed for a selection: no row is asked for anew in the middle of the change", h.stays == nil && (sv.documentView as? QCTranscriptTable)?.reloadsInside == 0,
+              "\(String(describing: h.stays)) \(String(describing: (sv.documentView as? QCTranscriptTable)?.reloadsInside))")
+        spinUntil(5) { h.window == nil }          // (AppKit lets go of the row's cell in its own time)
+        check("rows: …and that row is let go like any other", h.stays == nil && h.window == nil && t.rowCount == 32 && t.places.map(\.id) == Array(ids.prefix(30)),
+              "\(String(describing: h.stays)) \(t.rowCount) rows, \(t.held.count) held, in \(String(describing: h.superview))")
+        check("rows: …the view is at the new end, with its rows in it", abs(sc.offset() - sc.maxOffset()) < 1 && t.held.contains(.turn(ids[29], 0)), "\(sc.offset()) \(sc.maxOffset())")
+        sc.goToStart(ofAnswer: ids[10]); settle()
+        check("rows: …and the row comes back into its cell", h.window === p && h.superview is QCRowCell && t.host(.turn(ids[10], 0)) === h)
+    } else { check("rows: (set-up) a row stays for a selection, and until the view moves", false) }
+    if let h = pin(ids[20]) {
+        m.turns = Array(m.turns.prefix(12)); m.scrollTick += 1; settle()
+        check("rows: shorter than that row, it goes with its turn", h.window == nil && (sv.documentView as? QCTranscriptTable)?.reloadsInside == 0 && t.host(.turn(ids[20], 0)) == nil && t.rowCount == 14 && t.held.contains(.turn(ids[11], 0)), "\(t.rowCount)")
+    } else { check("rows: (set-up) another row stays for a selection", false) }
 }
