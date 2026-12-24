@@ -8,12 +8,13 @@
 # and agent-usage's library itself, the file the build links (AGENT_USAGE_LOCAL's while that is set, scripts/agent-usage.sh): the
 # pinned one by its own sha256 when it is the vendored one, nothing of Security in it, and not one byte of a call that takes a
 # sign-in, whatever the library, whatever its pin.
-#   scripts/check-binary.sh [PROGRAM]    default: build/cl_quick.app/Contents/MacOS/cl_quick
+#   scripts/check-binary.sh [PROGRAM]    the program, or an app that holds it; default: build/cl_quick.app
 # Checks/binarygate.sh proves it on planted programs and planted libraries.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 ceiling=15487840
-bin="${1:-$repo/build/cl_quick.app/Contents/MacOS/cl_quick}"
+bin="${1:-$repo/build/cl_quick.app}"
+case "$bin" in *.app|*.app/) bin="${bin%/}/Contents/MacOS/cl_quick" ;; esac
 [ -f "$bin" ] || { echo "FAIL binary: no program at $bin (./build.sh --no-install builds it)" >&2; exit 1; }
 status=0
 fail() { echo "FAIL binary: $*"; status=1; }
