@@ -56,6 +56,13 @@ All UI is built "the UI library way": first as an internal module inside this re
   `scripts/check-binary.sh` holds it to that after a build (CI runs it), and to having no sign-in call of the library's, no caller of the
   Keychain but `APIKeyStore.swift` and none of `Tools/render/`; `Checks/binarygate.sh` proves the gate.
 
+## An answer as it streams
+
+- `Sources/StreamMarkdown.swift` reads each piece of an answer once (`StreamMarkdownAccumulator`), and `QuickChatMarkdown.blocks` is the same
+  reading of a whole text: a new kind of block goes there, and into `Checks/markdown/reference.swift`, which says what the blocks are.
+  Pieces reach a turn by `QuickChatTurn.append(answer:)`; setting `answer` reads it anew. Drawings come 45 times a second at most
+  (`StreamPace`), less often in a chat that takes long to draw. `Checks/markdown.sh` proves the reading and prints what an update costs.
+
 ## Building and checking
 
 - Build only through the heavy queue: `~/.claude/bin/heavy.sh -- ./build.sh --no-install` (`--clean` wipes `build/` and ignores
@@ -73,7 +80,7 @@ All UI is built "the UI library way": first as an internal module inside this re
   fails when its log reader was not delivering, and refuses a suite that builds no binary in `build/checks`
   (`Checks/quietsuite.sh` checks it, under `heavy.sh` too). Every binary a
   `Checks/*.sh` here builds links the alert-sound silencer (`Checks/silence/`). `vendor` and `addressprivacy` run
-  cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu and
+  cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu, markdown and
   signin run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a screen, a key window or an
   active app); ask, real, run, silence, homeguard, pagepolicy and shard open no window and don't. No guard stops a clipboard write: a check
   passes its own pasteboard or writer.

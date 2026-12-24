@@ -28,6 +28,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   chat, a new chat or letting go of a held ⌘D could still be followed by the microphone starting.
 - **"New text below" also shows when the answer grows only on its last line.** Scrolled up, you now see it as soon as words
   arrive, not only once the answer takes another line.
+- **A long answer is less work for your Mac while it streams in.** Its text is read once as it arrives, not from the start again at every
+  few words, and only the part that grows is drawn again. Short chats draw new words up to 45 times a second (20 before); a very long
+  chat still leaves room for your keys between two drawings.
+- **Settings is easier to use from the keyboard and with Increase contrast.** Every control shows a ring while it has the keyboard, and
+  the panels get stronger outlines and words when macOS asks for more contrast. (cl_ui 26.12.2.)
+- **Internal: the shared parts come from cl_kit 26.12.6 and agent-usage 0.3.0.** The usage library cl_quick builds in no longer holds the
+  calls that would take a sign-in's token at all. In the menus, an account's address you clicked to read is hidden again as soon as the
+  highlight leaves its row.
 
 - **The numbers refresh in the background, about every 13 minutes, so the icon stays out of amber.** Until now a read started
   only when you opened the menu (or a chat answered), so after half an hour without either the icon turned amber with old
