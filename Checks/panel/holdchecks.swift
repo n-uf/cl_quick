@@ -373,7 +373,7 @@ final class HoldJob {
     m.dictate(true); m.dictate(false); spin(0.2)
     check("dictation: a stop right after the start cancels it (Dictation doesn't start after the stop)",
           !dictationSent.contains { $0.0 == QCDictation.start } && m.dictation == .off, "\(dictationSent.map { NSStringFromSelector($0.0) }) \(m.dictation)")
-    m.dictate(true); m.dictate(false); m.dictate(true); spinUntil(5) { !dictationSent.isEmpty }; spin(0.1)
+    m.dictate(true); m.dictate(false); m.dictate(true); spinUntil(5) { dictationSent.contains { $0.0 == QCDictation.start } }; spin(0.1)
     check("dictation: …and a start after that stop goes ahead, once",
           dictationSent.filter { $0.0 == QCDictation.start }.count == 1 && m.dictation != .off, "\(dictationSent.map { NSStringFromSelector($0.0) }) \(m.dictation)")
     m.dictate(false)
