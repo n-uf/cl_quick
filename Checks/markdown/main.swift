@@ -205,6 +205,10 @@ do {
     let quick = [0.0005, 0.002, 0.004, 0.008, 0.011].map(drawn), long = [0.03, 0.08, 0.3].map(drawn)
     check("pace: a chat drawn in 11 ms or less is drawn 30 to 60 times a second, however many pieces come", quick.allSatisfy { (30...60).contains($0.rate) }, "\(quick)")
     check("pace: one that takes longer leaves the main thread as long again, 50 ms at most", long[0].busy < 0.52 && long[1].busy < 0.64 && long[2].busy < 0.87 && long[0].rate > 15, "\(long)")
+    // (closeProcess() starts the pace anew while a drawing's `beforeWaiting` is still to come: told then, it is no drawing of the new pace)
+    check("pace: a drawing settled after the pace began anew holds nothing back: the next piece is drawn at once",
+          [0, 5, 1_000_000].allSatisfy { t in var p = StreamPace(); p.settled(t); return p.delay(t) == 0 }
+              && { var p = StreamPace(); p.drew(4); p = StreamPace(); p.settled(5); p.drew(5); p.settled(5.01); return abs(p.delay(5.01) - (StreamPace.interval - 0.01)) < 1e-9 }())
     check("pace: the first piece after a pause is drawn at once", StreamPace().delay(5) == 0 && { var p = StreamPace(); p.drew(5); return p.delay(6) == 0 && abs(p.delay(5.01) - (StreamPace.interval - 0.01)) < 1e-9 }())
 }
 
