@@ -1,7 +1,7 @@
 // MenuUsage: the menu bar item's menu, with each profile's usage drawn as cl_audit's menu draws it: the profile's name
 // and a dot in the colour of its fuller limit, the account in use with a green lamp (its address blurred until the
-// click shows it, as in the profile menu; quick_ui draws both, MenuUsageBlock.swift and ProfileMenuRow.swift), two bars ("5-hour", "Week") with their share and the time
-// to the reset, a thin time bar above each used bar (how much of the limit's window has gone) and right after the limit's name
+// click shows it, as in the profile menu; quick_ui draws both, MenuUsageBlock.swift and ProfileMenuRow.swift), two bars
+// ("5-hour", "Week") with their share and the time to the reset, a thin time bar above each used bar (how much of the limit's window has gone) and right after the limit's name
 // a pace chip (ahead of pace, on pace, room to spare: ProfileCore's Pace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
 // numbers are. Only the account in use shows usage; a standby account shows none.
 //

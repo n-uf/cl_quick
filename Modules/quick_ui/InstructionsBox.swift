@@ -1,5 +1,5 @@
-// InstructionsBox: the Custom instructions box of Settings, and the two jump links above it. The box is ONE text view of a
-// fixed height (about seven lines) that scrolls inside itself, so what is typed never changes the size of what holds it:
+// The UI module (Modules/quick_ui): the Custom instructions box of Settings, and the two jump links above it. The box is ONE text view
+// of a fixed height (about seven lines) that scrolls inside itself, so what is typed never changes the size of what holds it:
 // the built-in instructions first (dimmed, a small lock before them, selectable but not editable), a hairline, then the
 // user's own text, which is the only part that is edited, counted, capped at 1,000 characters (a paste too) and stored.
 // It opens scrolled to the user's part. "Built in · Custom" scroll it to either part at once (nothing animates) and the link
@@ -8,14 +8,13 @@
 // One NSTextView with the built-in part as a protected prefix, not a read-only view stacked above an editable one: one scroll
 // view, one selection and one set of scroll bars for the whole box (selecting across the hairline and copying just work, the
 // scroll follows the caret), and no two heights to keep in step. The rules for the protected part and for the parts are plain
-// functions (QuickChatInstructions.edit, .caret, .part and .scrollTarget, Engine.swift, checked in Checks/run.sh); the text
+// functions (QuickChatInstructions.edit, .caret, .part and .scrollTarget, InstructionsRules.swift, checked in Checks/run.sh); the text
 // view only asks them: an edit that reaches into the prefix is refused or cut to the user's part, and a caret never goes in
 // (a selection to copy does).
 
 import AppKit
 import SwiftUI
 import cl_ui
-import quick_ui
 
 /// A request from a link to scroll the box to a part; a new `id` is a new request (the same link twice scrolls twice).
 struct SJump: Equatable {
