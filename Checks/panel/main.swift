@@ -5866,6 +5866,9 @@ func chatBehaviourChecks() {
 }
 if part("scroll") { chatBehaviourChecks() }
 
+// ── who has the keyboard, and who is asked to take it (Checks/panel/focus.swift) ────────────────────────────────────────────────
+if part("scroll") { MainActor.assumeIsolated { focusChecks() } }
+
 // ── an html block's page in place (Checks/panel/inline.swift) ───────────────────────────────────────────────────────────
 if part("pages") { inlinePageChecks() }
 

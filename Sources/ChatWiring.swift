@@ -52,7 +52,7 @@ enum QCCopy {
 extension QuickChatRoot {
     /// The chat on a model: it follows the model, the pictures' chips, find, the answer read aloud and "Waiting on you".
     init(model: QuickChatModel) {
-        let live = QCLive { model.shown }.follow(model).follow(model.anchors).follow(model.find).follow(QCSpeech.shared).follow(WaitingModel.shared)
+        let live = QCLive { model.shown }.follow(model).follow(model.focusRouter).follow(model.anchors).follow(model.find).follow(QCSpeech.shared).follow(WaitingModel.shared)
         self.init(live: live, parts: model.parts)
     }
 }
@@ -109,7 +109,7 @@ extension QuickChatModel {
         case .resized: fieldChanged()
         case .deleteEmpty: return removeLastImage()
         case .recall(let older): return recallMessage(older: older)
-        case .focusField: focusTick += 1
+        case .focusField: focus(.input)
         case .paste(let pb): return attachFromPaste(pb)
         case .drop(let pb): return attachFromDrop(pb)
         case .dragOver(let on): dropTarget = on
@@ -156,7 +156,7 @@ extension QuickChatModel {
             v.copied = copied; v.copiedQuestion = copiedQuestion
             v.scrollTick = scrollTick; v.followTick = followTick
             if find.isOpen {
-                v.find = QCFindValue(now: { [find] in find.query }, count: find.count, steps: !find.matches.isEmpty, focusTick: find.focusTick)
+                v.find = QCFindValue(now: { [find] in find.query }, count: find.count, steps: !find.matches.isEmpty, focus: asked(.find))
             }
             // a switch of account under way (or gone wrong) stands in place of the full limit's own notice; a limit filled since the last
             // answer is said once (the last question may have said it already)
@@ -183,12 +183,15 @@ extension QuickChatModel {
                          preparing: preparing, lit: anchors.lit)
     }
 
+    /// The latest request for the keyboard at a place, for the view that serves it.
+    private func asked(_ target: ChatFocusTarget) -> ChatFocusRequest { MainActor.assumeIsolated { focusRouter.request(for: target) } }
+
     private var fieldValue: QCFieldValue {
         var v = QCFieldValue()
         v.text = field
         v.now = { [weak self] in self?.field ?? "" }
         v.plain = { [weak self] in self.map { m in QCAnchorText.plain(m.field) { m.anchors.image(tag: $0)?.title } } ?? "" }
-        v.focusTick = focusTick
+        v.focus = asked(.input)
         v.chips = anchors
         QCReadings.count &+= 1
         v.reading = QCReadings.count

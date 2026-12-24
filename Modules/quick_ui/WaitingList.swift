@@ -41,7 +41,8 @@ struct WaitingSectionView: View {
     let onSend: (String, String, [WaitingAnswer]) -> Void
     let onCopy: (String) -> Void
     @State private var state: WaitingListState
-    @State private var focusTick = 0
+    /// The latest request for the list itself to take the keyboard.
+    @State private var asked = ChatFocusRequest()
     /// The list has the keyboard (the catcher is first responder): the key hints show only then.
     @State private var hasKeys = false
     @State private var link = WaitingKeyLink()
@@ -83,7 +84,7 @@ struct WaitingSectionView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .background(Group {
                     if !rendering {
-                        WaitingKeyCatcher(active: state.open, focusTick: focusTick, onKey: handle, onRelease: { state.hold = nil },
+                        WaitingKeyCatcher(active: state.open, focus: asked, onKey: handle, onRelease: { state.hold = nil },
                                           onFocus: { f in DispatchQueue.main.async { hasKeys = f; if !f { state.hold = nil } } }, link: link)
                     }
                 })
@@ -112,7 +113,7 @@ struct WaitingSectionView: View {
     private func stripButton(_ text: (lead: String, rest: String)) -> some View {
         func toggle() {
             state.open.toggle()
-            if state.open { state.opened(rows); focusTick += 1 } else { state.expanded = nil; state.fullShown = []; onClose() }
+            if state.open { state.opened(rows); asked.renew() } else { state.expanded = nil; state.fullShown = []; onClose() }
         }
         // the label and the chevron toggle the list; "Clear all" (open only) stands between them, in the line, so it never covers the label
         return HStack(spacing: 0) {
@@ -134,7 +135,7 @@ struct WaitingSectionView: View {
             WaitingChipsView(chips: waitingChips(strip), isOn: { state.isOn($0) && state.open }, onTap: { g in
                 let was = state.open
                 state.toggleChip(g, rows)
-                if !was { focusTick += 1 }
+                if !was { asked.renew() }
             })
             // the rest of the line toggles the list, as the label did
             Button(action: toggle) { Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()) }
@@ -213,7 +214,7 @@ struct WaitingSectionView: View {
                     onAllow: { id, digest in state.clicked.insert(id); onAllow(id, digest) },
                     onDeny: { id, digest in state.clicked.insert(id); onDeny(id, digest) },
                     onAsk: onAsk,
-                    onToggle: { id in state.see(rows); state.toggleExpanded(id); focusTick += 1; onToggle(id) },
+                    onToggle: { id in state.see(rows); state.toggleExpanded(id); asked.renew(); onToggle(id) },
                     onShowFull: { id in if state.fullShown.contains(id) { state.fullShown.remove(id) } else { state.fullShown.insert(id) } },
                     onClear: onClear,
                     hints: rendering || hasKeys ? state.hints(for: row, now: now) : .none,
@@ -298,8 +299,8 @@ struct WaitingSectionView: View {
                 state.see(rows)
                 if case .send(let id, let digest, let answers)? = state.sendAnswer(row.id, rows, moveRing: false) { onSend(id, digest, answers) }
             },
-            leave: { state.leaveField(row); focusTick += 1 },
-            tab: { state.leaveField(row); if (row.questions?.count ?? 0) > 1 { state.nextQuestion(row) }; focusTick += 1 })
+            leave: { state.leaveField(row); asked.renew() },
+            tab: { state.leaveField(row); if (row.questions?.count ?? 0) > 1 { state.nextQuestion(row) }; asked.renew() })
     }
 
     /// One step of the held ⌘↩ (a warned request's Allow): the fill, the allow at 0.6 s, the cancel on a release or a changed request.

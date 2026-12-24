@@ -149,7 +149,7 @@ struct WaitingFormView: View {
             } else {
                 ZStack(alignment: .topLeading) {
                     if text.isEmpty { Text(placeholder).font(.system(size: 12.5)).foregroundColor(QCColor.muted).padding(.top, 3).allowsHitTesting(false) }
-                    WaitingAnswerField(text: text, wantsFocus: form.focus == i, focusTick: form.focusTick,
+                    WaitingAnswerField(text: text, wantsFocus: form.focus == i, focus: form.asked,
                                        onChange: { actions.typed(i, $0) }, onFocus: { actions.focus(i, $0) },
                                        onSend: actions.send, onLeave: actions.leave, onTab: actions.tab)
                 }

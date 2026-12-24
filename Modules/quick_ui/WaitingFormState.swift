@@ -26,8 +26,8 @@ struct WaitingForm: Equatable {
     var current = 0
     /// The question whose typed field has the keyboard (nil: the list has it).
     var focus: Int?
-    /// Counts up each time the keyboard is asked to go to the field of `focus`.
-    var focusTick = 0
+    /// The latest request for the keyboard to go to the field of `focus`.
+    var asked = ChatFocusRequest()
     init() {}
 }
 
@@ -261,7 +261,7 @@ extension WaitingListState {
         guard canSend(row), let qs = row.questions else { return }
         var f = form(row.id)
         if qs.count > 1 { f.current = (min(f.current, qs.count - 1) + 1) % qs.count; f.focus = nil }
-        else { f.focus = 0; f.focusTick += 1 }
+        else { f.focus = 0; f.asked.renew() }
         forms[row.id] = f
     }
 

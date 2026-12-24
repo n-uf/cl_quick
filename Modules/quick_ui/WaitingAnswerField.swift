@@ -47,11 +47,11 @@ final class WaitingAnswerTextView: NSTextView {
     override func insertBacktab(_ sender: Any?) {}
 }
 
-/// The field in the form: text in, changes out. `wantsFocus` asks the keyboard for it (once per `focusTick`).
+/// The field in the form: text in, changes out. `wantsFocus` asks the keyboard for it (once per `focus`).
 struct WaitingAnswerField: NSViewRepresentable {
     let text: String
     let wantsFocus: Bool
-    let focusTick: Int
+    let focus: ChatFocusRequest
     let onChange: (String) -> Void
     let onFocus: (Bool) -> Void
     let onSend: () -> Void
@@ -62,7 +62,7 @@ struct WaitingAnswerField: NSViewRepresentable {
     static let minHeight: CGFloat = 22
     static let maxHeight: CGFloat = 112
 
-    final class Box { var tick = -1 }
+    final class Box { var served: ChatFocusRequest? }
     func makeCoordinator() -> Box { Box() }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -96,8 +96,8 @@ struct WaitingAnswerField: NSViewRepresentable {
         guard let tv = scroll.documentView as? WaitingAnswerTextView else { return }
         tv.onChange = onChange; tv.onFocus = onFocus; tv.onSend = onSend; tv.onLeave = onLeave; tv.onTab = onTab
         if tv.string != text { tv.string = text }
-        if wantsFocus, context.coordinator.tick != focusTick {
-            context.coordinator.tick = focusTick
+        if wantsFocus, context.coordinator.served != focus {
+            context.coordinator.served = focus
             DispatchQueue.main.async { [weak tv] in if let tv, let w = tv.window, w.firstResponder !== tv { w.makeFirstResponder(tv) } }
         }
     }

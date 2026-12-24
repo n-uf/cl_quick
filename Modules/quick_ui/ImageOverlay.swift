@@ -576,8 +576,8 @@ public final class QCViewerOverlay: NSView {
         }
     }
 
-    /// Something outside the lightbox was handed the keyboard while it is up (the panel's makeFirstResponder says so: the
-    /// field's focus tick, ⌘F, a choice): it is where the keyboard goes back to when the lightbox goes.
+    /// Something outside the lightbox was handed the keyboard while it is up (the panel's makeFirstResponder says so: a
+    /// request for the field, ⌘F, a choice): it is where the keyboard goes back to when the lightbox goes.
     public func remember(_ responder: NSResponder?) { previous = responder }
 
     /// Gone: out of the panel, the keyboard back where it was.

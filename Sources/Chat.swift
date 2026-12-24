@@ -382,8 +382,10 @@ final class QuickChatModel: ObservableObject {
     private func takeInstructionsDefault() { instructions = defaults().instructions }
     /// The full name each choice answered with last ("Haiku 5.5"), for its key.
     @Published var knownModels: [QuickChatModelChoice: String] = [:]
-    /// Asks the field to take the keyboard.
-    @Published var focusTick = 0
+    /// Who has the keyboard in the panel, and who is to have it (quick_ui's FocusRouter).
+    let focusRouter = FocusRouter()
+    /// Asks for the keyboard to go to a place of the panel (the field, most often), again too. Main thread only, as all of the chat is.
+    func focus(_ target: ChatFocusTarget) { MainActor.assumeIsolated { focusRouter.focus(target) } }
     /// The Waiting list is open on the bar (QCBar says so as it opens and closes).
     var waitingListOpen = false
     /// The height the open Waiting list on the bar is cut to, because the bar with it would not fit the screen (QuickChat.fit sets it, the
@@ -1017,7 +1019,7 @@ final class QuickChatModel: ObservableObject {
         if ended == nil, field.isEmpty, images.isEmpty, files.isEmpty, preparing == 0 {
             field = QCAnchorText.restored(m.question, images: m.images); images = m.images; files = m.files
             fieldReading = m.reading; preparing = m.reading.values.reduce(0, +)
-            focusTick += 1
+            focus(.input)
         }
         scrollTick += 1
         pumpQueue()          // the one behind it may have been waiting for it
@@ -1027,7 +1029,7 @@ final class QuickChatModel: ObservableObject {
     func quoteIntoField(_ selection: String) {
         // (text from outside never brings a chip character into the field: only a picture does)
         field = QCQuickText.draft(QCAnchorText.scrubbed(selection), after: field)
-        focusTick += 1
+        focus(.input)
     }
 
     // MARK: images and files
@@ -1170,7 +1172,7 @@ final class QuickChatModel: ObservableObject {
         if anchors.rowHover == id { anchors.rowHover = nil }
         images.removeAll { $0.id == id }
         imageNote = nil
-        focusTick += 1
+        focus(.input)
     }
 
     /// The chip of a picture was deleted in the field's text (Backspace, Delete, a cut): the picture and its card go with it.
@@ -1230,7 +1232,7 @@ final class QuickChatModel: ObservableObject {
     func removeFile(_ id: UUID) {
         files.removeAll { $0.id == id }
         imageNote = nil
-        focusTick += 1
+        focus(.input)
     }
 
     /// The last attached picture or file goes (Delete in an empty field): the latest attached of either.
@@ -1381,13 +1383,13 @@ final class QuickChatModel: ObservableObject {
         let d = defaults()
         choice = d.model; thinking = d.thinking; web = d.webLinks; wantedWeb = nil; instructions = d.instructions
         takeKeyDefault()
-        focusTick += 1
+        focus(.input)
     }
 
     /// A click on a model or thinking bar: from the next message on (the running `claude` is told, so the chat keeps its
     /// conversation).
-    func choose(_ c: QuickChatModelChoice) { choice = c; focusTick += 1 }
-    func choose(_ t: QuickChatThinking) { thinking = t; focusTick += 1 }
+    func choose(_ c: QuickChatModelChoice) { choice = c; focus(.input) }
+    func choose(_ t: QuickChatThinking) { thinking = t; focus(.input) }
 
     /// The scroll wheel over a control, and the fn arrows: the model a family up or down among those the account has,
     /// thinking a step up or down among the model's. Past either end nothing changes (false). The keyboard stays where
@@ -2181,6 +2183,7 @@ final class QuickChat {
         model.hide = { [weak self] in self?.hide() }
         model.shotWindow = { [weak self] show in self?.shotWindow(show) }
         model.find.turns = { [weak self] in self?.model.turns ?? [] }
+        model.find.onOpened = { [weak self] in self?.model.focus(.find) }
         model.find.onClosed = { [weak self] in self?.panel?.focusField() }
         model.quick.model = model
         model.escape = { [weak self] in self?.escape() }
@@ -2406,7 +2409,7 @@ final class QuickChat {
         // pass, for a field that is made (or remade, bar ⇄ chat) only then.
         p.makeKey()
         p.focusField()
-        model.focusTick += 1
+        model.focus(.input)
         DispatchQueue.main.async { [weak p] in
             guard let p, p.isVisible else { return }
             if !p.isKeyWindow { p.makeKey() }
@@ -2863,6 +2866,7 @@ final class QuickChat {
             return self?.closeTopLayer() ?? false
         }
         model.quick.attach(p)
+        MainActor.assumeIsolated { model.focusRouter.panel = p }
         // the find bar lies over the top of the answers while it is open: what is under it is not "in view" (QCChatScroll.promptsInView)
         model.scroll.topCover = { [weak m = model] in m?.find.isOpen == true ? QCFindBar.height : 0 }
         // the answers' right-click menu: a group after the selection's actions, with the key the panel already handles (display only)

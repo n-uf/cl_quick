@@ -63,7 +63,7 @@ struct WaitingKeyStyle: ButtonStyle {
 /// is taken and does nothing). It draws nothing and takes no click.
 struct WaitingKeyCatcher: NSViewRepresentable {
     let active: Bool
-    let focusTick: Int
+    let focus: ChatFocusRequest
     let onKey: (WaitingKey) -> Bool
     /// ⌘ or ↩ came up: a held chord is over.
     let onRelease: () -> Void
@@ -79,8 +79,8 @@ struct WaitingKeyCatcher: NSViewRepresentable {
         view.onKey = onKey
         view.onRelease = onRelease
         view.onFocus = onFocus
-        if view.tick != focusTick {
-            view.tick = focusTick
+        if view.served != focus {
+            view.served = focus
             if active { DispatchQueue.main.async { [weak view] in if let v = view { v.window?.makeFirstResponder(v) } } }
         }
     }
@@ -103,7 +103,8 @@ final class WaitingKeyView: NSView {
     var onFocus: (Bool) -> Void = { _ in }
     /// Whether the D key is down (the system's state; a check passes its own).
     var dIsDown: () -> Bool = waitingDIsDown
-    var tick = 0
+    /// The last request for the keyboard it took (made with the list, it takes none until one is asked).
+    var served = ChatFocusRequest()
     private var observers: [Any] = []
 
     override var acceptsFirstResponder: Bool { active }

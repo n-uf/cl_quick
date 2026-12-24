@@ -1561,8 +1561,8 @@ func imageViewerChecks() {
         check("viewer: the lightbox has the keyboard", panel.firstResponder === o)
         chat.open(); spin(0.4)
         check("viewer: the shortcut again (the panel opened while it is up) leaves the keyboard with it", v.overlay === o && panel.firstResponder === o)
-        m.focusTick += 1; spin(0.4)
-        check("viewer: a focus tick (a model choice, a new chat's field) does not move the keyboard", panel.firstResponder === o)
+        m.focus(.input); spin(0.4)
+        check("viewer: a request for the field (a model choice, a new chat's field) does not move the keyboard", panel.firstResponder === o)
         _ = panel.makeFirstResponder(nil)
         check("viewer: …nor does anything that asks for the field itself; it is the lightbox's", panel.firstResponder === o)
         panel.quietKey = true                 // the panel is the key window for the keys below

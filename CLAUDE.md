@@ -19,6 +19,7 @@ All UI is built "the UI library way": first as an internal module inside this re
 - The chat is one view, `QuickChatRoot`: `Sources/ChatWiring.swift` reads the model into one `QCChatValue` each time it is drawn (through
   one `QCLive` at the root, the only thing that observes) and does what the views ask, one closure that takes a `QCChatAct`. A new
   thing shown is a field of a value, a new key a case of `QCChatAct`. The panel (`QuickChatPanel`) calls the app back by its hooks.
+- The keyboard is asked for by name: `model.focus(.input)` (`FocusRouter`, `ChatFocusTarget`), again too; never a counter a view watches.
 - To add a type: put it in `Modules/quick_ui/<File>.swift`, mark only what the app itself uses `public` (a check takes the rest by
   `@testable import quick_ui`), put `import quick_ui` in each Sources/ or Checks/ file that uses it.
 - The guard enforces it for good: `scripts/ui-guard.sh` (run by `build.sh`, `Checks/panel.sh` and `scripts/static-checks.sh`) fails for any

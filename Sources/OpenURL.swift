@@ -210,7 +210,7 @@ extension QuickChatModel {
         guard r.field != field else { return }
         field = r.field
         linkDraftAt = ProcessInfo.processInfo.systemUptime
-        focusTick += 1
+        focus(.input)
     }
 }
 

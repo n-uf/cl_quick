@@ -28,7 +28,7 @@ struct QCField: View {
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         } else {
             QCTextField(text: Binding(get: value.now, set: { [act = parts.act] in act(.typed($0)) }), height: $height, placeholder: placeholder, size: size,
-                        focusTick: value.focusTick, reading: value.reading, anchors: value.chips, board: parts.board, act: parts.act, onCaps: { caps = $0 })
+                        focus: value.focus, reading: value.reading, anchors: value.chips, board: parts.board, act: parts.act, onCaps: { caps = $0 })
                 .frame(minHeight: height, maxHeight: grows ? .infinity : height)
                 .background(QCFieldArea().padding(EdgeInsets(top: -area.top, leading: -area.leading, bottom: -area.bottom, trailing: -area.trailing)))
                 .onChange(of: height) { _ in parts.act(.resized) }
@@ -48,7 +48,8 @@ struct QCTextField: NSViewRepresentable {
     @Binding var height: CGFloat
     let placeholder: String
     let size: CGFloat
-    let focusTick: Int
+    /// The latest request for the keyboard: each is served once, and a field made anew takes the keyboard as it is.
+    let focus: ChatFocusRequest
     /// Which reading of the app's value this is (QCFieldValue.reading): each one brings the text view up to date.
     let reading: Int
     /// The message field's picture chips: the text may hold them.
@@ -116,8 +117,8 @@ struct QCTextField: NSViewRepresentable {
         if let st = tv.textStorage, QCAnchorText.serialize(st) != text { context.coordinator.show(text, in: tv) }
         apply(tv)
         context.coordinator.refreshChips(tv)
-        if context.coordinator.focusTick != focusTick {
-            context.coordinator.focusTick = focusTick
+        if context.coordinator.served != focus {
+            context.coordinator.served = focus
             DispatchQueue.main.async {
                 tv.window?.makeFirstResponder(tv)
                 // Caps Lock may have been pressed while the panel was hidden (the field's own mark stands for macOS's badge)
@@ -138,7 +139,8 @@ struct QCTextField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: QCTextField
         weak var textView: QCTextView?
-        var focusTick = -1
+        /// The last request for the keyboard it took (nil: made anew, it has taken none).
+        var served: ChatFocusRequest?
         /// A chip lit or put out (by the pointer on its card, or on it): the chips draw again.
         private var litWatch: Any?
         init(_ p: QCTextField) {

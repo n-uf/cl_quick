@@ -170,8 +170,8 @@ public struct QCFieldValue {
     public var now: () -> String = { "" }
     /// The words for a picture: each chip its picture's name.
     public var plain: () -> String = { "" }
-    /// A new number asks the field to take the keyboard.
-    public var focusTick = 0
+    /// The latest request for the field to take the keyboard (FocusRouter).
+    public var focus = ChatFocusRequest()
     public var chips: QCFieldChips?
     /// Another number at every reading, so that the field is brought up to date at each one (the picture behind a chip may be another now).
     public var reading = 0
