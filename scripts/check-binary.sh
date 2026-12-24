@@ -6,7 +6,8 @@
 #              no other source or library that could be making them
 #   pictures   nothing of cl_quick_render's (Tools/render/)
 # and agent-usage's library itself, the file the build links (AGENT_USAGE_LOCAL's while that is set, scripts/agent-usage.sh): the
-# pinned one by its own sha256 when it is the vendored one, nothing of Security in it, and no sign-in call (one old library is let off).
+# pinned one by its own sha256 when it is the vendored one, nothing of Security in it, and not one byte of a call that takes a
+# sign-in, whatever the library, whatever its pin.
 #   scripts/check-binary.sh [PROGRAM]    default: build/cl_quick.app/Contents/MacOS/cl_quick
 # Checks/binarygate.sh proves it on planted programs and planted libraries.
 set -euo pipefail
@@ -34,7 +35,10 @@ grep -q ' _au_v2_peek$' "$tmp/app" || fail "nm shows no _au_v2_peek in it (strip
 no() { # regex, file, words
   if grep -m 3 -E "$1" "$2" > "$tmp/hits"; then sed 's/^/  /' "$tmp/hits"; fail "$3"; fi
 }
-no 'au_claude_read|claude_read_with|au_credential_provide' "$tmp/app" "it holds agent-usage's code that takes a sign-in's token"
+# agent-usage's direct half (its consumer library's alone: a read with a token, the callbacks that hand one over, its own reader and
+# transport) and cl_kit's module over it
+direct='au_claude_read|claude_read_with|au_credential_provide|au_http_respond|au_http_fail|au_reader_|au_claude_ask|au_cache_read|AgentUsageDirect'
+no "$direct" "$tmp/app" "it holds agent-usage's code that takes a sign-in's token"
 no 'QuickChatRender|SettingsRender|QCMenuRender|QCStatusIconRender|QCTableRender|QCInlinePageSamples' "$tmp/app" "it holds cl_quick_render's pictures (Tools/render/)"
 
 # ── the Keychain ──
@@ -49,8 +53,8 @@ grep -E '^ +U _k?(Sec|SSL)' "$tmp/app" | sed 's/.* _//' | LC_ALL=C sort -u > "$t
 printf '%s\n' "${calls[@]}" "${constants[@]}" | LC_ALL=C sort -u > "$tmp/allowed"
 more="$(LC_ALL=C comm -23 "$tmp/imports" "$tmp/allowed" | tr '\n' ' ')"
 [ -z "$more" ] || fail "it uses Security beyond what APIKeyStore.swift does: $more"
-others="$(grep -lE 'SecItem|SecKeychain|kSecClass|^ *import +Security' "$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/Vendor/cl_*/*/*.swift 2> /dev/null \
-  | grep -v -e "^$store\$" -e '/Checks/' || true)"
+others="$(find "$repo/Sources" "$repo/Modules" "$repo"/Vendor/cl_* -name '*.swift' -type f -not -path '*/Checks/*' -not -path '*/Tests/*' -print0 2> /dev/null \
+  | xargs -0 grep -lE 'SecItem|SecKeychain|kSecClass|^ *import +Security' | grep -vF "$store" || true)"
 [ -z "$others" ] || fail "Security's Keychain is named outside APIKeyStore.swift: $others"
 libraries=0
 for a in "$repo"/build/modules/*.a; do
@@ -58,12 +62,11 @@ for a in "$repo"/build/modules/*.a; do
   libraries=$((libraries + 1))
   nm "$a" > "$tmp/module" 2> /dev/null || true
   no '_SecItem|_SecKeychain|_kSec' "$tmp/module" "${a##*/} calls the Keychain"
+  no "$direct" "$tmp/module" "${a##*/} holds code that takes a sign-in's token"
 done
 
 # ── agent-usage's library ──
-# v0.2.0's minimal library still defines the sign-in calls (nothing here names them, and -dead_strip leaves them out of the program,
-# as seen above). That one file is let off, by the sha256 of its bytes; any other must come without them, whatever a pin says
-let_off=4d5388387f75fd572485f3e1cc59f610813e7cdc49e5d835c04c89a87518f31b
+# (that -dead_strip leaves a call out of the program is no excuse: the library itself comes without them, or isn't linked)
 . "$repo/scripts/agent-usage.sh" || { echo "FAIL binary: no agent-usage library to read (the line above)"; exit 1; }
 lib="$usage_dir/libagent_usage.a"
 if [ -f "$lib" ]; then
@@ -78,11 +81,8 @@ if [ -f "$lib" ]; then
   strings -a "$lib" > "$tmp/words"
   no 'Security\.framework|/usr/bin/security|SecItem|SecKeychain|find-generic-password' "$tmp/words" "agent-usage's library names Security or its tool"
   # (looked for in the file's bytes, not in what nm makes of it: a member nm can't read hides nothing)
-  if LC_ALL=C grep -aqE 'au_claude_read|claude_read_with|au_credential_provide' "$lib"; then
-    if [ "$sha" = "$let_off" ]; then
-      echo "note: agent-usage's library ($usage_describe) is v0.2.0's, which holds au_claude_read and au_credential_provide; neither is in the program"
-    else fail "agent-usage's library ($usage_describe) holds au_claude_read or au_credential_provide, and its sha256 $sha isn't the one let off"; fi
-  fi
+  held="$(LC_ALL=C grep -aoE "$direct" "$lib" | LC_ALL=C sort -u | tr '\n' ' ' || true)"
+  [ -z "$held" ] || fail "agent-usage's library ($usage_describe) holds calls that take a sign-in: $held"
 else fail "no $lib (scripts/vendor.sh --check fetches it)"; fi
 
 [ "$status" = 0 ] && echo "binary: ok (no sign-in code, no picture code; Security: $(grep -v '^k' "$tmp/imports" | tr '\n' ' ')in APIKeyStore.swift alone; $libraries module libraries and agent-usage's read)"

@@ -137,7 +137,7 @@ func exchangeChecks(_ store: ProfileStore, identity: String) {
 
 // ── the library's calls ────────────────────────────────────────────────────────────────────────────────
 private func facade() {
-    check("library: its version is the pinned one, and it knows Claude alone", AIUsage.version == "0.2.0" && off { AIUsage.providers() } == ["anthropic/claude"], AIUsage.version)
+    check("library: its version is the pinned one, and it knows Claude alone", AIUsage.version == "0.3.0" && off { AIUsage.providers() } == ["anthropic/claude"], AIUsage.version)
     check("library: the contract's own sample ids give the contract's key", off { AIUsage.seatKey(account: "acct-example", organization: "org-personal") } == "anthropic/s-9de432187002a1d3")
     check("library: no key without an organisation", off { AIUsage.seatKey(account: "acct-example", organization: "") } == nil)
     check("library: a folder with no record has no seat, and none is made", off { AIUsage.folderSeat(configDir: homeFolder + "/.claude-none", home: homeFolder) } == nil && !files.fileExists(atPath: homeFolder + "/.claude-none"))
