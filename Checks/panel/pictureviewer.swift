@@ -1543,7 +1543,15 @@ func imageViewerChecks() {
     let defaultsAfter = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
     let changedKeys = Set((defaultsBefore.allKeys + defaultsAfter.allKeys).compactMap { $0 as? String })
         .filter { !((defaultsBefore[$0] as? NSObject)?.isEqual(defaultsAfter[$0]) ?? false) }.sorted()
-    check("viewer: nothing of it was written (the user defaults are as they were)", defaultsAfter.isEqual(defaultsBefore), "changed: \(changedKeys)")
+    // Metal registers switches of its own the first time a process draws with it. They live in memory only (the
+    // registration domain), so they aren't a write; a METAL_ key that comes from anywhere else is still named.
+    let registered = UserDefaults.standard.volatileDomain(forName: UserDefaults.registrationDomain)
+    let writtenKeys = changedKeys.filter { key in
+        guard key.hasPrefix("METAL_"), defaultsBefore[key] == nil, let own = registered[key] as? NSObject else { return true }
+        let domains = [Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, UserDefaults.globalDomain]
+        return !own.isEqual(defaultsAfter[key]) || domains.contains { UserDefaults.standard.persistentDomain(forName: $0)?[key] != nil }
+    }
+    check("viewer: nothing of it was written (the user defaults are as they were)", writtenKeys.isEmpty, "changed: \(writtenKeys)")
     check("viewer: …and no window was made", madeByViewer().isEmpty, "made \(madeByViewer())")
 
     // the keyboard stays with the lightbox: nothing behind the dim gets it (in the chat, where ⌘F and the rest are live)
