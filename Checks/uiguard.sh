@@ -124,6 +124,47 @@ fresh
 printf 'import %s\nfinal class PlantedPanelToo: QuickChatPanel {}\nfinal class PlantedFieldToo: QCTextView {}\n' "$ui_module_name" > "$work/Sources/PlantedReal.swift"
 planted "…and of the real ones (the chat's panel, the field's text view)" Sources/PlantedReal.swift PlantedPanelToo PlantedFieldToo
 
+# 3b. a framework's own view (WebKit, PDFKit): only the one web view, QCPreviewWebView: WKWebView in Sources/HTMLPreview.swift,
+#     is let through, and nothing made from it
+preview="Sources/HTMLPreview.swift"
+fresh
+printf 'import WebKit\nfinal class PlantedWeb: WKWebView {}\n' > "$work/Sources/PlantedWebFile.swift"
+planted "a planted WKWebView subclass in another file fails" Sources/PlantedWebFile.swift PlantedWeb
+fresh
+printf '\nfinal class PlantedWeb: WKWebView {}\n' >> "$work/$preview"
+planted "…and in Sources/HTMLPreview.swift itself" "$preview" PlantedWeb
+fresh
+printf 'import WebKit\ntypealias PlantedWebAlias = WKWebView\nfinal class PlantedWebByAlias: PlantedWebAlias {}\n' > "$work/Sources/PlantedWebFile.swift"
+planted "…and by a typealias of WKWebView" Sources/PlantedWebFile.swift PlantedWebByAlias
+fresh
+printf 'class PlantedWebSub: QCPreviewWebView {}\ntypealias PlantedPreviewAlias = QCPreviewWebView\nclass PlantedWebSubAlias: PlantedPreviewAlias {}\n' > "$work/Sources/PlantedWebFile.swift"
+planted "a subclass of the exempt QCPreviewWebView fails, direct and by a typealias" Sources/PlantedWebFile.swift PlantedWebSub PlantedWebSubAlias
+fresh
+printf 'import WebKit\nfinal class QCPreviewWebView: WKWebView {}\n' > "$work/Sources/PlantedWebFile.swift"
+planted "a QCPreviewWebView: WKWebView in another file is not exempt" Sources/PlantedWebFile.swift QCPreviewWebView
+fresh
+sed 's/^final class QCPreviewWebView: WKWebView {/final class QCPreviewWebView: NSView {/' "$repo/$preview" > "$work/$preview"
+if grep -q '^final class QCPreviewWebView: NSView {' "$work/$preview"; then
+  planted "a QCPreviewWebView that inherits from NSView is not exempt" "$preview" QCPreviewWebView
+else fail "no QCPreviewWebView declaration to alter in $preview"; fi
+fresh
+printf '\nenum PlantedNest { final class QCPreviewWebView: WKWebView {} }\n' >> "$work/$preview"
+planted "a nested QCPreviewWebView: WKWebView beside the exempt one fails" "$preview" 'QCPreviewWebView#2'
+fresh
+printf 'import PDFKit\nfinal class PlantedPDF: PDFView {}\nfinal class PlantedPDFThumb: PDFThumbnailView {}\n' > "$work/Sources/PlantedPDFFile.swift"
+planted "planted PDFKit views fail" Sources/PlantedPDFFile.swift PlantedPDF PlantedPDFThumb
+
+# 3c. it fails closed: a Sources/ with no Swift file, or one that can't be read in full, is no pass
+fresh
+find "$work/Sources" -type f -name '*.swift' -delete
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no .swift file in" <<< "$out"; then pass "a Sources/ with no Swift file fails"; else fail "empty Sources/: rc=$rc out=$out"; fi
+fresh
+mkdir "$work/Sources/Locked" && chmod 000 "$work/Sources/Locked"
+out="$(guard 2>&1)"; rc=$?
+chmod 755 "$work/Sources/Locked"
+if [ "$rc" != 0 ] && grep -q "find failed" <<< "$out"; then pass "a folder below Sources/ that can't be read fails"; else fail "unreadable folder: rc=$rc out=$out"; fi
+
 # 4. a conformance given in an extension
 fresh
 cat >> "$work/$app_file" <<'PLANT'

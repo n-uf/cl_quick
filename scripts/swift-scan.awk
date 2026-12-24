@@ -2,11 +2,12 @@
 # block, nested) are cut and string literals emptied first (a `//` inside a string is not a comment, a declaration inside
 # a string or comment is no declaration; interpolations are code again), one output line per input line.
 #   awk -v mode=clean -f swift-scan.awk File.swift...          the cleaned code, line for line
-#   awk -v mode=scan [-v root=DIR/] [-v views="Name| Name|Scope ..."] -f swift-scan.awk DIR/Sources/*.swift
+#   awk -v mode=scan [-v root=DIR/] [-v views="Name| Name|Scope ..."] [-v allow_webkit="FILE:Name"] -f swift-scan.awk DIR/Sources/*.swift
 #         prints `type Sources/File.swift Name` for each view type and `file Sources/File.swift` for each file that imports
 #         SwiftUI (or SwiftUICore); paths without `root`. A view type is a struct, class, enum, extension, actor or protocol with
 #         a view parent: a SwiftUI View, ViewModifier, Shape, Layout, Scene, one of its style protocols ..., an
-#         NSViewRepresentable, an AppKit view, panel, window, menu, button, control, slider ..., a CALayer; or a parent that is
+#         NSViewRepresentable, an AppKit view, panel, window, menu, button, control, slider ..., a CALayer, a framework's own view
+#         (WK*View, PDF*View, MTK*View, SCN*View, SK*View, AV*View, QL*View); or a parent that is
 #         itself a view type (one of `views`, or found in this run) and visible from the subclass (to a fixed point:
 #         `final class X: QCDragView`, a local `protocol P: View` and its conformers, a typealias of any of them, of an alias
 #         too; the alias itself is none). Visible means top level, or declared in a type around the subclass
@@ -14,6 +15,9 @@
 #         because some type nests an `Anchor`), or named with that type (`Sub: C.Base`). A declaration's header may run over
 #         lines up to its `{`, and a declaration may follow a `{`, `;` or `}` on a line. The same name twice in one file
 #         (nested types) is Name, Name#2, Name#3. Raw strings (#"..."#) are read as such.
+#         allow_webkit (empty by default) leaves one declaration out of the output: the first one named Name in FILE, at top
+#         level, whose only parent is WKWebView (or WebKit.WKWebView). It is a view type all the same, so a subclass of it
+#         (direct or by a typealias, in any file) is printed.
 #   awk -v mode=names -f swift-scan.awk DIR/Modules/quick_ui/*.swift
 #         prints `Name|Scope` for each view type and each alias of one, for `views`: Scope is the type it is declared in, or nothing.
 
@@ -79,6 +83,7 @@ function seed(p) {
   # SwiftUI's own style protocols, by name (a generic *Style also catches Foundation's FormatStyle, ShapeStyle and the like)
   if (p ~ /^(ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|MenuStyle|PickerStyle|TextFieldStyle|TextEditorStyle|ListStyle|GroupBoxStyle|ProgressViewStyle|GaugeStyle|FormStyle|LabeledContentStyle|DatePickerStyle|ControlGroupStyle|DisclosureGroupStyle|TableStyle|WindowStyle|NavigationSplitViewStyle)$/) return 1
   if (p ~ /^NS[A-Za-z]*(View|Panel|Window|Button|Control|TextField|Cell|ViewController|WindowController)$/) return 1
+  if (p ~ /^(WK|PDF|MTK|SCN|SK|AV|QL)[A-Za-z]*View$/) return 1
   if (p ~ /^CA[A-Za-z]*Layer$/) return 1
   return 0
 }
@@ -164,6 +169,9 @@ function resolves(p, d,   cs, nc, c) {
 }
 
 BEGIN {
+  # the one declaration that may be left out of a scan's output: `FILE:Name`
+  allow_file = ""; allow_name = ""
+  if ((i = index(allow_webkit, ":")) > 0) { allow_file = substr(allow_webkit, 1, i - 1); allow_name = substr(allow_webkit, i + 1) }
   # the view types known already, each with the type it is declared in: `Name|Scope`
   m = split(views, names, " ")
   for (i = 1; i <= m; i++) { split(names[i], one, "|"); vis[one[1] SUBSEP one[2]] = 1 }
@@ -196,6 +204,8 @@ END {
   for (d = 1; d <= dn; d++) {
     if (!dview[d] || dalias[d]) continue
     c = ++seen[dfile[d] SUBSEP dname[d]]
+    # (it stays in vis: only its own line is left out, never a subclass's)
+    if (allow_file != "" && dfile[d] == allow_file && dname[d] == allow_name && dscope[d] == "" && c == 1 && (dpar[d] == ",WKWebView" || dpar[d] == ",WebKit.WKWebView")) continue
     print "type " dfile[d] " " dname[d] (c > 1 ? "#" c : "")
   }
   for (r in files) print "file " r
