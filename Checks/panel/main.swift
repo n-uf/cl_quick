@@ -3134,7 +3134,7 @@ if part("pictures") {
     check("images: a drag with picture data is an image drag", QCImages.isImageDrag(ipb))
 
     // the bar: ⌘V with a picture adds a thumbnail and inserts no text
-    chat.hide(); chat.model.newChat(); chat.open(); spin(0.5)
+    chat.hide(); chat.model.newChat(); chat.open(); spin(0.5); spinQuiet(p)
     guard let tv = p.firstResponder as? QCTextView else { print("FAIL images: the bar's field has the keyboard"); exit(1) }
     tv.pasteboard = ipb
     func cmdV() -> Bool {
@@ -3150,7 +3150,7 @@ if part("pictures") {
     let tall0 = p.frame.height
     putI { $0.setData(png(300, 200), forType: .png) }
     check("images: ⌘V with a picture is taken", cmdV())
-    waitImages(1); spin(0.4)
+    waitImages(1); spin(0.4); spinQuiet(p)
     check("images: ⌘V with PNG data adds one thumbnail", m0.images.count == 1 && m0.preparing == 0, "\(m0.images.count)")
     // (a picture's chip stands in the text, one attachment character and no words: Checks/panel/anchorchips.swift)
     check("images: …and inserts no text (only the picture's chip)", tv.string == "\u{FFFC}" && QCAnchorText.stripped(m0.field).isEmpty && QCAnchorText.tags(in: m0.field).count == 1, "\(tv.string.debugDescription)")
@@ -3195,7 +3195,7 @@ if part("pictures") {
     check("images: Delete in a field with text is the text view's own", !kept && m0.images.count == 3)
     tv.string = ""
     while m0.removeLastImage() {}
-    spin(0.4)
+    spin(0.4); spinQuiet(p)
     check("images: all removed, the bar is its old height again", m0.images.isEmpty && abs(p.frame.height - tall0) < 0.5, "\(tall0) → \(p.frame.height)")
     // text paste is the text view's own: a picture is not taken when the paste is text (on a pasteboard of this check's own,
     // never the user's clipboard)
