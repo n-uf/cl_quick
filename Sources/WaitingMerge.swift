@@ -78,6 +78,8 @@ struct WaitingEnd: Equatable {
 
 /// What a click on Allow or Deny says when the request had already closed.
 let waitingNotSent = "Not sent: the request had already closed, answer in Terminal"
+/// What it says, for a request or a question, when the one behind the row is not the one the row showed any more.
+func waitingChanged(_ what: String) -> String { "That \(what) changed after it was shown, so it wasn't answered. Look at it again in the session." }
 
 struct WaitingMerged: Equatable {
     var rows: [WaitingRowValue]

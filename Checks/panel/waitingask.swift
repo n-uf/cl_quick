@@ -644,11 +644,24 @@ func waitingAskLogicChecks() {
     model.send(rh?.id ?? "", digest: nil, answers: [.chose([0])]); _ = model.sync { 0 }; spin(0.1)
     check("question model: no digest (the row isn't on screen) writes nothing and says so", !exists(ask + "/ans/qh") && (model.notice ?? "").contains("no longer on screen"))
     helperEnds("qh", "gone"); model.lookNow()
+    // rewritten after the row showed it: the same words whether a look before the click read the rewrite (it saw the file gone between) or
+    // only the answer's refusal tells (rewritten in one step; the permissions' checks, waitinglogic.swift, have the case between)
+    let changedWords = "That question changed after it was shown, so it wasn't answered. Look at it again in the session."
+    let another = [rawQ("Which cache should it use?", [("Redis", ""), ("Memcached", "")])]
+    _ = put("qiw", session: "siw", [db]); model.lookNow()
+    let riw = rowFor("qiw")
+    try? fm.removeItem(atPath: ask + "/req/qiw"); model.lookNow()
+    _ = put("qiw", session: "siw", another); model.lookNow()
+    model.send(riw?.id ?? "", digest: riw?.digest, answers: [.chose([0])]); _ = model.sync { 0 }; spin(0.1)
+    check("question model: a request rewritten after the row showed it is never answered by an answer meant for the old one (a look read it before: nothing written, a notice, as for a permission)", !exists(ask + "/ans/qiw") && rowFor("qiw")?.actions == none && model.notice == changedWords, "\(String(describing: model.notice))")
+    helperEnds("qiw", "gone"); model.lookNow()
+    spinUntil(3) { model.notice == nil }
     _ = put("qi", session: "si", [db]); model.lookNow()
     let ri = rowFor("qi")
-    _ = put("qi", session: "si", [rawQ("Which cache should it use?", [("Redis", ""), ("Memcached", "")])])          // rewritten after the row showed it
+    write(ask + "/.rewrite", requestFile(id: "qi", session: "si", input: ["questions": another], time: Date().addingTimeInterval(clock - 30)))
+    check("question model: (set-up) a request is rewritten in one step", rename(ask + "/.rewrite", ask + "/req/qi") == 0)
     model.send(ri?.id ?? "", digest: ri?.digest, answers: [.chose([0])]); _ = model.sync { 0 }; spin(0.1)
-    check("question model: a request rewritten after the row showed it is never answered by an answer meant for the old one (nothing written, a notice, as for a permission)", !exists(ask + "/ans/qi") && (model.notice ?? "").hasPrefix("Not sent"), "\(String(describing: model.notice))")
+    check("question model: …nor when only the answer's refusal tells: the same notice", !exists(ask + "/ans/qi") && rowFor("qi")?.actions == none && model.notice == changedWords, "\(String(describing: model.notice))")
     helperEnds("qi", "gone"); model.lookNow()
 
     // what the row says of a sent answer is drawn through the display escaping; what goes is the raw text
