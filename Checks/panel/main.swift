@@ -5869,6 +5869,9 @@ func chatBehaviourChecks() {
 }
 if part("scroll") { chatBehaviourChecks() }
 
+// ── the chat's text as rows: only what is in view, only what changed (Checks/panel/transcript.swift) ────────────────────────────
+if part("scroll") { transcriptChecks() }
+
 // ── who has the keyboard, and who is asked to take it (Checks/panel/focus.swift) ────────────────────────────────────────────────
 if part("scroll") { MainActor.assumeIsolated { focusChecks() } }
 

@@ -13,7 +13,7 @@ struct QCTurnView: View {
     /// The answer was copied a moment ago (⌘⇧C and a click say the same thing).
     var copied = false
     let parts: QCChatParts
-    /// The chat's scroll (nil in a picture): the message tells it where it is, for ▲ ▼.
+    /// The chat's scroll (nil in a picture), for the footer's "Go to the start".
     var scroll: QCChatScroll? = nil
     /// The message was just scrolled to: its bubble flashes.
     var flashing = false
@@ -22,69 +22,108 @@ struct QCTurnView: View {
     var answerFlashing = false
     /// This answer's first line is above the visible area: its footer has "Go to the start".
     var above = false
+    /// Which part of the turn this is, in the chat's rows (TranscriptRows.swift), and that part's blocks. A picture draws the whole turn.
+    var piece = QCTurnPiece.whole
+    var blocks: [QuickChatBlock]? = nil
+    /// Where the row's layout notes the question, the answer and the footer (nil in a picture: nothing scrolls there).
+    var places: QCRowPlaces? = nil
+    /// The pointer is on the turn, on whichever of its rows; and where this row says that it is on it, or gone (nil: it keeps that to itself).
+    var hovered = false
+    var onHover: ((Bool) -> Void)? = nil
     @State private var hover = false
     @Environment(\.qcFooterBelow) private var footerBelow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // the chat began on the API key: said once, before its first message
-            if let n = turn.keyNote, n.above { QCKeyNote(text: n.text).padding(.bottom, 10) }
-            HStack {
-                Spacer(minLength: 56)        // a bubble is at most about 82% of the chat's width
-                VStack(alignment: .trailing, spacing: 6) {
-                    if !turn.attachments.isEmpty { QCSentAttachments(items: turn.attachments) }
-                    if !turn.question.isEmpty {       // pictures or files alone have no bubble
-                        // (a picture's chip stands in the words where it was written: QCSentLine)
-                        QCSentLine.text(turn.words)
-                            .font(.system(size: 14))
-                            .lineSpacing(3)
-                            .foregroundColor(QCColor.text)
-                            .qcSelectable(turn.selectable)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .qcFindAnchor(turn.marks.reveal(-1, 0), length: (turn.question as NSString).length)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            // a message scrolled to: the whole bubble's background is lighter for about a second, then plain again
-                            // (no fade, no animation)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(flashing ? QCColor.lit : QCColor.bubble))
-                    }
+        stack {
+            if piece.begins { asked }
+            if !turn.answer.isEmpty, piece != .foot {
+                QCAnswer(text: turn.answer, blocks: blocks ?? turn.blocks, from: piece.blocks?.lowerBound, marks: turn.marks, source: parts.answers).equatable()
+                    .background(lit)
+                    // (under the question, or under the row before, as far as two blocks are apart)
+                    .qcPart(.answer, under: !piece.begins ? QCAnswer.spacing : turn.thought != nil ? 4 : 10)
+            }
+            if piece.ends { under }
+        }
+        .background(alignment: .top) { litEnd }
+        .onHover { if let onHover { onHover($0) } else { hover = $0 } }
+    }
+
+    /// The parts one under the other: in the chat by a layout that notes where they are.
+    @ViewBuilder private func stack<Parts: View>(@ViewBuilder _ parts: () -> Parts) -> some View {
+        if let places { QCPartsStack(places: places) { parts() } }
+        else { VStack(alignment: .leading, spacing: 0) { parts() } }
+    }
+
+    /// The light behind an answer just scrolled to or copied, a few points wider than its text. An answer in several rows is lit as one: its
+    /// first row has the round top, the row under the answer the round end (`litEnd`), and those between fill the gap to the one before.
+    @ViewBuilder private var lit: some View {
+        let light = answerFlashing ? QCColor.lit : .clear
+        switch piece {
+        case .whole, .foot: RoundedRectangle(cornerRadius: 8, style: .continuous).fill(light).padding(-6)
+        case .head: QCBottomRounded(radius: 8).rotation(.degrees(180)).fill(light).padding([.horizontal, .top], -6)
+        case .more: Rectangle().fill(light).padding(.horizontal, -6).padding(.top, -QCAnswer.spacing)
+        }
+    }
+    @ViewBuilder private var litEnd: some View {
+        if piece == .foot, answerFlashing { QCBottomRounded(radius: 8).fill(QCColor.lit).frame(height: 6).padding(.horizontal, -6) }
+    }
+
+    /// The question, and what Claude thought before the answer.
+    @ViewBuilder private var asked: some View {
+        // the chat began on the API key: said once, before its first message
+        if let n = turn.keyNote, n.above { QCKeyNote(text: n.text).padding(.bottom, 10) }
+        HStack {
+            Spacer(minLength: 56)        // a bubble is at most about 82% of the chat's width
+            VStack(alignment: .trailing, spacing: 6) {
+                if !turn.attachments.isEmpty { QCSentAttachments(items: turn.attachments) }
+                if !turn.question.isEmpty {       // pictures or files alone have no bubble
+                    // (a picture's chip stands in the words where it was written: QCSentLine)
+                    QCSentLine.text(turn.words)
+                        .font(.system(size: 14))
+                        .lineSpacing(3)
+                        .foregroundColor(QCColor.text)
+                        .qcSelectable(turn.selectable)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .qcFindAnchor(turn.marks.reveal(-1, 0), length: (turn.question as NSString).length)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        // a message scrolled to: the whole bubble's background is lighter for about a second, then plain again
+                        // (no fade, no animation)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(flashing ? QCColor.lit : QCColor.bubble))
                 }
-            }
-            .background(anchor(.question))
-            // after the previous turn's actions row: about 32 pt between an answer and the next question
-            .padding(.top, first ? 0 : 4)
-            // the plan's limit was full and this question went on with the API key: said once, under it
-            if let n = turn.keyNote, !n.above { QCKeyNote(text: n.text).padding(.top, 10) }
-            if let thought = turn.thought { QCThought(thought: thought).padding(.top, 12) }
-            if !turn.answer.isEmpty {
-                QCAnswer(text: turn.answer, blocks: turn.blocks, marks: turn.marks, source: parts.answers).equatable().background(anchor(.answer))
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(answerFlashing ? QCColor.lit : .clear).padding(-6))
-                    .padding(.top, turn.thought != nil ? 4 : 10)
-            }
-            if turn.busy {
-                // while a web tool runs, the dot has a muted line beside it: "Reading example.com…"
-                HStack(spacing: 8) {
-                    QCPulse()
-                    if let line = turn.activity {
-                        Text(line).font(.system(size: 12.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.tail)
-                    }
-                }
-                .padding(.top, 10)
-            }
-            if turn.finished, !(footerBelow && last) {
-                // ⌘⇧C on an earlier answer says "Copied" under it; the answer being read aloud keeps its footer (its stop button)
-                let shown = last || hover || copied || turn.reading
-                // hidden, it still takes the pointer: moving down from the answer onto Copy keeps the turn hovered
-                footer.background(anchor(.footer)).padding(.top, 4).opacity(shown ? 1 : 0)
-            }
-            if let p = turn.problem {      // a full limit only while it is still full, on the latest turn
-                QCProblemView(problem: p, privacy: parts.privacy)
-                    .padding(.top, 12).padding(.bottom, 8)
-            } else if turn.retry {
-                // refused on a limit that has room again: ask it again
-                QCButton(title: "Retry", privacy: parts.privacy) { parts.act(.again) }.padding(.top, 10).padding(.bottom, 8)
             }
         }
-        .onHover { hover = $0 }
+        // after the previous turn's actions row: about 32 pt between an answer and the next question
+        .qcPart(.question, under: first ? 0 : 4)
+        // the plan's limit was full and this question went on with the API key: said once, under it
+        if let n = turn.keyNote, !n.above { QCKeyNote(text: n.text).padding(.top, 10) }
+        if let thought = turn.thought { QCThought(thought: thought).padding(.top, 12) }
+    }
+
+    /// What stands under the answer: the waiting mark, the row of its keys, why it didn't come.
+    @ViewBuilder private var under: some View {
+        if turn.busy {
+            // while a web tool runs, the dot has a muted line beside it: "Reading example.com…"
+            HStack(spacing: 8) {
+                QCPulse()
+                if let line = turn.activity {
+                    Text(line).font(.system(size: 12.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .padding(.top, 10)
+        }
+        if turn.finished, !(footerBelow && last) {
+            // ⌘⇧C on an earlier answer says "Copied" under it; the answer being read aloud keeps its footer (its stop button)
+            let shown = last || hover || hovered || copied || turn.reading
+            // hidden, it still takes the pointer: moving down from the answer onto Copy keeps the turn hovered
+            footer.opacity(shown ? 1 : 0).qcPart(.footer, under: 4)
+        }
+        if let p = turn.problem {      // a full limit only while it is still full, on the latest turn
+            QCProblemView(problem: p, privacy: parts.privacy)
+                .padding(.top, 12).padding(.bottom, 8)
+        } else if turn.retry {
+            // refused on a limit that has room again: ask it again
+            QCButton(title: "Retry", privacy: parts.privacy) { parts.act(.again) }.padding(.top, 10).padding(.bottom, 8)
+        }
     }
 
     /// The footer's icons, in order: go to the start (only while the answer's first line is above the view), copy, ask
@@ -92,11 +131,6 @@ struct QCTurnView: View {
     enum FooterAction { case start, copy, again, speak }
     static func footerActions(above: Bool, last: Bool, speak: Bool = true) -> [FooterAction] {
         (above ? [.start] : []) + [.copy] + (last ? [.again] : []) + (speak ? [.speak] : [])
-    }
-
-    /// Behind a message's row, or an answer: where it is (a picture has no scroll view).
-    @ViewBuilder private func anchor(_ kind: QCChatScroll.AnchorKind) -> some View {
-        if let scroll { QCAnchor(scroll: scroll, kind: kind, id: turn.id) }
     }
 
     /// 24 pt: Go to the start (only while the answer's first line is above the view), Copy and Ask again (their glyphs on the
@@ -171,24 +205,29 @@ public struct QCAnswer: View, Equatable {
     let blocks: [QuickChatBlock]?
     /// This is one block of an answer, `blocks`' only one, and its place there; nil: a whole answer.
     let place: Int?
+    /// `blocks` are some of an answer's, one row of the chat (QCTurnPiece), the first of them at this place in it; nil: all of them.
+    let from: Int?
     /// Find in chat: the matches in this answer, painted into its texts (equal marks: nothing is drawn again).
     let marks: QCFindMarks
     let source: QCAnswerSource
 
-    public init(text: String, blocks: [QuickChatBlock]? = nil, place: Int? = nil, marks: QCFindMarks = QCFindMarks(), source: QCAnswerSource) {
-        self.text = text; self.blocks = blocks; self.place = place; self.marks = marks; self.source = source
+    /// Between two blocks.
+    static let spacing: CGFloat = 10
+
+    public init(text: String, blocks: [QuickChatBlock]? = nil, place: Int? = nil, from: Int? = nil, marks: QCFindMarks = QCFindMarks(), source: QCAnswerSource) {
+        self.text = text; self.blocks = blocks; self.place = place; self.from = from; self.marks = marks; self.source = source
     }
 
     public static func == (a: QCAnswer, b: QCAnswer) -> Bool {
-        a.place == b.place && a.marks == b.marks && (a.place == nil ? a.text == b.text : a.blocks == b.blocks)
+        a.place == b.place && a.from == b.from && a.marks == b.marks && (a.place == nil && a.from == nil ? a.text == b.text : a.blocks == b.blocks)
     }
 
     public var body: some View {
         if let place, let b = blocks?.first { block(b, place) }
         else {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Self.spacing) {
                 ForEach(Array((blocks ?? source.blocks(text)).enumerated()), id: \.offset) { i, b in
-                    QCAnswer(text: "", blocks: [b], place: i, marks: marks, source: source).equatable()
+                    QCAnswer(text: "", blocks: [b], place: (from ?? 0) + i, marks: marks, source: source).equatable()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,16 +270,9 @@ public struct QCAnswer: View, Equatable {
         }
     }
 
-    /// The system font at 14 on 21 pt lines: one family across the window. `block` and `sub` name the text for Find.
+    /// `block` and `sub` name the text for Find.
     private func prose(_ s: String, _ block: Int, _ sub: Int = 0) -> some View {
-        let a = marks.highlighted(Self.styled(source.inline(s)), block, sub)
-        return Text(a)
-            .font(.system(size: 14))
-            .foregroundColor(QCColor.text)
-            .lineSpacing(4)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .qcFindAnchor(marks.reveal(block, sub), length: marks.length(a, block, sub))
+        QCProse(text: s, block: block, sub: sub, marks: marks, inline: source.inline).equatable()
     }
 
     /// Inline Markdown as it is read, with `code` in the mono font and a warm colour.
@@ -251,6 +283,29 @@ public struct QCAnswer: View, Equatable {
             a[run.range].foregroundColor = QCColor.inlineCode
         }
         return a
+    }
+}
+
+/// A paragraph, or an item of a list: the system font at 14 on 21 pt lines, one family across the window. Equal while its words and marks
+/// are (`inline`, how the app reads them, is always the same reading), so of a list that grows only the item that does is read again.
+private struct QCProse: View, Equatable {
+    let text: String
+    let block: Int
+    let sub: Int
+    let marks: QCFindMarks
+    let inline: (String) -> AttributedString
+
+    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.block == b.block && a.sub == b.sub && a.marks == b.marks }
+
+    var body: some View {
+        let a = marks.highlighted(QCAnswer.styled(inline(text)), block, sub)
+        return Text(a)
+            .font(.system(size: 14))
+            .foregroundColor(QCColor.text)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .qcFindAnchor(marks.reveal(block, sub), length: marks.length(a, block, sub))
     }
 }
 
@@ -304,7 +359,12 @@ struct QCCodeBlock: View {
                 if rendering {        // a picture can't draw a scroll view
                     codeText.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
                 } else {
-                    ScrollView(.horizontal, showsIndicators: false) { codeText }
+                    // (lines that fit need no scroll view of their own, and most do)
+                    ViewThatFits(in: .horizontal) {
+                        codeText
+                        ScrollView(.horizontal, showsIndicators: false) { codeText }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -317,16 +377,59 @@ struct QCCodeBlock: View {
 
     private var copy: () -> Void { { [act = source.act, code] in act(.copy(code)) } }
 
-    private var codeText: some View {
-        let a = marks.highlighted(AttributedString(code), block, 0)
-        return Text(a)
-            .font(.system(size: 12.5, design: .monospaced))
-            .lineSpacing(3)
+    /// Code this long, in bytes, stays in pieces once it is done too: as one text it takes tens of milliseconds to lay out.
+    static let long = 16 * 1024
+
+    @ViewBuilder private var codeText: some View {
+        Group {
+            // still coming, or long: in pieces of some lines each, so that only the last is laid out again as it grows. A block that is
+            // done is one text again, selected from its first line to its last. (With a match of Find in it, one text too: the marks
+            // are places in the whole.)
+            if !rendering, !closed || code.utf8.count > Self.long, marks.ranges(block, 0).isEmpty {
+                let pieces = QCCodePiece.cut(code)
+                VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) {
+                    ForEach(pieces.indices, id: \.self) { QCCodePiece(text: pieces[$0]).equatable() }
+                }
+            } else {
+                let a = marks.highlighted(AttributedString(code), block, 0)
+                QCCodePiece.styled(Text(a))
+                    .qcFindAnchor(marks.reveal(block, 0), length: marks.length(a, block, 0))
+            }
+        }
+        .padding(EdgeInsets(top: 8, leading: 12, bottom: 10, trailing: 12))
+    }
+}
+
+/// Some lines of a code block that is long, or still coming.
+struct QCCodePiece: View, Equatable {
+    let text: String
+
+    static let lineSpacing: CGFloat = 3
+    /// Lines in a piece.
+    static let lines = 40
+
+    var body: some View { Self.styled(Text(text)) }
+
+    static func styled(_ text: Text) -> some View {
+        text.font(.system(size: 12.5, design: .monospaced))
+            .lineSpacing(lineSpacing)
             .foregroundColor(QCColor.codeText)
             .textSelection(.enabled)
             .fixedSize()
-            .qcFindAnchor(marks.reveal(block, 0), length: marks.length(a, block, 0))
-            .padding(EdgeInsets(top: 8, leading: 12, bottom: 10, trailing: 12))
+    }
+
+    /// The code cut after every `lines` lines (the line break between two pieces belongs to neither).
+    static func cut(_ code: String) -> [String] {
+        var out: [String] = [], n = 0
+        let u = code.utf8
+        var from = u.startIndex, at = from
+        while let end = u[at...].firstIndex(of: 0x0A) {
+            n += 1
+            at = u.index(after: end)
+            if n % lines == 0 { out.append(String(code[from..<end])); from = at }
+        }
+        out.append(String(code[from...]))
+        return out
     }
 }
 

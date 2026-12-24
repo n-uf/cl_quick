@@ -160,24 +160,10 @@ struct QCWindow: View {
                     .overlay(alignment: .top) { fade }
                     .overlay { floating }
             } else {
-                // the chat is at least as tall as the scroll view, so the empty space below a short one drags too. It is
-                // an NSScrollView underneath; QCChatScroll watches it (the probe finds it), so following the end stops when
-                // the user scrolls up, and the buttons scroll it.
-                GeometryReader { geo in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            turns
-                            Color.clear.frame(height: 1)
-                        }
-                        .padding(chatPadding(scroll))
-                        .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
-                        .environment(\.qcChatScroll, scroll)          // a page that changes height tells it first
-                        .background(QCScrollProbe(scroll: scroll))
-                        .qcDraggable()
-                    }
-                    .onChange(of: chat.scrollTick) { _ in scroll.contentChanged() }
-                    .onChange(of: chat.followTick) { _ in scroll.jumpToLatest() }
-                }
+                // the same turns as rows of a table that holds only what is in view (Transcript.swift); QCChatScroll watches its scroll
+                // view, so following the end stops when the user scrolls up, and the buttons scroll it. The empty space below a
+                // short chat drags too
+                QCTranscript(chat: chat, parts: parts, flash: scroll.flash, flashAnswer: scroll.flashAnswer, above: scroll.answersAbove)
                 .overlay(alignment: .top) { fade }
                 .overlay { floating }
                 // ⌘F: the find bar lies over the top of the answers (the window keeps its size)
@@ -223,8 +209,8 @@ struct QCWindow: View {
     /// The window's fill: opaque (alpha 1), so nothing of the windows behind ever shows through.
     static let fill = QCColor.window
 
-    /// The answers' text column: it starts and ends inside the gutters the edge handles stand in (QCEdgeLayout), clear of
-    /// them, of macOS's resize band and of the scroller.
+    /// The answers' text column in a picture: it starts and ends inside the gutters the edge handles stand in (QCEdgeLayout), clear of
+    /// them, of macOS's resize band and of the scroller. (In the window: QCTranscriptView.lookNow.)
     func chatPadding(_ s: QCChatScroll) -> EdgeInsets {
         EdgeInsets(top: 4, leading: QCEdgeLayout.leftGutter, bottom: 12, trailing: QCEdgeLayout.rightGutter(s.scrollerStyle, inset: s.scrollerInset))
     }
@@ -238,23 +224,20 @@ struct QCWindow: View {
     /// The edge handles over the answers' bottom corners, above the field box (ChatScroll.swift).
     private var floating: some View { QCEdgeHandles(scroll: scroll, chat: chat, act: parts.act) }
 
+    /// The chat's text in a picture, in one piece. (In the window the same views are the transcript's rows, which say why each is there:
+    /// QCTranscriptView.rowsNow, QCRowView.)
     @ViewBuilder private var turns: some View {
         if let note = chat.accountNote { QCNote(words: note, privacy: parts.privacy).padding(.top, 14) }
         ForEach(Array(chat.turns.enumerated()), id: \.element.id) { i, t in
             QCTurnView(turn: t, first: i == 0 && chat.accountNote == nil, last: i == chat.turns.count - 1, copied: chat.copied == t.id, parts: parts,
-                       scroll: rendering ? nil : scroll, flashing: scroll.flash == t.id, answerFlashing: scroll.flashAnswer == t.id,
-                       above: scroll.answersAbove.contains(t.id))
+                       flashing: scroll.flash == t.id, answerFlashing: scroll.flashAnswer == t.id, above: scroll.answersAbove.contains(t.id))
         }
-        // messages sent while an answer runs (or a limit holds the account): in the chat at once, tagged Queued (ChatQueue.swift)
         ForEach(chat.queued) { m in
             QCQueuedView(message: m, first: chat.turns.isEmpty && m.id == chat.queued.first?.id && chat.accountNote == nil, act: parts.act)
         }
-        // the chat ended (idle, a crash, Stop that didn't stop): said once, under the turns that are left to read
         if let e = chat.ended { QCEndNote(text: e).padding(.top, 12) }
         switch chat.notice {
-        // a switch of account under way (or gone wrong) is said under the chat, in place of the full limit's own notice
         case .switching(let s): QCSwitchView(notice: s, privacy: parts.privacy).padding(.top, 12)
-        // a limit filled since the last answer: said once, under the chat, with where to ask instead
         case .problem(let p): QCProblemView(problem: p, privacy: parts.privacy).padding(.top, 12)
         case nil: EmptyView()
         }

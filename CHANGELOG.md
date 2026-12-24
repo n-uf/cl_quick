@@ -4,6 +4,8 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A long chat streams as quickly as a new one.** The chat draws only the messages in view, and only the end of the answer as it grows. The
+  longer the chat was, the longer each new word used to take.
 - **The panel opens where you last put it, on each display.** cl_quick remembers its place and size for every display and resolution, also
   after a restart. Unplug a display and the panel moves to its place on the one that is left; plug it in again and it goes back.
 - **A request that changed while you pressed Allow or Deny always says so.** Now and then it said the request had already closed.

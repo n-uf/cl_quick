@@ -68,6 +68,12 @@ All UI is built "the UI library way": first as an internal module inside this re
   reading of a whole text: a new kind of block goes there, and into `Checks/markdown/reference.swift`, which says what the blocks are.
   Pieces reach a turn by `QuickChatTurn.append(answer:)`; setting `answer` reads it anew. Drawings come 45 times a second at most
   (`StreamPace`), less often in a chat that takes long to draw. `Checks/markdown.sh` proves the reading and prints what an update costs.
+- The chat's text is a table of rows (`Modules/quick_ui/Transcript.swift`, one `NSHostingView` a row; what a row shows is
+  `TranscriptRows.swift`): only the rows in view are in the window, and only a row that changed is drawn and measured again. What a row shows
+  and what makes it another (`QCRowContent.change`) go together: a new field of `QCTurnValue` that is drawn must be compared there too, as
+  `.shape` when it can change the height. Where things are comes from the rows (`QCTranscriptView.places`), never from views in them.
+- More words of the last answer don't go through the window's root: `QuickChatModel.turns` tells `feed` (`QCTextFeed`) and the transcript reads
+  the last turn; every other change is `objectWillChange` as ever. A picture (`qcRendering`) draws the same turns in one piece.
 
 ## Building and checking
 

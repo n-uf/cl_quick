@@ -70,7 +70,7 @@ extension QuickChatModel {
 
     var parts: QCChatParts {
         let act = actions
-        return QCChatParts(act: act, answers: .app(act), scroll: scroll, targets: .shared, card: .shared, keys: .shared, lightbox: .shared,
+        return QCChatParts(act: act, answers: .app(act), scroll: scroll, feed: feed, targets: .shared, card: .shared, keys: .shared, lightbox: .shared,
                            board: QCPictureBoard(types: QCImages.dataTypes, isDrag: { QCImages.isImageDrag($0) }, fieldKeeps: { QCImages.fieldKeepsDrop($0) },
                                                  pastes: { QCImages.found(in: $0, forPaste: true) != nil }),
                            privacy: .shared)
@@ -224,6 +224,9 @@ extension QuickChatModel {
         v.holding = holding; v.busy = busy
         return v
     }
+
+    /// The last turn, and the scroll tick that came with its words (QCTextFeed).
+    var lastTurnShown: (turn: QCTurnValue, tick: Int)? { turns.last.map { (turnValue($0, last: true), scrollTick) } }
 
     private func turnValue(_ t: QuickChatTurn, last: Bool) -> QCTurnValue {
         var v = QCTurnValue(id: t.id)

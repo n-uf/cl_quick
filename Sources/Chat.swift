@@ -225,6 +225,13 @@ struct QuickChatTurn: Identifiable, Equatable {
     var keyNote: QuickChatKeyNote? = nil
 
     var busy: Bool { phase == .waiting || phase == .streaming }
+
+    /// It is `old` with more of its answer, or of what was thought, and nothing else changed.
+    func onlySaysMore(than old: QuickChatTurn) -> Bool {
+        var o = old
+        o.answer = answer; o.thinking = thinking
+        return o == self
+    }
 }
 
 /// A message the user sent that is not asked yet: it waits for the answer before it, for its pictures to be read, or for
@@ -309,7 +316,17 @@ enum QuickChatSwitchNotice: Equatable {
 
 /// The chat's state, drawn by quick_ui's QuickChatRoot and driven by its keys (ChatWiring.swift). Main thread only.
 final class QuickChatModel: ObservableObject {
-    @Published var turns: [QuickChatTurn] = [] {
+    /// The chat's messages and answers. A change is told to the whole window, as any @Published one is, but for more words of the last answer
+    /// (or of what is thought before it): those go to the chat's text alone (`feed`), so an answer that streams in redraws nothing around it.
+    var turns: [QuickChatTurn] = [] {
+        willSet {
+            if let old = turns.last, let now = newValue.last, turns.count == newValue.count, now.onlySaysMore(than: old), turns.dropLast() == newValue.dropLast() {
+                feed.grew()
+            } else {
+                objectWillChange.send()
+                turnsWillChange.send(newValue)
+            }
+        }
         // a setting change that came while an answer was running applies as soon as the answer has ended; none of the old
         // turns left (a new chat, an ended one left, a send or Ask again after it ended): their pages' heights, still
         // pictures and scroll positions go now (InlinePage.swift)
@@ -324,6 +341,10 @@ final class QuickChatModel: ObservableObject {
             quick.turnsChanged()
         }
     }
+    /// The turns as they are about to be, whenever more than the last answer's words change.
+    let turnsWillChange = PassthroughSubject<[QuickChatTurn], Never>()
+    /// The last turn as it is, for the chat's text while an answer streams in (ChatWiring).
+    lazy var feed = QCTextFeed { [weak self] in self?.lastTurnShown }
     @Published var field = "" {
         // the first keystroke after a chat ended: the dead chat goes (its turns, notices and the ended line), the bar is
         // what's typed in
@@ -392,7 +413,8 @@ final class QuickChatModel: ObservableObject {
     /// list closing or the panel changing screen clears it); nil: the list is as tall as it is made to be.
     @Published var waitingListCap: CGFloat?
     /// The chat's text changed: the window keeps the end in view when it is following (ChatScroll.swift).
-    @Published var scrollTick = 0
+    /// Told to the chat's text alone, like the words it comes with.
+    var scrollTick = 0 { willSet { feed.grew() } }
     /// A message was sent (or asked again, or the chat was cleared): the window jumps to the end and follows.
     @Published var followTick = 0
     /// How the chat window scrolls: whether it follows, and the buttons that scroll it.
@@ -2952,7 +2974,7 @@ final class QuickChat {
         // the first message turns the bar into the chat, ⌘N back
         // (this runs just BEFORE the change: the top edge is noted then, as the content's new least height may already have
         // moved the frame by the time fit() runs)
-        modeWatch = model.$turns.map { !$0.isEmpty }.removeDuplicates().dropFirst()
+        modeWatch = model.turnsWillChange.prepend(model.turns).map { !$0.isEmpty }.removeDuplicates().dropFirst()
             .sink { [weak self] _ in
                 if let p = self?.panel, p.isIdle { self?.topAnchor = p.frame.maxY }
                 DispatchQueue.main.async { self?.fit() }
