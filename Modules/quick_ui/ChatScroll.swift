@@ -1,8 +1,8 @@
 // The UI module (Modules/quick_ui): how the chat window scrolls, in one place.
 //
-// The chat is a SwiftUI ScrollView, which on the Mac is an NSScrollView; this finds that view (QCScrollProbe) and watches
-// it, so the scroll position is known whoever moves it: the wheel, the trackpad, the scroller, the keys, a drag selecting
-// text, or this code. The rules:
+// The chat's text is a table of rows in an NSScrollView (Transcript.swift), which hands itself to this; it is watched, so the
+// scroll position is known whoever moves it: the wheel, the trackpad, the scroller, the keys, a drag selecting text, or this
+// code. The rules:
 //   - FOLLOWING: while the view is at the bottom (within a few points) when text arrives, it goes on following the end.
 //     The only thing that changes it is the view's own position, as the user moves it: scrolling up (by any means) stops
 //     following; coming back to the bottom (by hand, or a click on the right pill) resumes it. New text while not
@@ -28,8 +28,8 @@
 //   - ▲ never lands within the bottom slack (that would be the bottom, and follow): such a target is skipped.
 //
 // Positions are measured as an OFFSET from the document's top (0 = the top, `maxOffset` = the bottom), so the code reads
-// the same whichever way the document is flipped. Anchors (QCAnchor) are empty views behind a message, which say where it
-// is; they are looked at when the view moves or the document changes, never drawn.
+// the same whichever way the document is flipped. Where a message, an answer and its footer are, the transcript says from its
+// rows (`places`), those out of view as well as those in it; it is asked when the view moves or the document changes.
 
 import AppKit
 import SwiftUI
@@ -114,22 +114,24 @@ public final class QCChatScroll: ObservableObject {
     private var refreshPending = false
     private var observers: [NSObjectProtocol] = []
 
-    private struct Weak { weak var view: NSView? }
-    private var questions: [UUID: Weak] = [:]
-    private var answers: [UUID: Weak] = [:]
-    /// Behind each finished answer's footer row (the answer's id): where the footer ends.
-    private var footers: [UUID: Weak] = [:]
+    /// The chat's rows, which know where everything is.
+    private(set) weak var transcript: QCTranscriptView?
+    /// Where each turn's parts are, in the chat's order.
+    private var places: [QCTurnPlace] { transcript?.places ?? [] }
+    private func place(of id: UUID) -> QCTurnPlace? { places.first { $0.id == id } }
 
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
-    // MARK: Finding the scroll view
+    // MARK: The scroll view
 
-    /// Called by the probe once the chat's NSScrollView is in a window.
-    func attach(_ view: NSScrollView) {
+    /// The chat's own scroll view, once it is in a window: a new chat's, too, which starts at its end.
+    func attach(_ view: NSScrollView, transcript: QCTranscriptView) {
         guard scrollView !== view, let doc = view.documentView else { return }
         let clip = view.contentView
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        self.transcript = transcript
+        following = true
         scrollView = view; self.clip = clip; self.doc = doc
         view.verticalScroller?.controlSize = QCEdgeLayout.scrollerSize     // the thin scroller (QCEdgeLayout.scroller counts it)
         view.tile()                                                         // its track and the clip view at the new width
@@ -144,8 +146,8 @@ public final class QCChatScroll: ObservableObject {
             nc.addObserver(forName: NSView.frameDidChangeNotification, object: doc, queue: .main) { [weak self] _ in self?.documentResized() },
         ]
         lastOffset = offset(); lastHeight = doc.bounds.height; lastClipHeight = clip.bounds.height; clipSawHeight = doc.bounds.height
-        if following { stick() }
-        refresh()
+        stick()
+        scheduleRefresh()          // (what the views read is never changed while they are being drawn)
     }
 
     // MARK: Where the view is
@@ -249,18 +251,39 @@ public final class QCChatScroll: ObservableObject {
         }
     }
 
-    /// The chat's text changed (QuickChatModel.scrollTick: text arrived at the end of the chat): keeps the end in view when
-    /// following, once the layout has run; when not following, notes text that arrived below the visible end (the "new"
-    /// mark): the text grew since before the change, and the view is not at the bottom. A rewrap or growth above the view, with
-    /// no change at the end, never ticks, so it never sets the mark. An answer's own words don't need this (`textArrived`).
-    func contentChanged() {
-        let before = lastHeight
+    /// The chat's text changed (QuickChatModel.scrollTick: text arrived at the end of the chat), and its rows are laid out (`grew`: the
+    /// text is taller for it): keeps the end in view when following; when not following, notes text that arrived below the
+    /// visible end (the "new" mark). A rewrap or growth above the view, with no change at the end, never ticks, so it never sets
+    /// the mark. An answer's own words don't need this (`textArrived`).
+    func contentChanged(grew: Bool) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let g = self.geometry else { return }
+            guard let self, self.geometry != nil else { return }
             if self.following { self.stick() }
-            else if g.doc.bounds.height > before, !self.isAtBottom, !self.newBelow { self.newBelow = true }
+            else if grew, !self.isAtBottom, !self.newBelow { self.newBelow = true }
             self.refresh()
         }
+    }
+
+    /// A message was sent, or asked again (QuickChatModel.followTick): the bottom, and following again, as the rows change.
+    func follow() {
+        following = true
+        stick()
+        scheduleRefresh()
+    }
+
+    /// The text is laid out at another width: what was in view is at this offset now (following, the end stays in view as always).
+    func hold(at o: CGFloat) {
+        if following { stick() } else { place(o) }
+        scheduleRefresh()
+    }
+
+    /// A row that is out of the window is wanted in view (find): the view goes there, its top about a third of the way down, and stops
+    /// following. (`reveal` then goes to the line itself.)
+    func bring(_ s: QCSpan) {
+        guard let g = geometry else { return }
+        place(s.top - g.clip.bounds.height * 0.3)
+        following = isAtBottom
+        scheduleRefresh()
     }
 
     /// Words were added to the answer: not following and not at the bottom, the "new" mark shows. The words are the sign,
@@ -284,10 +307,8 @@ public final class QCChatScroll: ObservableObject {
         // a style change ("Show scroll bars") may bring a new scroller: keep it thin
         if let v = sv.verticalScroller, v.controlSize != QCEdgeLayout.scrollerSize { v.controlSize = QCEdgeLayout.scrollerSize; sv.tile() }
         let style = sv.scrollerStyle
-        // what the scroller has already taken out of the width the text is laid out in: SwiftUI lays the text out at the
-        // scroll view's width less a legacy scroller of its own idea of the size (a regular one), which may be wider than the
-        // thin one the clip view gives up, so the text's own width (the document's) is what counts, not the clip view's
-        let inset = style == .legacy ? max(0, (sv.frame.width - min(g.clip.frame.width, g.doc.frame.width)).rounded()) : 0
+        // what the scroller has already taken out of the width the text is laid out in
+        let inset = style == .legacy ? max(0, (sv.frame.width - g.clip.frame.width).rounded()) : 0
         if scrollerStyle != style || scrollerInset != inset {
             scrollerStyle = style; scrollerInset = inset
         }
@@ -304,10 +325,7 @@ public final class QCChatScroll: ObservableObject {
         let shown = promptsInView()
         if promptsShown != shown { promptsShown = shown }
         let o = offset()
-        let above = Set(answers.compactMap { id, w -> UUID? in
-            guard let v = attached(w.view), top(of: v) < o - 0.5 else { return nil }
-            return id
-        })
+        let above = Set(places.lazy.filter { p in p.answer.map { $0.top < o - 0.5 } ?? false }.map(\.id))
         if answersAbove != above { answersAbove = above }
         let belongs = pairedAnswer()
         if pair != belongs { pair = belongs }
@@ -320,41 +338,16 @@ public final class QCChatScroll: ObservableObject {
     func pairedAnswer() -> UUID? {
         guard let g = geometry else { return nil }
         let bottom = offset() + g.clip.bounds.height
-        for (id, w) in answers {
-            guard let v = attached(w.view) else { continue }
-            let t = top(of: v)
-            let end = attached(footers[id]?.view).map { top(of: $0) + $0.frame.height } ?? t + v.frame.height
-            // (its first line is really in view, not just peeking in at the edge)
-            if t < bottom - Self.peek, end > bottom + 0.5 { return id }
-        }
-        return nil
+        // (its first line is really in view, not just peeking in at the edge)
+        return places.first { p in p.answer.map { $0.top < bottom - Self.peek } ?? false && p.end.map { $0 > bottom + 0.5 } ?? false }?.id
     }
 
-    // MARK: Anchors
-
-    enum AnchorKind { case question, answer, footer }
-
-    func register(_ kind: AnchorKind, _ id: UUID, _ view: NSView) {
-        switch kind {
-        case .question: questions[id] = Weak(view: view)
-        case .answer: answers[id] = Weak(view: view)
-        case .footer: footers[id] = Weak(view: view)
-        }
-        scheduleRefresh()
-    }
-
-    func unregister(_ kind: AnchorKind, _ id: UUID, _ view: NSView) {
-        switch kind {
-        case .question: if questions[id]?.view === view { questions[id] = nil }
-        case .answer: if answers[id]?.view === view { answers[id] = nil }
-        case .footer: if footers[id]?.view === view { footers[id] = nil }
-        }
-        scheduleRefresh()
-    }
+    // MARK: Where things are
 
     /// Where an answer's footer row ends, as an offset from the document's top (a check reads it); nil while it has none.
-    func bottom(ofFooter id: UUID) -> CGFloat? { attached(footers[id]?.view).map { top(of: $0) + $0.frame.height } }
+    func bottom(ofFooter id: UUID) -> CGFloat? { place(of: id)?.footer?.end }
 
+    /// A view in a row that is in the window (the text of find's match, a page).
     private func attached(_ v: NSView?) -> NSView? {
         guard let v, let doc, v.window != nil, v.isDescendant(of: doc) else { return nil }
         return v
@@ -368,18 +361,16 @@ public final class QCChatScroll: ObservableObject {
     }
 
     /// The top of a message of the user's, as an offset from the document's top (a check reads it).
-    func top(ofQuestion id: UUID) -> CGFloat? { attached(questions[id]?.view).map(top(of:)) }
-    /// The text column as drawn: the horizontal extent, in window coordinates, of an answer's anchor (it spans the column). A
-    /// check measures the handle strips against it.
+    func top(ofQuestion id: UUID) -> CGFloat? { place(of: id)?.question?.top }
+    /// The text column: its horizontal extent, in window coordinates. A check measures the handle strips against it.
     func textColumn() -> ClosedRange<CGFloat>? {
-        answers.values.compactMap { attached($0.view) }.first.map { v in
-            let r = v.convert(v.bounds, to: nil)
-            return r.minX...r.maxX
-        }
+        guard let doc, doc.window != nil, let c = transcript?.column else { return nil }
+        let r = doc.convert(NSRect(x: c.lowerBound, y: 0, width: c.upperBound - c.lowerBound, height: 1), to: nil)
+        return r.minX...r.maxX
     }
 
     /// The top of an answer's first line, the same way.
-    func top(ofAnswer id: UUID) -> CGFloat? { attached(answers[id]?.view).map(top(of:)) }
+    func top(ofAnswer id: UUID) -> CGFloat? { place(of: id)?.answer?.top }
 
     /// Whether a frame (window coordinates) lies in an answer: its centre is in the answer's column. A message of the user's, the
     /// thinking text and the notes are outside every answer.
@@ -387,12 +378,10 @@ public final class QCChatScroll: ObservableObject {
         // (the part of the text that the answers' area shows: a text scrolled away, under the header or the field, is no answer here)
         guard let vis = visibleRectInWindow() else { return false }
         let shown = r.intersection(vis)
-        guard !shown.isNull else { return false }
-        let c = CGPoint(x: shown.midX, y: shown.midY)
-        return answers.values.contains { w in
-            guard let v = attached(w.view) else { return false }
-            return v.convert(v.bounds, to: nil).contains(c)
-        }
+        guard !shown.isNull, let doc, let column = transcript?.column else { return false }
+        let c = doc.convert(CGPoint(x: shown.midX, y: shown.midY), from: nil)
+        let y = flipped ? c.y - doc.bounds.minY : doc.bounds.maxY - c.y
+        return column.contains(c.x) && places.contains { p in p.answer.map { $0.top <= y && y <= $0.end } ?? false }
     }
 
     /// The part of the window the answers are seen through (window coordinates), while the chat's scroll view is in one.
@@ -417,11 +406,7 @@ public final class QCChatScroll: ObservableObject {
 
     /// Where each message would put the view (near its top, cut to what can be scrolled to), in the order they stand.
     private func promptOffsets() -> [(id: UUID, top: CGFloat, offset: CGFloat)] {
-        questions.compactMap { id, w in
-            guard let v = attached(w.view) else { return nil }
-            let t = top(of: v)
-            return (id, t, clamped(t - Self.inset))
-        }.sorted { $0.top < $1.top }
+        places.compactMap { p in p.question.map { (p.id, $0.top, clamped($0.top - Self.inset)) } }
     }
 
     /// The nearest message above where the view is, by where it would put the view: nil when going to it would not move
@@ -456,23 +441,18 @@ public final class QCChatScroll: ObservableObject {
     func promptsInView() -> [UUID] {
         guard let g = geometry else { return [] }
         let o = offset() + topCover(), bottom = offset() + g.clip.bounds.height
-        return questions.compactMap { id, w -> (UUID, CGFloat)? in
-            guard let v = attached(w.view) else { return nil }
-            let t = top(of: v), h = v.frame.height
-            let shown = min(t + h, bottom) - max(t, o)
-            return shown >= min(h, Self.peek) && shown > 0 ? (id, t) : nil
-        }.sorted { $0.1 < $1.1 }.map(\.0)
+        return places.filter { p in
+            guard let q = p.question else { return false }
+            let shown = min(q.end, bottom) - max(q.top, o)
+            return shown >= min(q.height, Self.peek) && shown > 0
+        }.map(\.id)
     }
 
     // MARK: Answers
 
     /// Where each answer would put the view (its first line near the view's top, cut to what can be scrolled to), in order.
     private func answerOffsets() -> [(id: UUID, top: CGFloat, offset: CGFloat)] {
-        answers.compactMap { id, w in
-            guard let v = attached(w.view) else { return nil }
-            let t = top(of: v)
-            return (id, t, clamped(t - Self.inset))
-        }.sorted { $0.top < $1.top }
+        places.compactMap { p in p.answer.map { (p.id, $0.top, clamped($0.top - Self.inset)) } }
     }
 
     /// The nearest answer start above where the view is: the start of the answer in view when it is above the view's top
@@ -503,19 +483,15 @@ public final class QCChatScroll: ObservableObject {
 
     /// An answer's "go to the start": its first line near the view's top. Stops following, like any scroll up.
     func goToStart(ofAnswer id: UUID) {
-        guard let v = attached(answers[id]?.view) else { return }
-        go(to: top(of: v) - Self.inset, follow: false)
+        guard let t = top(ofAnswer: id) else { return }
+        go(to: t - Self.inset, follow: false)
     }
 
     /// The left pill: the end of an answer (its footer row with it, else its last line) near the view's bottom. When nothing
     /// follows it in the chat, that is the chat's end: the bottom, and the view follows again, as at the bottom.
     func goToEnd(ofAnswer id: UUID) {
-        guard let g = geometry, let v = attached(answers[id]?.view) else { return }
-        let t = top(of: v)
-        let end = attached(footers[id]?.view).map { top(of: $0) + $0.frame.height } ?? t + v.frame.height
-        func below(_ m: [UUID: Weak]) -> Bool { m.values.contains { w in attached(w.view).map { top(of: $0) > t + 0.5 } == true } }
-        let lastOne = !below(answers) && !below(questions)
-        if lastOne { go(to: maxOffset(), follow: true) } else { go(to: end - g.clip.bounds.height + Self.inset, follow: false) }
+        guard let g = geometry, let end = place(of: id)?.end else { return }
+        if places.last?.id == id { go(to: maxOffset(), follow: true) } else { go(to: end - g.clip.bounds.height + Self.inset, follow: false) }
     }
 
     /// The answer ⇧⌘J and ⇧⌘C act on: at the bottom the last answer; otherwise the floating pair's answer when there is one,
@@ -523,12 +499,7 @@ public final class QCChatScroll: ObservableObject {
     /// only just peeked into the view's bottom edge.
     public func answerAtBottomEdge() -> UUID? {
         guard let g = geometry else { return nil }
-        let placed = answers.compactMap { id, w -> (id: UUID, top: CGFloat, end: CGFloat)? in
-            guard let v = attached(w.view) else { return nil }
-            let t = top(of: v)
-            let end = attached(footers[id]?.view).map { top(of: $0) + $0.frame.height } ?? t + v.frame.height
-            return (id, t, end)
-        }.sorted { $0.top < $1.top }
+        let placed = places.compactMap { p in p.answer.map { (id: p.id, top: $0.top, end: p.end ?? $0.end) } }
         if isAtBottom { return placed.last?.id }
         if let p = pairedAnswer() { return p }
         let mid = offset() + g.clip.bounds.height / 2
@@ -613,68 +584,6 @@ public final class QCChatScroll: ObservableObject {
         self.answersAbove = answersAbove; self.pair = pair
     }
 }
-
-// MARK: - The views that tell where things are
-
-/// Sits in the chat's scroll content and hands its NSScrollView to the controller.
-struct QCScrollProbe: NSViewRepresentable {
-    let scroll: QCChatScroll
-
-    func makeNSView(context: Context) -> NSView { Probe(scroll) }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    final class Probe: NSView {
-        let scroll: QCChatScroll
-        init(_ s: QCChatScroll) { scroll = s; super.init(frame: .zero) }
-        required init?(coder: NSCoder) { fatalError() }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in
-                if let self, let sv = self.enclosingScrollView { self.scroll.attach(sv) }
-            }
-        }
-    }
-}
-
-/// Behind a message of the user's: tells the controller where it is. Draws nothing, takes no press.
-struct QCAnchor: NSViewRepresentable {
-    let scroll: QCChatScroll
-    let kind: QCChatScroll.AnchorKind
-    let id: UUID
-
-    func makeNSView(context: Context) -> NSView {
-        let v = Anchor()
-        v.setUp(scroll, kind, id)
-        return v
-    }
-
-    func updateNSView(_ view: NSView, context: Context) { (view as? Anchor)?.setUp(scroll, kind, id) }
-
-    static func dismantleNSView(_ view: NSView, coordinator: ()) { (view as? Anchor)?.release() }
-
-    final class Anchor: NSView {
-        private var scroll: QCChatScroll?
-        private var kind = QCChatScroll.AnchorKind.question
-        private var id = UUID()
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        func setUp(_ s: QCChatScroll, _ k: QCChatScroll.AnchorKind, _ i: UUID) {
-            if scroll === s, kind == k, id == i { return }
-            release()
-            scroll = s; kind = k; id = i
-            s.register(k, i, self)
-        }
-
-        func release() {
-            scroll?.unregister(kind, id, self)
-            scroll = nil
-        }
-    }
-}
-
 
 /// The navigation buttons' tooltips: the words, then the key.
 enum QCNavHelp {

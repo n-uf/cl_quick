@@ -257,6 +257,16 @@ public struct QCChatActions {
     @discardableResult func callAsFunction(_ act: QCChatAct) -> Bool { run(act) }
 }
 
+/// The words of the answer on its way, straight to the chat's text: `grew` says that there are more, and the text reads the last turn as it
+/// is when it is laid out next. Nothing around the text is read or drawn for them, as it is for any other change (the window's QCLive).
+public final class QCTextFeed {
+    /// The last turn now, and the scroll tick that came with its words.
+    let last: () -> (turn: QCTurnValue, tick: Int)?
+    weak var transcript: QCTranscriptView?
+    public init(last: @escaping () -> (turn: QCTurnValue, tick: Int)?) { self.last = last }
+    public func grew() { transcript?.wordsCame() }
+}
+
 /// What the app says of a pasteboard: which pictures it takes from one.
 public struct QCPictureBoard {
     let types: [NSPasteboard.PasteboardType]
@@ -276,6 +286,7 @@ public struct QCChatParts {
     let act: QCChatActions
     let answers: QCAnswerSource
     let scroll: QCChatScroll
+    let feed: QCTextFeed
     let targets: QCStepTargets
     /// The usage card's window, and the keys list.
     let card: QCFloat
@@ -283,9 +294,9 @@ public struct QCChatParts {
     let lightbox: QCLightboxState
     let board: QCPictureBoard
     let privacy: AddressPrivacy
-    public init(act: QCChatActions, answers: QCAnswerSource, scroll: QCChatScroll, targets: QCStepTargets, card: QCFloat, keys: QCKeys,
+    public init(act: QCChatActions, answers: QCAnswerSource, scroll: QCChatScroll, feed: QCTextFeed, targets: QCStepTargets, card: QCFloat, keys: QCKeys,
                 lightbox: QCLightboxState, board: QCPictureBoard, privacy: AddressPrivacy) {
-        self.act = act; self.answers = answers; self.scroll = scroll; self.targets = targets; self.card = card; self.keys = keys
+        self.act = act; self.answers = answers; self.scroll = scroll; self.feed = feed; self.targets = targets; self.card = card; self.keys = keys
         self.lightbox = lightbox; self.board = board; self.privacy = privacy
     }
 }

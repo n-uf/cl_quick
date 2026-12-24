@@ -46,7 +46,11 @@ struct QCTableLayout: Layout {
     /// True where nothing scrolls (a picture): the table reports no more than it is given, and what doesn't fit is clipped.
     var contain = false
 
-    struct Cache { var floor: [CGFloat] = [], ideal: [CGFloat] = [] }
+    struct Cache {
+        var floor: [CGFloat] = [], ideal: [CGFloat] = []
+        /// The rows' heights at the widths they were last worked out for: asked for the table's size and again to place it.
+        var rows: (widths: [CGFloat], heights: [CGFloat])?
+    }
 
     func makeCache(subviews: Subviews) -> Cache {
         var c = Cache()
@@ -68,13 +72,16 @@ struct QCTableLayout: Layout {
         return QCTableWidths.fit(floor: cache.floor, ideal: cache.ideal, avail: w)
     }
 
-    private func rowHeights(_ subviews: Subviews, _ widths: [CGFloat]) -> [CGFloat] {
-        stride(from: 0, to: subviews.count, by: columns).map { start in
+    private func rowHeights(_ subviews: Subviews, _ widths: [CGFloat], _ cache: inout Cache) -> [CGFloat] {
+        if let known = cache.rows, known.widths == widths { return known.heights }
+        let heights = stride(from: 0, to: subviews.count, by: columns).map { start in
             (0..<columns).reduce(CGFloat(0)) { h, c in
                 let i = start + c
                 return i < subviews.count ? max(h, subviews[i].sizeThatFits(ProposedViewSize(width: widths[c], height: nil)).height) : h
             }
         }
+        cache.rows = (widths, heights)
+        return heights
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
@@ -82,13 +89,13 @@ struct QCTableLayout: Layout {
         let w = widths(proposal, cache)
         var width = w.reduce(0, +)
         if contain, let given = proposal.width, given.isFinite { width = min(width, given) }
-        return CGSize(width: width, height: rowHeights(subviews, w).reduce(0, +))
+        return CGSize(width: width, height: rowHeights(subviews, w, &cache).reduce(0, +))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard columns > 0, !subviews.isEmpty else { return }
         let w = widths(ProposedViewSize(width: bounds.width, height: nil), cache)
-        let heights = rowHeights(subviews, w)
+        let heights = rowHeights(subviews, w, &cache)
         var y = bounds.minY
         for (row, h) in heights.enumerated() {
             var x = bounds.minX
@@ -152,20 +159,38 @@ struct QCTableView: View, Equatable {
         }
     }
 
-    /// One cell: inline Markdown at 13 pt, aligned as its column says, with the row's separator on its top edge (the
-    /// header sits on the code block's fill instead).
     private func cell(_ s: String, column c: Int, head: Bool, sub: Int) -> some View {
-        let a = align[c]
-        let shown = s.isEmpty ? AttributedString(" ") : marks.highlighted(inline(s), block, sub)
-        return Text(shown)
+        QCTableCell(text: s, align: align[c], head: head, block: block, sub: sub, marks: marks, inline: inline).equatable()
+    }
+}
+
+/// One cell: inline Markdown at 13 pt, aligned as its column says, with the row's separator on its top edge (the header sits on the
+/// code block's fill instead). Equal while it shows the same (`inline` is always the same reading), so of a table that grows only the cell
+/// that does is read again.
+private struct QCTableCell: View, Equatable {
+    let text: String
+    let align: QuickChatAlign
+    let head: Bool
+    let block: Int
+    let sub: Int
+    let marks: QCFindMarks
+    let inline: (String) -> AttributedString
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.text == b.text && a.align == b.align && a.head == b.head && a.block == b.block && a.sub == b.sub && a.marks == b.marks
+    }
+
+    var body: some View {
+        let shown = text.isEmpty ? AttributedString(" ") : marks.highlighted(inline(text), block, sub)
+        Text(shown)
             .font(.system(size: 13, weight: head ? .semibold : .regular))
             .foregroundColor(QCColor.text)
             .lineSpacing(3)
-            .multilineTextAlignment(a == .right ? .trailing : a == .center ? .center : .leading)
+            .multilineTextAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
             .textSelection(.enabled)
             .qcFindAnchor(marks.reveal(block, sub), length: marks.length(shown, block, sub))
             .padding(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a == .right ? .topTrailing : a == .center ? .top : .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align == .right ? .topTrailing : align == .center ? .top : .topLeading)
             .background(head ? QCColor.code : Color.clear)
             .overlay(alignment: .top) { if !head { Rectangle().fill(QCColor.line).frame(height: 1) } }
     }
