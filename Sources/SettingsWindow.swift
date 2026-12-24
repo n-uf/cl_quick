@@ -194,11 +194,15 @@ extension SettingsRoot {
     init(state: SettingsState, store: ProfileStore) {
         let general = GeneralWiring(state: state, store: store, sample: nil)
         let live = QCLive { () -> SettingsValue in
-            var content = SettingsValue.Content.general(general.value)
+            // (only the page on show is worked out: General asks macOS for the login item and Claude Code's list of models, Add a profile
+            // looks for folders; a profile that is gone shows General)
+            let content: SettingsValue.Content
             switch state.page {
-            case .general: break
+            case .general: content = .general(general.value)
             case .add: content = .add(AddValue(found: AddPage(state: state, store: store).found))
-            case .profile(let id): if let p = store.profile(id) { content = .profile(ProfilePage(state: state, store: store, profile: p).value) }
+            case .profile(let id):
+                if let p = store.profile(id) { content = .profile(ProfilePage(state: state, store: store, profile: p).value) }
+                else { content = .general(general.value) }
             }
             return SettingsValue(tiles: store.profiles.map { Self.tile(for: $0, state, store) }, page: state.page, content: content)
         }
@@ -657,6 +661,7 @@ final class GeneralFacts: ObservableObject {
     fileprivate func forget() {
         login = nil; chats = []; own = 0; removing = false
         voice = QCVoiceInputAvailability(); voiceLists = QCVoiceLanguageLists()
+        speech = []
     }
 }
 
@@ -789,9 +794,13 @@ struct GeneralWiring {
         facts.speech = []
         guard on else { return }
         look()
+        // (`state` holds these through its facts: they hold it weakly)
+        let again = { [weak state, store, sample] in
+            if let state { GeneralWiring(state: state, store: store, sample: sample).look() }
+        }
         facts.speech = [
-            DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)).sink { _ in look() },
-            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { _ in look() }]
+            DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)).sink { _ in again() },
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { _ in again() }]
     }
     private func look() { Task { await lookAtVoice() } }
 
