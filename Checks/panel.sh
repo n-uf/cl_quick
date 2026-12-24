@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 . "$here/home.sh"                     # the suite's binary runs in a throwaway home, sample data only
-"$repo/scripts/ui-guard.sh"           # new UI goes in Modules/quick_ui/, not Sources/ (the baseline is scripts/ui-legacy.txt)
+"$repo/scripts/ui-guard.sh"           # all UI is in Modules/quick_ui/ and none in Sources/
 "$repo/scripts/source-lint.sh"        # the waiting keys, the voice code, the sign-in: what the sources may not say
 . "$repo/scripts/modules.sh"          # the shared modules the app imports (ClaudeAuth and below), built first
 . "$here/silence/build.sh"            # the alert-sound silencer every check binary links (Checks/silence/silence.c)
