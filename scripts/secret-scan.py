@@ -14,8 +14,10 @@ one blank) under that salt. No list is committed here, on purpose: whoever has t
 word there is, and a short name is found at once. So a list is as private as its words, and whoever has one passes its path.
 Without one the run says that no words were looked for. Python's own library only; macOS and Linux.
 """
+import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -43,7 +45,20 @@ LONGEST_PHRASE = 3
 def secrets_in(line):
     return [name for name, pattern in KINDS for m in pattern.finditer(line)
             # (a key's first line names nothing by itself: made up when what follows it on the line is)
-            if not MADE_UP.search(m.group(0) if name != "a private key" else line[m.start():]) and not is_fixture_pem(name, line, m)]
+            if not MADE_UP.search(m.group(0) if name != "a private key" else line[m.start():]) and not is_fixture_pem(name, line, m)
+            and not is_unsigned(name, m.group(0))]
+
+
+def is_unsigned(name, token):
+    """A web token whose own head says that nobody signed it ({"alg": "none"}): it opens nothing, so it is a check's sample."""
+    if name != "a signed web token":
+        return False
+    head = token.split(".")[0]
+    try:
+        head = json.loads(base64.urlsafe_b64decode(head + "=" * (-len(head) % 4)))
+    except ValueError:
+        return False
+    return isinstance(head, dict) and head.get("alg") == "none"
 
 
 def is_fixture_pem(name, line, m):
@@ -143,7 +158,10 @@ def selftest():
     # (put together here, so that this file is no find of its own)
     real = ["sk-ant-" + "api03-" + "Zk39xQ" * 5, "ghp_" + "Zk39xQ" * 6, "AKIA" + "ZK39XQWP" * 2, "npm_" + "Zk39xQ" * 6, "AIza" + "Zk39x" * 7,
             "xoxb-" + "93847201938-Zk39xQWpLm", "eyJ" + "hbGciOiJI" * 2 + ".eyJ" + "zdWIiOiIx" * 2 + ".Zk39xQWpLmZk39", "-----BEGIN RSA " + "PRIVATE KEY-----"]
-    made_up = ["sk-ant-api03-SAMPLEONLYnotarealkeyDONOTUSE0123abcd", "sk-ant-…4f2a", "a sk-ant- prefix", "ghp_short"]
+    def token(head):
+        return ".".join(base64.urlsafe_b64encode(t.encode()).decode().rstrip("=") for t in (head, '{"sub":"ann","n":1}', "Zk39xQWpLm"))
+    real += [token('{"alg":"HS256"}'), token('{"alg":"HS256","typ":"none"}'), token('{"typ":"JWT"}')]
+    made_up = ["sk-ant-api03-SAMPLEONLYnotarealkeyDONOTUSE0123abcd", "sk-ant-…4f2a", "a sk-ant- prefix", "ghp_short", token('{"alg":"none"}')]
     bad = [f"missed a secret: number {i}" for i, s in enumerate(real) if not secrets_in(f"let key = \"{s}\"")]
     bad += [f"a made-up one was taken for a secret: {s}" for s in made_up if secrets_in(s)]
     salt = b"0" * 32
