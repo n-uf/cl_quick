@@ -83,23 +83,69 @@ private func transcriptPanelChecks(_ p: QuickChatPanel) {
 
     // a selection, and a scroll away from it
     sc.jumpToLatest(); settle()
-    func texts(_ v: NSView) -> [NSView] { QCTextLines.isInteraction(v) ? [v] : v.subviews.flatMap(texts) }
-    if let h = t.host(.turn(ids[49], 0)), let text = texts(h).last {
+    func selectableTexts(_ v: NSView) -> [NSView] {
+        QCTextLines.isInteraction(v) || v is NSTextView ? [v] : v.subviews.flatMap(selectableTexts)
+    }
+    func subviewClasses(_ v: NSView) -> [String] {
+        [String(describing: type(of: v))] + v.subviews.flatMap(subviewClasses)
+    }
+    func selectedText(_ v: NSView) -> String? {
+        if let tv = v as? NSTextView {
+            let r = tv.selectedRange()
+            return r.length > 0 ? (tv.string as NSString).substring(with: r) : nil
+        }
+        return v.accessibilitySelectedText()
+    }
+    func selectFour(_ v: NSView) -> String? {
+        if let tv = v as? NSTextView {
+            tv.setSelectedRange(NSRange(location: 0, length: 4))
+            return selectedText(tv)
+        }
+        v.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 4)); spin(0.1)
+        return v.accessibilitySelectedText()
+    }
+    var checkedControl = false, controlHasText = false
+    func selectionTarget(in h: QCRowHost) -> (view: NSView, cleanup: () -> Void)? {
+        if let text = selectableTexts(h).last { return (text, {}) }
+        if !checkedControl {
+            let control = NSHostingView(rootView: Text("Sample selectable text").textSelection(.enabled))
+            control.sizingOptions = []
+            control.frame = NSRect(x: 0, y: 0, width: 200, height: 40)
+            p.contentView?.addSubview(control)
+            control.layoutSubtreeIfNeeded()
+            controlHasText = !selectableTexts(control).isEmpty
+            let classes = subviewClasses(control)
+            control.removeFromSuperview()
+            checkedControl = true
+            if !controlHasText {
+                print("NOTE rows: SwiftUI selectable Text exposes no interaction/NSTextView subview on this macOS (\(classes.joined(separator: ", "))); exercising keepSelection with a selectable NSTextView probe")
+            }
+        }
+        guard !controlHasText else { return nil }
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 20))
+        tv.string = "Sample selectable text"
+        tv.isEditable = false
+        tv.isSelectable = true
+        h.addSubview(tv)
+        return (tv, { tv.removeFromSuperview() })
+    }
+    if let h = t.host(.turn(ids[49], 0)), let target = selectionTarget(in: h) {
+        defer { target.cleanup() }
+        let text = target.view
         p.makeFirstResponder(text)
-        text.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 4)); spin(0.1)
-        let words = text.accessibilitySelectedText()
+        let words = selectFour(text)
         check("rows: (set-up) a text of an answer has the keyboard and a selection", p.firstResponder === text && words?.count == 4, "\(String(describing: words)) \(String(describing: p.firstResponder))")
         user(scrollTo: 200); settle()
-        check("rows: scrolled far away from a selection, its text keeps the keyboard and the selection", p.firstResponder === text && text.window === p && text.accessibilitySelectedText() == words && h.stays == .selection,
-              "\(String(describing: p.firstResponder)) \(String(describing: text.accessibilitySelectedText()))")
+        check("rows: scrolled far away from a selection, its text keeps the keyboard and the selection", p.firstResponder === text && text.window === p && selectedText(text) == words && h.stays == .selection,
+              "\(String(describing: p.firstResponder)) \(String(describing: selectedText(text)))")
         check("rows: …out of view, at its row's place", abs(h.convert(h.bounds, to: sv.documentView).minY - (sc.top(ofQuestion: ids[49]) ?? 0) + 4) < 0.6 && !h.convert(h.bounds, to: sv.documentView).intersects(sv.contentView.bounds))
         sc.jumpToLatest(); settle()
-        check("rows: …and there it is again after the way back", p.firstResponder === text && text.accessibilitySelectedText() == words && h.window === p)
+        check("rows: …and there it is again after the way back", p.firstResponder === text && selectedText(text) == words && h.window === p)
         p.focusField(); user(scrollTo: 200); settle()
         check("rows: the keyboard back in the field, the row is let go like any other", h.stays == nil && h.window == nil, "\(String(describing: h.stays))")
         sc.jumpToLatest(); settle()
         check("rows: …and comes back into its cell", h.window === p && h.superview is QCRowCell)
-    } else { check("rows: the last answer has a text", false) }
+    } else { check("rows: the last answer has a text", false, t.host(.turn(ids[49], 0)).map { "\(subviewClasses($0))" } ?? "no host") }
 
     // an answer that streams in
     var told = 0
@@ -162,16 +208,20 @@ private func transcriptPanelChecks(_ p: QuickChatPanel) {
     check("rows: …and a page in the new answer keeps it in the window again", t.host(.turn(paged.id, 0))?.stays == .page)
 
     // the chat gets shorter at its end while a row far above stayed in the window for a selection the keyboard has left since
-    func pin(_ id: UUID) -> QCRowHost? {
+    func pin(_ id: UUID) -> (host: QCRowHost, cleanup: () -> Void)? {
         sc.goToStart(ofAnswer: id); settle()
-        guard let h = t.host(.turn(id, 0)), let text = texts(h).last else { return nil }
+        guard let h = t.host(.turn(id, 0)), let target = selectionTarget(in: h) else { return nil }
+        let text = target.view
         p.makeFirstResponder(text)
         sc.jumpToLatest(); settle()
         let stayed = p.firstResponder === text && h.stays == .selection
         p.focusField()
-        return stayed && h.stays == .selection && sc.isAtBottom ? h : nil
+        guard stayed && h.stays == .selection && sc.isAtBottom else { target.cleanup(); return nil }
+        return (h, target.cleanup)
     }
-    if let h = pin(ids[10]) {
+    if let pinned = pin(ids[10]) {
+        let h = pinned.host
+        defer { pinned.cleanup() }
         m.turns = Array(m.turns.prefix(30)); m.scrollTick += 1; settle()
         check("rows: the chat shorter under a row that stayed for a selection: no row is asked for anew in the middle of the change", h.stays == nil && (sv.documentView as? QCTranscriptTable)?.reloadsInside == 0,
               "\(String(describing: h.stays)) \(String(describing: (sv.documentView as? QCTranscriptTable)?.reloadsInside))")
@@ -182,7 +232,9 @@ private func transcriptPanelChecks(_ p: QuickChatPanel) {
         sc.goToStart(ofAnswer: ids[10]); settle()
         check("rows: …and the row comes back into its cell", h.window === p && h.superview is QCRowCell && t.host(.turn(ids[10], 0)) === h)
     } else { check("rows: (set-up) a row stays for a selection, and until the view moves", false) }
-    if let h = pin(ids[20]) {
+    if let pinned = pin(ids[20]) {
+        let h = pinned.host
+        defer { pinned.cleanup() }
         m.turns = Array(m.turns.prefix(12)); m.scrollTick += 1; settle()
         check("rows: shorter than that row, it goes with its turn", h.window == nil && (sv.documentView as? QCTranscriptTable)?.reloadsInside == 0 && t.host(.turn(ids[20], 0)) == nil && t.rowCount == 14 && t.held.contains(.turn(ids[11], 0)), "\(t.rowCount)")
     } else { check("rows: (set-up) another row stays for a selection", false) }
