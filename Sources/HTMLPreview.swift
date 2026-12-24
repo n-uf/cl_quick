@@ -28,8 +28,8 @@
 // view exists only from a press on Preview to the window's closing; closing releases the window and the view.
 
 import AppKit
-import SwiftUI
 import WebKit
+import quick_ui
 
 final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     static let shared = QCHTMLPreview()
@@ -383,12 +383,7 @@ final class QCPreviewWebView: WKWebView {
     }
 }
 
-/// ⤢ in an html block's top row, beside Copy (Copy's 24 pt target and hover): the block's page in the Preview window.
-struct QCPreviewButton: View {
-    let html: String
-    var body: some View {
-        QCIconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open the page in a window", small: true,
-                     label: "Open the page in a window") { QCHTMLPreview.shared.show(html) }
-            .qcMark("preview")
-    }
+extension QCPreviewButton {
+    /// ⤢ on a block's text: its page in the Preview window.
+    init(html: String) { self.init(keys: .app, marks: .app) { QCHTMLPreview.shared.show(html) } }
 }

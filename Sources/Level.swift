@@ -2,49 +2,13 @@
 // how a report changes it), and how it shows: by ProfileCore's rules (cl_kit), the same as cl_audit's. Its time words,
 // its colour level (green, amber from 50%, red from 80%, crimson from 95%), its ages (fresh, last known, not shown), what
 // holds the account back and the week-only rule are the kit's (ProfileDisplay); the colours themselves are cl_ui's
-// (LevelInk); only the words around them are cl_quick's.
+// (LevelInk); only the words around them are cl_quick's. The views that draw it are quick_ui's (UsageView, LevelLook): they take the
+// display value, and the row's indicator is wired at the end of this file.
 
 import AgentUsageExchange
-import AppKit
+import Foundation
 import ProfileCore
-import SwiftUI
-import cl_ui
 import quick_ui
-
-extension LevelTone {
-    /// ProfileCore's level as the look draws it: none (no number, or old numbers) is grey.
-    init(_ level: Level) {
-        switch level {
-        case .none: self = .grey
-        case .green: self = .green
-        case .amber: self = .amber
-        case .red: self = .red
-        case .crimson: self = .crimson
-        }
-    }
-}
-
-/// The level colours are cl_ui's `LevelInk`; which one a share takes is ProfileCore's one level rule (Level.of).
-extension LevelInk {
-    /// A level's colour: grey for none (no number, or old numbers).
-    static func color(_ level: Level) -> NSColor { color(LevelTone(level)) }
-    static func color(_ p: Double?, stale: Bool) -> NSColor { color(Level.of(p, stale: stale)) }
-    /// One of twelve segments (0 = first): six green, three amber, two red, the last crimson.
-    static func segment(_ i: Int) -> NSColor { i < 6 ? green : i < 9 ? amber : i < 11 ? red : crimson }
-}
-
-extension HeldBack.Window {
-    /// The window's id as the views and their marks name it: "5h", "wk"; "any" when Claude Code refused but neither
-    /// window is known to be the full one (both reported below 100%, or no numbers): then no window is drawn full, only
-    /// the account is held back.
-    var id: String {
-        switch self {
-        case .fiveHour: return "5h"
-        case .week: return "wk"
-        case .any: return "any"
-        }
-    }
-}
 
 extension HeldBack {
     /// "5-hour limit", "week", or "limit" when no window is known to be the one.
@@ -56,34 +20,6 @@ extension HeldBack {
     static func sentence(_ held: HeldBack?, who: String, now: Date = Date()) -> String {
         guard let h = held else { return "\(who)'s limit is full." }
         return "\(who)'s \(h.name) is full" + (h.resets.map { ", resets " + TimeWords.when($0, now: now) } ?? "") + "."
-    }
-}
-
-extension ProfileDisplay {
-    /// A window's number as it shows now ("5h", "wk"; nil: not known, or not shown).
-    func number(_ id: String) -> Double? { id == "5h" ? usage?.fiveHour : usage?.weekly }
-
-    /// What holds the account back, when it is this window.
-    func held(_ id: String) -> HeldBack? { heldBack.flatMap { $0.window.id == id ? $0 : nil } }
-
-    /// A window's share as drawn: 100 for the one that holds the account back, else its number.
-    func share(_ id: String) -> Double? { held(id) != nil ? 100 : number(id) }
-
-    /// When a window resets: the end of what holds it back, else its number's reset.
-    func resets(_ id: String) -> Date? { held(id)?.resets ?? (id == "5h" ? usage?.fiveHourResets : usage?.weeklyResets) }
-
-    /// The window closest to full: the one that holds the account back, else the higher share, the 5-hour window on a
-    /// tie; nil while neither is known. What the bar's indicator and the profile's dot show, so neither reads as "plenty
-    /// left" while the other window is nearly full. A refusal that names no window marks none full (the fuller share
-    /// shows as it is).
-    var binding: (id: String, p: Double)? {
-        if let h = heldBack, h.window != .any { return (h.window.id, 100) }
-        switch (usage?.fiveHour, usage?.weekly) {
-        case let (a?, b?): return a >= b ? ("5h", a) : ("wk", b)
-        case let (a?, nil): return ("5h", a)
-        case let (nil, b?): return ("wk", b)
-        default: return nil
-        }
     }
 }
 
@@ -264,150 +200,21 @@ struct QuickChatLevel: Codable, Equatable {
     }
 
     /// A share's colour (never grey: the chat draws only numbers that are the account's now).
-    static func color(_ p: Double?) -> Color { Color(nsColor: LevelInk.color(p, stale: false)) }
-    static func pct(_ p: Double?) -> String { p.map { "\(Int($0.rounded()))%" } ?? "–" }
+    static func color(_ p: Double?) -> QCPaint { QCShareLook.color(p) }
+    static func pct(_ p: Double?) -> String { QCShareLook.pct(p) }
 }
 
-/// The account's limits in the bar's row, small: two thin bars, the 5-hour window over the week, each in its level's
-/// colour, and on the row of the higher one its label before the bars and its share after them, both in that level's
-/// colour ("5h ▬ 78%", "wk ▬ 85%", "5h ▬ full"). The label and share each keep one width, so a change never shifts
-/// anything. A row short of room drops the share first (`says` .label: "5h ▬"), a narrow one keeps the bars alone
-/// (.bars). The pointer on it shows both windows with their resets above it (QCFloat, a window of its own), only what
-/// the row doesn't say. (The chat's header has both with their reset times.)
-struct QCUsageView: View {
-    /// What it says beside its bars: the label and share, the label alone, or nothing.
-    enum Says { case all, label, bars }
-    let level: QuickChatLevel
-    var says = Says.all
-    @State private var frame: CGRect = .zero
-    @State private var hovering = false
-    @Environment(\.qcRendering) private var rendering
+// MARK: the bar's indicator
 
-    static let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-    private static func widest(_ words: [String]) -> CGFloat {
-        ceil(words.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0) + 1
-    }
-    /// As wide whatever they say: the label ("5h", "wk") and the share ("9%", "100%", "full").
-    static let labelWidth = widest(["5h", "wk"]), shareWidth = widest(["100%", "full"])
-    /// The tracks: 24 × 3 pt, the 5-hour window's 3 pt above the week's, the pair centred on the row.
-    static let bar: CGFloat = 24, track: CGFloat = 3, trackGap: CGFloat = 3, gap: CGFloat = 3
-    static func width(_ says: Says) -> CGFloat {
-        switch says {
-        case .all: return labelWidth + gap + bar + gap + shareWidth
-        case .label: return labelWidth + gap + bar
-        case .bars: return bar
-        }
-    }
-
-    var body: some View {
-        let d = level.current()
-        let b = d.binding
-        let full = d.heldBack
-        // three columns (label, tracks, share), each two cells as tall as a track: a word sits exactly level with the
-        // track it describes, and the tracks stay one tight pair whatever is known
-        HStack(spacing: Self.gap) {
-            if says != .bars {
-                column(d) { id in
-                    slot(b?.id == id ? id : nil, width: Self.labelWidth, align: .trailing, colour: b?.p, mark: "usage-label")
-                }
-            }
-            column(d) { id in track(id, d.share(id)) }
-            if says == .all {
-                column(d) { id in
-                    slot(b.flatMap { $0.id == id ? ($0.p.rounded() >= 100 && full != nil ? "full" : QuickChatLevel.pct($0.p)) : nil },
-                         width: Self.shareWidth, align: .leading, colour: b?.p, mark: "usage-share")
-                }
-            }
-        }
-        .frame(width: Self.width(says), height: QCSpace.row)
-        .contentShape(Rectangle())
-        .qcControl()
-        .background(rendering ? nil : GeometryReader { g in
-            Color.clear
-                .onAppear { frame = g.frame(in: .global) }
-                .onChange(of: g.frame(in: .global)) { frame = $0 }
-        })
-        .qcMark("usage")
-        .onHover { inside in
-            hovering = inside
-            if inside { QCFloat.shared.show(AnyView(QCUsageCard(level: level, rowShowsShare: says == .all)), above: frame, align: .trailing) } else { QCFloat.shared.hide() }
-        }
-        // new numbers while the card is up: the card says them
-        .onChange(of: level) { l in if hovering { QCFloat.shared.show(AnyView(QCUsageCard(level: l, rowShowsShare: says == .all)), above: frame, align: .trailing) } }
-        .onDisappear { if hovering { hovering = false; QCFloat.shared.hide() } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(QCHeaderLine.tooltip(level).replacingOccurrences(of: "\n", with: ". "))
-    }
-
-    /// A column's two cells, the 5-hour window's over the week's, each a track tall; the week's alone, centred, for an
-    /// account with no 5-hour window (ProfileDisplay.hasFiveHour, the week-only rule).
-    private func column<V: View>(_ d: ProfileDisplay, @ViewBuilder _ cell: @escaping (String) -> V) -> some View {
-        VStack(spacing: Self.trackGap) {
-            if d.hasFiveHour { cell("5h").frame(height: Self.track) }
-            cell("wk").frame(height: Self.track)
-        }
-    }
-
-    /// A window's track: its share in its level's colour on a faint fill, or, with no number yet, a faint outline in
-    /// the same place.
-    /// (One view whatever is known, only its colours change: the track never goes and comes back.)
-    private func track(_ id: String, _ p: Double?) -> some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(QCColor.text.opacity(p == nil ? 0 : 0.13))
-            Capsule().fill(QuickChatLevel.color(p)).frame(width: Self.bar * CGFloat(min(100, p ?? 0)) / 100)
-            Capsule().strokeBorder(QCColor.text.opacity(p == nil ? 0.16 : 0), lineWidth: 0.75)
-        }
-        .frame(width: Self.bar, height: Self.track)
-        .qcMark("usage-\(id)")
-    }
-
-    /// A fixed-width slot: the words in the level's colour, centred on its cell (they stand out of it above and below,
-    /// beside the tracks), or nothing.
-    @ViewBuilder private func slot(_ words: String?, width: CGFloat, align: Alignment, colour p: Double?, mark: String) -> some View {
-        Group {
-            if let words {
-                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QuickChatLevel.color(p)).qcMark(mark)
-            } else {
-                Color.clear
-            }
-        }
-        .frame(width: width, alignment: align)
+extension QCUsageView {
+    /// The indicator on an account's numbers: they show as the account's now, at the time it is drawn. Its card is QCFloat's window.
+    init(level: QuickChatLevel, says: Says = .all) {
+        self.init(display: { level.current() }, spoken: { QCHeaderLine.tooltip(level).replacingOccurrences(of: "\n", with: ". ") }, says: says,
+                  card: QCHoverCard(show: { QCFloat.shared.show($0, above: $1, align: .trailing) }, hide: { QCFloat.shared.hide() }), marks: .app)
     }
 }
 
-/// Both windows under the pointer, in the header's words: each with its bar, share and reset; the share the row
-/// already shows is left out (with no share on the row, both shares are given).
-struct QCUsageCard: View {
-    let level: QuickChatLevel
-    var rowShowsShare = true
-    /// The window whose share the row already shows, left out of the card: none when the row has the bars alone.
-    static func leftOut(_ level: QuickChatLevel, rowShowsShare: Bool) -> String? { rowShowsShare ? level.current().binding?.id : nil }
-    var body: some View {
-        let b = Self.leftOut(level, rowShowsShare: rowShowsShare)
-        let d = level.current()
-        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
-            if d.hasFiveHour {
-                line("5h", d.share("5h"), d.resets("5h"), shown: b == "5h")
-            }
-            line("wk", d.share("wk"), d.resets("wk"), shown: b == "wk")
-        }
-        .font(.system(size: 12)).foregroundColor(QCColor.muted)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.hex(0x2B2B29)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.line))
-        .environment(\.colorScheme, .dark)
-    }
-
-    @ViewBuilder private func line(_ id: String, _ p: Double?, _ resets: Date?, shown: Bool) -> some View {
-        GridRow {
-            Text(id)
-            ZStack(alignment: .leading) {
-                Capsule().fill(QCColor.text.opacity(0.13))
-                Capsule().fill(QuickChatLevel.color(p)).frame(width: 40 * CGFloat(min(100, p ?? 0)) / 100)
-            }
-            .frame(width: 40, height: 4)
-            Text(shown || p == nil ? "" : QuickChatLevel.pct(p)).fontWeight(.semibold).monospacedDigit().foregroundColor(QuickChatLevel.color(p))
-            Text(p == nil ? "no numbers yet" : resets.map { "resets \(TimeWords.when($0))" } ?? "")
-        }
-    }
+extension QCUsageCard {
+    /// The window whose share the row already shows, left out of the card.
+    static func leftOut(_ level: QuickChatLevel, rowShowsShare: Bool) -> String? { leftOut(level.current(), rowShowsShare: rowShowsShare) }
 }

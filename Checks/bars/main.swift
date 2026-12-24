@@ -18,7 +18,7 @@
 import AppKit
 import ProfileCore
 import SwiftUI
-import quick_ui
+@testable import quick_ui
 
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/bars.sh), before anything of the app
 Files.readOnly = true

@@ -20,6 +20,7 @@ import AgentUsageExchange
 import ClaudeAuth
 import Foundation
 import ProfileCore
+import quick_ui
 
 /// What the exchange knows of the seat signed in to a profile's folder.
 struct SharedReading: Equatable {
