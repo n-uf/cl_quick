@@ -163,9 +163,8 @@ struct StreamMarkdownAccumulator {
     }
 }
 
-/// An answer that is being read: the reading, and its blocks as of the last piece. Nothing in it but the answer's own text, so two are
-/// never told apart by it.
-struct StreamedBlocks: Equatable {
+/// An answer that is being read: the reading, and its blocks as of the last piece.
+struct StreamedBlocks {
     private var reading = StreamMarkdownAccumulator()
     private(set) var blocks: [QuickChatBlock] = []
 
@@ -174,7 +173,13 @@ struct StreamedBlocks: Equatable {
         reading.append(piece)
         blocks = reading.blocks
     }
-    static func == (a: StreamedBlocks, b: StreamedBlocks) -> Bool { true }
+}
+
+/// What a turn keeps of the reading, if anything. Nothing in it but the answer's own text, so two turns are never told apart by it: not
+/// by one having it and the other not, either (an answer that streamed in, and the same one set in one go).
+struct StreamedCache: Equatable {
+    var value: StreamedBlocks?
+    static func == (_: Self, _: Self) -> Bool { true }
 }
 
 /// When the pieces of an answer that came meanwhile are drawn: at once after a pause, then 45 times a second at most, however many

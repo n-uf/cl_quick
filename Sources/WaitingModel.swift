@@ -99,6 +99,9 @@ final class WaitingModel: ObservableObject {
         /// Requests that are gone, how they ended not heard yet, by id: the word is told once, to whichever look came first, and that
         /// may be the listener's own, whose telling is on its way.
         var parted: [String: Waiting.Ask.Request] = [:]
+        /// Request ids whose end was read in the last minute. With its word: the request itself hasn't come yet (an earlier look of the
+        /// listener's, on its way, has it); nil: all is told, and a look that still has the request is old news.
+        var seenEnded: [String: (end: Waiting.Ask.End?, at: Date)] = [:]
     }
     private var profiles: [WaitingProfile] = []
     private var slots: [String: Slot] = [:]
@@ -300,11 +303,14 @@ final class WaitingModel: ObservableObject {
         // the listener opts in (the kit's questions stamp), and `stop()` (the switch off, the folder's last profile gone, the app quitting)
         // takes the stamp away, so the helper leaves a question to Claude Code's own dialog again
         let listener = Waiting.Ask.Listener(folder: config.paths.ask(key), includesQuestions: true, alive: config.alive, now: config.now)
-        let started = listener.start(queue: q, beatQueue: config.beatQueue) { [weak self] update in
-            // (what it saw may be older than a look made here since: the requests are read again, what ended is told only now)
-            guard let self, var now = self.slots[key]?.listener.poll() else { return }
+        let started = listener.start(queue: q, beatQueue: config.beatQueue) { [weak self, weak listener] update in
+            // (a listener that was stopped may still have a look on its way: it says nothing about the one in its place)
+            guard let self, let listener, let slot = self.slots[key], slot.listener === listener else { return }
+            // (what it saw may be older than a look made here since: the requests are read again, what ended is told only now; a request it
+            // saw that has ended meanwhile is in `update` alone)
+            var now = slot.listener.poll()
             now.ended = update.ended + now.ended
-            self.apply(now, to: key)
+            self.apply(now, to: key, alsoSeen: update.requests)
         }
         // not started: no one listens, so no request is asked; the board still shows what waits
         _ = started
@@ -322,14 +328,31 @@ final class WaitingModel: ObservableObject {
     }
 
     /// One look of a listener (on q): the requests waiting now; the ones that ended leave their rows, whatever the end word.
-    private func apply(_ update: Waiting.Ask.Update, to profile: String) {
+    /// `alsoSeen`: the requests of an earlier look that comes only now. One of them may never have been in a look made here, and its end is
+    /// in this one, was read before (`seenEnded`), or is still to come.
+    private func apply(_ update: Waiting.Ask.Update, to profile: String, alsoSeen: [Waiting.Ask.Request] = []) {
         guard var s = slots[profile] else { return }
+        let t = config.now()
+        s.seenEnded = s.seenEnded.filter { t.timeIntervalSince($0.value.at) < 60 }
         var before = s.parted
         for r in s.requests { before[r.id] = r }
-        for e in update.ended {
-            if let r = before.removeValue(forKey: e.id) { endedAt[profile + "|" + r.session] = WaitingEnd(at: config.now(), word: e.end, question: r.isQuestion ? r : nil) }
+        for r in alsoSeen where before[r.id] == nil {
+            // (one whose end was read is never kept in `before`: no word would come to take it out again)
+            guard let prior = s.seenEnded[r.id] else { before[r.id] = r; continue }
+            guard let word = prior.end else { continue }
+            let k = profile + "|" + r.session
+            if prior.at >= (endedAt[k]?.at ?? .distantPast) { endedAt[k] = WaitingEnd(at: prior.at, word: word, question: r.isQuestion ? r : nil) }
+            s.seenEnded[r.id] = (nil, prior.at)
         }
-        for r in update.requests { before[r.id] = nil }
+        for e in update.ended {
+            if let r = before.removeValue(forKey: e.id) {
+                endedAt[profile + "|" + r.session] = WaitingEnd(at: t, word: e.end, question: r.isQuestion ? r : nil)
+                s.seenEnded[e.id] = (nil, t)
+            } else if s.seenEnded[e.id] == nil {
+                s.seenEnded[e.id] = (e.end, t)
+            }
+        }
+        for r in update.requests { before[r.id] = nil; s.seenEnded[r.id] = nil }
         s.parted = before
         s.requests = update.requests
         slots[profile] = s
@@ -372,7 +395,9 @@ final class WaitingModel: ObservableObject {
         // a row's keys state is only kept while the row is
         let shown = Set(m.rows.map(\.id))
         states = states.filter { shown.contains($0.key) }
-        sentWords = sentWords.filter { shown.contains($0.key) }
+        // (a request that is gone with its end not told yet has no row for the moment: its answer's words are for the row that says how it ended)
+        let parted = Set(slots.flatMap { key, s in s.parted.values.map { "\(key)|\($0.session)|\($0.id)" } })
+        sentWords = sentWords.filter { shown.contains($0.key) || parted.contains($0.key) }
         bindings = m.bindings
         guard m != merged else { return }
         merged = m
@@ -801,6 +826,15 @@ final class WaitingModel: ObservableObject {
         }
         let end = Date().addingTimeInterval(1)
         while q.sync(execute: { slots.values.contains { !$0.parted.isEmpty } }), Date() < end { usleep(1000) }
+    }
+
+    /// One look put in by hand for a folder that listens, `alsoSeen` as an earlier look of the listener's that comes late; then the ids of
+    /// the requests whose end is still waited for.
+    func applyForChecks(_ update: Waiting.Ask.Update, to key: String, alsoSeen: [Waiting.Ask.Request] = []) -> [String] {
+        q.sync {
+            apply(update, to: key, alsoSeen: alsoSeen)
+            return (slots[key]?.parted.keys).map { $0.sorted() } ?? []
+        }
     }
 
     /// What the strip and the list draw, set by hand (the checks: the bar and the chat draw these rows, with no board behind them).

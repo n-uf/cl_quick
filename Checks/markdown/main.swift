@@ -146,6 +146,14 @@ do {
     check("a turn: an answer set in one go forgets what was read before", streamed == [.heading(level: 1, text: "A"), .paragraph("b")] && t.streamed == nil)
     t.append(answer: "\n- d")
     check("a turn: …and goes on from it", t.answer == "- c\n- d" && t.streamed?.blocks == [.bullets(["c", "d"])])
+
+    // (copies of one turn: each turn made has an id of its own)
+    let empty = QuickChatTurn(question: "q")
+    var came = empty, set = empty, other = empty
+    came.append(answer: "# A\n"); came.append(answer: "b")
+    set.answer = "# A\nb"; other.answer = "# A\nc"
+    check("a turn: one whose answer streamed in equals the same one with its answer set in one go, and not one with another answer",
+          came.streamed != nil && set.streamed == nil && came == set && set == came && came != other)
 }
 
 // MARK: what is read again

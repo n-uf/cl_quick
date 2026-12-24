@@ -68,6 +68,12 @@ func updateChecks(work: String) {
     check("updates: off makes no request and shows nothing", off.requests == 0 && uo.available == nil, off.requests)
     uo.stop()
 
+    // let go without `stop`: its waiting task doesn't keep it
+    weak var letGo: AppUpdates?
+    do { let u = Fake().make(); u.start(firstAfter: 60); wait(0.1) { false }; letGo = u }
+    wait(5) { letGo == nil }
+    check("updates: one that was started goes when nothing holds it", letGo == nil)
+
     // Remove cl_quick data…: stopped, and the folder gone, nothing brings it back
     try? FileManager.default.removeItem(at: folder)
     let late = Fake()
