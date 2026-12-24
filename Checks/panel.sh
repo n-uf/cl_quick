@@ -36,8 +36,8 @@ inputs() {
 }
 stamp="$out/panel.inputs"
 if [ "$prebuilt" = 1 ]; then
-  { [ -x "$out/panel" ] && [ -f "$out/libqcsilence.dylib" ]; } \
-    || { echo "FAIL --prebuilt: build/checks lacks panel (a program that can be run) or libqcsilence.dylib (QC_COMPILE_ONLY=1 Checks/panel.sh builds both)"; exit 1; }
+  [ -f "$out/libqcsilence.dylib" ] \
+    || { echo "FAIL --prebuilt: build/checks lacks libqcsilence.dylib (QC_COMPILE_ONLY=1 Checks/panel.sh builds it)"; exit 1; }
   [ "$(cat "$stamp" 2>/dev/null)" = "$(inputs)" ] || { echo "FAIL --prebuilt: build/checks holds no panel binary of these sources (QC_COMPILE_ONLY=1 Checks/panel.sh builds it)"; exit 1; }
 else
 rm -f "$stamp"
