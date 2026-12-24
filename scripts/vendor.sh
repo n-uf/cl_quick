@@ -8,8 +8,8 @@
 #                                          (any other Vendor/<repo>-* folder is removed; then commit Vendor/)
 #   scripts/vendor.sh --check [kit] [ui]   each vendored copy is exactly what its pin recorded (a hash of every file, compared
 #                                          here, no network: a build runs it every time, in well under a second); both when none
-#                                          is named. A cl_ui that CL_UI_LOCAL points elsewhere (scripts/modules.sh) is left out
-#                                          and said so: the build isn't using the vendored copy then
+#                                          is named. A cl_kit or cl_ui that CL_KIT_LOCAL or CL_UI_LOCAL points elsewhere
+#                                          (scripts/modules.sh) is left out and said so: the build isn't using the vendored copy then
 #   scripts/vendor.sh --check-remote [kit] [ui]   what --check was before: fetch the tag, the tag still names the recorded commit,
 #                                          and the copy is exactly the tag (network; for CI, a release, a review or a doubt)
 #   CL_KIT_REPO=<url or path> ...          another source than https://github.com/n-uf/cl_kit.git (a local clone, for a try)
@@ -123,8 +123,9 @@ case "$mode" in
         continue
       fi
       side "$s"
-      if [ "$s" = ui ] && [ -n "${CL_UI_LOCAL:-}" ]; then
-        echo "vendor: cl_ui is LOCAL (CL_UI_LOCAL=$CL_UI_LOCAL): its vendored copy isn't checked, and isn't what is built"; continue
+      local_name=CL_UI_LOCAL; [ "$s" = ui ] || local_name=CL_KIT_LOCAL
+      if [ -n "${!local_name:-}" ]; then
+        echo "vendor: $lib is LOCAL ($local_name=${!local_name}): its vendored copy isn't checked, and isn't what is built"; continue
       fi
       [ -f "$pin" ] || { echo "FAIL: no ${pin#"$repo"/}: run scripts/vendor.sh $s <tag>" >&2; bad=1; continue; }
       read -r tag want hash _ < "$pin"

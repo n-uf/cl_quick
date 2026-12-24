@@ -1,14 +1,14 @@
 # Sourced by scripts/modules.sh (needs $repo), so by build.sh and every Checks/*.sh that builds the modules: agent-usage's minimal
 # library (https://github.com/n-uf/agent-usage: Claude alone, no other provider, no token, no Keychain), through which cl_quick
-# shares usage readings with cl_audit on this Mac (Sources/UsageCore.swift is its one caller). A built library, not source:
+# shares usage readings with cl_audit on this Mac (cl_kit's AgentUsageExchange is its one caller). A built library, not source:
 # Vendor/AGENT_USAGE is its pin, `<tag> <sha256 of libagent_usage.a> <sha256 of agent_usage.h> <sha256 of module.modulemap>`.
 # The header and the module map are committed in Vendor/agent-usage-<tag>/; the library is git-ignored, and
 # scripts/vendor.sh fetches it when it is missing and checks its sha256. Gives:
 #
 #   usage_dir        the folder holding libagent_usage.a, agent_usage.h and module.modulemap
 #   usage_describe   what it is: "vendored <tag>", or "<path> <first 12 of the library's sha256>[, the pinned library]"
-#   usage_import     the swiftc flags that find `import AgentUsage`
-#   usage_link       what links it into a program: the library and -lresolv (no framework: it reads no credential, links no TLS)
+#   usage_library    the library's file, for cl_kit's kit_exchange_link
+#   usage_link       what it needs of the system besides: -lresolv (no framework: it reads no credential, links no TLS)
 #   usage_ready      the library is there and is the pinned one (fetched when missing); nothing to do for a local one
 #
 # While AGENT_USAGE_LOCAL=<a dist folder of an agent-usage worktree, e.g. .../dist/mac-minimal> is set, that folder's library is
@@ -34,5 +34,5 @@ else
   usage_describe="vendored $usage_tag"
   usage_ready() { "$repo/scripts/vendor.sh" --check usage; }
 fi
-usage_import=(-I "$usage_dir")
-usage_link=("$usage_dir/libagent_usage.a" -lresolv)
+usage_library="$usage_dir/libagent_usage.a"
+usage_link=(-lresolv)
