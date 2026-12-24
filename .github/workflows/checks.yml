@@ -31,8 +31,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # the UI baseline is compared with main's
       - run: scripts/static-checks.sh
 
   # the program that ships, and its gate. Short, for app-suites waits for it
@@ -126,11 +124,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # uiguard compares the UI baseline with origin/main's
       - name: Checks/bars.sh
         run: Checks/bars.sh
-      # new UI goes in Modules/quick_ui: the guard's own checks, and the baseline never grows
+      # all UI is in Modules/quick_ui and none in Sources/: the guard's own checks
       - name: Checks/uiguard.sh
         if: ${{ !cancelled() }}
         run: Checks/uiguard.sh

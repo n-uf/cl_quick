@@ -7,23 +7,27 @@ cl_quick: a macOS menu bar app with a floating quick chat. Swift, AppKit and Swi
 All UI is built "the UI library way": first as an internal module inside this repo, later extracted to a shared library
 (cl_quick and cl_audit). The shared library comes from the design council's design; `Modules/quick_ui/` is where it starts.
 
-- New UI goes in `Modules/quick_ui/`, a Swift module named `quick_ui` (internal modules take plain names, a later chat
+- All UI is in `Modules/quick_ui/` and none in `Sources/`: a Swift module named `quick_ui` (internal modules take plain names, a later chat
   module would be `quick_chat`; only a proto-library is `cl_*`, as `cl_ui`). The name is the one variable `ui_module_name` in
-  `scripts/ui-module.sh`, and a rename is that line, the folder's `git mv` and the `import` lines. Never a new view, panel,
-  window, button style or AppKit view in `Sources/`, and no new file there that imports SwiftUI.
+  `scripts/ui-module.sh`, and a rename is that line, the folder's `git mv` and the `import` lines. Never a view, panel,
+  window, button style or AppKit view in `Sources/`, and no file there that imports SwiftUI.
 - A view in the module takes values and closures, never a `.shared` singleton and never `QuickChatModel` whole: the app
   passes in what it shows and what to do. The module may import SwiftUI, AppKit, Foundation and the kit's ProfileCore,
   AddressPrivacy and MenuRows only; no Runs, ClaudeAuth, UserDefaults, FileManager, Process, NSWorkspace, open/save panels,
   `DispatchQueue.global`, `NSApp`, `@SceneStorage`, `.shared` (only `NSFontManager.shared` and `NSColorPanel.shared` are
   allowed); `scripts/module-lint.sh` refuses them before the module compiles.
-- To add a type: put it in `Modules/quick_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
-  static members), put `import quick_ui` in each Sources/ or Checks/ file that uses it. Keep its names and pixels: moving is not
-  redesigning. A type already in `Sources/` that you touch for UI reasons moves in first, in its own commit.
-- The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh` and `Checks/panel.sh`) fails the build for a view type or a
-  SwiftUI-importing file in `Sources/` that is not in `scripts/ui-legacy.txt` (a subclass of a view type, a `*Style`, a
-  `Layout`, a CALayer count too). That baseline only shrinks: never add a line (`Checks/uiguard.sh` fails when it has a line
-  main's copy lacks). It always equals the tree: when a type leaves `Sources/`, the guard fails on the stale entry until
-  `scripts/ui-guard.sh --update-baseline` drops it. `Checks/uiguard.sh` proves the guard.
+- The chat is one view, `QuickChatRoot`: `Sources/ChatWiring.swift` reads the model into one `QCChatValue` each time it is drawn (through
+  one `QCLive` at the root, the only thing that observes) and does what the views ask, one closure that takes a `QCChatAct`. A new
+  thing shown is a field of a value, a new key a case of `QCChatAct`. The panel (`QuickChatPanel`) calls the app back by its hooks.
+- To add a type: put it in `Modules/quick_ui/<File>.swift`, mark only what the app itself uses `public` (a check takes the rest by
+  `@testable import quick_ui`), put `import quick_ui` in each Sources/ or Checks/ file that uses it.
+- The guard enforces it for good: `scripts/ui-guard.sh` (run by `build.sh`, `Checks/panel.sh` and `scripts/static-checks.sh`) fails for any
+  view type in `Sources/` (a SwiftUI view, style, shape or layout; a subclass of an AppKit view, window, menu or layer or of one of the
+  module's own; by an alias or in an extension too) and any file there that imports SwiftUI. There is no list of exceptions: a
+  `scripts/ui-legacy.txt` that comes back fails too. `Checks/uiguard.sh` proves the guard.
+- WebKit stays in `Sources/`, for the module may not import it: `Sources/InlinePage.swift` and `HTMLPreview.swift` make the web view
+  (`QCPreviewWebView`, the one view class of the app's own, a `WKWebView` that drops the menu's downloads) and put it into the module's
+  host (`QCInlinePageView`) as a plain `NSView`.
 - The shared look is [cl_ui](https://github.com/n-uf/cl_ui), vendored by tag like cl_kit (`scripts/vendor.sh ui <tag>`;
   `Vendor/CL_UI` is its pin) and built as its own module, `import cl_ui`: the faces and tokens, shapes, lights, keys, wells,
   displays, `PillPicker`, `KeySegments`, `SegTabs`, `SCard`, `SRow`, `SSwitch` and the other settings parts, and the level colours
@@ -52,7 +56,8 @@ All UI is built "the UI library way": first as an internal module inside this re
 - To try an unreleased library: `AGENT_USAGE_LOCAL=<agent-usage worktree>/dist/mac-minimal ~/.claude/bin/heavy.sh -- ./build.sh --no-install`
   (and the suites the same way), and `CL_KIT_LOCAL=<cl_kit worktree>` for the kit: a library with another header needs both. It says so
   loudly; install and release refuse while either is set.
-- The app's program stays within 15,487,840 bytes (2 MB over what it was before the library): `build.sh` links with `-dead_strip`.
+- The app's program stays within 15,487,840 bytes (2 MB over what it was before the library): `build.sh` links with `-dead_strip`
+  and compiles the app and `quick_ui` with `ship_flags` (`scripts/modules.sh`: `-Osize -wmo`).
   `scripts/check-binary.sh` holds it to that after a build (CI runs it), and to having no sign-in call of the library's, no caller of the
   Keychain but `APIKeyStore.swift` and none of `Tools/render/`; `Checks/binarygate.sh` proves the gate.
 
@@ -69,7 +74,7 @@ All UI is built "the UI library way": first as an internal module inside this re
   the module stamps; a module whose sources, flags and imports are unchanged is not compiled again). Never plain `./build.sh`.
   Since `nuf.yaml` is here the queue refuses a long local job without a reason: this app builds and runs on a Mac only, so give it,
   `heavy.sh --local-only-why="macOS build" -- …` (`quiet-suite.sh` gives its own).
-- `scripts/static-checks.sh` reads the repository only (scripts parse, the UI guard and its baseline, the modules' and the sources'
+- `scripts/static-checks.sh` reads the repository only (scripts parse, the UI guard, the modules' and the sources'
   lints, YAML, a scan for secrets): seconds, no compiler, the same on macOS and Linux. `nuf.yaml` declares it for a free Linux
   runner, and CI has a job for it. A private word list for the scan is never committed (`scripts/secret-scan.py` says why).
 - CI (`.github/workflows/checks.yml`) runs everything side by side. The panel suite is built once and run in four shares,

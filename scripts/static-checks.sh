@@ -2,13 +2,13 @@
 # The checks that only read the repository: no compiler, no app, nothing of macOS, a few seconds. They run the same on a Mac and
 # on Linux (nuf.yaml's steps and a job of .github/workflows/checks.yml), so they say no before any Mac is asked to build.
 #   scripts/static-checks.sh              all of them
-#   scripts/static-checks.sh STEP...      some: shell ui baseline modules sources yaml secrets
+#   scripts/static-checks.sh STEP...      some: shell ui modules sources yaml secrets
 # Needs bash, git, awk, sed, python3, and to read YAML either a python3 on the PATH that has yaml (python3-yaml, PyYAML) or ruby.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo" || exit 1
 . scripts/ui-module.sh
-steps=("$@"); [ $# -gt 0 ] || steps=(shell ui baseline modules sources yaml secrets)
+steps=("$@"); [ $# -gt 0 ] || steps=(shell ui modules sources yaml secrets)
 status=0
 fail() { echo "FAIL $*"; status=1; }
 
@@ -24,16 +24,8 @@ shell_step() {
   [ "$n" -ge 20 ] || fail "shell: only $n scripts found to read"
   echo "shell: $n scripts read"
 }
-# new UI goes in the UI module, and the baseline equals the tree
+# all UI is in the UI module: Sources/ holds no view type and imports no SwiftUI, and there is no list of allowed ones
 ui_step() { scripts/ui-guard.sh || fail "ui: the guard refuses the tree"; }
-# the baseline only shrinks: no line that the main branch's copy lacks
-baseline_step() {
-  local ref="" r added
-  for r in origin/main main; do git rev-parse --verify -q "$r^{commit}" > /dev/null 2>&1 && { ref="$r"; break; }; done
-  if [ -z "$ref" ]; then echo "baseline: note: no origin/main here to compare with (a shallow checkout); the Mac's Checks/uiguard.sh does"; return; fi
-  added="$(git show "$ref:scripts/ui-legacy.txt" | awk 'NR == FNR { had[$0] = 1; next } !/^[[:space:]]*(#|$)/ && !($0 in had)' - scripts/ui-legacy.txt)"
-  if [ -z "$added" ]; then echo "baseline: no line that $ref's copy lacks"; else fail "baseline: scripts/ui-legacy.txt has lines $ref lacks (it only shrinks): $added"; fi
-}
 # what the app's own modules may import and reach
 modules_step() {
   if scripts/module-lint.sh "$repo/$ui_module_dir" ui; then echo "modules: $ui_module_name ok"; else fail "modules: $ui_module_name"; fi
@@ -69,7 +61,7 @@ secrets_step() {
 
 for s in "${steps[@]}"; do
   case "$s" in
-    shell|ui|baseline|modules|sources|yaml|secrets) "${s}_step" ;;
+    shell|ui|modules|sources|yaml|secrets) "${s}_step" ;;
     *) echo "no static check named $s" >&2; exit 64 ;;
   esac
 done

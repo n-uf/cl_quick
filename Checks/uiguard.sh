@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The UI guard's checks (scripts/ui-guard.sh, scripts/module-lint.sh): the real tree passes; in a temporary copy a planted
-# SwiftUI view, a planted AppKit view, a planted extension conformance, and a new file that imports SwiftUI each fail with
-# the plain message; --update-baseline never adds the planted entries; a type removed from the copy drops off by
-# --update-baseline and the copy passes again; and the UI module's import lint refuses a planted UserDefaults, FileManager,
+# The UI guard's checks (scripts/ui-guard.sh, scripts/module-lint.sh): the real tree passes with no view type and no SwiftUI file in
+# Sources/; in a temporary copy each planted SwiftUI view, AppKit view, panel or menu, extension conformance, subclass of one of the
+# UI module's own classes, alias in between and SwiftUI import fails with the plain message, whichever file it lands in; what is no
+# view passes; a list of allowed views can't come back; and the UI module's import lint refuses a planted UserDefaults, FileManager,
 # `.shared`, `import Runs` and an unlisted import, and accepts the real module; the speech module's lint (cl_speech: Apple's audio and
 # speech frameworks only, no UI, no UserDefaults, no file) does the same. No compile, no app, nothing outside build/.
 #   Checks/uiguard.sh
@@ -16,114 +16,181 @@ fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-fresh() {   # a copy of what the guard reads: Sources/, the baseline and the scripts
-  rm -rf "$work"; mkdir -p "$work/scripts"
+fresh() {   # a copy of what the guard reads: Sources/, the UI module and the scripts
+  rm -rf "$work"; mkdir -p "$work/scripts" "$work/$(dirname "$ui_module_dir")"
   cp -R "$repo/Sources" "$work/Sources"
-  cp "$repo"/scripts/ui-guard.sh "$repo"/scripts/ui-module.sh "$repo"/scripts/ui-legacy.txt "$repo"/scripts/swift-scan.awk "$work/scripts/"
+  cp -R "$repo/$ui_module_dir" "$work/$ui_module_dir"
+  cp "$repo"/scripts/ui-guard.sh "$repo"/scripts/ui-module.sh "$repo"/scripts/swift-scan.awk "$work/scripts/"
 }
 guard() { "$work/scripts/ui-guard.sh" --root "$work" "$@"; }
+message="New UI goes in $ui_module_dir/ (module $ui_module_name), not Sources/. See CLAUDE.md."
+# planted NAME FILE TYPE...: the guard fails with the message and names every TYPE in FILE
+planted() {
+  local name="$1" file="$2" out rc ok=1 t; shift 2
+  out="$(guard 2>&1)"; rc=$?
+  grep -qF "$message" <<< "$out" || { ok=0; echo "  no message"; }
+  for t in "$@"; do grep -qxF "  view type $t in $file" <<< "$out" || { ok=0; echo "  missed $t"; }; done
+  if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "$name"; else fail "$name: rc=$rc out=$out"; fi
+}
+# quiet NAME: the guard passes
+quiet() { local out; if out="$(guard 2>&1)"; then pass "$1"; else fail "$1: $out"; fi; }
+# an app file the checks plant in (any would do: none has a view)
+app_file="Sources/ChatWiring.swift"
+[ -f "$repo/$app_file" ] || { echo "FAIL no $app_file to try the guard on"; exit 1; }
 
-# 1. the real tree passes
-if "$repo/scripts/ui-guard.sh" > "$work.real.txt" 2>&1; then pass "the real tree passes ($(cat "$work.real.txt"))"; else fail "the real tree fails the guard: $(cat "$work.real.txt")"; fi
-rm -f "$work.real.txt"
+# 1. the real tree passes, and holds nothing
+real="$("$repo/scripts/ui-guard.sh" 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -qF "0 view types, 0 SwiftUI files" <<< "$real"; then pass "the real tree passes ($real)"; else fail "the real tree fails the guard: $real"; fi
+if [ -z "$("$repo/scripts/ui-guard.sh" --list)" ]; then pass "--list prints nothing for the real tree"; else fail "--list: $("$repo/scripts/ui-guard.sh" --list)"; fi
+if [ ! -e "$repo/scripts/ui-legacy.txt" ]; then pass "no list of allowed views (scripts/ui-legacy.txt is gone)"; else fail "scripts/ui-legacy.txt is still here"; fi
+# (and the scanner does see views: the module's own, so that a reader that sees nothing can't pass for an empty Sources/)
+n="$(awk -v mode=scan -f "$repo/scripts/swift-scan.awk" "$repo/$ui_module_dir"/*.swift | grep -c '^type ')"
+if [ "$n" -gt 100 ]; then pass "the scanner sees the UI module's views ($n)"; else fail "the scanner sees only $n view types in $ui_module_dir"; fi
+fresh; rm -rf "${work:?}/$ui_module_dir"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no view type found" <<< "$out"; then pass "with no UI module to read the guard fails, it doesn't pass unseeing"; else fail "no UI module: rc=$rc out=$out"; fi
 
-# 2. a planted SwiftUI view in a new file
+# 2. SwiftUI views: in a new file, in an app file that imports no SwiftUI, in a folder below Sources/
 fresh
-cat > "$work/Sources/PlantedView.swift" <<'EOF'
+cat > "$work/Sources/PlantedView.swift" <<'PLANT'
 import SwiftUI
 struct PlantedBadge: View { var body: some View { Text("x") } }
-EOF
-out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "New UI goes in $ui_module_dir/ (module $ui_module_name), not Sources/. See CLAUDE.md." <<< "$out" && grep -q PlantedBadge <<< "$out"; then
-  pass "a planted SwiftUI view in a new file fails with the message"; else fail "planted SwiftUI view: rc=$rc out=$out"; fi
-
-# 3. a planted SwiftUI view in a legacy file, and a planted AppKit view and panel
+PLANT
+planted "a planted SwiftUI view in a new file fails with the message" Sources/PlantedView.swift PlantedBadge
+out="$(guard --list)"
+if [ "$out" = $'Sources/PlantedView.swift\nSources/PlantedView.swift PlantedBadge' ]; then pass "--list names it and its file"; else fail "--list on a planted view: $out"; fi
 fresh
-cat >> "$work/Sources/ChatViews.swift" <<'EOF'
+cat >> "$work/$app_file" <<'PLANT'
 
 struct PlantedRow: View { var body: some View { Text("y") } }
+public struct PlantedGeneric<Content: View>: View { let c: Content; public var body: some View { c } }
+PLANT
+planted "planted SwiftUI views in an app file fail (plain, generic)" "$app_file" PlantedRow PlantedGeneric
+fresh
+mkdir -p "$work/Sources/Deeper"
+printf 'import SwiftUI\nstruct PlantedDeep: View { var body: some View { Text("x") } }\n' > "$work/Sources/Deeper/Planted.swift"
+planted "a view in a folder below Sources/ fails" Sources/Deeper/Planted.swift PlantedDeep
+
+# 3. AppKit: a subclass of a view, panel, window, menu, control or layer; of one of the module's own classes; by an alias, or by a chain
+fresh
+cat >> "$work/$app_file" <<'PLANT'
+
 final class PlantedNSView: NSView {}
 class PlantedPanel: NSPanel {}
-extension Int: View { public var body: some View { Text("z") } }
-public struct PlantedGeneric<Content: View>: View { let c: Content; public var body: some View { c } }
-EOF
-out="$(guard 2>&1)"; rc=$?
-ok=1; for t in PlantedRow PlantedNSView PlantedPanel Int PlantedGeneric; do grep -q "view type $t " <<< "$out" || { ok=0; echo "  missed $t"; }; done
-if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "planted views in a legacy file (SwiftUI, NSView, NSPanel, an extension, a generic) all fail"; else fail "planted legacy-file views: rc=$rc out=$out"; fi
-
-# 4. a delegate and a plain class are not views
+final class PlantedMenu: NSMenu {}
+final class PlantedWindow: NSWindow, NSWindowDelegate {}
+final class PlantedController: NSViewController {}
+final class PlantedHost: NSHostingView<PlantedRoot> {}
+final class PlantedButton: AppKit.NSButton {}
+final class PlantedText: NSTextView {}
+final class PlantedSearch: NSSearchField {}
+final class PlantedLayer: CAShapeLayer {}
+PLANT
+planted "planted AppKit subclasses fail (a view, panel, menu, window, controller, hosting view, button, text view, search field, layer)" "$app_file" \
+  PlantedNSView PlantedPanel PlantedMenu PlantedWindow PlantedController PlantedHost PlantedButton PlantedText PlantedSearch PlantedLayer
 fresh
-cat >> "$work/Sources/ChatViews.swift" <<'EOF'
+cat > "$work/Sources/PlantedAliases.swift" <<'PLANT'
+import AppKit
+typealias PlantedAlias = NSPanel
+typealias PlantedChain = PlantedAlias
+typealias PlantedLong
+    = PlantedChain
+fileprivate typealias PlantedHosting<T> =
+    NSHostingView<T>
+final class PlantedByAlias: PlantedAlias {}
+final class PlantedByChain: PlantedChain {}
+final class PlantedByLong: PlantedLong {}
+final class PlantedByGeneric: PlantedHosting<Int> {}
+enum PlantedSpace { typealias Base = NSView; final class PlantedInside: Base {} }
+final class PlantedByScope: PlantedSpace.Base {}
+PLANT
+planted "a subclass by a typealias fails: one, a chain, over two lines, a generic one, a nested one" Sources/PlantedAliases.swift \
+  PlantedByAlias PlantedByChain PlantedByLong PlantedByGeneric PlantedInside PlantedByScope
+out="$(guard 2>&1)"
+if grep -qE 'view type Planted(Alias|Chain|Long|Hosting) ' <<< "$out"; then fail "an alias itself was named: $out"; else pass "…and the alias itself is no view type"; fi
+fresh
+printf 'import AppKit\npublic class PlantedModuleBase: NSView {}\npublic typealias PlantedModuleAlias = PlantedModuleBase\n' > "$work/$ui_module_dir/PlantedModuleBase.swift"
+cat > "$work/Sources/PlantedOfModule.swift" <<PLANT
+import $ui_module_name
+final class PlantedOfModule: PlantedModuleBase {}
+final class PlantedOfModuleAlias: PlantedModuleAlias {}
+final class PlantedOfModuleNamed: $ui_module_name.PlantedModuleBase {}
+typealias PlantedOwn = PlantedModuleAlias
+final class PlantedOfOwnAlias: PlantedOwn {}
+PLANT
+planted "a subclass of one of the UI module's own classes fails: by its name, the module's alias, the module named in front, an alias of the alias" \
+  Sources/PlantedOfModule.swift PlantedOfModule PlantedOfModuleAlias PlantedOfModuleNamed PlantedOfOwnAlias
+fresh
+printf 'import %s\nfinal class PlantedPanelToo: QuickChatPanel {}\nfinal class PlantedFieldToo: QCTextView {}\n' "$ui_module_name" > "$work/Sources/PlantedReal.swift"
+planted "…and of the real ones (the chat's panel, the field's text view)" Sources/PlantedReal.swift PlantedPanelToo PlantedFieldToo
+
+# 4. a conformance given in an extension
+fresh
+cat >> "$work/$app_file" <<'PLANT'
+
+extension Int: View { public var body: some View { Text("z") } }
+extension PlantedElsewhere: @MainActor NSViewRepresentable {}
+extension PlantedOther
+    : Equatable, ViewModifier {}
+struct PlantedBefore {} ; extension PlantedInline: ButtonStyle {}
+typealias PlantedLook = View
+extension PlantedByLook: PlantedLook {}
+PLANT
+planted "conformances given in extensions fail (View, NSViewRepresentable, over two lines, after a semicolon, by an alias)" "$app_file" \
+  Int PlantedElsewhere PlantedOther PlantedInline PlantedByLook
+
+# 5. a file that imports SwiftUI but declares no view, in every form of the import
+for form in 'import SwiftUI' 'import SwiftUI;' 'import struct SwiftUI.Text' '@_exported import SwiftUI' '@preconcurrency import SwiftUI' 'internal import SwiftUI' \
+            '@_spi(Private) import SwiftUI' 'import AppKit; import SwiftUI' 'import SwiftUICore'; do
+  fresh
+  printf '%s\nlet plantedValue = 1\n' "$form" > "$work/Sources/PlantedForm.swift"
+  out="$(guard 2>&1)"; rc=$?
+  if [ "$rc" != 0 ] && grep -qF "$message" <<< "$out" && grep -q "Sources/PlantedForm.swift imports SwiftUI" <<< "$out"; then pass "a file with \`$form\` fails"; else fail "SwiftUI import form not seen: $form (rc=$rc)"; fi
+done
+
+# 6. what is no view: an app's own types, hosting a view of the module, an init or a constant added to one, words in comments and strings
+fresh
+cat >> "$work/$app_file" <<'PLANT'
 
 final class PlantedModel: ObservableObject {}
-final class PlantedDelegate: NSObject, NSWindowDelegate, NSTextViewDelegate {}
+final class PlantedDelegate: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMenuDelegate {}
 enum PlantedEnum: String { case a }
-EOF
-if guard > /dev/null 2>&1; then pass "a model, a delegate and an enum are not view types"; else fail "the guard flagged a non-view type"; fi
-
-# 5. a new file that imports SwiftUI but declares no view
+extension QuickChatRoot { static let plantedWidth = 1 }
+func plantedPanel() -> NSPanel { let p = NSPanel(); p.contentView = QuickChatHostingView(rootView: plantedRoot); return p }
+typealias PlantedMenuType = NSMenu
+typealias PlantedDone = (String?) -> Void
+enum PlantedKind: Anchor {}
+PLANT
+quiet "a model, a delegate, an enum, an extension with no conformance, a hosted view, a type's other name and a name that only a nested view has are no view types"
 fresh
-printf 'import SwiftUI\nlet plantedValue = 1\n' > "$work/Sources/PlantedImport.swift"
-out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "PlantedImport.swift imports SwiftUI" <<< "$out"; then pass "a new file importing SwiftUI fails"; else fail "new SwiftUI import: rc=$rc out=$out"; fi
-
-# 6. --update-baseline never adds
+printf 'import AppKit\n// import SwiftUI in a comment\nlet plantedText = "import SwiftUI"\nlet plantedOther = "struct PlantedInString: View {}"\n/* struct PlantedInBlock: View {} */\n' > "$work/Sources/PlantedQuiet.swift"
+quiet "AppKit alone, and SwiftUI or a view named in a comment or a string, pass"
 fresh
-cp "$work/scripts/ui-legacy.txt" "$work/before.txt"
-printf 'import SwiftUI\nstruct PlantedAgain: View { var body: some View { Text("x") } }\n' > "$work/Sources/PlantedAgain.swift"
-guard --update-baseline > /dev/null 2>&1; rc=$?
-if [ "$rc" != 0 ] && cmp -s "$work/before.txt" "$work/scripts/ui-legacy.txt" && ! grep -q PlantedAgain "$work/scripts/ui-legacy.txt"; then
-  pass "--update-baseline adds nothing and the planted view still fails"; else fail "--update-baseline added or passed: rc=$rc"; fi
-
-# 7. a type removed from Sources/ leaves a stale baseline entry, which fails (a freed slot) until --update-baseline drops it;
-#    then the same name added again is new and fails
-fresh
-rm "$work/Sources/InlinePage.swift"          # (a file still in the baseline; when it is drained too, another one takes its place here)
-out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "no longer in Sources/: run scripts/ui-guard.sh --update-baseline" <<< "$out" && grep -q QCBottomRounded <<< "$out"; then
-  pass "a baseline entry that is gone from Sources/ fails, naming --update-baseline"; else fail "a stale entry passed or lacks the message: rc=$rc out=$out"; fi
-guard --update-baseline > "$work/update.txt" 2>&1; rc=$?
-if [ "$rc" = 0 ] && ! grep -q InlinePage "$work/scripts/ui-legacy.txt" && grep -q QCBottomRounded "$work/update.txt"; then
-  pass "--update-baseline drops the removed file's entries"; else fail "--update-baseline did not drop InlinePage: rc=$rc $(cat "$work/update.txt")"; fi
-if guard > /dev/null 2>&1; then pass "the shrunk baseline passes"; else fail "the shrunk baseline fails"; fi
-printf 'import SwiftUI\nstruct QCBottomRounded: View { var body: some View { Text("x") } }\n' > "$work/Sources/InlinePage.swift"
-out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "view type QCBottomRounded in Sources/InlinePage.swift" <<< "$out"; then
-  pass "a freed name added again fails (the slot is gone with the entry)"; else fail "a re-added name passed: rc=$rc out=$out"; fi
-# and the freed slot itself: the type is deleted but its entry stays, a new view takes the name: the stale entry alone fails
-fresh
-printf 'import SwiftUI\nstruct QCBottomRounded: View { var body: some View { Text("new") } }\n' > "$work/Sources/InlinePage.swift"
-out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "no longer in Sources/" <<< "$out"; then
-  pass "a stale entry cannot be reused by a new view: the guard fails on the stale entries first"; else fail "a stale slot was reused: rc=$rc out=$out"; fi
-
-# 7b. the baseline never has a line the main branch's copy has not (a hand-added line is a way in)
-grown() { # FILE REFFILE: the lines (no comments) of FILE that REFFILE lacks
-  comm -23 <(grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sort -u) <(grep -v '^[[:space:]]*#' "$2" | grep -v '^[[:space:]]*$' | sort -u)
+cat > "$work/Sources/PlantedFormat.swift" <<'PLANT'
+import Foundation
+struct PlantedFormat: FormatStyle {
+    func format(_ value: Int) -> String { "x" }
 }
-fresh
-cp "$work/scripts/ui-legacy.txt" "$work.standin.txt"
-printf 'type Sources/ChatViews.swift PlantedByHand\n' >> "$work/scripts/ui-legacy.txt"
-if [ -n "$(grown "$work/scripts/ui-legacy.txt" "$work.standin.txt")" ]; then pass "a hand-added baseline line is seen as growth over the reference copy"; else fail "a hand-added baseline line was not seen"; fi
-fresh
-if [ -z "$(grown "$work/scripts/ui-legacy.txt" "$work.standin.txt")" ]; then pass "an unchanged baseline is not growth"; else fail "an unchanged baseline reads as growth"; fi
-printf 'type Sources/ChatViews.swift PlantedByHand\n' >> "$work/scripts/ui-legacy.txt"
-if guard > /dev/null 2>&1; then fail "the guard accepted a baseline line for a type that is not in Sources/"; else pass "the guard fails on a hand-added baseline line (no such type in Sources/)"; fi
-# the real baseline against main (origin/main, else main): this branch's own copy may only be smaller
-ref=""
-for r in origin/main main; do git -C "$repo" rev-parse --verify -q "$r^{commit}" > /dev/null 2>&1 && { ref="$r"; break; }; done
-if [ -z "$ref" ]; then pass "baseline vs main: no origin/main or main ref here, nothing to compare"
-elif ! git -C "$repo" cat-file -e "$ref:scripts/ui-legacy.txt" 2> /dev/null; then pass "baseline vs $ref: $ref has no scripts/ui-legacy.txt yet (the branch that adds it), nothing to compare"
-else
-  git -C "$repo" show "$ref:scripts/ui-legacy.txt" > "$work.ref.txt"
-  added="$(grown "$repo/scripts/ui-legacy.txt" "$work.ref.txt")"
-  if [ -z "$added" ]; then pass "scripts/ui-legacy.txt has no line that $ref's copy lacks"; else fail "scripts/ui-legacy.txt has lines $ref lacks (the baseline only shrinks): $added"; fi
-  rm -f "$work.ref.txt"
-fi
+struct PlantedStyleNotView: ParseableFormatStyle, ShapeStyle {}
+PLANT
+quiet "a Foundation FormatStyle (and a ShapeStyle) is no view type"
 
-# 7c. what the guard used to miss
+# 7. there is no way to list a view as allowed: the old list fails the guard by its presence, empty or naming the view, and so does
+#    the old key that rewrote it
 fresh
-cat > "$work/Sources/PlantedMisses.swift" <<'EOF'
+printf 'import SwiftUI\nstruct PlantedListed: View { var body: some View { Text("x") } }\n' > "$work/Sources/PlantedListed.swift"
+printf 'file Sources/PlantedListed.swift\ntype Sources/PlantedListed.swift PlantedListed\n' > "$work/scripts/ui-legacy.txt"
+planted "a view named in a scripts/ui-legacy.txt fails all the same" Sources/PlantedListed.swift PlantedListed
+rm "$work/Sources/PlantedListed.swift"; : > "$work/scripts/ui-legacy.txt"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "ui-legacy.txt is back" <<< "$out"; then pass "a scripts/ui-legacy.txt that comes back fails, empty too"; else fail "a list came back: rc=$rc out=$out"; fi
+rm "$work/scripts/ui-legacy.txt"
+guard --update-baseline > /dev/null 2>&1; rc=$?
+if [ "$rc" = 64 ] && [ ! -e "$work/scripts/ui-legacy.txt" ]; then pass "--update-baseline is no option any more and writes nothing"; else fail "--update-baseline: rc=$rc"; fi
+
+# 7c. the parents the scanner reads
+fresh
+cat > "$work/Sources/PlantedMisses.swift" <<'PLANT'
 import SwiftUI
 final class PlantedSub: QCFieldAreaView {}
 final class PlantedSub2: PlantedSub {}
@@ -148,22 +215,34 @@ class PlantedContainer { final class PlantedBase: NSView {}; final class Planted
 extension PlantedContainer { final class PlantedExtSub: PlantedBase {} }
 enum PlantedOther { final class PlantedBad: PlantedBase {} }
 struct PlantedBrace { } struct PlantedAfterBrace: View { var body: some View { Text("x") } }
-EOF
-out="$(guard 2>&1)"; rc=$?
-ok=1
-for t in PlantedSub PlantedSub2 PlantedWrapped PlantedStyle PlantedLayout PlantedProto PlantedConformer PlantedSlider PlantedLayer PlantedPackage PlantedNonisolated PlantedAfterString 'Item' 'Item#2'; do
-  grep -q "view type $t in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed $t"; }
-done
-for t in PlantedBase PlantedSubN PlantedExtSub PlantedAfterBrace; do
-  grep -q "view type $t in Sources/PlantedMisses.swift" <<< "$out" || { ok=0; echo "  missed $t (a nested view and its sibling subclasses, a declaration after a })"; }
-done
+PLANT
+planted "view-parent subclasses (to a fixed point), wrapped headers, *Style, Layout, a local view protocol and its conformers, NSSlider, CALayer, package/nonisolated, same-named nested types, a nested view and its sibling subclasses and a type after a } all fail" \
+  Sources/PlantedMisses.swift PlantedSub PlantedSub2 PlantedWrapped PlantedStyle PlantedLayout PlantedProto PlantedConformer PlantedSlider PlantedLayer PlantedPackage \
+  PlantedNonisolated PlantedAfterString Item 'Item#2' PlantedBase PlantedSubN PlantedExtSub PlantedAfterBrace
+out="$(guard 2>&1)"; ok=1
 for t in PlantedInBlock PlantedInString PlantedNotAView PlantedKind PlantedBad; do grep -q "$t" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
-if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "the guard sees view-parent subclasses (to a fixed point), wrapped headers, *Style, Layout, a local view protocol and its conformers, NSSlider, CALayer, package/nonisolated, same-named nested types; it ignores comments and strings; a nested view type is a parent for the types beside it and in it (class C { class Base: NSView; class Sub: Base }) but not at top level (enum Kind: Anchor is not a view); a type declared after a }"
-else fail "planted misses: rc=$rc ok=$ok out=$out"; fi
+if [ "$ok" = 1 ]; then pass "beside them, a comment, a string, a ShapeStyle and a nested view's name used where it isn't seen are not named"; else fail "the guard named what is no view: $out"; fi
+fresh
+cat > "$work/Sources/PlantedParents.swift" <<'PLANT'
+import SwiftUI
+struct PlantedActorView: @MainActor View { var body: some View { Text("x") } }
+struct PlantedEquatableView: View & Equatable { var body: some View { Text("x") } }
+struct PlantedSendable: Equatable & View { var body: some View { Text("x") } }
+struct PlantedEffect: GeometryEffect { var animatableData: Double = 0; func effectValue(size: CGSize) -> ProjectionTransform { .init() } }
+struct PlantedTransition: Transition { func body(content: Content, phase: TransitionPhase) -> some View { content } }
+struct PlantedScene: Scene { var body: some Scene { WindowGroup { Text("x") } } }
+struct PlantedCommands: Commands { var body: some Commands { EmptyCommands() } }
+struct PlantedToolbar: ToolbarContent { var body: some ToolbarContent { ToolbarItem { Text("x") } } }
+struct PlantedPreview: PreviewProvider { static var previews: some View { Text("x") } }
+struct PlantedToggle: ToggleStyle { func makeBody(configuration: Configuration) -> some View { Text("x") } }
+struct PlantedQualified: SwiftUI.View { var body: some View { Text("x") } }
+PLANT
+planted "an attribute before a parent (@MainActor View), a composition (View & Equatable), GeometryEffect, Transition, Scene, Commands, ToolbarContent, PreviewProvider, a SwiftUI style and SwiftUI.View all fail" \
+  Sources/PlantedParents.swift PlantedActorView PlantedEquatableView PlantedSendable PlantedEffect PlantedTransition PlantedScene PlantedCommands PlantedToolbar PlantedPreview PlantedToggle PlantedQualified
 
 # 7e. raw strings: #"..."# closes only on a quote and its hashes, and a backslash is an escape only with the hashes
 fresh
-cat > "$work/Sources/PlantedRaw.swift" <<'EOF'
+cat > "$work/Sources/PlantedRaw.swift" <<'PLANT'
 import SwiftUI
 let rawOne = #"a \"# ; struct PlantedAfterRaw: View { var body: some View { Text("x") } }
 let rawTwo = #"say "hi" struct PlantedInRaw: View"#
@@ -174,22 +253,11 @@ struct PlantedInRawMulti: View {}
 let rawFive = #"a \#" struct PlantedInRawEscape: View"#
 let rawSix = #"\#(rawOne) struct PlantedInRawInterp: View"#
 struct PlantedAfterRawStrings: View { var body: some View { Text("y") } }
-EOF
-out="$(guard 2>&1)"; rc=$?
-ok=1
-for t in PlantedAfterRaw PlantedAfterRawStrings; do grep -q "view type $t in Sources/PlantedRaw.swift" <<< "$out" || { ok=0; echo "  missed $t"; }; done
+PLANT
+planted "raw strings: a view declared after a raw string that ends in \\\" is seen" Sources/PlantedRaw.swift PlantedAfterRaw PlantedAfterRawStrings
+out="$(guard 2>&1)"; ok=1
 for t in PlantedInRaw PlantedInRaw2 PlantedInRawMulti PlantedInRawEscape PlantedInRawInterp; do grep -q "view type $t in" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
-if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "raw strings: a view declared after a raw string that ends in \\\" is seen, text inside raw strings is not"
-else fail "raw strings: rc=$rc ok=$ok out=$out"; fi
-for form in 'import SwiftUI;' 'import struct SwiftUI.Text' '@_exported import SwiftUI'; do
-  fresh
-  printf '%s\nlet plantedValue = 1\n' "$form" > "$work/Sources/PlantedForm.swift"
-  out="$(guard 2>&1)"; rc=$?
-  if [ "$rc" != 0 ] && grep -q "PlantedForm.swift imports SwiftUI" <<< "$out"; then pass "a new file with \`$form\` fails"; else fail "SwiftUI import form not seen: $form (rc=$rc)"; fi
-done
-fresh
-printf 'import AppKit\n// import SwiftUI in a comment\nlet plantedText = "import SwiftUI"\n' > "$work/Sources/PlantedQuiet.swift"
-if guard > /dev/null 2>&1; then pass "AppKit alone, and SwiftUI named in a comment or a string, are no SwiftUI import"; else fail "a comment or string was read as an import"; fi
+if [ "$ok" = 1 ]; then pass "…and text inside raw strings is not"; else fail "raw strings: $out"; fi
 
 # 7d. the stamp holds the recipe: a changed target, or a changed build function, is a different stamp
 hashes="$( . "$repo/scripts/modules.sh" || exit 1
@@ -296,6 +364,6 @@ rm -rf "$work/shadow"; mkdir -p "$work/shadow"
 printf 'import SwiftUI\nstruct LED: View { var body: some View { EmptyView() } }\n' > "$work/shadow/Planted.swift"
 if [ -n "$(shadow "$work/shadow")" ]; then pass "a planted struct LED is seen as a cl_ui name"; else fail "a planted struct named like a cl_ui type was not seen"; fi
 
-rm -rf "$work" "$work.standin.txt" "$repo/build/checks/uiguard-stamp"
+rm -rf "$work" "$repo/build/checks/uiguard-stamp"
 [ "$fails" = 0 ] && echo "uiguard: all passed" || echo "uiguard: $fails FAILED"
 exit "$fails"

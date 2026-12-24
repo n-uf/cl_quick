@@ -13,7 +13,7 @@ env:
 checks:
   full:
     - { name: shell, run: [bash, scripts/static-checks.sh, shell], timeout: 1m, proving: true }
-    - { name: ui, run: [bash, scripts/static-checks.sh, ui, baseline], timeout: 1m, proving: true }
+    - { name: ui, run: [bash, scripts/static-checks.sh, ui], timeout: 1m, proving: true }
     - { name: modules, run: [bash, scripts/static-checks.sh, modules], timeout: 2m, proving: true }
     - { name: sources, run: [bash, scripts/static-checks.sh, sources], timeout: 1m, proving: true }
     - { name: yaml, run: [bash, scripts/static-checks.sh, yaml], timeout: 1m, proving: true }

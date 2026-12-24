@@ -2,17 +2,20 @@
 # block, nested) are cut and string literals emptied first (a `//` inside a string is not a comment, a declaration inside
 # a string or comment is no declaration; interpolations are code again), one output line per input line.
 #   awk -v mode=clean -f swift-scan.awk File.swift...          the cleaned code, line for line
-#   awk -v mode=scan -f swift-scan.awk Sources/*.swift
+#   awk -v mode=scan [-v root=DIR/] [-v views="Name| Name|Scope ..."] -f swift-scan.awk DIR/Sources/*.swift
 #         prints `type Sources/File.swift Name` for each view type and `file Sources/File.swift` for each file that imports
-#         SwiftUI. A view type is a struct, class, enum, extension, actor or protocol with a view parent: a SwiftUI View,
-#         ViewModifier, Shape, *Style or Layout, an NSViewRepresentable, an AppKit view, panel, window, button, control,
-#         slider ..., a CALayer; or a parent that is itself a view type found in this run and visible from the subclass
-#         (to a fixed point: `final class X: QCDragView`, a local `protocol P: View` and its conformers). Visible means
-#         top level, or declared in a type around the subclass (`class C { class Base: NSView {}; class Sub: Base {} }`
-#         flags both; a top-level `enum Kind: Anchor` is not a view because some type nests an `Anchor`). (The baseline
-#         always equals the tree, so the types found here are the baseline's.) A declaration's header may run over lines
-#         up to its `{`, and a declaration may follow a `{`, `;` or `}` on a line. The same name twice in one file (nested
-#         types) is Name, Name#2, Name#3. Raw strings (#"..."#) are read as such.
+#         SwiftUI (or SwiftUICore); paths without `root`. A view type is a struct, class, enum, extension, actor or protocol with
+#         a view parent: a SwiftUI View, ViewModifier, Shape, Layout, Scene, one of its style protocols ..., an
+#         NSViewRepresentable, an AppKit view, panel, window, menu, button, control, slider ..., a CALayer; or a parent that is
+#         itself a view type (one of `views`, or found in this run) and visible from the subclass (to a fixed point:
+#         `final class X: QCDragView`, a local `protocol P: View` and its conformers, a typealias of any of them, of an alias
+#         too; the alias itself is none). Visible means top level, or declared in a type around the subclass
+#         (`class C { class Base: NSView {}; class Sub: Base {} }` flags both; a top-level `enum Kind: Anchor` is not a view
+#         because some type nests an `Anchor`), or named with that type (`Sub: C.Base`). A declaration's header may run over
+#         lines up to its `{`, and a declaration may follow a `{`, `;` or `}` on a line. The same name twice in one file
+#         (nested types) is Name, Name#2, Name#3. Raw strings (#"..."#) are read as such.
+#   awk -v mode=names -f swift-scan.awk DIR/Modules/quick_ui/*.swift
+#         prints `Name|Scope` for each view type and each alias of one, for `views`: Scope is the type it is declared in, or nothing.
 
 function clean(s,   out, i, n, k, c, c2, c3) {
   out = ""; n = length(s)
@@ -71,38 +74,51 @@ function strip_mods(line) {
 
 # a parent that makes a type a view type by itself
 function seed(p) {
-  if (p ~ /^(View|ViewModifier|Shape|InsettableShape|Layout|NSViewRepresentable|NSViewControllerRepresentable|NSHostingView|NSHostingController|NSSlider|NSStepper|NSSwitch|NSPopover)$/) return 1
-  if (p ~ /^[A-Za-z]*Style$/ && p != "ShapeStyle") return 1
+  if (p ~ /^(View|ViewModifier|Shape|InsettableShape|Layout|GeometryEffect|Transition|Scene|Commands|ToolbarContent|PreviewProvider|NSViewRepresentable|NSViewControllerRepresentable|NSHostingView|NSHostingController|NSSlider|NSStepper|NSSwitch|NSPopover|NSMenu)$/) return 1
+  if (p ~ /^(NSBox|NSText|NSScroller|NSComboBox|NSDatePicker|NSColorWell|NSProgressIndicator|NSLevelIndicator|NSSearchField|NSTokenField|NSCollectionViewItem)$/) return 1
+  # SwiftUI's own style protocols, by name (a generic *Style also catches Foundation's FormatStyle, ShapeStyle and the like)
+  if (p ~ /^(ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|MenuStyle|PickerStyle|TextFieldStyle|TextEditorStyle|ListStyle|GroupBoxStyle|ProgressViewStyle|GaugeStyle|FormStyle|LabeledContentStyle|DatePickerStyle|ControlGroupStyle|DisclosureGroupStyle|TableStyle|WindowStyle|NavigationSplitViewStyle)$/) return 1
   if (p ~ /^NS[A-Za-z]*(View|Panel|Window|Button|Control|TextField|Cell|ViewController|WindowController)$/) return 1
   if (p ~ /^CA[A-Za-z]*Layer$/) return 1
   return 0
 }
 
 # one declaration that starts `text` (line i of the file, or what follows a `{` or `;` on it); its header may run on
-function decl(text, i, depth,   j, name, rest, np, k, parts, p, hit) {
+function decl(text, i, depth,   j, name, rest, np, k, parts, p, last, hit, alias) {
   # (j, k, p are reused below for the scope; the parent loop is done by then)
   text = strip_mods(text)
+  alias = 0
+  # `typealias Base = NSView` (its `=` may be on a line of its own, and what follows it too): read as a parent's other name
+  if (text ~ /^typealias[[:space:]]/) {
+    for (j = i; text !~ /=[[:space:]]*[^[:space:]]/ && j < i + 3 && j < n; j++) text = text " " cl[j + 1]
+    if (text !~ /=/) return
+    alias = 1; sub(/^typealias/, "class", text); sub(/=/, ":", text); sub(/[;{}].*$/, "", text); sub(/[[:space:]]where[[:space:]].*$/, "", text); text = text " {"
+  }
   if (!match(text, /^(struct|class|enum|extension|actor|protocol)[[:space:]]+/)) return
   for (j = i; text !~ /\{/ && j < i + 10 && j < n; j++) text = text " " strip_mods(cl[j + 1])
   sub(/^(struct|class|enum|extension|actor|protocol)[[:space:]]+/, "", text)
   if (!match(text, /^[A-Za-z_][A-Za-z0-9_.]*/)) return
   name = substr(text, 1, RLENGTH); rest = substr(text, RLENGTH + 1)
   if (name ~ /^(func|var|let|init|subscript|deinit|typealias|associatedtype)$/) return
-  pend = name; pend_depth = depth          # its scope opens at the next `{` of this depth (finish_file)
+  if (!alias) { pend = name; pend_depth = depth }          # its scope opens at the next `{` of this depth (finish_file)
   while (sub(/<[^<>]*>/, "", rest)) {}
   sub(/[[:space:]]+where[[:space:]].*$/, "", rest); sub(/\{.*$/, "", rest)
   if (rest !~ /^[[:space:]]*:/) return
   sub(/^[[:space:]]*:/, "", rest)
+  gsub(/&/, ",", rest)                     # `View & Equatable`: each is a parent
   np = split(rest, parts, ",")
   hit = 0; dn++
   dpar[dn] = ""
   for (k = 1; k <= np; k++) {
-    p = parts[k]; gsub(/[[:space:]]/, "", p); sub(/^(SwiftUI|AppKit|QuartzCore|Foundation)\./, "", p)
+    p = parts[k]
+    while (sub(/^[[:space:]]*(@[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?|any)[[:space:]]+/, "", p)) {}   # `@MainActor View`: the attribute is not the parent
+    gsub(/[[:space:]()]/, "", p)
     if (p == "") continue
-    dpar[dn] = dpar[dn] "," p
-    if (seed(p)) hit = 1
+    dpar[dn] = dpar[dn] "," p              # (as it is written: `C.Base` is looked up in C, resolves)
+    last = p; sub(/^.*\./, "", last)       # SwiftUI.View, AppKit.NSView
+    if (seed(last)) hit = 1
   }
-  dfile[dn] = rel; dname[dn] = name; dview[dn] = hit
+  dfile[dn] = rel; dname[dn] = name; dview[dn] = hit; dalias[dn] = alias
   # where it is declared: the type it sits in (its last name part), and every type name around it. A parent name is
   # looked up from there, as Swift does: top level, or a type that sits in one of the types around the declaration.
   dscope[dn] = ""; dchain[dn] = "|"
@@ -114,7 +130,7 @@ function finish_file(   i, p, line, ch, depth) {
   depth = 0; sp = 0; pend = ""
   for (i = 1; i <= n; i++) {
     line = cl[i]
-    if (line ~ /(^|[;{])[[:space:]]*(@[A-Za-z_][A-Za-z0-9_]*[[:space:]]+)*import[[:space:]]+((struct|class|enum|protocol|typealias|func|var|let)[[:space:]]+)?SwiftUI([^A-Za-z0-9_]|$)/) files[rel] = 1
+    if (line ~ /(^|[;{])[[:space:]]*(@[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((struct|class|enum|protocol|typealias|func|var|let)[[:space:]]+)?SwiftUI(Core)?([^A-Za-z0-9_]|$)/) files[rel] = 1
     decl(line, i, depth)
     for (p = 1; p <= length(line); p++) {
       ch = substr(line, p, 1)
@@ -133,23 +149,34 @@ function finish_file(   i, p, line, ch, depth) {
   }
 }
 
-# can the parent name p be meant by declaration d: a view type at top level, or one declared in a type around d
+# can the parent name p be meant by declaration d: a view type at top level, one declared in a type around d, or in the type named
+# before it (`C.Base`; before a module's name it is one at top level)
 function resolves(p, d,   cs, nc, c) {
+  if (p ~ /\./) {
+    nc = split(p, cs, "."); p = cs[nc]
+    if ((p SUBSEP cs[nc - 1]) in vis) return 1
+    return cs[nc - 1] ~ /^[a-z]/ && (p SUBSEP "") in vis
+  }
   if ((p SUBSEP "") in vis) return 1
   nc = split(dchain[d], cs, "|")
   for (c = 1; c <= nc; c++) if (cs[c] != "" && (p SUBSEP cs[c]) in vis) return 1
   return 0
 }
 
+BEGIN {
+  # the view types known already, each with the type it is declared in: `Name|Scope`
+  m = split(views, names, " ")
+  for (i = 1; i <= m; i++) { split(names[i], one, "|"); vis[one[1] SUBSEP one[2]] = 1 }
+}
 FNR == 1 {
-  if (mode == "scan" && NR > 1) finish_file()
+  if (mode != "clean" && NR > 1) finish_file()
   blk = 0; instr = 0; nst = 0; n = 0; hn = 0; hs = ""
-  m = split(FILENAME, fa, "/"); rel = "Sources/" fa[m]
+  rel = FILENAME; if (root != "" && index(rel, root) == 1) rel = substr(rel, length(root) + 1)
 }
 mode == "clean" { print clean($0); next }
 { cl[++n] = clean($0) }
 END {
-  if (mode != "scan") exit
+  if (mode == "clean") exit
   finish_file()
   # a parent is a view type the scan found and the subclass can see (resolves): a top-level one, or one in a type around the
   # subclass. A nested `Anchor` is no `: Anchor` at top level, but is for a sibling class of the same type.
@@ -162,8 +189,12 @@ END {
       for (k = 2; k <= np; k++) if (resolves(ps[k], d)) { dview[d] = 1; vis[dname[d] SUBSEP dscope[d]] = 1; changed = 1; break }
     }
   } while (changed)
+  if (mode == "names") {
+    for (d = 1; d <= dn; d++) if (dview[d]) print dname[d] "|" dscope[d]
+    exit
+  }
   for (d = 1; d <= dn; d++) {
-    if (!dview[d]) continue
+    if (!dview[d] || dalias[d]) continue
     c = ++seen[dfile[d] SUBSEP dname[d]]
     print "type " dfile[d] " " dname[d] (c > 1 ? "#" c : "")
   }
