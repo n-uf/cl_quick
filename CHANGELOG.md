@@ -4,6 +4,7 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A request that changed while you pressed Allow or Deny always says so.** Now and then it said the request had already closed.
 - **cl_quick and cl_audit show the same numbers, and Claude Code is asked once for both.** With both on one Mac, cl_quick's menu, icon
   and Settings show cl_audit's reading of the same account when it is the more recent one, with the time cl_audit took it, and ask
   nothing while it is recent enough. So an empty answer from Claude Code no longer leaves cl_quick with hours-old numbers beside

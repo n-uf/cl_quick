@@ -461,10 +461,7 @@ final class WaitingModel: ObservableObject {
         }
         // what was drawn must be what the model holds for the row, and nothing is answered for a row nothing was drawn for
         guard let drawn, drawn == shown else {
-            states[id] = WaitingRowValue.ActionState.none
-            recomputeLocked()
-            say(drawn == nil ? "That request is no longer on screen, so it wasn't answered. Look at it in the session."
-                             : "That request changed after it was shown, so it wasn't answered. Look at it again in the session.")
+            refuseLocked(id, drawn == nil ? "That request is no longer on screen, so it wasn't answered. Look at it in the session." : waitingChanged("request"))
             return
         }
         // one answer per row: a row already sending or sent, or one that can't be answered, is left alone
@@ -475,33 +472,45 @@ final class WaitingModel: ObservableObject {
         s = now
         // the look recomputed the rows: the row must still stand for this very request (not turned into its Open-only twin because its
         // helper's number went to another process meanwhile)
-        guard let nb = bindings[id], nb.request == rid, nb.digest == shown else {
+        guard let nb = bindings[id], nb.request == rid else {
             states[id] = nil
             say(waitingNotSent)
             return
         }
+        // rewritten under the same id: said to have changed wherever that comes out, in a look before the click (above), in this one, or as
+        // the answer is refused (below). Which it is, is the file watch's timing alone
+        guard nb.digest == shown else { return refuseLocked(id, waitingChanged("request")) }
         guard let r = s.requests.first(where: { $0.id == rid }) else {          // ended meanwhile: its row has gone, or turned into its Open-only twin
             states[id] = nil
             recomputeLocked()
             say(waitingNotSent)
             return
         }
-        guard r.digest == shown else {
-            states[id] = WaitingRowValue.ActionState.none
-            recomputeLocked()
-            say("That request changed after it was shown, so it wasn't answered. Look at it again in the session.")
-            return
-        }
+        guard r.digest == shown else { return refuseLocked(id, waitingChanged("request")) }
         states[id] = .sending
         recomputeLocked()
         if s.listener.answer(id: rid, d) {
             states[id] = .sent
         } else {
-            // not written: the request ended, was answered, or the helper has gone. Its end comes with the next look.
+            // not written: the request was rewritten, ended, was answered, or the helper has gone. Its end comes with the next look.
             states[id] = WaitingRowValue.ActionState.none
-            say(waitingNotSent)
+            say(rewritten(rid, in: b.profile, since: shown) ? waitingChanged("request") : waitingNotSent)
         }
         recomputeLocked()
+    }
+
+    /// Nothing is answered: the row's keys go, and the notice says why.
+    private func refuseLocked(_ id: String, _ why: String) {
+        states[id] = WaitingRowValue.ActionState.none
+        recomputeLocked()
+        say(why)
+    }
+
+    /// The request is there still and its file says another thing than the row showed. (A listener reads each request's file once, and only
+    /// refuses the answer to one that is another by then.)
+    private func rewritten(_ request: String, in key: String, since shown: String) -> Bool {
+        guard let now = try? Folder(config.paths.ask(key) + "/req").read(request, max: Waiting.Ask.Request.maxFile) else { return false }
+        return Waiting.Ask.Request.sha256(now) != shown
     }
 
     // MARK: a session's question
@@ -522,33 +531,26 @@ final class WaitingModel: ObservableObject {
             return
         }
         guard let drawn, drawn == shown else {
-            states[id] = WaitingRowValue.ActionState.none
-            recomputeLocked()
-            say(drawn == nil ? "That question is no longer on screen, so it wasn't answered. Look at it in the session."
-                             : "That question changed after it was shown, so it wasn't answered. Look at it again in the session.")
+            refuseLocked(id, drawn == nil ? "That question is no longer on screen, so it wasn't answered. Look at it in the session." : waitingChanged("question"))
             return
         }
         if let st = states[id], st != .ready { return }
         apply(s.listener.poll(), to: b.profile)
         guard let now = slots[b.profile] else { return }
         s = now
-        guard let nb = bindings[id], nb.request == rid, nb.digest == shown else {
+        guard let nb = bindings[id], nb.request == rid else {
             states[id] = nil
             say(waitingNotSent)
             return
         }
+        guard nb.digest == shown else { return refuseLocked(id, waitingChanged("question")) }          // (as for a permission)
         guard let r = s.requests.first(where: { $0.id == rid }) else {
             states[id] = nil
             recomputeLocked()
             say(waitingNotSent)
             return
         }
-        guard r.digest == shown else {
-            states[id] = WaitingRowValue.ActionState.none
-            recomputeLocked()
-            say("That question changed after it was shown, so it wasn't answered. Look at it again in the session.")
-            return
-        }
+        guard r.digest == shown else { return refuseLocked(id, waitingChanged("question")) }
         // defence in depth (the row's own digest is nil unless it is live): a read-only question (a Claude app session, a question the kit
         // can't answer, an option the mask would change) is never answered, whatever digest comes with the click
         guard WaitingQuestionText.answerable(r), b.place == .terminal else {
@@ -575,7 +577,7 @@ final class WaitingModel: ObservableObject {
         } else {
             states[id] = WaitingRowValue.ActionState.none
             sentWords[id] = nil
-            say(waitingNotSent)
+            say(rewritten(rid, in: b.profile, since: shown) ? waitingChanged("question") : waitingNotSent)
         }
         recomputeLocked()
     }

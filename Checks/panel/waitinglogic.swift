@@ -867,14 +867,46 @@ func waitingLogicChecks() {
             check("model: a request that ends \"\(word)\" leaves its row", shown && rowFor("end\(i)") == nil && model.snapshot.rows.isEmpty, "\(model.snapshot.rows)")
         }
 
-        // a request that was rewritten after the row showed it: never answered
-        _ = put("swap")
-        model.lookNow()
+        // a request that was rewritten after the row showed it: never answered, and said the same way wherever that comes out. The listener reads
+        // a request's file once, and again only when it saw it gone between; so a rewrite is known before the click (the watch saw the
+        // gap, and the new file), in the answer's own look (the model hadn't been told yet), or only as the answer is refused (no gap).
+        // Each is made here by hand: what the watch happens to see decides nothing
+        let changedWords = "That request changed after it was shown, so it wasn't answered. Look at it again in the session."
+        /// The file as another one, in one step: at no moment is it missing.
+        func rewrite(_ id: String) {
+            write(ask + "/.rewrite", text(ask + "/req/" + id) + " ")
+            check("model: (set-up) \(id) is rewritten in one step", rename(ask + "/.rewrite", ask + "/req/" + id) == 0)
+        }
+        func refused(_ id: String) -> Bool { !exists(ask + "/ans/" + id) && rowFor(id)?.actions == WaitingRowValue.ActionState.none && model.notice == changedWords }
+        func readAgain(_ id: String) {          // gone for one look, then there as another
+            let was = text(ask + "/req/" + id)
+            try? fm.removeItem(atPath: ask + "/req/" + id); model.lookNow()
+            write(ask + "/req/" + id, was + " ")
+        }
+        _ = put("swapw", session: "sw1"); model.lookNow()
+        let watched = rowFor("swapw")
+        readAgain("swapw"); model.lookNow()
+        check("model: (set-up) a look before the click has read the rewrite", rowFor("swapw")?.digest != nil && watched?.digest != nil && rowFor("swapw")?.digest != watched?.digest)
+        model.allow(watched?.id ?? "", digest: watched?.digest); _ = model.sync { 0 }; spin(0.2)
+        check("model: a request rewritten after it was shown is never answered (a look before the click read it); its keys go, a note says so", refused("swapw"), "\(String(describing: model.notice))")
+        spinUntil(3) { model.notice == nil }
+        helperEnds("swapw", "elsewhere"); model.lookNow()
+        let old = put("swapo", session: "sw2"); model.lookNow()
+        let own = rowFor("swapo")
+        try? fm.removeItem(atPath: ask + "/req/swapo"); model.lookNow()
+        model.sync {          // (on the model's queue: no look of the watch is told between these)
+            write(ask + "/req/swapo", old + " ")
+        }
+        _ = model.applyForChecks(.init(requests: [Waiting.Ask.Request.parse(Data(old.utf8))!], ended: []), to: k1)          // the row as it was drawn, the rewrite not told yet
+        model.allow(own?.id ?? "", digest: own?.digest); _ = model.sync { 0 }; spin(0.2)
+        check("model: …nor when the answer's own look is the first to read it: the same keys gone, the same note", refused("swapo"), "\(String(describing: model.notice))")
+        spinUntil(3) { model.notice == nil }
+        helperEnds("swapo", "elsewhere"); model.lookNow()
+        _ = put("swap"); model.lookNow()
         let swapID = rowFor("swap")?.id ?? "", swapDigest = rowFor("swap")?.digest
-        write(ask + "/req/swap", text(ask + "/req/swap") + " ")
+        rewrite("swap")
         model.allow(swapID, digest: swapDigest); _ = model.sync { 0 }; spin(0.2)
-        check("model: a request rewritten after it was shown is never answered; its keys go, a note says so",
-              !exists(ask + "/ans/swap") && rowFor("swap")?.actions == WaitingRowValue.ActionState.none && (model.notice ?? "").hasPrefix("Not sent"), "\(String(describing: model.notice))")
+        check("model: …nor when only the answer's refusal tells: the same again", refused("swap"), "\(String(describing: model.notice))")
         spinUntil(3) { model.notice == nil }
         check("model: the note clears by itself", model.notice == nil)
         helperEnds("swap", "gone"); model.lookNow()
