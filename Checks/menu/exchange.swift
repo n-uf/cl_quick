@@ -323,8 +323,8 @@ private func threeMinutes(_ store: ProfileStore) {
     b.auditWrote(p, seat: seat, week: 63, at: read.addingTimeInterval(1))
     spin(until: { store.level(of: p)?.week == 63 }, max: 5)
     check("three minutes: a reading cl_audit writes later shows by itself", store.level(of: p)?.week == 63, "\(String(describing: store.level(of: p)))")
-    // thirteen minutes on it is old for the background read too
-    check("three minutes: the background read counts from cl_audit's reading", !fresh.backgroundDue(p, store: store, now: read.addingTimeInterval(12 * 60)) && fresh.backgroundDue(p, store: store, now: read.addingTimeInterval(13 * 60 + 1)))
+    // thirteen minutes on it is old for the background read too (1 s past the reading at read + 1, so UTCInstant rounding cannot fall short)
+    check("three minutes: the background read counts from cl_audit's reading", !fresh.backgroundDue(p, store: store, now: read.addingTimeInterval(12 * 60)) && fresh.backgroundDue(p, store: store, now: read.addingTimeInterval(13 * 60 + 2)))
 }
 
 // ── cl_quick's own answer: where it goes and what is in it ─────────────────────────────────────────────────────
@@ -590,18 +590,21 @@ private func chat(_ store: ProfileStore) {
     }
     conf("")
     let m = ask()
-    spin(until: { b.asks >= 2 && (b.record(b.owner, seat)?["windows"] as? [Any])?.count == 2 }, max: 10)
+    spin(until: { b.asks >= 2 && b.told >= 3 && (b.record(b.owner, seat)?["windows"] as? [Any])?.count == 2 }, max: 10)
     spin(until: { off { b.exchange.settle(0.1) } && store.sharedReading(of: p) != nil }, max: 10)
     let windows = b.record(b.owner, seat)?["windows"] as? [[String: Any]] ?? []
     check("chat: what its claude says of the limits is on record, with no ask but the chat's own", windows.count == 2 && b.told >= 1 && m.level?.week == store.level(of: p)?.week, "\(windows) \(b.told)")
     m.newChat()
     check("chat: so the menu needs nothing", !b.refresher().needs(p, store: store))
+    _ = off { b.exchange.settle(5) }; spin(0.05)
+    let toldBefore = b.told
     // an answer with no numbers, and one that is an error
     conf("usage=null\n")
     let e = ask()
-    // (what it says by itself after the answer comes first, and is on record as "ok")
+    // Three publishes run in order: launch get_usage ("empty"), rate_limit_event ("ok"), then post-answer get_usage ("empty").
+    // Wait for all three so settling doesn't stop on the launch "empty" while rate_limit_event overwrites it to "ok".
     func onRecord() -> [[String: Any]] { b.record(b.owner, seat)?["checks"] as? [[String: Any]] ?? [] }
-    spin(until: { onRecord().first?["outcome"] as? String == "empty" }, max: 10); _ = off { b.exchange.settle(5) }
+    spin(until: { b.told >= toldBefore + 3 && onRecord().first?["outcome"] as? String == "empty" }, max: 10); _ = off { b.exchange.settle(5) }
     let checks = onRecord()
     // (the week is another matter: the stand-in's word after each answer names one that has ended)
     let five = (b.record(b.owner, seat)?["windows"] as? [[String: Any]])?.first { $0["id"] as? String == "five_hour" }
