@@ -90,4 +90,69 @@ func panelFrameChecks() {
     NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp); spin(0.1)
     check("frames: under the user's own drag nothing moves the panel or keeps a place", p.frame == sized && writes == n)
     p.isMoving = false
+
+    // its display went, and macOS left the panel with the coordinates it had there: it is on no display at all
+    func displaysNow(_ all: [PanelDisplay], on screen: NSRect) {
+        chat.displays = { all }; QCQuiet.screen = screen
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp); spinQuiet(p)
+    }
+    func at(_ f: NSRect, _ g: NSRect) -> Bool { near(p.frame.minX, f.minX) && near(p.frame.maxY, g.maxY) }
+    check("frames: (set-up) the panel is on the second display", PanelDisplay.holding(p.frame, of: [a, b]) == b && PanelDisplay.holding(p.frame, of: [a]) == nil)
+    displaysNow([a], on: screen0)
+    check("frames: unplugged under the panel, with a place kept on the one that is left, the panel goes there", at(atA, atA) && kept.kept.last == b.key, "\(p.frame) \(atA)")
+    displaysNow([a, b], on: far)
+    check("frames: …and back with the display", at(sized, sized), "\(p.frame) \(sized)")
+    chat.hide(); spin(0.1)
+    displaysNow([a], on: screen0)
+    check("frames: a hidden panel goes to the place kept there too", !p.isVisible && at(atA, atA), "\(p.frame) \(atA)")
+    chat.open(); spin(0.3); spinQuiet(p)
+    check("frames: …and opens on it", at(atA, atA), "\(p.frame) \(atA)")
+    displaysNow([a, b], on: far)
+    // no place kept on the one that is left
+    let onlyB = PanelFrames(PanelFrames.Kept(places: kept.kept.places.filter { $0.key == b.key }, last: b.key)) { _ in }
+    chat.frames = onlyB
+    displaysNow([a], on: screen0)
+    check("frames: no place kept there, a panel on show is held inside the visible frame", screen0.contains(p.frame) && onlyB.kept.places.count == 1, "\(p.frame)")
+    displaysNow([a, b], on: far)
+    check("frames: …and goes back with the display", at(sized, sized), "\(p.frame) \(sized)")
+    chat.hide(); spin(0.1)
+    let hidden = p.frame
+    displaysNow([a], on: screen0)
+    check("frames: …a hidden one isn't pushed to an edge", p.frame == hidden, "\(p.frame) \(hidden)")
+    chat.open(); spin(0.3); spinQuiet(p)
+    let fresh = QCGeometry.origin(for: QCSpot(across: .centre, down: .bottom), size: p.frame.size, in: screen0)
+    check("frames: …and opens where a first one does", near(p.frame.minX, fresh.x) && near(p.frame.minY, fresh.y), "\(p.frame) \(fresh)")
+    displaysNow([a, b], on: far)
+    // the display runs at a size that the panel's place lies outside of
+    chat.move(to: QCSpot(across: .right, down: .top)); spinQuiet(p)
+    let corner = p.frame, tiny = NSRect(x: far.minX, y: far.minY, width: 500, height: 300)
+    let least = PanelDisplay(uuid: "B", frame: tiny, visible: tiny)
+    check("frames: (set-up) the smaller display ends before the panel", PanelDisplay.holding(corner, of: [a, least]) == nil, "\(corner) \(tiny)")
+    displaysNow([a, least], on: tiny)
+    check("frames: a display shrunk past the panel holds it inside its visible frame", tiny.contains(p.frame), "\(p.frame) in \(tiny)")
+    displaysNow([a, b], on: far)
+    check("frames: …at its own size again, the panel is where it was", at(corner, corner) && near(p.frame.height, corner.height), "\(p.frame) \(corner)")
+    chat.hide(); spin(0.1)
+    let hiddenCorner = p.frame
+    displaysNow([a, least], on: tiny)
+    check("frames: …hidden, it stays as it was", p.frame == hiddenCorner, "\(p.frame) \(hiddenCorner)")
+    chat.open(); spin(0.3); spinQuiet(p)
+    check("frames: …and opens inside the smaller one", tiny.contains(p.frame) && near(p.frame.midX, tiny.midX), "\(p.frame) in \(tiny)")
+    displaysNow([a, b], on: far)
+
+    // the bar's own room, given by hand on one display alone, comes and goes with the display (the Waiting list is closed)
+    m.newChat(); m.field = ""; spin(0.3); spinQuiet(p)
+    let bar = p.contentView?.intrinsicContentSize.height ?? 0          // (without what earlier checks gave it beyond that)
+    let two = PanelFrames { _ in }
+    two.keep(PanelPlace(NSRect(x: screen0.minX + 300, y: screen0.minY + 500, width: p.frame.width, height: bar), on: a, chatHeight: nil, barExtra: 0), on: a)
+    let roomy = NSRect(x: far.minX + 50, y: far.minY + 300, width: p.frame.width, height: bar + 60)
+    two.keep(PanelPlace(roomy, on: b, chatHeight: nil, barExtra: 60), on: b)
+    chat.frames = two
+    displaysNow([a], on: screen0)
+    check("frames: a bar as tall as its content on one display", !m.isWindow && !m.waitingListOpen && near(p.frame.height, bar) && near(p.frame.maxY, screen0.minY + 500 + bar), "\(p.frame) \(bar)")
+    displaysNow([a, b], on: far)
+    check("frames: …has the room it was given on the other at once", near(p.frame.height, bar + 60) && at(roomy, roomy), "\(p.frame) \(roomy)")
+    displaysNow([a], on: screen0)
+    check("frames: …and gives it back on the first, its top edge at its place there", near(p.frame.height, bar) && near(p.frame.maxY, screen0.minY + 500 + bar) && near(p.frame.minX, screen0.minX + 300), "\(p.frame) \(bar)")
+    p.setFrame(sized, display: false)          // (off the stand-in screen, as the checks after these found it: they open it anew)
 }
