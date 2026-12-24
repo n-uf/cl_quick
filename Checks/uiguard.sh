@@ -284,7 +284,7 @@ if "$lint" "$work/mod" nonsense > /dev/null 2>&1; then fail "the lint accepted a
 # declare none of them. A planted `struct LED` is found.
 shadow() {   # shadow DIR...: prints "file:line: declaration" for each declaration of a cl_ui public type's name under DIR...
   local names n
-  names="$(grep -hoE '^public[[:space:]]+(final[[:space:]]+)?(struct|enum|class|protocol|typealias)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' "$repo"/Vendor/cl_ui-*/Sources/*.swift | awk '{print $NF}' | sort -u)"
+  names="$(grep -hoE '^public[[:space:]]+(final[[:space:]]+)?(struct|enum|class|protocol|typealias)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' -r --include='*.swift' "$repo"/Vendor/cl_ui-*/Sources | awk '{print $NF}' | sort -u)"
   [ -n "$names" ] || { echo "no public type names found in Vendor/cl_ui-*/Sources"; return 0; }
   for n in $names; do
     grep -rnE "^[[:space:]]*((public|internal|private|fileprivate|final)[[:space:]]+)*(struct|enum|class|protocol|typealias)[[:space:]]+$n([^A-Za-z0-9_]|$)" --include='*.swift' "$@" 2>/dev/null
