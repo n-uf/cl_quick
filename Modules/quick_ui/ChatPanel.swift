@@ -79,8 +79,14 @@ public final class QuickChatPanel: NSPanel {
     // at `isIdle`).
     /// Set around a window drag (QCDragView).
     var isMoving = false
-    /// A drag from one of its empty areas ended: a change of the content's height that was left out during it is retried.
-    func moveEnded() { (contentView as? QuickChatHostingView)?.onIntrinsicChange() }
+    /// A drag from one of its empty areas ended: the user's place is where it is now, and a change of the content's height that was left
+    /// out during it is retried.
+    func moveEnded() {
+        onMoved()
+        (contentView as? QuickChatHostingView)?.onIntrinsicChange()
+    }
+    /// The user moved it.
+    public var onMoved: () -> Void = {}
     /// Between the system's "will start" and "did end" of a live resize (a check calls these by hand).
     private(set) var isResizing = false
     public var isIdle: Bool { !isMoving && !isResizing && !inLiveResize }

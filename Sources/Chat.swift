@@ -2147,11 +2147,19 @@ final class QuickChat {
     private var modeWatch: AnyCancellable?
     /// A key added, replaced or removed in Settings: the chat looks again at what it may use.
     private var keyWatch: AnyCancellable?
-    /// The chat's height as the user left it (for this run, like the place and the width). nil: the first height.
-    private var chatHeight: CGFloat?
+    /// Where the user put the panel, by display (PanelFrames.swift). nil in the checks (QCQuiet: the panel stands on no display there), but
+    /// for the one that hands it a memory of its own.
+    lazy var frames: PanelFrames? = QCQuiet.on ? nil : .stored()
+    /// The displays there are (a check says others).
+    var displays: () -> [PanelDisplay] = { NSScreen.screens.compactMap(PanelDisplay.init) }
+    /// The display the panel was on when it was last placed, by the user or here.
+    private var placedOn: String?
+    private var screenWatch: NSObjectProtocol?
+    /// The chat's height as the user left it (kept with the place and the width). nil: the first height.
+    private(set) var chatHeight: CGFloat?
     /// The panel's top edge as it was when the bar turned into the chat (or back): fit() puts it back.
     private var topAnchor: CGFloat?
-    /// How much taller than its content the user made the bar (for this run).
+    /// How much taller than its content the user made the bar.
     private var barExtra: CGFloat = 0
     /// Whether the panel is already sized for the chat: from then on the size is the user's, and fit() leaves it alone.
     private var sizedForChat = false
@@ -2398,7 +2406,8 @@ final class QuickChat {
         if pick != nil, model.barProblem == .noProfile { model.barProblem = nil }
         shotHid = false         // opened by hand during a screenshot: nothing is left to bring back
         let p = panel ?? makePanel()
-        // where the user left it stays (for this run); the first time, or when that place is on no screen now: centred
+        // where the user left it stays; the first time in a run, or when that place is on no screen now: where the user last put it on this
+        // display, else centred
         if !placed || !isOnScreen(p) { place(p); placed = true }
         clampToScreen(p)
         p.orderFrontRegardless()
@@ -2922,6 +2931,13 @@ final class QuickChat {
             if self.model.isWindow { self.chatHeight = p.frame.height }
             else { self.barExtra = max(0, p.frame.height - max(0, host.intrinsicContentSize.height)) }
             self.keepOnScreen(p)
+            self.keepPlace()
+        }
+        p.onMoved = { [weak self] in self?.keepPlace() }
+        if screenWatch == nil {
+            screenWatch = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.screensChanged()
+            }
         }
         // macOS does the sizing (a titled, resizable panel); the content's own frames (QuickChatRoot: from 320 wide, the
         // chat from 220 tall, the bar from its content's height) are the window's least size (the hosting view sets it)
@@ -3049,6 +3065,7 @@ final class QuickChat {
         p.invalidateShadow()
         if chat { chatHeight = p.frame.height }      // what the window really took (the content's least height holds)
         keepOnScreen(p)
+        keepPlace()
     }
 
     /// ⌃1 … ⌃6: the panel, at the size it has, goes to that corner or edge centre of the visible frame of the screen it is on
@@ -3061,13 +3078,14 @@ final class QuickChat {
         f.size = NSSize(width: min(f.width, vis.width), height: min(f.height, vis.height))
         f.origin = QCGeometry.origin(for: spot, size: f.size, in: vis)
         lastSpot = spot
-        guard f != p.frame else { return }
+        guard f != p.frame else { return keepPlace() }
         let shrunk = abs(f.height - p.frame.height) > 0.5
         p.setFrame(f, display: true)
         p.invalidateShadow()
         // a chat held to the screen's height has that height now, as after a resize by hand (else the next mode change
         // would take the old, taller one back)
         if shrunk, model.isWindow { chatHeight = p.frame.height }
+        keepPlace()
     }
     /// The place the last ⌃ digit (or ⌘ digit) put the panel at: it only breaks a tie for a panel as tall (or as wide) as
     /// its screen, which touches both edges (QCGeometry.nearest).
@@ -3078,13 +3096,43 @@ final class QuickChat {
     private func keepOnScreen(_ p: NSPanel) {
         defer { lastFitHeight = p.frame.height }      // the size the user (or the lightbox's close) left is the one fit() compares growth with
         guard let vis = visibleFrame(of: p) else { return }
-        var f = p.frame
-        let top = f.maxY
-        f.size = NSSize(width: min(f.width, vis.width), height: min(f.height, vis.height))
-        f.origin.y = top - f.height
-        f.origin.x = min(max(f.minX, vis.minX), vis.maxX - f.width)
-        f.origin.y = min(max(f.minY, vis.minY), vis.maxY - f.height)
+        let f = PanelFrames.held(p.frame, in: vis)
         if f != p.frame { p.setFrame(f, display: true); p.invalidateShadow() }
+    }
+
+    /// The user moved or sized the panel: its place on the display it is on is this one from now on (not the picture viewer's room, which
+    /// is given back).
+    private func keepPlace() {
+        guard let frames, let p = panel, lightboxFrame == nil, let d = PanelDisplay.holding(p.frame, of: displays()) else { return }
+        placedOn = d.key
+        frames.keep(PanelPlace(p.frame, on: d, chatHeight: chatHeight, barExtra: barExtra), on: d)
+    }
+
+    /// The panel goes where the user last put it on a display (true), at the height it has, or the chat at the one kept with the place;
+    /// false: no place is kept there.
+    private func placeKept(_ p: QuickChatPanel, on d: PanelDisplay) -> Bool {
+        guard let kept = frames?.place(on: d) else { return false }
+        if let h = kept.chatHeight { chatHeight = CGFloat(h) }
+        barExtra = CGFloat(kept.barExtra ?? 0)
+        let f = kept.frame(on: d, height: model.isWindow ? chatHeight ?? p.frame.height : p.frame.height)
+        if f != p.frame { p.setFrame(f, display: p.isVisible); p.invalidateShadow() }
+        placedOn = d.key
+        lastFitHeight = p.frame.height
+        return true
+    }
+
+    /// Displays were plugged in or taken away, or one runs at another size. The one the user last put the panel on is back: the panel goes
+    /// back to it. Else, on another display than it was (macOS moved it there, or this one has another size now), it goes to the place
+    /// kept for that one; and whatever is kept, it ends inside the visible frame. A move or a resize under way is the user's: it is kept
+    /// when it ends.
+    func screensChanged() {
+        guard let p = panel, placed, p.isIdle, lightboxFrame == nil else { return }
+        let all = displays(), on = PanelDisplay.holding(p.frame, of: all)
+        let home = all.first { $0.key == frames?.kept.last }
+        if let home, on != home { _ = placeKept(p, on: home) }
+        else if let on, on.key != placedOn, !placeKept(p, on: on) { placedOn = on.key }
+        keepOnScreen(p)
+        screenChanged()
     }
 
     /// The panel's frame as it was before the lightbox sized it (nil: none is up). While it is set fit() leaves the size
@@ -3249,11 +3297,16 @@ final class QuickChat {
         QCQuiet.on ? QCQuiet.screen : (p.screen ?? NSScreen.main)?.visibleFrame
     }
 
-    /// The first time: centred on the screen with the mouse, low, its bottom edge QCGeometry.bottomGap (85 pt) above the
-    /// visible frame's bottom (just above the Dock); never below the visible frame's bottom nor above its top. It is
-    /// the place ⌃2 puts the panel at.
+    /// The first time in a run: on the screen with the mouse, where the user last put it there (PanelFrames); never put there: centred, low,
+    /// its bottom edge QCGeometry.bottomGap (85 pt) above the visible frame's bottom (just above the Dock); never below the visible
+    /// frame's bottom nor above its top. It is the place ⌃2 puts the panel at.
     private func place(_ p: QuickChatPanel) {
         let mouse = NSEvent.mouseLocation
+        let all = displays()
+        if let d = all.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? all.first(where: { $0.key == frames?.kept.last }) {
+            if placeKept(p, on: d) { return }
+            placedOn = d.key
+        }
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         guard let vis = QCQuiet.on ? QCQuiet.screen : screen?.visibleFrame else { return }
         let size = NSSize(width: min(p.frame.width, vis.width), height: min(p.frame.height, vis.height))   // the size it has now: a fall-back for a lost place keeps it

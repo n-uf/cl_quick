@@ -5,7 +5,7 @@
 >
 > **cl_quick is young and still changing. Its settings, the few files it stores and the way it talks to Claude Code are not final.**
 >
-> Version numbers are dates (YY.M.R), not semantic versions, so any release may change them, and a newer Claude Code can stop parts of cl_quick working until it is updated. cl_quick stores nothing beyond its settings and a few small files in `~/Library/Application Support/cl_quick` (levels.json, models.json, profiles.json, settings.json and updates.json, plus a one-time copy of profiles.json and levels.json as they were before 26.11.4's seat keys, `*.pre-26.11.4`), its usage readings for cl_audit (`readings/v2/`, [below](#with-cl_audit)) and the work folders Claude Code runs in, and it has no backups or exports. Read the [CHANGELOG](CHANGELOG.md) before you upgrade.
+> Version numbers are dates (YY.M.R), not semantic versions, so any release may change them, and a newer Claude Code can stop parts of cl_quick working until it is updated. cl_quick stores nothing beyond its settings and a few small files in `~/Library/Application Support/cl_quick` (levels.json, models.json, panel.json, profiles.json, settings.json and updates.json, plus a one-time copy of profiles.json and levels.json as they were before 26.11.4's seat keys, `*.pre-26.11.4`), its usage readings for cl_audit (`readings/v2/`, [below](#with-cl_audit)) and the work folders Claude Code runs in, and it has no backups or exports. Read the [CHANGELOG](CHANGELOG.md) before you upgrade.
 
 A floating Claude chat for the Mac, on a shortcut. Press it over any app: a bar opens; the first message turns it into a
 chat window that stays floating, on every Space, until Esc hides it. It never brings another app forward.
@@ -537,7 +537,8 @@ cl_quick's data to the Trash.
 ## What it keeps, and what it sends
 
 - `~/Library/Application Support/cl_quick/`: its profiles (with the addresses and ids of their accounts, never tokens),
-  settings, the limits last reported per account, and the work folders Claude Code runs in. Outside it: the login item,
+  settings, the limits last reported per account, where you put the chat's panel on each display (`panel.json`: the display's
+  own id and resolution, a place and a size), and the work folders Claude Code runs in. Outside it: the login item,
   and any folder "A new account, in a new folder" made (a Claude Code folder, which Remove leaves).
 - `readings/v2/` in that folder: the limits as Claude Code gave them to cl_quick, for cl_audit and other programs of yours on this
   Mac to read ([With cl_audit](#with-cl_audit)). One small file per account, for your user only, named by a key that can't be turned

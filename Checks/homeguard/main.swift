@@ -36,7 +36,7 @@ for (name, directory) in [("Application Support", FileManager.SearchPathDirector
 for (name, path) in CheckHomeApp.folders { underHome("the app's \(name)", path) }
 for (name, url) in [("profiles.json", Files.profiles), ("settings.json", Files.settings), ("levels.json", Files.levels),
                     ("models.json", Files.models), ("updates.json", Files.updates), ("api-spend.json", Files.apiSpend),
-                    ("work folders", Files.work), ("Waiting on you", WaitingModel.Config().paths.root)] {
+                    ("panel.json", Files.panel), ("work folders", Files.work), ("Waiting on you", WaitingModel.Config().paths.root)] {
     underHome("the app's \(name)", url.path)
 }
 

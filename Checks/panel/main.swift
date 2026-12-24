@@ -2911,6 +2911,9 @@ if part("keys") {
           && rows.range(of: "⌘1 – ⌘5")!.lowerBound < rows.range(of: "⌃1 – ⌃6")!.lowerBound, rows)
 }
 
+// ── the panel's place, kept for each display (Checks/panel/displayplaces.swift) ─────────────────────────────────────────────────
+if part("keys") { panelFrameChecks() }
+
 // ── the opener's presets: ⌃⇧Space, ⇧⌘Space, ⌥Space, then Other… and Off; ⌃⇧Space for a new install; a saved one is kept ──
 if part("keys") {
     typealias S = QuickChatShortcut
