@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // the readings this Mac's usage programs share are looked at again when one of them wrote some, when an account changes and
         // with the icon
         let shared = SharedUsage.shared
-        let look = { shared.look(store) }
+        let look = { shared.look(store); QCBackgroundReader.shared.reschedule() }
         shared.follow(store)
         accountWatch = NotificationCenter.default.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { _ in look() }
         icon = QCStatusIcon(button: it.button, look: look) { [chat] in store.profiles.inUse(chat.settings.defaultProfile) }

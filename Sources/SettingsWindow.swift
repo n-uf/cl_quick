@@ -211,9 +211,15 @@ final class SettingsWindow {
         }
     }
 
-    /// Lazily builds the settings `NSWindow` + hosted SwiftUI root (restoring `lastFrame` if previously closed).
+    /// Returns `frame` only if it intersects at least one display's visible frame; otherwise nil (caller falls back to `center()`).
+    static func restorableFrame(_ frame: NSRect?, screens: [NSRect]) -> NSRect? {
+        guard let frame, !frame.isEmpty else { return nil }
+        return screens.contains { let hit = $0.intersection(frame); return !hit.isNull && !hit.isEmpty } ? frame : nil
+    }
+
+    /// Lazily builds the settings `NSWindow` + hosted SwiftUI root (restoring `lastFrame` if on a visible screen, else centering).
     @discardableResult
-    func ensureWindow(store: ProfileStore = .shared) -> NSWindow {
+    func ensureWindow(store: ProfileStore = .shared, screens: [NSRect]? = nil) -> NSWindow {
         if let w = window { return w }
         let w = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
@@ -222,7 +228,12 @@ final class SettingsWindow {
         w.isReleasedWhenClosed = false
         w.appearance = NSAppearance(named: .darkAqua)
         w.contentView = SettingsRoot(state: state, store: store).hosted()
-        if let lastFrame { w.setFrame(lastFrame, display: false) } else { w.center() }
+        let visibleScreens = screens ?? NSScreen.screens.map(\.visibleFrame)
+        if let frame = Self.restorableFrame(lastFrame, screens: visibleScreens) {
+            w.setFrame(frame, display: false)
+        } else {
+            w.center()
+        }
         window = w
         state.window = w
         // closed: tear down the hosted SwiftUI view tree, store observers and window reference; left mid-recording: end recording
@@ -722,8 +733,8 @@ final class GeneralFacts: ObservableObject {
     /// The profiles with old chats of earlier versions (how many, how many bytes), and the size of cl_quick's own files.
     @Published fileprivate(set) var chats: [(Profile, Int, Int64)] = []
     @Published fileprivate(set) var own: Int64 = 0
-    /// Remove… was confirmed: it is at work, and once is enough.
-    fileprivate var removing = false
+    /// Remove… was confirmed: it is at work, and once is enough (never reset on close so a second removal cannot start).
+    var removing = false
     /// Which Voice input choices can work here, once looked at (everything can until then, and in pictures and checks).
     @Published fileprivate(set) var voice = QCVoiceInputAvailability()
     /// The voice languages each engine has on this Mac, and the language Dictation itself is set to, looked at the same time.
@@ -741,7 +752,7 @@ final class GeneralFacts: ObservableObject {
     deinit { if let models { NotificationCenter.default.removeObserver(models) } }
 
     fileprivate func forget() {
-        login = nil; chats = []; own = 0; removing = false
+        login = nil; chats = []; own = 0
         voice = QCVoiceInputAvailability(); voiceLists = QCVoiceLanguageLists()
         speech = []
     }

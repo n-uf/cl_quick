@@ -1680,6 +1680,44 @@ do {
               "\(String(describing: r.scheduledFor))")
         r.stop()
         check("reader schedule: stop clears started and disarms timer", !r.started && !r.timerArmed && r.scheduledFor == nil)
+
+        // idempotent reschedule(): arms from disarmed once eligible, never churns matching timer, no-ops while stopped or asleep
+        var due2: Date? = nil
+        var nextDueCalls = 0
+        let r2 = QCBackgroundReader(launchedAt: n0)
+        r2.now = { n0 }
+        r2.nextDue = { _ in nextDueCalls += 1; return due2 }
+        r2.reschedule()
+        check("reader idempotent: reschedule() before start() is a no-op (does not arm or query nextDue)",
+              !r2.started && !r2.timerArmed && r2.armCount == 0 && nextDueCalls == 0)
+        r2.start()
+        check("reader idempotent: start with nextDue == nil stays disarmed",
+              r2.started && !r2.timerArmed && r2.scheduledFor == nil && r2.armCount == 0)
+        r2.reschedule()
+        check("reader idempotent: reschedule() while still nil stays disarmed",
+              !r2.timerArmed && r2.armCount == 0)
+        due2 = n0.addingTimeInterval(5 * m)
+        r2.reschedule()
+        check("reader idempotent: disarmed reader arms promptly when reschedule() runs after a profile becomes eligible",
+              r2.timerArmed && r2.scheduledFor == n0.addingTimeInterval(5 * m) && r2.armCount == 1,
+              "armed=\(r2.timerArmed) for=\(String(describing: r2.scheduledFor)) arms=\(r2.armCount)")
+        r2.reschedule()
+        r2.reschedule()
+        due2 = n0.addingTimeInterval(5 * m + QCBackgroundReader.tolerance * 0.5)
+        r2.reschedule()
+        check("reader idempotent: reschedule() does not replace an already-matching timer when nextDue is unchanged or within tolerance",
+              r2.timerArmed && r2.scheduledFor == n0.addingTimeInterval(5 * m) && r2.armCount == 1,
+              "for=\(String(describing: r2.scheduledFor)) arms=\(r2.armCount)")
+        r2.willSleep()
+        let callsBeforeSleep = nextDueCalls
+        r2.reschedule()
+        check("reader idempotent: reschedule() while asleep is a no-op",
+              !r2.timerArmed && r2.armCount == 1 && nextDueCalls == callsBeforeSleep)
+        r2.stop()
+        let callsBeforeStop = nextDueCalls
+        r2.reschedule()
+        check("reader idempotent: reschedule() after stop() is a no-op",
+              !r2.timerArmed && r2.armCount == 1 && nextDueCalls == callsBeforeStop)
     }
 
     // QCMenuUsageRefresher.nextBackgroundDue picks earliest eligible profile and returns nil when none are eligible

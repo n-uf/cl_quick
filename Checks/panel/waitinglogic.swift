@@ -934,27 +934,28 @@ func waitingLogicChecks() {
             Waiting.Event(time: Date().addingTimeInterval(-ago), hook: "Notification", kind: .wait(r), session: session, pid: pid, attended: true, cwd: "/work/website").line
         }
         func rowsOf(_ session: String) -> [WaitingRowValue] { model.snapshot.rows.filter { $0.id.contains("|\(session)|") } }
-        write(paths.log(k1), text(paths.log(k1)) + [waitLine("lv1", .needsPermission, pid: 4001), waitLine("lv2", .needsPermission, pid: 4011), waitLine("lv3", .needsPermission, pid: 4021),
-                                                    waitLine("lv4", .needsPermission, pid: 4031), waitLine("lv5", .finished, pid: 4041, ago: 60)].joined(separator: "\n") + "\n")
-        // (the listener asks the kernel about a helper itself, so each is a program that runs; the Claudes are made-up numbers, for the
-        // model's stand-ins alone)
+        // (the listener and BoardWatch's ExitWatch ask the kernel about each helper and session pid, so each is a running process)
         let helpers = (0..<4).map { _ in Process() }
-        for h in helpers { h.executableURL = URL(fileURLWithPath: "/bin/sleep"); h.arguments = ["600"]; try? h.run() }
-        defer { helpers.forEach { $0.terminate() } }
+        let claudes = (0..<5).map { _ in Process() }
+        for h in helpers + claudes { h.executableURL = URL(fileURLWithPath: "/bin/sleep"); h.arguments = ["600"]; try? h.run() }
+        defer { (helpers + claudes).forEach { $0.terminate() } }
         let helperPids = helpers.map(\.processIdentifier)
-        _ = put("lv1", session: "lv1", claude: 4001, helper: helperPids[0]); _ = put("lv2", session: "lv2", claude: 4011, helper: helperPids[1])
-        _ = put("lv3", session: "lv3", claude: 4021, helper: helperPids[2]); _ = put("lv4", session: "lv4", claude: 4031, helper: helperPids[3])
+        let claudePids = claudes.map(\.processIdentifier)
+        write(paths.log(k1), text(paths.log(k1)) + [waitLine("lv1", .needsPermission, pid: claudePids[0]), waitLine("lv2", .needsPermission, pid: claudePids[1]), waitLine("lv3", .needsPermission, pid: claudePids[2]),
+                                                    waitLine("lv4", .needsPermission, pid: claudePids[3]), waitLine("lv5", .finished, pid: claudePids[4], ago: 60)].joined(separator: "\n") + "\n")
+        _ = put("lv1", session: "lv1", claude: claudePids[0], helper: helperPids[0]); _ = put("lv2", session: "lv2", claude: claudePids[1], helper: helperPids[1])
+        _ = put("lv3", session: "lv3", claude: claudePids[2], helper: helperPids[2]); _ = put("lv4", session: "lv4", claude: claudePids[3], helper: helperPids[3])
         model.lookNow()
         check("liveness: the requests and the finished turn show, each as its own row", [rowsOf("lv1"), rowsOf("lv2"), rowsOf("lv3"), rowsOf("lv4")].allSatisfy { $0.count == 1 && $0[0].actions == .ready } && rowsOf("lv5").count == 1 && rowsOf("lv5")[0].kind == .finished,
               "\(model.snapshot.rows.map(\.id))")
-        deadPids = [4001, 4041]                       // lv1's Claude and lv5's Claude ended
+        deadPids = [claudePids[0], claudePids[4]]                       // lv1's Claude and lv5's Claude ended
         model.lookNow()
         check("liveness: a request whose Claude process ended is no row, and a finished turn's whose process ended is gone with it", rowsOf("lv1").isEmpty && rowsOf("lv5").isEmpty, "\(model.snapshot.rows.map(\.id))")
         deadPids.insert(helperPids[1])                        // lv2's helper ended, its Claude still waits
         model.lookNow()
         let lv2 = rowsOf("lv2")
         check("liveness: a request whose helper ended while the session still waits becomes the Open-only row, \"answer in Terminal\"", lv2.count == 1 && lv2[0].actions == WaitingRowValue.ActionState.none && lv2[0].digest == nil && (lv2[0].note ?? "").hasSuffix("answer in Terminal") && lv2[0].kind == .permission, "\(lv2)")
-        startedMap[helperPids[2]] = Date(); startedMap[4031] = Date()          // another process has lv3's helper's number, and lv4's Claude's
+        startedMap[helperPids[2]] = Date(); startedMap[claudePids[3]] = Date()          // another process has lv3's helper's number, and lv4's Claude's
         model.lookNow()
         let lv3 = rowsOf("lv3")
         check("liveness: a pid reused by a later process never keeps a row: a helper's number is an Open-only row, a Claude's is no row", lv3.count == 1 && lv3[0].actions == WaitingRowValue.ActionState.none && (lv3[0].note ?? "").hasSuffix("answer in Terminal") && rowsOf("lv4").isEmpty, "\(model.snapshot.rows.map(\.id))")
@@ -963,8 +964,8 @@ func waitingLogicChecks() {
         helperEnds("lv1", "gone"); helperEnds("lv2", "gone"); helperEnds("lv3", "gone"); helperEnds("lv4", "gone"); model.lookNow()
 
         // Clear: hides the row until something new happens in its session; never answers or denies
-        write(paths.log(k1), text(paths.log(k1)) + waitLine("cl1", .needsPermission, pid: 4051) + "\n" + waitLine("cl2", .question, pid: 4061, ago: 40) + "\n")
-        _ = put("cl1", session: "cl1", claude: 4051)
+        write(paths.log(k1), text(paths.log(k1)) + waitLine("cl1", .needsPermission, pid: getpid()) + "\n" + waitLine("cl2", .question, pid: getpid(), ago: 40) + "\n")
+        _ = put("cl1", session: "cl1", claude: getpid())
         model.lookNow()
         let cl1 = rowsOf("cl1").first
         check("clear: the ask shows with Allow and Deny ready", cl1?.actions == .ready && rowsOf("cl2").count == 1, "\(model.snapshot.rows.map(\.id))")
@@ -977,7 +978,7 @@ func waitingLogicChecks() {
         helperEnds("cl1", "timeout"); model.lookNow()
         check("clear: …and when its request ends by the deadline, its Open-only twin doesn't bring it back", rowsOf("cl1").isEmpty, "\(model.snapshot.rows.map(\.id))")
         spin(0.1)
-        _ = put("cl1b", session: "cl1", ago: 0, claude: 4051)
+        _ = put("cl1b", session: "cl1", ago: 0, claude: getpid())
         model.lookNow()
         check("clear: something new in the session (another ask) shows it again", rowsOf("cl1").count == 1 && rowsOf("cl1")[0].actions == .ready, "\(model.snapshot.rows.map(\.id))")
         let before = model.snapshot.rows.count
@@ -987,7 +988,7 @@ func waitingLogicChecks() {
         helperEnds("cl1b", "elsewhere"); model.lookNow()
 
         // Clear all hides only the ids the list showed (what its filter hides stays)
-        _ = put("ca1", session: "ca1", claude: 4501); _ = put("ca2", session: "ca2", claude: 4511)
+        _ = put("ca1", session: "ca1", claude: getpid()); _ = put("ca2", session: "ca2", claude: getpid())
         model.lookNow(); spin(0.1)
         let ca1ID = rowFor("ca1")?.id ?? ""
         model.clearAll([ca1ID]); _ = model.sync { 0 }
@@ -995,31 +996,31 @@ func waitingLogicChecks() {
         helperEnds("ca1", "elsewhere"); helperEnds("ca2", "elsewhere"); model.lookNow()
 
         // a second needs-permission event within 30 s of a cleared ask is a new wait: it shows when the ask ends (the old 30 s lookup hid it)
-        write(paths.log(k1), text(paths.log(k1)) + waitLine("sg", .needsPermission, pid: 4401, ago: 24) + "\n")
-        _ = put("sg1", session: "sg", claude: 4401)
+        write(paths.log(k1), text(paths.log(k1)) + waitLine("sg", .needsPermission, pid: getpid(), ago: 24) + "\n")
+        _ = put("sg1", session: "sg", claude: getpid())
         model.lookNow(); spin(0.1)
         let sg1 = rowFor("sg1")
         model.clear(sg1?.id ?? ""); _ = model.sync { 0 }
         check("clear: the ask and the board row it covers are hidden together", sg1?.actions == .ready && rowsOf("sg").isEmpty, "\(model.snapshot.rows.map(\.id))")
         // (the first wait ends and a second one begins: the kit keeps a wait's first time while the reason stays, so a clear comes between)
-        let sgClear = Waiting.Event(time: Date().addingTimeInterval(-14), hook: "PostToolBatch", kind: .clear, session: "sg", pid: 4401, attended: true, cwd: "/work/website").line
-        write(paths.log(k1), text(paths.log(k1)) + sgClear + "\n" + waitLine("sg", .needsPermission, pid: 4401, ago: 10) + "\n")
+        let sgClear = Waiting.Event(time: Date().addingTimeInterval(-14), hook: "PostToolBatch", kind: .clear, session: "sg", pid: getpid(), attended: true, cwd: "/work/website").line
+        write(paths.log(k1), text(paths.log(k1)) + sgClear + "\n" + waitLine("sg", .needsPermission, pid: getpid(), ago: 10) + "\n")
         helperEnds("sg1", "timeout"); model.lookNow()
         check("clear: a second needs-permission event 14 s after the first (inside the old 30 s window) shows", rowsOf("sg").count == 1 && rowsOf("sg")[0].kind == .permission, "\(model.snapshot.rows.map(\.id))")
 
         // Clear hides only what the view drew: an ask that arrives between the draw and the click is new and shows
-        _ = put("fc1", session: "fc", claude: 4201)
+        _ = put("fc1", session: "fc", claude: getpid())
         model.lookNow(); spin(0.1)
         let fc1ID = rowFor("fc1")?.id ?? ""
-        _ = put("fc2", session: "fc", ago: 0, claude: 4201)
+        _ = put("fc2", session: "fc", ago: 0, claude: getpid())
         model.lookNow()                    // (the new ask is in the model; the view hasn't drawn it yet: no spin)
         model.clear(fc1ID); _ = model.sync { 0 }; spin(0.1)
         check("clear: an ask that arrived after the draw and before the click is not hidden with the row that was clicked", rowFor("fc1") == nil && rowFor("fc2")?.actions == .ready, "\(model.snapshot.rows.map(\.id))")
         helperEnds("fc1", "elsewhere"); helperEnds("fc2", "elsewhere"); model.lookNow(); spin(0.1)
 
         // a click racing the recompute: the helper's number went to another process after the row was drawn
-        write(paths.log(k1), text(paths.log(k1)) + waitLine("rc", .needsPermission, pid: 4301) + "\n")
-        _ = put("rc1", session: "rc", claude: 4301, helper: helperPids[0])
+        write(paths.log(k1), text(paths.log(k1)) + waitLine("rc", .needsPermission, pid: getpid()) + "\n")
+        _ = put("rc1", session: "rc", claude: getpid(), helper: helperPids[0])
         model.lookNow(); spin(0.1)
         let rc1 = rowFor("rc1")
         startedMap[helperPids[0]] = Date()          // no look yet: the model still holds the request as answerable
@@ -1435,26 +1436,149 @@ func waitingLogicChecks() {
 
         mk.stop()
         check("waiting kqueue: stop() tears down BoardWatch and disarms the timer",
-              mk.activeWatchCount == 0 && !mk.timerActive && mk.listenerSnapshot.isEmpty)
+              mk.activeWatchCount == 0 && !mk.timerActive && !mk.rowTimerActive && mk.listenerSnapshot.isEmpty)
         let ev2 = Waiting.Event(time: Date().addingTimeInterval(-5), hook: "Stop", kind: .wait(.finished), session: "kq2", pid: getpid(), attended: true, cwd: "/work/kqueue").line
         write(paths.log(kK), ev1 + "\n" + ev2 + "\n")
         spin(0.15)
         check("waiting kqueue: writes after stop() deliver no updates", !mk.snapshot.rows.contains { $0.id.contains("|kq2|") })
     }
 
-    // ── SettingsWindow lifecycle: close tears down hosted SwiftUI view & observers, reopen restores frame cleanly ──
+    // ── WaitingModel one-shot row timer: answered expiry, minute label boundary, flushing transcript, zero idle timers ──
     do {
+        // Pure nextSinceChange boundaries
+        let base = Date(timeIntervalSinceReferenceDate: 810_000_000)
+        check("waiting oneshot: nextSinceChange hits exact minute, hour, and day boundaries",
+              WaitingModel.nextSinceChange(from: base, now: base.addingTimeInterval(10)) == base.addingTimeInterval(60)
+              && WaitingModel.nextSinceChange(from: base, now: base.addingTimeInterval(60)) == base.addingTimeInterval(120)
+              && WaitingModel.nextSinceChange(from: base, now: base.addingTimeInterval(59 * 60 + 5)) == base.addingTimeInterval(3600)
+              && WaitingModel.nextSinceChange(from: base, now: base.addingTimeInterval(23 * 3600 + 10)) == base.addingTimeInterval(86_400))
+
+        let paths = WaitingPaths(root: tmp.appendingPathComponent("support-oneshot").appendingPathComponent("waiting"))
+        let fO = tmp.appendingPathComponent("claude-oneshot").path
+        mkdir(fO); write(fO + "/settings.json", "{}\n", mode: 0o644)
+        let kO = WaitingPaths.key(folder: fO)
+        let clockLock = NSLock()
+        var clockOffset: TimeInterval = 0
+        func setOffset(_ s: TimeInterval) { clockLock.lock(); clockOffset = s; clockLock.unlock() }
+        func currentNow() -> Date { clockLock.lock(); let o = clockOffset; clockLock.unlock(); return Date().addingTimeInterval(o) }
+
+        var cfg = WaitingModel.Config()
+        cfg.paths = paths; cfg.app = nil; cfg.alive = { _ in true }; cfg.startedAt = { _ in nil }
+        cfg.beatQueue = DispatchQueue(label: "waiting-oneshot-beat"); cfg.watchesWake = false
+        cfg.every = 3600; cfg.settingsEvery = 3600; cfg.claude = { "/fake/claude" }
+        cfg.version = { _ in "2.1.340 (Claude Code)" }
+        cfg.managed = Waiting.Managed(file: tmp.path + "/none/m.json", dropIns: tmp.path + "/none/d", plists: [])
+        cfg.now = currentNow
+        cfg.transcriptRetry = 0.15
+        cfg.transcriptRetryLimit = 2
+
+        let mo = WaitingModel(config: cfg)
+        let po = WaitingProfile(id: "os", name: "OS", folder: fO, isDefault: false)
+        mo.start(profiles: [po]); _ = mo.sync { 0 }
+        mo.askToTurnOn("os")
+        let onSem = DispatchSemaphore(value: 0)
+        mo.allowTurnOn("os") { _ in onSem.signal() }
+        _ = spinUntil(20) { onSem.wait(timeout: .now()) == .success }
+        spin(0.1)
+        check("waiting oneshot: idle active slot with no rows or endedAt arms no one-shot row timer",
+              mo.activeWatchCount == 1 && mo.snapshot.rows.isEmpty && !mo.rowTimerActive && mo.rowTimerTarget == nil)
+
+        // (a) "Answered" question row expires via the one-shot timer without any new board/listener event
+        let qReq = parsed(requestFile(id: "qa", session: "qa", tool: "AskUserQuestion",
+                                      input: ["questions": [["question": "Ship it?", "options": [["label": "Yes"], ["label": "No"]]]]],
+                                      time: Date().addingTimeInterval(-20)))
+        setOffset(-(WaitingEnd.answeredSeconds - 0.25))
+        _ = mo.applyForChecks(.init(requests: [], ended: [.init(id: "qa", end: .answered)]), to: kO)
+        setOffset(0)
+        _ = mo.applyForChecks(.init(requests: [], ended: []), to: kO, alsoSeen: [qReq])
+        let answeredShown = mo.snapshot.rows.first(where: { $0.id.hasSuffix("|qa") })?.actions == .answered
+        let armedForAnswered = mo.rowTimerActive
+        let expiredViaOneShot = spinUntil(3) { mo.snapshot.rows.isEmpty }
+        check("waiting oneshot: Answered row expires automatically via one-shot without any new board/listener event",
+              answeredShown && armedForAnswered && expiredViaOneShot && !mo.rowTimerActive,
+              "shown=\(answeredShown) armed=\(armedForAnswered) expired=\(expiredViaOneShot) stillArmed=\(mo.rowTimerActive)")
+
+        // (b) Age label advances past its minute boundary ("now" -> "1 min") via the one-shot without any new board/listener event
+        // Pre-populate the transcript so the row timer is armed purely for the minute transition (not transcript retry).
+        let proj = fO + "/projects/" + QuickChatCommand.projectKey("/work/oneshot")
+        mkdir(proj)
+        write(proj + "/sAge.jsonl",
+              payload(["type": "custom-title", "customTitle": "Age check", "sessionId": "sAge"]) + "\n"
+              + payload(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": "Ready."]]]]) + "\n")
+        let ageEvent = Waiting.Event(time: Date().addingTimeInterval(-59.7), hook: "Stop", kind: .wait(.finished),
+                                     session: "sAge", pid: getpid(), attended: true, cwd: "/work/oneshot").line
+        write(paths.log(kO), ageEvent + "\n")
+        let gotNowLabel = spinUntil(5) { mo.snapshot.rows.first(where: { $0.id.contains("|sAge|") })?.waitingFor == "now" }
+        let armedForMinute = mo.rowTimerActive
+        let advancedTo1Min = spinUntil(3) { mo.snapshot.rows.first(where: { $0.id.contains("|sAge|") })?.waitingFor == "1 min" }
+        check("waiting oneshot: age label advances from \"now\" to \"1 min\" via one-shot without any new board/listener event",
+              gotNowLabel && armedForMinute && advancedTo1Min,
+              "gotNow=\(gotNowLabel) armed=\(armedForMinute) advanced=\(advancedTo1Min) label=\(String(describing: mo.snapshot.rows.first(where: { $0.id.contains("|sAge|") })?.waitingFor))")
+
+        // (b2) Bounded follow-up re-reads a flushing transcript that lands shortly after the hook event
+        let flushEvent = Waiting.Event(time: Date().addingTimeInterval(-10), hook: "Stop", kind: .wait(.finished),
+                                       session: "sFlush", pid: getpid(), attended: true, cwd: "/work/oneshot").line
+        write(paths.log(kO), ageEvent + "\n" + flushEvent + "\n")
+        let gotBlankFlush = spinUntil(5) {
+            if let r = mo.snapshot.rows.first(where: { $0.id.contains("|sFlush|") }) {
+                return r.title == nil && r.summary == "Finished its turn"
+            }
+            return false
+        }
+        write(proj + "/sFlush.jsonl",
+              payload(["type": "custom-title", "customTitle": "Flushed title", "sessionId": "sFlush"]) + "\n"
+              + payload(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": "Flushed summary."]]]]) + "\n")
+        let pickedUpTranscript = spinUntil(3) {
+            if let r = mo.snapshot.rows.first(where: { $0.id.contains("|sFlush|") }) {
+                return r.title == "Flushed title" && r.summary == "Flushed summary."
+            }
+            return false
+        }
+        check("waiting oneshot: bounded follow-up picks up a flushing transcript title and summary without a new hook event",
+              gotBlankFlush && pickedUpTranscript,
+              "blank=\(gotBlankFlush) pickedUp=\(pickedUpTranscript)")
+
+        // (c) Once rows and endedAt clear, no one-shot timer remains armed
+        setOffset(700)
+        let clearAge = Waiting.Event(time: currentNow(), hook: "PostToolBatch", kind: .clear, session: "sAge", pid: getpid(), attended: true, cwd: "/work/oneshot").line
+        let clearFlush = Waiting.Event(time: currentNow(), hook: "PostToolBatch", kind: .clear, session: "sFlush", pid: getpid(), attended: true, cwd: "/work/oneshot").line
+        write(paths.log(kO), ageEvent + "\n" + flushEvent + "\n" + clearAge + "\n" + clearFlush + "\n")
+        let clearedAll = spinUntil(5) { mo.snapshot.rows.isEmpty }
+        check("waiting oneshot: once rows and endedAt clear, no one-shot timer remains armed",
+              clearedAll && !mo.rowTimerActive && mo.rowTimerTarget == nil,
+              "cleared=\(clearedAll) active=\(mo.rowTimerActive) target=\(String(describing: mo.rowTimerTarget))")
+
+        mo.stop()
+        check("waiting oneshot: stop() leaves both timers disarmed", !mo.rowTimerActive && !mo.timerActive)
+    }
+
+    // ── SettingsWindow lifecycle: close tears down hosted SwiftUI view & observers, reopen restores on-screen frame or centers off-screen frame, preserves removing ──
+    do {
+        let testScreen = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let onScreenFrame = NSRect(x: testScreen.minX + 60, y: testScreen.minY + 60,
+                                   width: min(700, max(640, testScreen.width - 120)),
+                                   height: min(710, max(660, testScreen.height - 120)))
+        let offScreenFrame = NSRect(x: -4200, y: -4200, width: 700, height: 710)
+
+        check("settings frame helper: restores intersecting frame and rejects off-screen, empty, or nil frames",
+              SettingsWindow.restorableFrame(onScreenFrame, screens: [testScreen]) == onScreenFrame
+              && SettingsWindow.restorableFrame(offScreenFrame, screens: [testScreen]) == nil
+              && SettingsWindow.restorableFrame(onScreenFrame, screens: []) == nil
+              && SettingsWindow.restorableFrame(nil, screens: [testScreen]) == nil)
+
         let sw = SettingsWindow()
-        let savedFrame = NSRect(x: -4200, y: -4200, width: 700, height: 710)
         weak var weakContent: NSView?
         var closedWin: NSWindow?
+        var actualOnScreen = onScreenFrame
 
         autoreleasepool {
-            let w1 = sw.ensureWindow(store: ProfileStore.shared)
+            let w1 = sw.ensureWindow(store: ProfileStore.shared, screens: [testScreen])
             weakContent = w1.contentView
             closedWin = w1
-            w1.setFrame(savedFrame, display: false)
+            w1.setFrame(onScreenFrame, display: false)
+            actualOnScreen = w1.frame
             sw.state.startRecording()
+            sw.state.facts.removing = true
             var mac = Diagnostics.Mac()
             mac.findClaude = { nil }
             mac.loginItem = { .notRegistered }
@@ -1464,24 +1588,42 @@ func waitingLogicChecks() {
                   sw.isOpen && sw.currentWindow === w1 && sw.state.window === w1 && w1.contentView != nil && sw.observerCount == 2
                   && sw.state.recording != nil && sw.state.showsDiagnostics && sw.state.diagnostics != nil)
             w1.close()
-            check("settings lifecycle: close clears contentView, window refs, observers, recording and diagnostics, and remembers frame",
+            check("settings lifecycle: close clears contentView, window refs, observers, recording and diagnostics, remembers frame, and preserves removing",
                   w1.contentView == nil && !sw.isOpen && sw.currentWindow == nil && sw.state.window == nil && sw.observerCount == 0
-                  && sw.rememberedFrame == savedFrame && sw.state.recording == nil && !sw.state.showsDiagnostics && sw.state.diagnostics == nil,
-                  "open=\(sw.isOpen) obs=\(sw.observerCount) frame=\(String(describing: sw.rememberedFrame))")
+                  && sw.rememberedFrame == actualOnScreen && sw.state.recording == nil && !sw.state.showsDiagnostics && sw.state.diagnostics == nil
+                  && sw.state.facts.removing,
+                  "open=\(sw.isOpen) obs=\(sw.observerCount) frame=\(String(describing: sw.rememberedFrame)) removing=\(sw.state.facts.removing)")
         }
         spin(0.05)
         check("settings lifecycle: detached hosted SwiftUI root is deallocated after close", weakContent == nil)
 
-        let w2 = sw.ensureWindow(store: ProfileStore.shared)
-        check("settings lifecycle: reopen rebuilds a fresh window with restored frame and exactly 2 observers (no double-registration)",
-              w2 !== closedWin && w2.contentView != nil && sw.isOpen && sw.state.window === w2 && sw.observerCount == 2 && w2.frame == savedFrame,
-              "obs=\(sw.observerCount) frame=\(w2.frame)")
+        let w2 = sw.ensureWindow(store: ProfileStore.shared, screens: [testScreen])
+        check("settings lifecycle: reopen restores on-screen lastFrame with exactly 2 observers and still preserves removing",
+              w2 !== closedWin && w2.contentView != nil && sw.isOpen && sw.state.window === w2 && sw.observerCount == 2
+              && w2.frame == actualOnScreen && sw.state.facts.removing,
+              "obs=\(sw.observerCount) frame=\(w2.frame) expected=\(actualOnScreen) removing=\(sw.state.facts.removing)")
         // Posting resign-key on the old closed window must not affect the reopened window's recording state
         sw.state.startRecording()
         if let old = closedWin { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: old) }
         check("settings lifecycle: notifications from the old closed window no longer fire after teardown", sw.state.recording != nil)
+
+        // Move to off-screen (-4200, -4200), close, then reopen: must fall back to center()/on-screen placement
+        w2.setFrame(offScreenFrame, display: false)
         w2.close()
-        check("settings lifecycle: second close tears down cleanly again", !sw.isOpen && sw.observerCount == 0 && sw.state.recording == nil && w2.contentView == nil)
+        check("settings lifecycle: close remembers off-screen frame and still preserves removing",
+              !sw.isOpen && sw.observerCount == 0 && sw.state.recording == nil && w2.contentView == nil
+              && sw.rememberedFrame == offScreenFrame && sw.state.facts.removing)
+
+        let w3 = sw.ensureWindow(store: ProfileStore.shared, screens: [testScreen])
+        let landedOnScreen = NSScreen.screens.isEmpty
+            ? (w3.frame.origin.x > -4000 && w3.frame.origin.y > -4000)
+            : (SettingsWindow.restorableFrame(w3.frame, screens: NSScreen.screens.map(\.visibleFrame)) != nil)
+        check("settings lifecycle: reopen with off-screen (-4200, -4200) lastFrame falls back to center()/on-screen placement",
+              w3.frame != offScreenFrame && landedOnScreen && sw.observerCount == 2 && sw.state.facts.removing,
+              "frame=\(w3.frame) landedOnScreen=\(landedOnScreen)")
+        w3.close()
+        check("settings lifecycle: final close tears down cleanly and keeps removing=true",
+              !sw.isOpen && sw.observerCount == 0 && w3.contentView == nil && sw.state.facts.removing)
     }
 }
 
