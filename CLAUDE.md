@@ -43,6 +43,14 @@ All UI is built "the UI library way": first as an internal module inside this re
   `build/cl_quick_render`), a tool of this repo that never ships: samples, drawn menus and off-screen page loads go there, never in
   `Sources/`. The app refuses `--render-*`. The site's render script takes this program's path as its argument.
 
+## Disabled profiles
+
+- `Profile.enabled` (profiles.json only, never a shared reading) says whether cl_quick uses a profile. Whatever offers a profile, watches it or
+  asks for its numbers goes over `store.profiles.enabled`; what is about the disk or about whose account is whose (`SharedUsage.folders`,
+  the redactor, `uses`, `nameUsing`, Remove) goes over all of them. Which one is in use, and where a chat on a disabled one goes, is
+  `[Profile].inUse` and `chatMove` (Sources/Profiles.swift). Only `ProfileStore.enable` changes it.
+- A chat never moves while it answers. Disabling writes nothing in a Claude Code folder and removes nothing (keys, readings, `waiting/on`).
+
 ## Usage readings shared with cl_audit
 
 - cl_quick links agent-usage's minimal library (Claude alone), pinned in `Vendor/AGENT_USAGE` by its sha256, and reaches it only through

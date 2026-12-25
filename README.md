@@ -49,6 +49,12 @@ A tile has a lamp (green signed in, amber waiting for a sign-in, red when the si
 the account in use. A profile's page has:
 
 - Its name and folder, and Show in Finder.
+- **Enabled**. Off, cl_quick leaves the profile alone: it isn't in the menu bar's menu, the chat's picker or among the ways on from a
+  full limit (Ask on …, Switch to …, ⇧⌘S), Waiting on you doesn't listen for it, and its usage isn't read. Nothing of it is lost: its
+  folder, sign-in, sessions, standby accounts, API key and settings stay as they are, its tile and page stay here (dimmed, "Disabled"), and
+  switching it on again brings all of it back. A chat on it moves to the first enabled profile, with what you typed; an answer on its way
+  comes whole first. With every profile disabled the chat says "All profiles disabled" and points here. The choice is cl_quick's alone:
+  cl_audit and Claude Code don't know of it, and Waiting on you's lines in Claude Code's settings stay (as when cl_quick isn't running).
 - **Accounts**. The account in use comes first, in a box with its address, its plan, an "In use" tag and two bars, the
   5-hour limit and the week, each with its share and when it resets, as Claude Code last reported them (or "No limits
   yet"). Under it, each standby account is a row with its address and when it was last in use, and two buttons,
