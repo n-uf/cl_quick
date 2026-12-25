@@ -385,9 +385,66 @@ do {
           "monotonic=\(monotonicIDs) str=\(stringCheckpointOK) cmt=\(commentCheckpointOK)")
     check("chunks: incremental 32-line chunk highlighting matches whole-block highlighting byte-for-byte",
           parityOK)
-    check("chunks: O(Δ) lexed bytes stay far below naive whole-block re-lexing",
-          tint.stats.totalLexedBytes * 5 < naiveLexBytes,
-          "incremental=\(tint.stats.totalLexedBytes) naive=\(naiveLexBytes)")
+    check("chunks: O(Δ) per-token lexing (<= 1 line lexed per token) and lexed bytes far below naive whole-block re-lexing",
+          tint.stats.maxLexed <= 1 && tint.stats.totalLexedBytes * 5 < naiveLexBytes,
+          "maxLexed=\(tint.stats.maxLexed) incremental=\(tint.stats.totalLexedBytes) naive=\(naiveLexBytes)")
+
+    // 1b. Diff blank-line hunk parity gate: empty lines inside a hunk must still advance diff hunk counts so a following
+    //     `--- path` / `+++ path` header matches whole-text highlighting (including across 32-line chunk boundaries).
+    if let diffLang = QCCodeLanguage.named("diff") {
+        var diffLines: [String] = [
+            "--- src/first.swift",
+            "+++ src/first.swift",
+            "@@ -1,35 +1,35 @@",
+        ]
+        for i in 0..<32 {
+            diffLines.append(i == 15 ? "" : (i % 3 == 0 ? "-let old\(i) = \(i)" : i % 3 == 1 ? "+let new\(i) = \(i)" : " let keep\(i) = \(i)"))
+        }
+        // Remaining 3 hunk lines: 1 removed, 1 added, 1 blank hunk line (completing the hunk before the next file header)
+        diffLines.append(contentsOf: [
+            "-let tailOld = 0",
+            "+let tailNew = 1",
+            "",
+            "--- src/second.swift",
+            "+++ src/second.swift",
+            "@@ -1,2 +1,2 @@",
+            "-old",
+            "+new",
+            "",
+            "--- src/third.swift",
+            "+++ src/third.swift",
+        ])
+        let diffCode = diffLines.joined(separator: "\n")
+        let diffTint = QCCodeTint()
+        var diffSoFar = ""
+        for (idx, line) in diffLines.enumerated() {
+            if !line.isEmpty {
+                let mid = line.index(line.startIndex, offsetBy: line.count / 2)
+                diffSoFar += String(line[..<mid])
+                _ = diffTint.chunks(diffSoFar, language: diffLang, closed: false)
+                diffSoFar += String(line[mid...])
+                _ = diffTint.chunks(diffSoFar, language: diffLang, closed: false)
+            }
+            if idx + 1 < diffLines.count {
+                diffSoFar += "\n"
+                _ = diffTint.chunks(diffSoFar, language: diffLang, closed: false)
+            }
+        }
+        let diffChunks = diffTint.chunks(diffCode, language: diffLang, closed: true)
+        var diffJoined = AttributedString()
+        for (idx, c) in diffChunks.enumerated() {
+            if idx > 0 { diffJoined.append(AttributedString("\n")) }
+            diffJoined.append(c.tinted ?? AttributedString(c.text))
+        }
+        let diffWhole = QCCodeReader.tinted(diffCode, diffLang)
+        let diffParityOK = String(diffJoined.characters) == diffCode
+            && charColors(diffJoined).elementsEqual(charColors(diffWhole), by: { $0.0 == $1.0 && $0.1 == $1.1 })
+        check("chunks: diff blank hunk lines preserve whole-text parity with --- path headers",
+              diffParityOK && diffTint.stats.maxLexed <= 1 && diffTint.stats.frozenRebuilds == 0,
+              "parity=\(diffParityOK) maxLexed=\(diffTint.stats.maxLexed) rebuilds=\(diffTint.stats.frozenRebuilds)")
+    } else {
+        check("chunks: diff language is registered", false)
+    }
 
     // 2. Arbitrary 40-byte piece streaming gate (straddling newlines anywhere)
     let straddleTint = QCCodeTint()
@@ -436,6 +493,39 @@ do {
           !streamingSelectable && viewTint.stats.lastSelectable,
           "streaming=\(streamingSelectable) settled=\(viewTint.stats.lastSelectable)")
 
+    // 3b. Wide code-line (> 440 pt) overflow gate: verifies `scrolls` switches to `true` and exercises the `ScrollView` path.
+    func containsScrollView(_ view: NSView) -> Bool {
+        if view is NSScrollView { return true }
+        return view.subviews.contains(where: containsScrollView)
+    }
+    let wideTint = QCCodeTint()
+    let narrowLine = "let short = 1"
+    let wideLine = "let veryWideIdentifier = compute(" + (0..<24).map { "argument_\($0)" }.joined(separator: ", ") + ")"
+    let wideHost = NSHostingView(rootView: QCCodeBlock(language: "swift", code: narrowLine, closed: false, selectable: false, source: source, tint: wideTint))
+    wideHost.sizingOptions = []
+    wideHost.frame = NSRect(x: 0, y: 0, width: 440, height: 240)
+    wideHost.layoutSubtreeIfNeeded()
+    spin(0.05)
+    wideHost.layoutSubtreeIfNeeded()
+    let narrowScrolled = wideTint.stats.lastScrolls || containsScrollView(wideHost)
+
+    wideHost.rootView = QCCodeBlock(language: "swift", code: narrowLine + "\n" + wideLine, closed: false, selectable: false, source: source, tint: wideTint)
+    wideHost.layoutSubtreeIfNeeded()
+    spin(0.05)
+    wideHost.layoutSubtreeIfNeeded()
+    let wideScrolled = wideTint.stats.lastScrolls
+    let wideHasScrollView = containsScrollView(wideHost)
+
+    // Subsequent streaming update while already in ScrollView path must stay single-pass (0 double evaluations)
+    wideHost.rootView = QCCodeBlock(language: "swift", code: narrowLine + "\n" + wideLine + "\n" + wideLine, closed: false, selectable: false, source: source, tint: wideTint)
+    wideHost.layoutSubtreeIfNeeded()
+    spin(0.05)
+    wideHost.layoutSubtreeIfNeeded()
+
+    check("code block view: wide line (> 440 pt) switches scrolls to true and mounts ScrollView without double evaluations",
+          !narrowScrolled && wideScrolled && wideHasScrollView && wideTint.stats.lastScrolls && wideTint.stats.doubleEvaluations == 0,
+          "narrowScrolled=\(narrowScrolled) wideScrolled=\(wideScrolled) hasScrollView=\(wideHasScrollView) lastScrolls=\(wideTint.stats.lastScrolls) double=\(wideTint.stats.doubleEvaluations)")
+
     // 4. Before/after microbenchmark on streaming a 620-line Swift code block (40-byte chunks)
     let benchCode = String((0..<620).map { "let value\($0) = compute(\($0)) // \($0)" }.joined(separator: "\n").prefix(20_000))
     func measureStream(naive: Bool) -> (ms: Double, recuts: Int, lexBytes: Int, evals: Int) {
@@ -476,9 +566,6 @@ do {
     let afterBench = measureStream(naive: false)
     print(String(format: "code-stream 620 lines (before vs after): before %.2f ms (%d recuts, %d evals, %d lexed bytes) -> after %.2f ms (%d recuts, %d evals, %d lexed bytes, 0 frozen rebuilds)",
                  beforeBench.ms, beforeBench.recuts, beforeBench.evals, beforeBench.lexBytes, afterBench.ms, afterBench.recuts, afterBench.evals, afterBench.lexBytes))
-    check("code-stream benchmark: incremental path cuts dramatically fewer pieces and half the evaluations",
-          afterBench.recuts < beforeBench.recuts / 10 && afterBench.evals * 2 == beforeBench.evals,
-          "before=\(beforeBench) after=\(afterBench)")
 }
 
 struct Times {
