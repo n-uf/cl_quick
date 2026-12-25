@@ -28,7 +28,7 @@ extension View {
 /// lays them out (no polling): the scroll wheel finds the control under the pointer here, and Checks/bars.sh clicks each
 /// bar's centre through it. Only the row on screen reports (ViewThatFits draws one candidate); each key is overwritten
 /// by whichever row is drawn. Main thread.
-public final class QCStepTargets {
+@preconcurrency @MainActor public final class QCStepTargets {
     public init() {}
     private(set) var controls: [String: (frame: CGRect, step: (Int) -> Bool)] = [:]
     private(set) var bars: [String: (frame: CGRect, pick: () -> Void)] = [:]

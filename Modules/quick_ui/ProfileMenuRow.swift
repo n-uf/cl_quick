@@ -149,9 +149,11 @@ public final class QCProfileMenuRow: NSView {
             needsDisplay = true
             // a timer in the menu's own run loop mode too, or "Copied" would stay until the menu closes
             let t = Timer(timeInterval: Self.copiedFor, repeats: false) { [weak self] _ in
-                guard let self, self.copiedUntil == until else { return }
-                self.copiedUntil = nil
-                self.needsDisplay = true
+                MainActor.assumeIsolated {          // (the main run loop's)
+                    guard let self, self.copiedUntil == until else { return }
+                    self.copiedUntil = nil
+                    self.needsDisplay = true
+                }
             }
             RunLoop.main.add(t, forMode: .common)
             return

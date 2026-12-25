@@ -155,20 +155,28 @@ extension QCTurnValue.Thought {
 // MARK: - A row's layout, and where its parts are
 
 /// The parts of a turn that the chat's scrolling asks about (QCChatScroll).
-enum QCTurnPart: Hashable { case question, answer, footer }
+enum QCTurnPart: Hashable, Sendable { case question, answer, footer }
 
 /// A stretch of the text: how far its top is below the start (of the row, or of the whole text), and its height.
-struct QCSpan: Equatable {
+struct QCSpan: Equatable, Sendable {
     var top: CGFloat
     var height: CGFloat
     var end: CGFloat { top + height }
 }
 
 /// What a row's own layout found: its height, and where a turn's parts are in it. One pass of the layout tells all of it, so nothing is
-/// measured apart from being laid out.
-final class QCRowPlaces {
-    fileprivate(set) var height: CGFloat = 0
-    fileprivate(set) var parts: [QCTurnPart: QCSpan] = [:]
+/// measured apart from being laid out. (Behind a lock: a `Layout` belongs to no actor, and what it found is read on the main one.)
+final class QCRowPlaces: @unchecked Sendable {
+    private let lock = NSLock()
+    private var found: (height: CGFloat, parts: [QCTurnPart: QCSpan]) = (0, [:])
+    fileprivate(set) var height: CGFloat {
+        get { lock.withLock { found.height } }
+        set { lock.withLock { found.height = newValue } }
+    }
+    fileprivate(set) var parts: [QCTurnPart: QCSpan] {
+        get { lock.withLock { found.parts } }
+        set { lock.withLock { found.parts = newValue } }
+    }
 }
 
 private struct QCPartKey: LayoutValueKey { static let defaultValue: (part: QCTurnPart, padding: CGFloat)? = nil }

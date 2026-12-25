@@ -64,7 +64,7 @@ struct QCCornerKeyStyle: ButtonStyle {
     }
 
     /// The chosen tool's highlight: neutral white at 14 %.
-    static let litFill = Color.white.opacity(0.14)
+    nonisolated static let litFill = Color.white.opacity(0.14)
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed || pressed
         configuration.label

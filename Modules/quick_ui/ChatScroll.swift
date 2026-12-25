@@ -39,7 +39,7 @@ import SwiftUI
 /// ⇧Page Down, in the panel's sendEvent) scroll a page.
 public enum QCNav: Equatable { case latest, answerStart, previousPrompt, nextPrompt, previousAnswer, nextAnswer, pageUp, pageDown }
 
-public final class QCChatScroll: ObservableObject {
+@preconcurrency @MainActor public final class QCChatScroll: ObservableObject {
     public init() {}
 
     /// "At the bottom" is within this many points of it.
@@ -112,7 +112,7 @@ public final class QCChatScroll: ObservableObject {
     /// Set while this code moves the view (its own moves are not the user's).
     private var moving = false
     private var refreshPending = false
-    private var observers: [NSObjectProtocol] = []
+    private let observers = QCObservers()
 
     /// The chat's rows, which know where everything is.
     private(set) weak var transcript: QCTranscriptView?
@@ -120,16 +120,13 @@ public final class QCChatScroll: ObservableObject {
     private var places: [QCTurnPlace] { transcript?.places ?? [] }
     private func place(of id: UUID) -> QCTurnPlace? { places.first { $0.id == id } }
 
-    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-
     // MARK: The scroll view
 
     /// The chat's own scroll view, once it is in a window: a new chat's, too, which starts at its end.
     func attach(_ view: NSScrollView, transcript: QCTranscriptView) {
         guard scrollView !== view, let doc = view.documentView else { return }
         let clip = view.contentView
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
+        observers.clear()
         self.transcript = transcript
         following = true
         scrollView = view; self.clip = clip; self.doc = doc
@@ -139,12 +136,9 @@ public final class QCChatScroll: ObservableObject {
         clip.postsBoundsChangedNotifications = true
         clip.postsFrameChangedNotifications = true
         doc.postsFrameChangedNotifications = true
-        let nc = NotificationCenter.default
-        observers = [
-            nc.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in self?.clipMoved() },
-            nc.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in self?.viewportResized() },
-            nc.addObserver(forName: NSView.frameDidChangeNotification, object: doc, queue: .main) { [weak self] _ in self?.documentResized() },
-        ]
+        observers.add(NSView.boundsDidChangeNotification, of: clip) { [weak self] in self?.clipMoved() }
+        observers.add(NSView.frameDidChangeNotification, of: clip) { [weak self] in self?.viewportResized() }
+        observers.add(NSView.frameDidChangeNotification, of: doc) { [weak self] in self?.documentResized() }
         lastOffset = offset(); lastHeight = doc.bounds.height; lastClipHeight = clip.bounds.height; clipSawHeight = doc.bounds.height
         stick()
         scheduleRefresh()          // (what the views read is never changed while they are being drawn)
@@ -615,7 +609,7 @@ enum QCNavHelp {
 ///     of the clip view). The right handle stands inward of it, in either style.
 ///   - the text: the answers' gutters are as wide as the handle strips, so a handle never touches the text column, and the
 ///     pill is 10 pt or more clear of it, in either scroller style.
-enum QCEdgeLayout {
+@preconcurrency @MainActor enum QCEdgeLayout {
     /// From the window's edge to the handle's strip on the left: clear of the resize band (under 4 pt deep).
     static let clear: CGFloat = 5
     /// The hit strip along the edge, and the pill drawn in it (on its outer side).
@@ -656,7 +650,7 @@ enum QCEdgeLayout {
 }
 
 /// One handle's state: whether its stack is open. The pointer's rest, its leaving, and the keyboard drive it; nothing animates.
-public final class QCEdgeState: ObservableObject {
+@preconcurrency @MainActor public final class QCEdgeState: ObservableObject {
     /// The stack is open.
     @Published private(set) var expanded = false
     /// The pointer is on the handle, or its stack is open (the pill is lit).

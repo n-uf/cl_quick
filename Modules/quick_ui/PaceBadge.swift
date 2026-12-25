@@ -12,7 +12,7 @@ public enum QCPaceTone: Equatable {
     case ahead, even, spare
 }
 
-public enum QCPaceBadge {
+@preconcurrency @MainActor public enum QCPaceBadge {
     public static let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
     /// 14 pt high: it sits inside a 16 pt row, so the row does not grow.
     public static let height: CGFloat = 14

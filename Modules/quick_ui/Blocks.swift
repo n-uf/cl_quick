@@ -3,7 +3,7 @@
 
 import Foundation
 
-public enum QuickChatBlock: Equatable {
+public enum QuickChatBlock: Equatable, Sendable {
     case paragraph(String)
     case heading(level: Int, text: String)
     case bullets([String])
@@ -18,7 +18,7 @@ public enum QuickChatBlock: Equatable {
     case table(header: [String], align: [QuickChatAlign], rows: [[String]])
 }
 
-public enum QuickChatAlign: Equatable { case left, center, right }
+public enum QuickChatAlign: Equatable, Sendable { case left, center, right }
 
 /// What a fence says of an html block.
 public enum QCFence {

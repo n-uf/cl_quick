@@ -125,7 +125,7 @@ struct QCTableView: View, Equatable {
     let inline: (String) -> AttributedString
     @Environment(\.qcRendering) private var rendering
 
-    static func == (a: Self, b: Self) -> Bool {
+    nonisolated static func == (a: Self, b: Self) -> Bool {
         a.header == b.header && a.align == b.align && a.rows == b.rows && a.block == b.block && a.marks == b.marks
     }
 
@@ -176,7 +176,7 @@ private struct QCTableCell: View, Equatable {
     let marks: QCFindMarks
     let inline: (String) -> AttributedString
 
-    static func == (a: Self, b: Self) -> Bool {
+    nonisolated static func == (a: Self, b: Self) -> Bool {
         a.text == b.text && a.align == b.align && a.head == b.head && a.block == b.block && a.sub == b.sub && a.marks == b.marks
     }
 

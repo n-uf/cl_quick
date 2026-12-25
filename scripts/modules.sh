@@ -161,7 +161,7 @@ _bm_swiftc() {
   local srcs=() f
   for f in "$repo/$_bm_dir"/*.swift; do [ -e "$f" ] && srcs+=("$f"); done
   rm -f "$out/lib$_bm_name.a"
-  swiftc -swift-version 5 -parse-as-library -target "$kit_target" "$@" -module-name "$_bm_name" -I "$out" \
+  swiftc -swift-version 6 -parse-as-library -target "$kit_target" "$@" -module-name "$_bm_name" -I "$out" \
     -emit-module -emit-module-path "$out/$_bm_name.swiftmodule" -emit-library -static -o "$out/lib$_bm_name.a" "${srcs[@]}"
 }
 

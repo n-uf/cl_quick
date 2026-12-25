@@ -18,12 +18,12 @@ public final class QCLightboxState: ObservableObject {
 /// the hosting view reports as its intrinsic height: QuickChat.fit). The card fills the panel, so macOS's own resize zones
 /// (QuickChatPanel) lie on its visible edges; the panel's transparent title bar is no safe area.
 public struct QuickChatRoot: View {
-    public static let width: CGFloat = 520            // the first width of the card
-    public static let windowHeight: CGFloat = 580     // the chat's first height
+    public nonisolated static let width: CGFloat = 520           // the first width of the card
+    public nonisolated static let windowHeight: CGFloat = 580    // the chat's first height
     public static let minWidth: CGFloat = 320         // the key row fits on one line from here (QCControls narrows: dot, letters, bars)
     // header, a line of chat and the field at one line; a taller field asks for more (220 with the 40 pt header it had)
     public static let minWindowHeight: CGFloat = 180 + QCSpace.header
-    public static let margin: CGFloat = 0             // none: the card's edges are the window's, where macOS's resize zones are
+    public nonisolated static let margin: CGFloat = 0            // none: the card's edges are the window's, where macOS's resize zones are
     @ObservedObject private var live: QCLive<QCChatValue>
     @ObservedObject private var lightbox: QCLightboxState
     let parts: QCChatParts

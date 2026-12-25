@@ -244,7 +244,7 @@ struct SInstructionsTextView: NSViewRepresentable {
         context.coordinator.apply()
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @preconcurrency @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SInstructionsTextView
         private weak var scroll: NSScrollView?
         private weak var tv: SProtectedTextView?
@@ -252,33 +252,25 @@ struct SInstructionsTextView: NSViewRepresentable {
         private var edited = false              // the user has typed: the box is no longer put back on Custom
         private var settled = false             // a jump has been asked for: nor is it after that
         private var lastJump = 0
-        private var watch: [NSObjectProtocol] = []
+        private let watch = QCObservers()
 
         init(_ p: SInstructionsTextView) { parent = p }
-        deinit { for w in watch { NotificationCenter.default.removeObserver(w) } }
 
         func attach(_ s: SScrollView, _ t: SProtectedTextView) {
             scroll = s; tv = t
-            let nc = NotificationCenter.default
             // scrolled by the user, by any means (the wheel, a trackpad, the scroller): the box is never put back on Custom
             s.onUserScroll = { [weak self] in self?.settled = true }
-            watch.append(nc.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: s, queue: .main) { [weak self] _ in
-                self?.settled = true
-            })
-            watch.append(nc.addObserver(forName: NSView.frameDidChangeNotification, object: s, queue: .main) { [weak self] _ in
-                self?.fitSpace(); self?.placeIfReady()
-            })
+            watch.add(NSScrollView.willStartLiveScrollNotification, of: s) { [weak self] in self?.settled = true }
+            watch.add(NSView.frameDidChangeNotification, of: s) { [weak self] in self?.fitSpace(); self?.placeIfReady() }
             // scroll-spy: the link of the part in view follows the scrolling (a jump included)
-            watch.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: s.contentView, queue: .main) { [weak self] _ in
-                self?.spy()
-            })
+            watch.add(NSView.boundsDidChangeNotification, of: s.contentView) { [weak self] in self?.spy() }
             // undo and redo change the text without a textDidChange: what the box holds is taken again
             for name in [Notification.Name.NSUndoManagerDidUndoChange, Notification.Name.NSUndoManagerDidRedoChange] {
-                watch.append(nc.addObserver(forName: name, object: nil, queue: nil) { [weak self] n in
-                    guard let self, let tv = self.tv, let um = tv.undoManager, (n.object as AnyObject?) === um else { return }
+                watch.add(name) { [weak self] sender in
+                    guard let self, let tv = self.tv, let um = tv.undoManager, sender == ObjectIdentifier(um) else { return }
                     tv.setSelectedRange(QuickChatInstructions.caret(tv.selectedRange(), protected: tv.protectedLength))
                     self.takeFromView(tv)
-                })
+                }
             }
         }
 

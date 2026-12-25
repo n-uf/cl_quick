@@ -67,7 +67,7 @@ public struct SettingsRoot: View {
 
     /// `tab` and `setTab`: General's sub-page.
     public init(live: QCLive<SettingsValue>, tab: @escaping () -> GeneralTab, setTab: @escaping (GeneralTab) -> Void, actions: SettingsActions, privacy: AddressPrivacy) {
-        self.live = live; self.tab = Binding(get: tab, set: setTab); self.actions = actions; self.privacy = privacy
+        self.live = live; self.tab = Binding(get: { tab() }, set: { setTab($0) }); self.actions = actions; self.privacy = privacy
     }
 
     public var body: some View {

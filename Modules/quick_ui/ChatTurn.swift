@@ -218,7 +218,7 @@ public struct QCAnswer: View, Equatable {
         self.text = text; self.blocks = blocks; self.place = place; self.from = from; self.marks = marks; self.source = source
     }
 
-    public static func == (a: QCAnswer, b: QCAnswer) -> Bool {
+    public nonisolated static func == (a: QCAnswer, b: QCAnswer) -> Bool {
         a.place == b.place && a.from == b.from && a.marks == b.marks && (a.place == nil && a.from == nil ? a.text == b.text : a.blocks == b.blocks)
     }
 
@@ -295,7 +295,7 @@ private struct QCProse: View, Equatable {
     let marks: QCFindMarks
     let inline: (String) -> AttributedString
 
-    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.block == b.block && a.sub == b.sub && a.marks == b.marks }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.block == b.block && a.sub == b.sub && a.marks == b.marks }
 
     var body: some View {
         let a = marks.highlighted(QCAnswer.styled(inline(text)), block, sub)

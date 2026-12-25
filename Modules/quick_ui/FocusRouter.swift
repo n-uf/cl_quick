@@ -9,7 +9,7 @@
 import AppKit
 
 /// A place in the panel that can have the keyboard.
-public enum ChatFocusTarget: Hashable, CaseIterable {
+public enum ChatFocusTarget: Hashable, CaseIterable, Sendable {
     /// The message field.
     case input
     /// The find bar's field.
@@ -23,7 +23,7 @@ public enum ChatFocusTarget: Hashable, CaseIterable {
 }
 
 /// One asking for the keyboard. A view serves a request it has not served yet; `renew` makes the next one.
-public struct ChatFocusRequest: Equatable {
+public struct ChatFocusRequest: Equatable, Sendable {
     private var turn: UInt = 0
     public init() {}
     mutating func renew() { turn &+= 1 }
@@ -71,7 +71,7 @@ extension QuickChatPanel {
     }
 }
 
-private extension ChatFocusTarget {
+@MainActor private extension ChatFocusTarget {
     /// The view that takes the keyboard for this place, when `v` is it (or holds it).
     func view(in v: NSView) -> NSView? {
         switch self {

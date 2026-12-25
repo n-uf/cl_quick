@@ -284,14 +284,14 @@ private struct QCSwitchSide: View {
 }
 
 /// Checks (QCQuiet) only: the top-row actions of the html block drawn last, by name ("code", "page", "copy").
-enum QCBlockActions {
+@preconcurrency @MainActor enum QCBlockActions {
     static var last: [String: () -> Void] = [:]
     /// Whether that block's switch marks Page (else Code).
     static var pageMarked: Bool?
 }
 
 /// The chat's scroll controller, for a page that changes height (it tells it first).
-private struct QCChatScrollKey: EnvironmentKey { static let defaultValue: QCChatScroll? = nil }
+private struct QCChatScrollKey: EnvironmentKey { static var defaultValue: QCChatScroll? { nil } }
 extension EnvironmentValues {
     var qcChatScroll: QCChatScroll? {
         get { self[QCChatScrollKey.self] }

@@ -9,7 +9,7 @@ import Foundation
 import NaturalLanguage
 
 /// One voice that reads a text aloud, one text at a time. A check's stand-in implements it too.
-public protocol QCVoiceSpeaking: AnyObject {
+@preconcurrency @MainActor public protocol QCVoiceSpeaking: AnyObject {
     /// Called on the main thread when a reading ends on its own (it finished, or the system cancelled it); not after `stop()`.
     var onEnd: (() -> Void)? { get set }
     /// Reads the text, stopping what was being read. Nothing to read: nothing starts.
@@ -19,7 +19,7 @@ public protocol QCVoiceSpeaking: AnyObject {
 }
 
 /// The Mac's own voice (AVSpeechSynthesizer): the best installed voice for the text's language.
-public final class QCAppleVoice: NSObject, QCVoiceSpeaking, AVSpeechSynthesizerDelegate {
+@preconcurrency @MainActor public final class QCAppleVoice: NSObject, QCVoiceSpeaking, AVSpeechSynthesizerDelegate {
     public var onEnd: (() -> Void)?
     private var synth: AVSpeechSynthesizer?
     private var utterance: AVSpeechUtterance?
@@ -44,13 +44,14 @@ public final class QCAppleVoice: NSObject, QCVoiceSpeaking, AVSpeechSynthesizerD
     }
 
     /// The utterance ended on its own.
-    public func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { ended(u) }
+    public nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { ended(ObjectIdentifier(u)) }
     /// The system cancelled it (not our own stop, which has let go of the utterance first).
-    public func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { ended(u) }
+    public nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { ended(ObjectIdentifier(u)) }
 
-    private func ended(_ u: AVSpeechUtterance) {
+    /// (On whichever thread the synthesizer says it. The one being read is held here, so no other can have its identifier.)
+    private nonisolated func ended(_ u: ObjectIdentifier) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.utterance === u else { return }
+            guard let self, let mine = self.utterance, ObjectIdentifier(mine) == u else { return }
             self.utterance = nil
             self.onEnd?()
         }

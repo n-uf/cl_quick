@@ -20,7 +20,7 @@ import Foundation
 /// Dictation really entered (the button is `on`: an enter notice with no exit since, or the field's input source is
 /// Dictation's), never for `starting`, which waits for the notice; marked text is also what an input method (Korean,
 /// Japanese, Chinese, Vietnamese) composes.
-public final class QCDictationWatch: NSObject {
+@preconcurrency @MainActor public final class QCDictationWatch: NSObject {
     public static let exitName = Notification.Name("DictationIMNotificationDidExitDictationMode")
     public static let enterName = Notification.Name("DictationIMNotificationDidEnterDictationMode")
     /// Called on the main thread when Dictation left Dictation mode.
@@ -41,11 +41,13 @@ public final class QCDictationWatch: NSObject {
     }
     deinit { if listening { DistributedNotificationCenter.default().removeObserver(self) } }
 
-    @objc public func exited(_ n: Notification) {
-        if Thread.isMainThread { onExit() } else { DispatchQueue.main.async { [weak self] in self?.onExit() } }
-    }
-    @objc public func entered(_ n: Notification) {
-        if Thread.isMainThread { onEnter() } else { DispatchQueue.main.async { [weak self] in self?.onEnter() } }
+    @objc public nonisolated func exited(_ n: Notification) { onMain { $0.onExit() } }
+    @objc public nonisolated func entered(_ n: Notification) { onMain { $0.onEnter() } }
+
+    /// At once on the main thread; from any other by way of the main queue.
+    private nonisolated func onMain(_ tell: @escaping @MainActor (QCDictationWatch) -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated { tell(self) } }
+        else { DispatchQueue.main.async { [weak self] in if let self { tell(self) } } }
     }
 }
 

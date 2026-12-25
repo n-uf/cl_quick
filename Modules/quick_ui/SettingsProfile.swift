@@ -198,11 +198,11 @@ public struct ProfileContent<Name: View>: View {
                     else { Button("Make default", action: actions.makeDefault).buttonStyle(.sentenceKey()) }
                 }
                 LineRow(title: "Offered in the chat's picker", sub: "And suggested when another profile's week is full.") {
-                    SSwitch(isOn: Binding(get: { value.inPicker }, set: actions.setInPicker), on: "", off: "")
+                    SSwitch(isOn: Binding(get: { value.inPicker }, set: { actions.setInPicker($0) }), on: "", off: "")
                 }
                 if let w = value.waitOnYou {
                     LineRow(title: w.title, sub: w.sub) {
-                        SSwitch(isOn: Binding(get: { w.lit }, set: actions.setWaiting), on: "", off: "").disabled(w.busy)
+                        SSwitch(isOn: Binding(get: { w.lit }, set: { actions.setWaiting($0) }), on: "", off: "").disabled(w.busy)
                     }
                     if let dialog = w.asking {
                         WaitingAllowDialog(value: dialog, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: Color.white.opacity(0.08), caution: face.caution)) {
