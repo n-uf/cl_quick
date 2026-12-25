@@ -4,6 +4,11 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Links and search is off by default, and turns off for the rest of a chat once local context enters it.** Fresh installs and settings
+  files without `webLinks` now start with Links and search off (an explicit saved `"webLinks": true` stays on). Even when on, attaching a
+  file, attaching/dropping/pasting an image or screenshot, or pasting multi-line text taints the chat monotonically so `WebFetch` and
+  `WebSearch` stay disabled until you start a new chat — including replacing an already-running web-enabled `claude` process before
+  dispatching a tainted or queued turn.
 - **A profile can be disabled.** Settings ▸ the profile ▸ **Enabled**: off, cl_quick leaves it out of the menus, the picker, the ways on from
   a full limit, Waiting on you and the usage reads, and keeps all it has (folder, sign-in, accounts, API key, settings) for when it is on
   again. An answer on its way comes whole first; then the chat goes on with the first enabled profile. cl_audit and Claude Code aren't

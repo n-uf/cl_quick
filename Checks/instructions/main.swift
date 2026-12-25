@@ -41,8 +41,16 @@ func decode(_ json: String) -> QuickChatSettings? { try? JSONDecoder().decode(Qu
 func json(_ o: [String: Any]) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: o)) ?? Data(), as: UTF8.self) }
 check("stored: the box starts empty, and a file without the key reads as none",
       QuickChatSettings().instructions.isEmpty && decode("{}")?.instructions == "")
+check("stored: webLinks defaults to off; missing or malformed decodes off; explicit true decodes true",
+      QuickChatSettings().webLinks == false
+      && decode("{}")?.webLinks == false
+      && decode(#"{"webLinks":"no"}"#)?.webLinks == false
+      && decode(#"{"webLinks":null}"#)?.webLinks == false
+      && decode(#"{"webLinks":false}"#)?.webLinks == false
+      && decode(#"{"webLinks":true}"#)?.webLinks == true)
 check("stored: an old settings file keeps its other settings and reads no instructions",
-      decode(#"{"webLinks":false,"blurAddresses":false}"#).map { !$0.webLinks && !$0.blurAddresses && $0.instructions.isEmpty } == true)
+      decode(#"{"webLinks":false,"blurAddresses":false}"#).map { !$0.webLinks && !$0.blurAddresses && $0.instructions.isEmpty } == true
+      && decode(#"{"webLinks":true,"blurAddresses":false}"#).map { $0.webLinks && !$0.blurAddresses && $0.instructions.isEmpty } == true)
 check("stored: the text is read as written, lines and all", decode(json(["instructions": own]))?.instructions == own)
 check("stored: a wrong type is none", decode(#"{"instructions":5}"#)?.instructions == "" && decode(#"{"instructions":null}"#)?.instructions == "")
 check("stored: a file edited by hand past the cap is cut to 1,000",
@@ -602,6 +610,331 @@ if #available(macOS 14, *) {
           (keyHeights["api-key-remove-failed"] ?? 0) > (keyHeights["api-key-set"] ?? .infinity), "\(keyHeights["api-key-remove-failed"] ?? 0) \(keyHeights["api-key-set"] ?? 0)")
     print("NOTE heights with the API key card (pt): \(keyHeights.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
     try? FileManager.default.removeItem(at: dir)
+}
+
+// MARK: monotonic web-tool session taint (WebToolPolicy + QuickChatModel + composer paste + stub-claude)
+
+do {
+    // 1x1 valid PNG in memory (for image/screenshot attachment & pasteboard checks; never writes to disk)
+    let samplePNG: Data = {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.setColor(NSColor(calibratedRed: 1, green: 0, blue: 0, alpha: 1), atX: 0, y: 0)
+        return rep.representation(using: .png, properties: [:])!
+    }()
+    func sampleImage(name: String? = nil) -> QCImage {
+        let img = QCImage(payload: QuickChatImageData(mediaType: "image/png", data: samplePNG),
+                          thumbnail: NSImage(size: NSSize(width: 1, height: 1)), pixels: CGSize(width: 1, height: 1))
+        img.name = name
+        return img
+    }
+    func sampleFile(name: String = "notes.txt", text: String = "local context") -> QCFile {
+        QCFile(name: name, style: .text, payload: QuickChatDocumentData(title: name, source: .text(text)),
+               pages: nil, size: text.utf8.count, detail: "\(text.utf8.count) B")
+    }
+
+    // Pure WebToolPolicy truth table & multiline detection
+    check("taint policy: effectiveWeb truth table (requested && !hasLocalContext)",
+          WebToolPolicy.effectiveWeb(requested: false, hasLocalContext: false) == false
+          && WebToolPolicy.effectiveWeb(requested: true, hasLocalContext: false) == true
+          && WebToolPolicy.effectiveWeb(requested: false, hasLocalContext: true) == false
+          && WebToolPolicy.effectiveWeb(requested: true, hasLocalContext: true) == false)
+    check("taint policy: multiline paste detection catches \\n and \\r, leaves single-line clean",
+          !WebToolPolicy.isMultilinePaste("")
+          && !WebToolPolicy.isMultilinePaste("https://example.com/page")
+          && WebToolPolicy.isMultilinePaste("line1\nline2")
+          && WebToolPolicy.isMultilinePaste("line1\rline2")
+          && WebToolPolicy.isMultilinePaste("line1\r\nline2")
+          && WebToolPolicy.isMultilinePaste("\n"))
+
+    // Property-based test over 250 deterministic generated event sequences (25 events each = 6,250 transitions)
+    // plus adversarial edge sequences: proves single-function taint invariant & monotonicity hold everywhere.
+    struct SplitMix64 {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9e3779b97f4a7c15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
+            z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
+            return z ^ (z >> 31)
+        }
+        mutating func int(below n: Int) -> Int { Int(next() % UInt64(n)) }
+    }
+    enum TaintEvent: CaseIterable {
+        case defaultWebOff, defaultWebOn, newChat, plainText
+        case attachFile, attachImage, attachScreenshot
+        case pasteSingleLine, pasteMultilineLF, pasteMultilineCR, pasteMultilineCRLF
+        case removeAttachment, queuePlain, queueTainted
+        case toggleWebOn, toggleWebOff, finishBusy
+    }
+
+    var rng = SplitMix64(state: 0xC105_CAFE_2026_0001)
+    let allEvents = TaintEvent.allCases
+    var sequences: [[TaintEvent]] = [
+        // Adversarial sequences: attach-then-remove, toggle web ON after taint, queued tainted while busy, newChat reset
+        [.defaultWebOn, .newChat, .attachFile, .removeAttachment, .plainText, .toggleWebOn, .newChat],
+        [.defaultWebOn, .newChat, .pasteSingleLine, .pasteMultilineLF, .toggleWebOff, .toggleWebOn, .plainText, .newChat],
+        [.defaultWebOn, .newChat, .queuePlain, .queueTainted, .toggleWebOn, .finishBusy, .plainText, .newChat],
+        [.defaultWebOff, .newChat, .toggleWebOn, .attachScreenshot, .removeAttachment, .toggleWebOn, .newChat, .defaultWebOn, .newChat],
+        [.defaultWebOn, .newChat, .pasteMultilineCR, .plainText, .toggleWebOn, .newChat, .pasteSingleLine],
+    ]
+    for _ in 0..<250 {
+        var seq: [TaintEvent] = []
+        seq.reserveCapacity(25)
+        for _ in 0..<25 { seq.append(allEvents[rng.int(below: allEvents.count)]) }
+        sequences.append(seq)
+    }
+
+    var propOK = true
+    var propFailure = ""
+    var totalSteps = 0
+    for (seqIdx, seq) in sequences.enumerated() where propOK {
+        var curDefaults = QuickChatSettings()
+        let m = QuickChatModel()
+        var tg = QuickChatTarget(Profile(id: "prop", name: "Main", folder: sampleFolder))
+        tg.workFolder = sampleFolder
+        m.target = tg
+        m.defaults = { curDefaults }
+        m.resolveClaude = { _ in }          // keep sends in-flight/queued without launching subprocesses
+        m.newChat()
+
+        var oracleDefaultWeb = false
+        var oracleWeb = false
+        var oracleWantedWeb: Bool? = nil
+        var oracleTainted = false
+
+        for (stepIdx, ev) in seq.enumerated() {
+            totalSteps += 1
+            let wasTainted = oracleTainted
+            switch ev {
+            case .defaultWebOff:
+                oracleDefaultWeb = false; curDefaults.webLinks = false
+            case .defaultWebOn:
+                oracleDefaultWeb = true; curDefaults.webLinks = true
+            case .newChat:
+                m.newChat()
+                oracleWeb = oracleDefaultWeb; oracleWantedWeb = nil; oracleTainted = false
+            case .plainText:
+                m.field = "plain question \(stepIdx)"
+            case .attachFile:
+                m.files.append(sampleFile(name: "doc\(stepIdx).txt"))
+                oracleTainted = true
+            case .attachImage:
+                m.images.append(sampleImage())
+                oracleTainted = true
+            case .attachScreenshot:
+                m.images.append(sampleImage(name: "screenshot.png"))
+                oracleTainted = true
+            case .pasteSingleLine:
+                m.noteTextPaste("https://example.com/item/\(stepIdx)")
+                m.field = "https://example.com/item/\(stepIdx)"
+            case .pasteMultilineLF:
+                m.noteTextPaste("first line\nsecond line \(stepIdx)")
+                m.field = "first line\nsecond line \(stepIdx)"
+                oracleTainted = true
+            case .pasteMultilineCR:
+                m.noteTextPaste("alpha\rbeta \(stepIdx)")
+                m.field = "alpha\rbeta \(stepIdx)"
+                oracleTainted = true
+            case .pasteMultilineCRLF:
+                m.noteTextPaste("win1\r\nwin2 \(stepIdx)")
+                m.field = "win1\r\nwin2 \(stepIdx)"
+                oracleTainted = true
+            case .removeAttachment:
+                _ = m.removeLastImage()
+            case .queuePlain:
+                m.field = "queued plain \(stepIdx)"
+                m.send()
+            case .queueTainted:
+                m.files.append(sampleFile(name: "queued\(stepIdx).txt"))
+                m.field = "queued with file \(stepIdx)"
+                m.send()
+                oracleTainted = true
+            case .toggleWebOn:
+                m.webSettingChanged(true)
+                if m.busy { oracleWantedWeb = true } else { oracleWeb = true; oracleWantedWeb = nil }
+            case .toggleWebOff:
+                m.webSettingChanged(false)
+                if m.busy { oracleWantedWeb = false } else { oracleWeb = false; oracleWantedWeb = nil }
+            case .finishBusy:
+                if let i = m.turns.indices.last, m.turns[i].busy {
+                    m.turns[i].phase = .done
+                    if let w = oracleWantedWeb { oracleWeb = w; oracleWantedWeb = nil }
+                }
+            }
+
+            let expectedEffective = WebToolPolicy.effectiveWeb(requested: oracleWeb, hasLocalContext: oracleTainted)
+            let cmd = QuickChatCommand(claude: "/opt/sample/bin/claude", configDir: sampleFolder, isDefaultDir: false,
+                                       workFolder: sampleFolder, model: "haiku", web: m.effectiveWeb, instructions: m.instructions)
+            let cmdHasWeb = cmd.arguments.contains("WebFetch,WebSearch") || cmd.arguments.contains("--allowedTools")
+            let monotoneOK = (ev == .newChat) || !wasTainted || m.sessionHasLocalContext
+            let resetOK = (ev != .newChat) || (!m.sessionHasLocalContext && m.effectiveWeb == oracleDefaultWeb)
+            if m.sessionHasLocalContext != oracleTainted
+                || m.web != oracleWeb
+                || m.effectiveWeb != expectedEffective
+                || (oracleTainted && m.effectiveWeb)
+                || cmdHasWeb != m.effectiveWeb
+                || !monotoneOK
+                || !resetOK {
+                propOK = false
+                propFailure = "seq=\(seqIdx) step=\(stepIdx) ev=\(ev) taint=\(m.sessionHasLocalContext)/\(oracleTainted) web=\(m.web)/\(oracleWeb) eff=\(m.effectiveWeb)/\(expectedEffective) cmdHasWeb=\(cmdHasWeb)"
+                break
+            }
+        }
+    }
+    check("taint property: single-function monotonic taint invariant holds across all \(sequences.count) sequences (\(totalSteps) transitions)",
+          propOK, propFailure)
+
+    // Composer QCTextView paste path (private pasteboard, never touches NSPasteboard.general)
+    do {
+        let m = QuickChatModel()
+        m.defaults = { settings("", web: true) }
+        m.newChat()
+        let tv = QCTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 60))
+        let pb = NSPasteboard(name: NSPasteboard.Name("cl-quick-taint-paste-\(ProcessInfo.processInfo.processIdentifier)"))
+        defer { pb.releaseGlobally() }
+        tv.pasteboard = pb
+        tv.pasteImages = { m.act(.paste($0)) }
+        tv.onPasteText = { _ = m.act(.pastedText($0)) }
+
+        pb.clearContents(); pb.setString("https://example.com/single-line", forType: .string)
+        tv.paste(nil)
+        check("composer paste: single-line text paste leaves chat untainted and effectiveWeb on",
+              !m.sessionHasLocalContext && m.effectiveWeb && tv.string == "https://example.com/single-line",
+              "taint=\(m.sessionHasLocalContext) eff=\(m.effectiveWeb) text=\(tv.string)")
+
+        pb.clearContents(); pb.setString("local line 1\nlocal line 2", forType: .string)
+        tv.paste(nil)
+        check("composer paste: multi-line LF paste taints chat monotonically and disables effectiveWeb",
+              m.sessionHasLocalContext && !m.effectiveWeb, "taint=\(m.sessionHasLocalContext) eff=\(m.effectiveWeb)")
+
+        m.newChat()
+        tv.string = ""
+        pb.clearContents(); pb.setString("cr line 1\rcr line 2", forType: .string)
+        tv.pasteAsPlainText(nil)
+        check("composer paste: multi-line CR pasteAsPlainText taints chat and disables effectiveWeb",
+              m.sessionHasLocalContext && !m.effectiveWeb, "taint=\(m.sessionHasLocalContext) eff=\(m.effectiveWeb)")
+
+        m.newChat()
+        tv.string = ""
+        pb.clearContents(); pb.setData(samplePNG, forType: .png)
+        tv.paste(nil)
+        let end = Date().addingTimeInterval(5)
+        while m.images.isEmpty && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        check("composer paste: pasted image attaches and taints chat",
+              m.images.count == 1 && m.sessionHasLocalContext && !m.effectiveWeb,
+              "images=\(m.images.count) taint=\(m.sessionHasLocalContext) eff=\(m.effectiveWeb)")
+        _ = m.removeLastImage()
+        check("composer paste: removing attached image before sending does NOT untaint chat",
+              m.images.isEmpty && m.sessionHasLocalContext && !m.effectiveWeb)
+    }
+
+    // End-to-end stub-claude mid-chat & queued-message taint safety tests
+    let webToolsMarker = "ARG [--tools]\nARG [WebFetch,WebSearch]\nARG [--allowedTools]\nARG [WebFetch,WebSearch]\n"
+    let noToolsMarker = "ARG [--tools]\nARG []\n"
+    func argsText(_ f: Fix) -> String { (try? String(contentsOfFile: f.argsFile, encoding: .utf8)) ?? "" }
+    func inText(_ f: Fix) -> String { (try? String(contentsOfFile: f.argsFile + ".in", encoding: .utf8)) ?? "" }
+
+    // Mid-chat file attachment stops web:true process, launches web:false process, stays tainted through toggle & plain turns, resets on newChat
+    do {
+        let f = fixture("taint-file"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("plain web question", answers: 1)
+        let pid1 = f.pid, r1 = argsText(f)
+        check("taint mid-chat (file): initial untainted turn runs with WebFetch/WebSearch when webLinks is on",
+              !pid1.isEmpty && r1.contains(webToolsMarker) && !m.sessionHasLocalContext && m.effectiveWeb, r1)
+
+        m.files = [sampleFile(name: "secret.txt", text: "PRIVATE_LOCAL_DOC")]
+        check("taint mid-chat (file): attaching file flips effectiveWeb off BEFORE dispatch",
+              m.sessionHasLocalContext && !m.effectiveWeb)
+        m.field = "summarize attached file"; m.send(); f.answered(1)
+        let pid2 = f.pid, r2 = argsText(f)
+        check("taint mid-chat (file): tainted turn replaces web:true process with web:false (no WebFetch/WebSearch)",
+              !pid2.isEmpty && pid2 != pid1 && r2.contains(noToolsMarker) && !r2.contains("--allowedTools")
+              && !r2.contains("WebFetch") && !r2.contains("WebSearch"), "pid1=\(pid1) pid2=\(pid2) \(r2)")
+
+        // Later plain turn and toggling webLinks ON mid-chat MUST NOT untaint
+        m.webSettingChanged(false); m.webSettingChanged(true)
+        check("taint mid-chat (file): toggling webLinks ON mid-chat keeps effectiveWeb false",
+              m.web == true && m.sessionHasLocalContext && !m.effectiveWeb)
+        f.say("follow-up plain text", answers: 2)
+        check("taint mid-chat (file): later plain turn stays on web:false process",
+              f.pid == pid2 && argsText(f).contains(noToolsMarker) && !argsText(f).contains("WebFetch"))
+
+        // Starting a new chat resets taint
+        m.newChat()
+        check("taint mid-chat (file): newChat() resets taint and restores effectiveWeb",
+              !m.sessionHasLocalContext && m.effectiveWeb)
+        f.say("fresh chat web question", answers: 1)
+        check("taint mid-chat (file): fresh chat after newChat() runs with WebFetch/WebSearch again",
+              f.pid != pid2 && argsText(f).contains(webToolsMarker), argsText(f))
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // Mid-chat image/screenshot attachment removed before sending still taints and replaces web:true process
+    do {
+        let f = fixture("taint-img"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("first plain turn", answers: 1)
+        let pid1 = f.pid
+        m.images = [sampleImage(name: "screenshot.png")]
+        _ = m.removeLastImage()
+        check("taint mid-chat (image): removing screenshot before send keeps taint active",
+              m.images.isEmpty && m.sessionHasLocalContext && !m.effectiveWeb)
+        f.say("plain turn after removed screenshot", answers: 1)
+        let r2 = argsText(f)
+        check("taint mid-chat (image): next turn replaces web:true process with web:false",
+              f.pid != pid1 && r2.contains(noToolsMarker) && !r2.contains("WebFetch") && !r2.contains("WebSearch"), r2)
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // Mid-chat multi-line paste (vs single-line paste) replaces web:true process with web:false
+    do {
+        let f = fixture("taint-paste"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("first plain turn", answers: 1)
+        let pid1 = f.pid
+        m.noteTextPaste("https://example.com/article")
+        f.say("https://example.com/article", answers: 2)
+        check("taint mid-chat (paste): single-line paste keeps same web:true process",
+              f.pid == pid1 && !m.sessionHasLocalContext && m.effectiveWeb)
+        m.noteTextPaste("line one\nline two")
+        check("taint mid-chat (paste): multi-line paste flips effectiveWeb false before dispatch",
+              m.sessionHasLocalContext && !m.effectiveWeb)
+        f.say("line one\nline two", answers: 1)
+        let r2 = argsText(f)
+        check("taint mid-chat (paste): multi-line pasted turn replaces web:true process with web:false",
+              f.pid != pid1 && r2.contains(noToolsMarker) && !r2.contains("WebFetch") && !r2.contains("WebSearch"), r2)
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // Queued tainted turn submitted mid-stream NEVER reaches the running web:true claude process
+    do {
+        let f = fixture("taint-queue"), m = f.m
+        try? "mode=web\ntooldelay=0.8\nargs=\(f.argsFile)\n".write(to: f.dir.appendingPathComponent("stub.conf"), atomically: true, encoding: .utf8)
+        m.defaults = { settings("", web: true) }; m.newChat()
+        m.field = "read https://example.com"; m.send()
+        f.waitFor { m.turns.last?.activity != nil }
+        let pid1 = f.pid, r1 = argsText(f)
+        check("taint queue: first untainted turn is actively running on a web:true process",
+              m.busy && !pid1.isEmpty && r1.contains(webToolsMarker), r1)
+
+        // Queue a tainted message (file + multi-line paste) while Turn 1 is still streaming on pid1
+        m.files = [sampleFile(name: "local.txt", text: "LOCAL_QUEUE_DATA")]
+        m.noteTextPaste("LOCAL_QUEUE_LINE1\nLOCAL_QUEUE_LINE2")
+        m.field = "LOCAL_QUEUE_LINE1\nLOCAL_QUEUE_LINE2"
+        m.send()
+        check("taint queue: queued tainted turn flips effectiveWeb false while Turn 1 still streams and does not hit pid1",
+              m.queued.count == 1 && m.sessionHasLocalContext && !m.effectiveWeb && !inText(f).contains("LOCAL_QUEUE_LINE1"))
+
+        f.waitFor(20) { m.queued.isEmpty && !m.busy && m.turns.last?.phase == .done && m.turns.last?.question.contains("LOCAL_QUEUE_LINE1") == true }
+        let pid2 = f.pid, r2 = argsText(f)
+        check("taint queue: queued tainted turn stopped web:true pid1 and ran on web:false pid2 (zero WebFetch/WebSearch)",
+              !pid2.isEmpty && pid2 != pid1 && r2.contains(noToolsMarker) && !r2.contains("--allowedTools")
+              && !r2.contains("WebFetch") && !r2.contains("WebSearch") && m.sessionHasLocalContext && !m.effectiveWeb,
+              "pid1=\(pid1) pid2=\(pid2) \(r2)")
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
 }
 
 CheckQuiet.verify("at the end")

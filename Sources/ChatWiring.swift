@@ -111,6 +111,7 @@ extension QuickChatModel {
         case .recall(let older): return recallMessage(older: older)
         case .focusField: focus(.input)
         case .paste(let pb): return attachFromPaste(pb)
+        case .pastedText(let text): noteTextPaste(text)
         case .drop(let pb): return attachFromDrop(pb)
         case .dragOver(let on): dropTarget = on
         case .hoverAttachment(let id): if anchors.rowHover != id { anchors.rowHover = id }

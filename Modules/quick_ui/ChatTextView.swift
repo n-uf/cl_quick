@@ -51,22 +51,51 @@ public final class QCTextView: NSTextView {
     var pasteboard: NSPasteboard = .general
     /// Takes the pasteboard's images (true) or leaves it to the text paste (false).
     var pasteImages: ((NSPasteboard) -> Bool)?
+    /// Called with text pasted (or dropped) into the field (so multi-line pastes can taint the session's web tool policy).
+    var onPasteText: ((String) -> Void)?
     var dropImages: ((NSPasteboard) -> Bool)?
     /// A drag with images came over the field (true) or left (false).
     var dragImages: ((Bool) -> Void)?
     /// Which pasteboards hold pictures or files for the chat.
     var board: QCPictureBoard?
+    private func pastedString(from pb: NSPasteboard) -> String? {
+        if let s = pb.string(forType: .string) { return s }
+        if let d = pb.data(forType: .rtf), let a = NSAttributedString(rtf: d, documentAttributes: nil) { return a.string }
+        return nil
+    }
     public override func paste(_ sender: Any?) {
         if pasteImages?(pasteboard) == true { return }
+        let pasted = pastedString(from: pasteboard)
         // the general pasteboard is the text view's own (the app); another one is a check's, so that no check ever reads or
         // writes the user's clipboard
-        guard pasteboard !== NSPasteboard.general else { return super.paste(sender) }
+        if pasteboard === NSPasteboard.general {
+            super.paste(sender)
+            if let pasted { onPasteText?(pasted) }
+            return
+        }
         guard let type = preferredPasteboardType(from: pasteboard.types ?? [], restrictedToTypesFrom: readablePasteboardTypes) else { return }
         // (chips come in through readSelection, which makes its own edit)
-        if type == Self.anchorsType { _ = readSelection(from: pasteboard, type: type); return }
+        if type == Self.anchorsType {
+            if readSelection(from: pasteboard, type: type), let pasted { onPasteText?(pasted) }
+            return
+        }
         guard shouldChangeText(in: selectedRange(), replacementString: nil) else { return }
-        _ = readSelection(from: pasteboard, type: type)
+        let ok = readSelection(from: pasteboard, type: type)
         didChangeText()
+        if ok, let pasted { onPasteText?(pasted) }
+    }
+    public override func pasteAsPlainText(_ sender: Any?) {
+        let pasted = pastedString(from: pasteboard)
+        if pasteboard === NSPasteboard.general {
+            super.pasteAsPlainText(sender)
+            if let pasted { onPasteText?(pasted) }
+            return
+        }
+        guard let pasted else { return }
+        guard shouldChangeText(in: selectedRange(), replacementString: pasted) else { return }
+        replaceCharacters(in: selectedRange(), with: pasted)
+        didChangeText()
+        onPasteText?(pasted)
     }
     public override func copy(_ sender: Any?) {
         guard pasteboard !== NSPasteboard.general else { return super.copy(sender) }
@@ -237,7 +266,10 @@ public final class QCTextView: NSTextView {
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard takesImages(sender) else {
             droppingText = true; defer { droppingText = false }
-            return super.performDragOperation(sender)
+            let dropped = pastedString(from: sender.draggingPasteboard)
+            let ok = super.performDragOperation(sender)
+            if ok, let dropped { onPasteText?(dropped) }
+            return ok
         }
         dragImages?(false)
         return dropImages?(sender.draggingPasteboard) ?? false

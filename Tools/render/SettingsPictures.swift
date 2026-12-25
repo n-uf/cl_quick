@@ -248,7 +248,7 @@ enum SettingsRender {
                 st.settings.voiceInput = .dictation; st.settings.voiceLanguage = QCVoiceLanguage(id: "pt-BR", group: .onThisMac)
             }
             if page == "general-haiku" { st.settings.thinking = .max }
-            if page.hasSuffix("noweb") { st.settings.webLinks = false }
+            st.settings.webLinks = !page.hasSuffix("noweb")
             // General ▸ Chat, with Custom instructions in sample text only: chat (empty box), chat-custom (the example),
             // chat-noweb (the same, Links and search off: the other built-in text), chat-builtin (the box scrolled to Built in),
             // chat-builtin-noweb, chat-near (962 characters: the counter amber), chat-limit (1,000: red)

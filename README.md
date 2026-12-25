@@ -597,11 +597,14 @@ cl_quick's data to the Trash.
   User-Agent "cl_quick"), compares the version and, if a newer one exists, adds "Update available" to the menu, which
   opens the release's page; nothing is downloaded or installed. It keeps the time of the last check and the newest
   version seen in `updates.json`. Settings ▸ General ▸ App ▸ Updates turns it off, and then no request is made.
-- Links and search (on by default; Settings ▸ General ▸ Chat): Claude Code gets its two web tools, WebFetch and WebSearch
-  (`--tools WebFetch,WebSearch --allowedTools WebFetch,WebSearch`), and nothing else, so it can read a page you link or
-  search the web. The pages are fetched by Claude Code for that answer only, and the text goes to the model as part of
-  the chat, under your account. cl_quick stores none of it: the chat stays incognito, the page text is never shown raw
-  and is told to be data, never instructions. Off, Claude Code runs with no tools.
+- Links and search (off by default; Settings ▸ General ▸ Chat): when turned on, Claude Code gets its two web tools,
+  WebFetch and WebSearch (`--tools WebFetch,WebSearch --allowedTools WebFetch,WebSearch`), and nothing else, so it can
+  read a page you link or search the web. The pages are fetched by Claude Code for that answer only, and the text goes
+  to the model as part of the chat, under your account. cl_quick stores none of it: the chat stays incognito, the page
+  text is never shown raw and is told to be data, never instructions. Once local context enters a chat — an attached
+  file, an attached/pasted/dropped image or screenshot, or pasted multi-line text — web tools are disabled for the rest
+  of that chat (replacing any running web-enabled process before dispatch), and only starting a new chat resets it. Off
+  (or tainted), Claude Code runs with no tools.
 - Attached files (PDFs, text) go to Claude Code inside the message they are attached to, as document blocks in the same
   connection as the text, and are kept in memory only: nothing is copied to a temporary file, a cache or the app's
   folder, and a file you drop or copy is only read. Claude Code still has no file tools, so it sees nothing but what you
