@@ -5,7 +5,7 @@
 # Checks/ that compiles. Those run in .github/workflows/checks.yml.
 version: 1
 ceilings:
-  total: 7m # the steps' time limits below add up to this; a set over it is refused whole
+  total: 8m # the steps' time limits below add up to this; a set over it is refused whole
 env:
   CI: "1"
   PATH: "/usr/bin:/bin:/usr/local/bin" # (the yaml step's reader, python3 with yaml or ruby, may be in either)
@@ -15,6 +15,7 @@ checks:
     - { name: shell, run: [bash, scripts/static-checks.sh, shell], timeout: 1m, proving: true }
     - { name: ui, run: [bash, scripts/static-checks.sh, ui], timeout: 1m, proving: true }
     - { name: modules, run: [bash, scripts/static-checks.sh, modules], timeout: 2m, proving: true }
-    - { name: sources, run: [bash, scripts/static-checks.sh, sources], timeout: 1m, proving: true }
+    - { name: package, run: [bash, scripts/static-checks.sh, package], timeout: 1m, proving: true }
+    - { name: sources,run: [bash, scripts/static-checks.sh, sources], timeout: 1m, proving: true }
     - { name: yaml, run: [bash, scripts/static-checks.sh, yaml], timeout: 1m, proving: true }
     - { name: secrets, run: [bash, scripts/static-checks.sh, secrets], timeout: 1m, proving: true }
