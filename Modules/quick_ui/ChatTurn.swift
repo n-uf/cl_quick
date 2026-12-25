@@ -1,6 +1,6 @@
 // The UI module (Modules/quick_ui): one question and its answer in the chat: the question's bubble, what Claude thought, the answer's
 // Markdown block by block (Blocks.swift), and under it the row of its keys. A code block's top row (Code | Page, ⤢ and Copy) is here, the
-// page it can show in InlinePage.swift.
+// page it can show in InlinePage.swift, the colours of its code in CodeHighlight.swift.
 
 import SwiftUI
 
@@ -324,6 +324,8 @@ struct QCCodeBlock: View {
     @State private var picked: Bool?
     /// The page couldn't be made safe (the rule list didn't compile): the code, and a line saying so.
     @State private var unsafe = false
+    /// What was read of the code for its colours.
+    @State private var tint = QCCodeTint()
     @Environment(\.qcRendering) private var rendering
 
     /// A complete html block: it has the Code | Page switch and ⤢.
@@ -377,21 +379,28 @@ struct QCCodeBlock: View {
 
     private var copy: () -> Void { { [act = source.act, code] in act(.copy(code)) } }
 
-    /// Code this long, in bytes, stays in pieces once it is done too: as one text it takes tens of milliseconds to lay out.
-    static let long = 16 * 1024
+    /// Code this long, in bytes, stays in pieces once it is done too: as one text it takes tens of milliseconds to lay out. With colours
+    /// that comes sooner.
+    static let long = 16 * 1024, longInColours = 6 * 1024
+    private var isLong: Bool { code.utf8.count > (colours == nil ? Self.long : Self.longInColours) }
+
+    /// How the code is read for its colours (CodeHighlight.swift); nil: it stays plain, for a language the fence doesn't name or one not
+    /// known, and for a block nobody reads.
+    private var colours: QCCodeLanguage? { code.utf8.count > QCCodeReader.longBlock ? nil : QCCodeLanguage.named(language) }
 
     @ViewBuilder private var codeText: some View {
         Group {
             // still coming, or long: in pieces of some lines each, so that only the last is laid out again as it grows. A block that is
             // done is one text again, selected from its first line to its last. (With a match of Find in it, one text too: the marks
             // are places in the whole.)
-            if !rendering, !closed || code.utf8.count > Self.long, marks.ranges(block, 0).isEmpty {
-                let pieces = QCCodePiece.cut(code)
+            if !rendering, !closed || isLong, marks.ranges(block, 0).isEmpty {
+                let pieces = QCCodePiece.cut(code, every: tint.lines(closed: closed, colours: colours != nil))
+                let places = colours.map { tint.places(pieces, $0) }
                 VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) {
-                    ForEach(pieces.indices, id: \.self) { QCCodePiece(text: pieces[$0]).equatable() }
+                    ForEach(pieces.indices, id: \.self) { QCCodePiece(text: pieces[$0], language: colours, place: places?[$0] ?? .start).equatable() }
                 }
             } else {
-                let a = marks.highlighted(AttributedString(code), block, 0)
+                let a = marks.highlighted(colours.map { tint.whole(code, $0) } ?? AttributedString(code), block, 0)
                 QCCodePiece.styled(Text(a))
                     .qcFindAnchor(marks.reveal(block, 0), length: marks.length(a, block, 0))
             }
@@ -403,12 +412,15 @@ struct QCCodeBlock: View {
 /// Some lines of a code block that is long, or still coming.
 struct QCCodePiece: View, Equatable {
     let text: String
+    /// How it is read for its colours (nil: plain), and where in the code it begins.
+    var language: QCCodeLanguage?
+    var place = QCCodePlace.start
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.language === b.language && a.place == b.place }
 
     static let lineSpacing: CGFloat = 3
-    /// Lines in a piece.
-    static let lines = 40
 
-    var body: some View { Self.styled(Text(text)) }
+    var body: some View { Self.styled(language.map { Text(QCCodeReader.tinted(text, $0, from: place)) } ?? Text(text)) }
 
     static func styled(_ text: Text) -> some View {
         text.font(.system(size: 12.5, design: .monospaced))
@@ -419,7 +431,7 @@ struct QCCodePiece: View, Equatable {
     }
 
     /// The code cut after every `lines` lines (the line break between two pieces belongs to neither).
-    static func cut(_ code: String) -> [String] {
+    static func cut(_ code: String, every lines: Int = 40) -> [String] {
         var out: [String] = [], n = 0
         let u = code.utf8
         var from = u.startIndex, at = from

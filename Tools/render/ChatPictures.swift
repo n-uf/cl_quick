@@ -309,6 +309,7 @@ enum QuickChatRender {
         // (page-code), and a page that went out of view and came back, drawn by its still picture (page-still)
         case "page", "page-tall", "page-code", "page-still": m.turns = QCInlinePageSamples.turns(state)
         case _ where state.hasPrefix("table"): m.turns = [QCTableRender.turn(state)]       // SamplePictures.swift
+        case "code", "code-more", "code-diff": m.turns = [QCCodeRender.turn(state)]
         case "copied": m.turns = [t1]; m.copied = t1.id          // after ⌘⇧C or a click on Copy: the tick and "Copied"
         case "failed": var t = t1; t.answer = String(a1.prefix(60)); t.phase = .failed
             t.problem = .stopped(detail: "claude exited with code 1: API Error: Connection error."); m.turns = [t]
