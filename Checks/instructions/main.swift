@@ -639,16 +639,24 @@ do {
           && WebToolPolicy.effectiveWeb(requested: true, hasLocalContext: false) == true
           && WebToolPolicy.effectiveWeb(requested: false, hasLocalContext: true) == false
           && WebToolPolicy.effectiveWeb(requested: true, hasLocalContext: true) == false)
-    check("taint policy: multiline paste detection catches \\n and \\r, leaves single-line clean",
-          !WebToolPolicy.isMultilinePaste("")
-          && !WebToolPolicy.isMultilinePaste("https://example.com/page")
-          && WebToolPolicy.isMultilinePaste("line1\nline2")
-          && WebToolPolicy.isMultilinePaste("line1\rline2")
-          && WebToolPolicy.isMultilinePaste("line1\r\nline2")
-          && WebToolPolicy.isMultilinePaste("\n"))
+    let lineBreaks = ["\n", "\r", "\r\n", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"]
+    check("taint policy: a line break of any kind between two lines is a multi-line paste; a single line isn't",
+          !WebToolPolicy.isMultilinePaste("") && !WebToolPolicy.isMultilinePaste("https://example.com/page") && !WebToolPolicy.isMultilinePaste("a\tb c")
+          && lineBreaks.allSatisfy { WebToolPolicy.isMultilinePaste("line1\($0)line2") && WebToolPolicy.isMultilinePaste("\($0)line2") },
+          "\(lineBreaks.map { WebToolPolicy.isMultilinePaste("line1\($0)line2") })")
+    check("taint policy: one line break at the very end is still a single line (a copied cell or link); a second one, or one before it, is not",
+          lineBreaks.allSatisfy { !WebToolPolicy.isMultilinePaste("https://example.com/page\($0)") && !WebToolPolicy.isMultilinePaste($0) }
+          && lineBreaks.allSatisfy { WebToolPolicy.isMultilinePaste("cell\($0)\($0)") && WebToolPolicy.isMultilinePaste("a\($0)b\($0)") },
+          "\(lineBreaks.map { WebToolPolicy.isMultilinePaste("cell\($0)") })")
+    check("taint recall: a repeat left out of the recall keeps its mark, and each message has its own",
+          QCRecall.start(["a", "a", "", "b", "c"], localContext: [true, false, true, false, true])
+          == QCRecall(messages: ["a", "b", "c"], hadLocalContext: [true, false, true], index: 2)
+          && QCRecall.start(["a", "b"])?.hadLocalContext == [false, false])
 
-    // Property-based test over 250 deterministic generated event sequences (25 events each = 6,250 transitions)
-    // plus adversarial edge sequences: proves single-function taint invariant & monotonicity hold everywhere.
+    // Property-based test over 400 deterministic generated event sequences (30 events each = 12,000 transitions)
+    // plus adversarial edge sequences: proves single-function taint invariant & monotonicity hold everywhere, also when a chat
+    // ends or moves. Two oracles: inside a chat the taint is exactly what the events say; whatever happens, content that came from
+    // outside (told by its marker, or by being an attachment) and is in the field, the queue or the chat means `--tools ""`.
     struct SplitMix64 {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -664,8 +672,20 @@ do {
         case defaultWebOff, defaultWebOn, newChat, plainText
         case attachFile, attachImage, attachScreenshot
         case pasteSingleLine, pasteMultilineLF, pasteMultilineCR, pasteMultilineCRLF
-        case removeAttachment, queuePlain, queueTainted
+        case removeAttachment, queuePlain, queueTainted, sendField
         case toggleWebOn, toggleWebOff, finishBusy
+        // the chat moves or ends, and what is typed, queued or was asked goes on in a new one
+        case refuseBusy, moveKeepingField, switchAccount, accountMoved, folderMoved, endChat, leaveWhileSwitching, askAgain
+        // text that comes back into the field, or in from a link
+        case clearField, recallOlder, recallNewer, removeQueued, queuePasteWithFile, addDraftSingle, addDraftMultiline
+    }
+    /// In every multi-line text that comes in from outside, so it is known wherever it ends up.
+    let marker = "LOCAL_PASTE"
+    func isLocal(_ q: String, _ images: [QCImage], _ files: [QCFile]) -> Bool { q.contains(marker) || !images.isEmpty || !files.isEmpty }
+    /// Something of the user's own is in the field, the queue or a question of the chat.
+    func holdsLocal(_ m: QuickChatModel) -> Bool {
+        isLocal(m.field, m.images, m.files) || m.queued.contains { isLocal($0.question, $0.images, $0.files) }
+            || m.turns.contains { isLocal($0.question, $0.images, $0.files) }
     }
 
     var rng = SplitMix64(state: 0xC105_CAFE_2026_0001)
@@ -677,17 +697,36 @@ do {
         [.defaultWebOn, .newChat, .queuePlain, .queueTainted, .toggleWebOn, .finishBusy, .plainText, .newChat],
         [.defaultWebOff, .newChat, .toggleWebOn, .attachScreenshot, .removeAttachment, .toggleWebOn, .newChat, .defaultWebOn, .newChat],
         [.defaultWebOn, .newChat, .pasteMultilineCR, .plainText, .toggleWebOn, .newChat, .pasteSingleLine],
+        // a refused paste goes to another account (sent there), to a changed account or folder (into the field), and out of an ended chat
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .refuseBusy, .switchAccount],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .refuseBusy, .accountMoved, .sendField],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .refuseBusy, .folderMoved, .moveKeepingField, .sendField],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .refuseBusy, .endChat, .leaveWhileSwitching, .switchAccount],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .refuseBusy, .queuePlain, .refuseBusy, .accountMoved, .sendField],
+        // a paste under way when the chat moves; one asked again after its chat ended
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .moveKeepingField, .sendField],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .finishBusy, .endChat, .askAgain],
+        // ↑: in an ended chat, further back in it, and then on another profile
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .finishBusy, .endChat, .recallOlder, .sendField],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .finishBusy, .queuePlain, .finishBusy, .endChat, .recallOlder, .recallOlder, .moveKeepingField, .sendField],
+        [.defaultWebOn, .newChat, .pasteMultilineLF, .sendField, .finishBusy, .recallOlder, .moveKeepingField, .switchAccount],
+        // a queued paste with a file, taken back, the file removed, then another profile
+        [.defaultWebOn, .newChat, .queuePlain, .queuePasteWithFile, .removeQueued, .removeAttachment, .moveKeepingField, .sendField],
+        // a link's draft, in a chat, in an ended one, and on another profile
+        [.defaultWebOn, .newChat, .addDraftSingle, .addDraftMultiline, .moveKeepingField, .sendField],
+        [.defaultWebOn, .newChat, .queuePlain, .finishBusy, .endChat, .addDraftMultiline, .sendField],
     ]
-    for _ in 0..<250 {
+    for _ in 0..<400 {
         var seq: [TaintEvent] = []
-        seq.reserveCapacity(25)
-        for _ in 0..<25 { seq.append(allEvents[rng.int(below: allEvents.count)]) }
+        seq.reserveCapacity(30)
+        for _ in 0..<30 { seq.append(allEvents[rng.int(below: allEvents.count)]) }
         sequences.append(seq)
     }
 
     var propOK = true
     var propFailure = ""
     var totalSteps = 0
+    var resentTainted = 0, seen = Set<String>()          // how much of it was reached: questions with local context in a new chat, events that did something
     for (seqIdx, seq) in sequences.enumerated() where propOK {
         var curDefaults = QuickChatSettings()
         let m = QuickChatModel()
@@ -702,10 +741,13 @@ do {
         var oracleWeb = false
         var oracleWantedWeb: Bool? = nil
         var oracleTainted = false
+        var everLocal = false          // local context came in since the last new chat that kept nothing
 
         for (stepIdx, ev) in seq.enumerated() {
             totalSteps += 1
-            let wasTainted = oracleTainted
+            let wasTainted = oracleTainted, wasEnded = m.ended != nil
+            var moved = false              // the event starts another chat, with what is kept from this one
+            var recalled = false           // a message came back: it may bring its mark into a chat that hadn't it
             switch ev {
             case .defaultWebOff:
                 oracleDefaultWeb = false; curDefaults.webLinks = false
@@ -713,7 +755,7 @@ do {
                 oracleDefaultWeb = true; curDefaults.webLinks = true
             case .newChat:
                 m.newChat()
-                oracleWeb = oracleDefaultWeb; oracleWantedWeb = nil; oracleTainted = false
+                oracleWeb = oracleDefaultWeb; oracleWantedWeb = nil; oracleTainted = false; everLocal = false
             case .plainText:
                 m.field = "plain question \(stepIdx)"
             case .attachFile:
@@ -729,16 +771,16 @@ do {
                 m.noteTextPaste("https://example.com/item/\(stepIdx)")
                 m.field = "https://example.com/item/\(stepIdx)"
             case .pasteMultilineLF:
-                m.noteTextPaste("first line\nsecond line \(stepIdx)")
-                m.field = "first line\nsecond line \(stepIdx)"
+                m.noteTextPaste("\(marker)\nsecond line \(stepIdx)")
+                m.field = "\(marker)\nsecond line \(stepIdx)"
                 oracleTainted = true
             case .pasteMultilineCR:
-                m.noteTextPaste("alpha\rbeta \(stepIdx)")
-                m.field = "alpha\rbeta \(stepIdx)"
+                m.noteTextPaste("\(marker)\rbeta \(stepIdx)")
+                m.field = "\(marker)\rbeta \(stepIdx)"
                 oracleTainted = true
             case .pasteMultilineCRLF:
-                m.noteTextPaste("win1\r\nwin2 \(stepIdx)")
-                m.field = "win1\r\nwin2 \(stepIdx)"
+                m.noteTextPaste("\(marker)\r\nwin2 \(stepIdx)")
+                m.field = "\(marker)\r\nwin2 \(stepIdx)"
                 oracleTainted = true
             case .removeAttachment:
                 _ = m.removeLastImage()
@@ -761,29 +803,92 @@ do {
                     m.turns[i].phase = .done
                     if let w = oracleWantedWeb { oracleWeb = w; oracleWantedWeb = nil }
                 }
+            case .sendField:
+                m.send()
+            case .refuseBusy:          // the plan's limit is full
+                if let i = m.turns.indices.last, m.turns[i].busy {
+                    m.turns[i].problem = .limitFull; m.turns[i].phase = .failed
+                    if let w = oracleWantedWeb { oracleWeb = w; oracleWantedWeb = nil }
+                }
+            case .moveKeepingField:
+                m.newChat(keepField: true); moved = true
+            case .switchAccount:
+                m.continueSwitched(note: QCWords("Moved.")); moved = true
+            case .accountMoved:
+                m.accountChanged(to: tg); moved = true
+            case .folderMoved:
+                m.folderChanged(to: tg); moved = true
+            case .endChat:
+                if !m.turns.isEmpty, !m.busy { m.ended = .idle }
+            case .leaveWhileSwitching:
+                m.switchNotice = .waiting(wanted: nil)
+                m.leaveEnded()
+                m.switchNotice = nil
+            case .askAgain:
+                m.again()
+            case .clearField:
+                m.field = ""
+            case .recallOlder:
+                recalled = m.recallMessage(older: true)
+            case .recallNewer:
+                recalled = m.recallMessage(older: false)
+            case .removeQueued:
+                if let q = m.queued.last {
+                    m.removeQueued(q.id)
+                    if m.field == q.question { seen.insert("queued message back in the field") }
+                }
+            case .queuePasteWithFile:
+                m.files.append(sampleFile(name: "beside\(stepIdx).txt"))
+                m.noteTextPaste("\(marker)\nwith a file \(stepIdx)")
+                m.field = "\(marker)\nwith a file \(stepIdx)"
+                m.send()
+                oracleTainted = true
+            case .addDraftSingle:
+                m.addDraft("a link's line \(stepIdx)")
+            case .addDraftMultiline:
+                m.addDraft("\(marker)\nfrom a link \(stepIdx)")
+                oracleTainted = true
             }
+            if oracleTainted { everLocal = true }
+            if recalled { seen.insert("recall") }
+            // (an ended chat goes with the first text in the field, a message or a retry: another chat too)
+            if wasEnded, m.ended == nil, ev != .newChat { moved = true; seen.insert("ended chat left") }
+            if moved { oracleWeb = oracleDefaultWeb; oracleWantedWeb = nil }
+
+            // whatever happened: what came from outside is never with the web tools, and nothing that came from nowhere is held against a chat
+            let local = holdsLocal(m)
+            let boundsOK = (!local || m.sessionHasLocalContext) && (everLocal || !m.sessionHasLocalContext)
+            if moved, m.turns.contains(where: { isLocal($0.question, $0.images, $0.files) }) { resentTainted += 1 }
+            // the new chat's own taint: from here on it is what the events say again
+            if moved || recalled { oracleTainted = m.sessionHasLocalContext }
 
             let expectedEffective = WebToolPolicy.effectiveWeb(requested: oracleWeb, hasLocalContext: oracleTainted)
             let cmd = QuickChatCommand(claude: "/opt/sample/bin/claude", configDir: sampleFolder, isDefaultDir: false,
                                        workFolder: sampleFolder, model: "haiku", web: m.effectiveWeb, instructions: m.instructions)
             let cmdHasWeb = cmd.arguments.contains("WebFetch,WebSearch") || cmd.arguments.contains("--allowedTools")
-            let monotoneOK = (ev == .newChat) || !wasTainted || m.sessionHasLocalContext
+            let toolsArg = cmd.arguments.firstIndex(of: "--tools").map { cmd.arguments[$0 + 1] }
+            let noToolsOK = !(local || oracleTainted) || (toolsArg == "" && !cmdHasWeb)
+            let monotoneOK = (ev == .newChat) || moved || !wasTainted || m.sessionHasLocalContext
             let resetOK = (ev != .newChat) || (!m.sessionHasLocalContext && m.effectiveWeb == oracleDefaultWeb)
             if m.sessionHasLocalContext != oracleTainted
                 || m.web != oracleWeb
                 || m.effectiveWeb != expectedEffective
                 || (oracleTainted && m.effectiveWeb)
                 || cmdHasWeb != m.effectiveWeb
+                || !boundsOK
+                || !noToolsOK
                 || !monotoneOK
                 || !resetOK {
                 propOK = false
-                propFailure = "seq=\(seqIdx) step=\(stepIdx) ev=\(ev) taint=\(m.sessionHasLocalContext)/\(oracleTainted) web=\(m.web)/\(oracleWeb) eff=\(m.effectiveWeb)/\(expectedEffective) cmdHasWeb=\(cmdHasWeb)"
+                propFailure = "seq=\(seqIdx) \(seq.prefix(stepIdx + 1).map { "\($0)" }.joined(separator: " ")) local=\(local) everLocal=\(everLocal) taint=\(m.sessionHasLocalContext)/\(oracleTainted) web=\(m.web)/\(oracleWeb) eff=\(m.effectiveWeb)/\(expectedEffective) cmdHasWeb=\(cmdHasWeb)"
                 break
             }
         }
     }
     check("taint property: single-function monotonic taint invariant holds across all \(sequences.count) sequences (\(totalSteps) transitions)",
           propOK, propFailure)
+    check("taint property: the sequences reach what they are for (messages with local context sent again in another chat, ended chats left, recalls, queued messages taken back)",
+          resentTainted > 100 && seen.count == 3, "\(resentTainted) \(seen.sorted())")
 
     // Composer QCTextView paste path (private pasteboard, never touches NSPasteboard.general)
     do {
@@ -834,6 +939,21 @@ do {
     let noToolsMarker = "ARG [--tools]\nARG []\n"
     func argsText(_ f: Fix) -> String { (try? String(contentsOfFile: f.argsFile, encoding: .utf8)) ?? "" }
     func inText(_ f: Fix) -> String { (try? String(contentsOfFile: f.argsFile + ".in", encoding: .utf8)) ?? "" }
+    /// The last message a stand-in was given, as it came.
+    func lastIn(_ f: Fix) -> String { inText(f).split(separator: "\n").last.map(String.init) ?? "" }
+    /// The running stand-in has no tools at all.
+    func noTools(_ f: Fix) -> Bool {
+        let r = argsText(f)
+        return r.contains(noToolsMarker) && !r.contains("--allowedTools") && !r.contains("WebFetch") && !r.contains("WebSearch")
+    }
+    /// The last message took the chat so far along: `earlier` (a question of it) and its answer, before the new message.
+    func carried(_ f: Fix, _ earlier: String) -> Bool {
+        let l = lastIn(f)
+        return l.contains("This chat moved to another run.") && l.contains(earlier) && l.contains("Your answer:") && l.contains("Answer 1") && l.contains("My new message follows.")
+    }
+    func mode(_ f: Fix, _ m: String) {
+        try? "mode=\(m)\nargs=\(f.argsFile)\n".write(to: f.dir.appendingPathComponent("stub.conf"), atomically: true, encoding: .utf8)
+    }
 
     // Mid-chat file attachment stops web:true process, launches web:false process, stays tainted through toggle & plain turns, resets on newChat
     do {
@@ -847,8 +967,12 @@ do {
         m.files = [sampleFile(name: "secret.txt", text: "PRIVATE_LOCAL_DOC")]
         check("taint mid-chat (file): attaching file flips effectiveWeb off BEFORE dispatch",
               m.sessionHasLocalContext && !m.effectiveWeb)
-        m.field = "summarize attached file"; m.send(); f.answered(1)
+        m.field = "summarize attached file"; m.send(); f.answered(2)
         let pid2 = f.pid, r2 = argsText(f)
+        check("taint mid-chat (file): the chat goes on: its earlier turn is still on screen, nothing says \"New chat\", and the new process was given it",
+              m.turns.map(\.question) == ["plain web question", "summarize attached file"] && m.turns.first?.answer.contains("Answer 1") == true
+              && m.accountNote == nil && m.ended == nil && carried(f, "plain web question") && lastIn(f).contains("PRIVATE_LOCAL_DOC"),
+              "\(m.turns.map(\.question)) \(String(describing: m.accountNote)) \(lastIn(f))")
         check("taint mid-chat (file): tainted turn replaces web:true process with web:false (no WebFetch/WebSearch)",
               !pid2.isEmpty && pid2 != pid1 && r2.contains(noToolsMarker) && !r2.contains("--allowedTools")
               && !r2.contains("WebFetch") && !r2.contains("WebSearch"), "pid1=\(pid1) pid2=\(pid2) \(r2)")
@@ -857,9 +981,9 @@ do {
         m.webSettingChanged(false); m.webSettingChanged(true)
         check("taint mid-chat (file): toggling webLinks ON mid-chat keeps effectiveWeb false",
               m.web == true && m.sessionHasLocalContext && !m.effectiveWeb)
-        f.say("follow-up plain text", answers: 2)
-        check("taint mid-chat (file): later plain turn stays on web:false process",
-              f.pid == pid2 && argsText(f).contains(noToolsMarker) && !argsText(f).contains("WebFetch"))
+        f.say("follow-up plain text", answers: 3)
+        check("taint mid-chat (file): later plain turn stays on web:false process, which is not told the chat again",
+              f.pid == pid2 && noTools(f) && m.turns.count == 3 && !lastIn(f).contains("plain web question"))
 
         // Starting a new chat resets taint
         m.newChat()
@@ -881,10 +1005,12 @@ do {
         _ = m.removeLastImage()
         check("taint mid-chat (image): removing screenshot before send keeps taint active",
               m.images.isEmpty && m.sessionHasLocalContext && !m.effectiveWeb)
-        f.say("plain turn after removed screenshot", answers: 1)
-        let r2 = argsText(f)
+        f.say("plain turn after removed screenshot", answers: 2)
         check("taint mid-chat (image): next turn replaces web:true process with web:false",
-              f.pid != pid1 && r2.contains(noToolsMarker) && !r2.contains("WebFetch") && !r2.contains("WebSearch"), r2)
+              f.pid != pid1 && noTools(f), argsText(f))
+        check("taint mid-chat (image): attaching a picture and taking it out again wipes nothing: the earlier turn stays and goes along",
+              m.turns.map(\.question) == ["first plain turn", "plain turn after removed screenshot"] && m.accountNote == nil && carried(f, "first plain turn"),
+              "\(m.turns.map(\.question)) \(String(describing: m.accountNote)) \(lastIn(f))")
         m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
     }
 
@@ -901,10 +1027,146 @@ do {
         m.noteTextPaste("line one\nline two")
         check("taint mid-chat (paste): multi-line paste flips effectiveWeb false before dispatch",
               m.sessionHasLocalContext && !m.effectiveWeb)
-        f.say("line one\nline two", answers: 1)
-        let r2 = argsText(f)
+        f.say("line one\nline two", answers: 3)
         check("taint mid-chat (paste): multi-line pasted turn replaces web:true process with web:false",
-              f.pid != pid1 && r2.contains(noToolsMarker) && !r2.contains("WebFetch") && !r2.contains("WebSearch"), r2)
+              f.pid != pid1 && noTools(f), argsText(f))
+        check("taint mid-chat (paste): …and both earlier turns stay and go along",
+              m.turns.count == 3 && m.accountNote == nil && carried(f, "first plain turn") && lastIn(f).contains("article") && lastIn(f).contains("Answer 2"),
+              "\(m.turns.map(\.question)) \(lastIn(f))")
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // A paste while the message before it still waits for its folder to be read: that message goes without the tools, the chat stays
+    do {
+        let f = fixture("taint-folder-read"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("first plain turn", answers: 1)
+        let pid1 = f.pid, tg = m.target
+        var read: ((QuickChatTarget?) -> Void)?
+        m.freshTarget = { _, done in read = done }
+        m.field = "second plain turn"; m.send()
+        check("taint (folder read): the second message waits for its folder", m.busy && read != nil && m.effectiveWeb)
+        m.field = "pasted a\npasted b"; m.noteTextPaste("pasted a\npasted b")
+        read?(tg)
+        f.answered(2)
+        check("taint (folder read): a paste meanwhile wipes no turn, and the message waiting goes to a claude with no tools",
+              f.pid != pid1 && noTools(f) && m.turns.map(\.question) == ["first plain turn", "second plain turn"] && m.accountNote == nil
+              && carried(f, "first plain turn") && m.field == "pasted a\npasted b" && !inText(f).contains("pasted a"),
+              "\(m.turns.map(\.question)) \(String(describing: m.accountNote)) \(lastIn(f))")
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // The other reasons for a new `claude` still start a new chat, with local context in it or not
+    do {
+        let f = fixture("taint-deliberate"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("with the tools", answers: 1)
+        m.webSettingChanged(false)
+        f.say("without them", answers: 1)
+        check("taint (not that): the setting turned off starts a new chat, as before",
+              noTools(f) && m.turns.count == 1 && m.accountNote?.spoken.contains("New chat") == true && !lastIn(f).contains("with the tools"), "\(m.turns.map(\.question))")
+        m.newChat()
+        f.say("on this account", answers: 1)
+        var other = m.target!
+        other.account = AccountKey(account: "u-other"); other.email = "bob@example.com"
+        m.freshTarget = { _, done in done(other) }
+        m.noteTextPaste("ACCOUNT_A\nACCOUNT_B")
+        f.say("ACCOUNT_A\nACCOUNT_B", answers: 1)
+        check("taint (not that): another account gets nothing of the chat, also when the message is a paste",
+              noTools(f) && m.turns.count == 1 && m.accountNote?.spoken.contains("New chat") == true && !lastIn(f).contains("on this account"),
+              "\(m.turns.map(\.question)) \(lastIn(f))")
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // A pasted question a full limit refused: "Switch to …" (⇧⌘S) sends it again on the other account, in a new chat
+    do {
+        let f = fixture("taint-switch"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        mode(f, "limit")
+        m.noteTextPaste("REFUSED_A\nREFUSED_B"); m.field = "REFUSED_A\nREFUSED_B"; m.send()
+        f.waitFor { m.turns.last?.problem == .limitFull && !m.busy }
+        let pid1 = f.pid
+        check("taint switch: the plan's limit refuses the pasted question", m.turns.last?.problem == .limitFull && !pid1.isEmpty)
+        mode(f, "ok")
+        m.forgetAccount()          // (as the controller does before it goes on)
+        m.continueSwitched(note: QCWords("Moved."))
+        f.answered(1)
+        check("taint switch: …and it goes to a claude with no tools on the other account",
+              f.pid != pid1 && noTools(f) && lastIn(f).contains("REFUSED_A") && m.sessionHasLocalContext && !m.effectiveWeb, argsText(f))
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // What is brought back into the field keeps its mark: ↑ in an ended chat, then another profile; a chat that couldn't start
+    do {
+        let f = fixture("taint-recall"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        m.noteTextPaste("RECALL_A\nRECALL_B")
+        f.say("RECALL_A\nRECALL_B", answers: 1)
+        m.ended = .idle
+        check("taint recall: ↑ in an ended chat brings the paste back, and the new chat has no web tools",
+              m.recallMessage(older: true) && m.field == "RECALL_A\nRECALL_B" && m.ended == nil && m.turns.isEmpty && m.sessionHasLocalContext && !m.effectiveWeb)
+        m.newChat(keepField: true)
+        check("taint recall: …nor has the chat it moves to", m.field == "RECALL_A\nRECALL_B" && m.sessionHasLocalContext && !m.effectiveWeb)
+        m.send(); f.answered(1)
+        check("taint recall: …and it goes to a claude with no tools", noTools(f) && lastIn(f).contains("RECALL_A"), argsText(f))
+        m.newChat()
+        f.say("typed", answers: 1)
+        m.ended = .idle
+        check("taint recall: a typed message brought back leaves a new chat its web tools", m.recallMessage(older: true) && !m.sessionHasLocalContext && m.effectiveWeb)
+        m.shutdown()
+        m.resolveClaude = { $0(nil) }          // Claude Code isn't there: the bar keeps the question
+        m.newChat()
+        m.noteTextPaste("KEPT_A\nKEPT_B"); m.field = "KEPT_A\nKEPT_B"; m.send()
+        check("taint recall: (set-up) the question is back in the bar", m.barProblem == .notInstalled && m.field == "KEPT_A\nKEPT_B" && m.turns.isEmpty)
+        m.newChat(keepField: true)
+        check("taint recall: a paste the bar kept is one on another profile too", m.sessionHasLocalContext && !m.effectiveWeb)
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // A queued message with a paste and a file, taken back: the paste is still one once the file is out
+    do {
+        let f = fixture("taint-unqueue"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("first plain turn", answers: 1)
+        m.holdQueue()
+        let resolve = m.resolveClaude
+        m.resolveClaude = { _ in }          // the turn before it never ends, so it stays queued
+        m.field = "still running"; m.send()
+        m.files = [sampleFile()]
+        m.noteTextPaste("UNQUEUED_A\nUNQUEUED_B"); m.field = "UNQUEUED_A\nUNQUEUED_B"; m.send()
+        guard let q = m.queued.last else { check("taint unqueue: the message is queued", false); exit(1) }
+        check("taint unqueue: a queued message says that it holds a paste, whatever is attached", q.hadMultilinePaste && q.files.count == 1 && q.hasLocalContext)
+        m.removeQueued(q.id)
+        check("taint unqueue: ✕ puts it back in the field", m.field == "UNQUEUED_A\nUNQUEUED_B" && m.files.count == 1 && m.queued.isEmpty)
+        if let file = m.files.first { m.removeFile(file.id) }
+        m.stop()
+        m.newChat(keepField: true)
+        check("taint unqueue: with its file removed and on another profile it is still a paste",
+              m.files.isEmpty && m.field == "UNQUEUED_A\nUNQUEUED_B" && m.sessionHasLocalContext && !m.effectiveWeb)
+        m.resolveClaude = resolve
+        m.send(); f.answered(1)
+        check("taint unqueue: …and it goes to a claude with no tools", noTools(f) && lastIn(f).contains("UNQUEUED_A"), argsText(f))
+        m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
+    }
+
+    // A link's draft (cl-quick://ask?text=…): several lines are local context, as a paste of them is; one line isn't
+    do {
+        let f = fixture("taint-link"), m = f.m
+        m.defaults = { settings("", web: true) }; m.newChat()
+        f.say("first plain turn", answers: 1)
+        let pid1 = f.pid
+        func link(_ s: String) { if let u = URL(string: "cl-quick://ask?text=" + s), let t = QCOpenURL.draftText(for: u) { m.addDraft(t) } }
+        link("one%20line")
+        check("taint link: a link's single line leaves the web tools", m.field == "one line" && !m.sessionHasLocalContext && m.effectiveWeb, m.field)
+        m.field = ""
+        link("LINK_A%0ALINK_B")
+        check("taint link: a link's lines turn them off", m.field == "LINK_A\nLINK_B" && m.sessionHasLocalContext && !m.effectiveWeb, m.field)
+        m.send(); f.answered(2)
+        check("taint link: …the message goes to a claude with no tools, and the chat goes on",
+              f.pid != pid1 && noTools(f) && carried(f, "first plain turn") && m.accountNote == nil, argsText(f))
+        m.ended = .idle
+        link("LATER_A%0ALATER_B")
+        check("taint link: …also as the first text after a chat ended", m.ended == nil && m.turns.isEmpty && m.sessionHasLocalContext && !m.effectiveWeb)
         m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
     }
 
@@ -933,6 +1195,9 @@ do {
               !pid2.isEmpty && pid2 != pid1 && r2.contains(noToolsMarker) && !r2.contains("--allowedTools")
               && !r2.contains("WebFetch") && !r2.contains("WebSearch") && m.sessionHasLocalContext && !m.effectiveWeb,
               "pid1=\(pid1) pid2=\(pid2) \(r2)")
+        check("taint queue: …with the turn before it still there, and told to it",
+              m.turns.count == 2 && m.accountNote == nil && lastIn(f).contains("read https:") && lastIn(f).contains("It is a sample page."),
+              "\(m.turns.map(\.question)) \(lastIn(f))")
         m.shutdown(); try? FileManager.default.removeItem(at: f.dir)
     }
 }
