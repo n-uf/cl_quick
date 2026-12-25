@@ -56,6 +56,12 @@ enum SettingsRender {
         switch page {
         case "profile", "accounts":
             view = profile(main)
+        case "profile-disabled", "profile-disabled-nocard":
+            // Main disabled in cl_quick: its tile and its page keep their places (with and without its API key card)
+            var off = main; off.enabled = false
+            if page == "profile-disabled-nocard" { off.apiKey = nil }
+            tiles[0] = .init(id: "main", name: "Main", sub: "default · alex@example.com", lamp: .ok, enabled: false)
+            view = profile(off)
         case "profile-nocard":
             // the same page with no API key card at all (what the page was before the key: the height rule's baseline)
             var bare = main; bare.apiKey = nil

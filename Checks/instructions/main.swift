@@ -501,6 +501,9 @@ do {
     check("tabs: the track is 26 pt high", SettingsTiles.trackHeight == 26)
 }
 
+// a profile disabled: its tile and its page (Checks/instructions/profileoff.swift)
+MainActor.assumeIsolated { profileOffPageChecks() }
+
 // General ▸ APP | CHAT | SPEECH: the state, the pages Settings opens on, the track's metrics
 do {
     let st = SettingsState()
@@ -543,7 +546,7 @@ if #available(macOS 14, *) {
     var heights: [String: CGFloat] = [:]
     // ("profile" is the real page, with its API key card (the compact row while there is no key); "profile-nocard" is the page as it
     // was before the key, the page the 666 pt rule was set on)
-    let pages = ["general", "profile-nocard", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "speech", "speech-voice-off", "speech-voice-ru",
+    let pages = ["general", "profile-nocard", "profile-disabled-nocard", "chat-custom", "chat-builtin", "chat-limit", "chat-noweb", "speech", "speech-voice-off", "speech-voice-ru",
                  "speech-voice-mic", "speech-voice-none", "speech-voice-uk", "speech-voice-gb", "speech-voice-uk-narrow", "speech-voice-gb-narrow"]
     for page in pages {
         let path = dir.appendingPathComponent(page + ".png").path
