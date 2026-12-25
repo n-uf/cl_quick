@@ -29,7 +29,7 @@ All UI is built "the UI library way": first as an internal module inside this re
 - WebKit stays in `Sources/`, for the module may not import it: `Sources/InlinePage.swift` and `HTMLPreview.swift` make the web view
   (`QCPreviewWebView`, the one view class of the app's own, a `WKWebView` that drops the menu's downloads) and put it into the module's
   host (`QCInlinePageView`) as a plain `NSView`.
-- The shared look is [cl_ui](https://github.com/n-uf/cl_ui), vendored by tag like cl_kit (`scripts/vendor.sh ui <tag>`;
+- The shared look is [cl_ui](https://github.com/n-uf/cl_ui) (`CLUITokens` for SwiftUI-free tokens/painters and `CLUI`, re-exported as `cl_ui`), vendored by tag like cl_kit (`scripts/vendor.sh ui <tag>`;
   `Vendor/CL_UI` is its pin) and built as its own module, `import cl_ui`: the faces and tokens, shapes, lights, keys, wells,
   displays, `PillPicker`, `KeySegments`, `SegTabs`, `SCard`, `SRow`, `SSwitch` and the other settings parts, and the level colours
   (`LevelInk`, `LevelTone`). cl_quick no longer has copies (`Faces.swift`, `Parts.swift` and `Style.swift` are gone): a change to
@@ -38,7 +38,7 @@ All UI is built "the UI library way": first as an internal module inside this re
   refuse while it is set). A type of cl_quick's own never takes a cl_ui name (it would shadow the import without a word): the
   settings window's text field in a well is `SWellField` (it commits when the typing leaves it too), cl_ui's `SField` and `WellField`
   commit on Return alone. What cl_ui doesn't have stays in
-  `Modules/quick_ui/` (`SWellField`).
+  `Modules/quick_ui/` (`SWellField`). Higher shared tiers (`cl_shell` as an opt-in UI bridge with `0 B` in headless workers/extensions, and `cl_devkit` for shared gates/toolchain) are planned and not yet active on `main`.
 - Pictures (`--render-*`) are drawn by `cl_quick_render` (`Tools/render/`, built by `scripts/build-render.sh` into
   `build/cl_quick_render`), a tool of this repo that never ships: samples, drawn menus and off-screen page loads go there, never in
   `Sources/`. The app refuses `--render-*`. The site's render script takes this program's path as its argument.
@@ -56,11 +56,12 @@ All UI is built "the UI library way": first as an internal module inside this re
 
 ## Usage readings shared with cl_audit
 
-- cl_quick links agent-usage's minimal library (Claude alone), pinned in `Vendor/AGENT_USAGE` by its sha256, and reaches it only through
-  cl_kit's `AgentUsageExchange` (what may be written, an account proven three ways; one ask for every program; the notices). cl_kit's
-  `AgentUsageDirect` and the library's consumer variant, which read with a token, never come here: `scripts/modules.sh`,
+- cl_quick links `agent-usage`'s tokenless `AgentUsageMinimal` library (Claude alone), pinned in `Vendor/AGENT_USAGE` by its sha256, and reaches it only through
+  cl_kit's provider-neutral `AgentUsageExchange` (zero `ClaudeAuth` import; what may be written, an account proven three ways; one ask for every program; the notices). cl_kit's
+  `AgentUsageDirect` and `agent-usage`'s `AgentUsageConsumer` variant, which read with a token, never come here: `scripts/modules.sh`,
   `Checks/signin.sh` and `scripts/check-binary.sh` each refuse them. `Sources/SharedUsage.swift` is the one file that makes an exchange:
   what is looked at, when, and what the store is told (and Diagnostics' look at each program's records, `SharedUsage.accounts`).
+  Freshness and compact 2-slot (`5-hour`, `Week`) limit projection align with `FreshnessPolicy` and `PrimaryLimits` (legacy `ProfileCore` calculators and `ClaudeAsk` are deprecated; add no new rules there).
   cl_quick must work the same with cl_audit absent, and never names a missing one.
 - `Sources/ShortAsk.swift` asks a `claude` by cl_quick alone, only for a sign-in's confirmation and for an account the exchange can't be
   sure of. The kit's own `ClaudeAsk` is going away: never use it.
@@ -69,13 +70,13 @@ All UI is built "the UI library way": first as an internal module inside this re
 - To try an unreleased library: `AGENT_USAGE_LOCAL=<agent-usage worktree>/dist/mac-minimal ~/.claude/bin/heavy.sh -- ./build.sh --no-install`
   (and the suites the same way), and `CL_KIT_LOCAL=<cl_kit worktree>` for the kit: a library with another header needs both. It says so
   loudly; install and release refuse while either is set.
-- The app's program stays within 15,487,840 bytes (2 MB over what it was before the library): `build.sh` links with `-dead_strip`
-  and compiles the app and `quick_ui` with `ship_flags` (`scripts/modules.sh`: `-Osize -wmo`).
-  `scripts/check-binary.sh` holds it to that after a build (CI runs it), and to having no sign-in call of the library's, no caller of the
-  Keychain but `APIKeyStore.swift` and none of `Tools/render/`; `Checks/binarygate.sh` proves the gate.
+- **Two-stage `LC_UUID` stripped Mach-O gate (`scripts/check-binary.sh`, proved by `Checks/binarygate.sh`):** `build.sh` links with `-dead_strip` and `-no_exported_symbols`, compiles the app and `quick_ui` with `ship_flags` (`scripts/modules.sh`: `-Osize -wmo`), and strips the shipped binary (`strip -x`) before signing.
+  - **Stage A** (`build/cl_quick.unstripped` + linked module libraries and `libagent_usage.a`): proves `_au_v2_peek` is present, zero forbidden direct-auth/sign-in symbols (`AgentUsageDirect`, token-taking `agent-usage` calls) or `Tools/render/` symbols, `SecItem*` / Security imports restricted strictly to `Sources/APIKeyStore.swift`, and the vendored `libagent_usage.a` matches `Vendor/AGENT_USAGE` with zero Security references.
+  - **Stage B** (stripped, signed shipped binary in `build/cl_quick.app`, bound to Stage A by matching `LC_UUID` and identical section sizes): `<= 6,815,744` bytes (`6.5 MB`) ceiling, `0` own symbols left and `0` exported symbols (`dyld_info -exports`), identical Security imports, and valid `codesign --verify --strict` signature.
 
 ## An answer as it streams
 
+- `Sources/Engine.swift` reads `claude`'s stdout through `QuickChatLines` with a hard **4 MB** per-line cap (`QuickChatLines.most = 4 * 1024 * 1024`): a line exceeding the cap emits `.tooLong(head:)` once, drops the remainder up to the next newline, and keeps subsequent lines flowing without unbounded memory growth.
 - `Sources/StreamMarkdown.swift` reads each piece of an answer once (`StreamMarkdownAccumulator`), and `QuickChatMarkdown.blocks` is the same
   reading of a whole text: a new kind of block goes there, and into `Checks/markdown/reference.swift`, which says what the blocks are.
   Pieces reach a turn by `QuickChatTurn.append(answer:)`; setting `answer` reads it anew. Drawings come 45 times a second at most
@@ -101,9 +102,10 @@ All UI is built "the UI library way": first as an internal module inside this re
   and the checks are still in the Swift 5 mode, so what they reach on the main actor is `@preconcurrency @MainActor`. Notifications a view
   listens to go through `QCObservers`, which ends with it. Quick typecheck of the two: `scripts/package.sh` through the queue
   (`Package.swift`; a new module or import goes there too: `scripts/static-checks.sh package` says what is missing).
-- `scripts/static-checks.sh` reads the repository only (scripts parse, the UI guard, the modules' and the sources'
-  lints, Package.swift's names, YAML, a scan for secrets): seconds, no compiler, the same on macOS and Linux. `nuf.yaml` declares it for a free Linux
-  runner, and CI has a job for it. A private word list for the scan is never committed (`scripts/secret-scan.py` says why).
+- `scripts/static-checks.sh` reads the repository only (`shell`, `ui`, `modules`, `package`, `sources`, `yaml`, `secrets` — scripts parse, the UI guard, the modules' and the sources'
+  lints, Package.swift's names, YAML, a scan for secrets): seconds, no compiler, the same on macOS and Linux. `nuf.yaml` declares it as `full` for a free Linux
+  runner (`nuf-run`), and CI has a job for it. A private word list for the scan is never committed (`scripts/secret-scan.py` says why).
+- Remote `$0` free-only macOS offload (`nuf-run --macos`): `nuf.yaml` declares the macOS build, binary gate, and sharded suite sets (`mac-build`, `mac-app-signin`, `mac-app-service`, `mac-bars`, `mac-bars-guards`, `mac-menu`, `mac-menu-render`, `mac-kit`, `mac-homeguard`, `mac-parts`, `mac-panel-1`, `mac-panel-2`, `mac-panel-3`, `mac-panel-4`), each sized `<= 19m`.
 - CI (`.github/workflows/checks.yml`) runs everything side by side. The panel suite is built once and run in four shares,
   `Checks/panel.sh --shard k/4`: `Checks/panel/parts.swift` lists its parts, every block of `Checks/panel/main.swift` after the opening
   belongs to one (`part("…")`), and `Checks/shard.sh` fails when one doesn't. Without `--shard` it is the whole suite.
