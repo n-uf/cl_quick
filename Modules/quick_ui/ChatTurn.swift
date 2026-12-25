@@ -31,8 +31,8 @@ struct QCTurnView: View {
     var hovered = false
     var onHover: ((Bool) -> Void)? = nil
     @State private var hover = false
-    /// Deferred selection during active streaming: flips to true once streaming pauses or finishes.
-    @State private var streamSettled = false
+    /// Deferred selection during active streaming: equals `settleKey` once streaming pauses.
+    @State private var settledKey: StreamSettleKey?
     @Environment(\.qcFooterBelow) private var footerBelow
 
     /// Pause duration after the last arriving token before enabling text selection on an active streaming turn.
@@ -50,8 +50,20 @@ struct QCTurnView: View {
         return StreamSettleKey(busy: turn.busy, length: length, blockCount: shownBlocks?.count ?? 0)
     }
 
-    /// Selection is deferred while tokens actively stream, and enabled immediately when streaming finishes or pauses.
-    private var answerSelectable: Bool { !turn.busy || streamSettled }
+    /// True when this row owns the trailing block of an active streaming turn.
+    private var hasTrailingActiveBlock: Bool {
+        guard turn.busy else { return false }
+        switch piece {
+        case .whole: return true
+        case .foot: return false
+        case .head(let range), .more(let range):
+            guard let total = turn.blocks?.count else { return true }
+            return range.upperBound >= total
+        }
+    }
+
+    /// Selection is deferred only on the trailing active block while tokens stream, and enabled immediately when streaming finishes or pauses.
+    private var answerSelectable: Bool { !hasTrailingActiveBlock || settledKey == settleKey }
 
     var body: some View {
         stack {
@@ -67,14 +79,15 @@ struct QCTurnView: View {
         .background(alignment: .top) { litEnd }
         .onHover { if let onHover { onHover($0) } else { hover = $0 } }
         .task(id: settleKey) {
-            guard turn.busy else {
-                if streamSettled { streamSettled = false }
+            let key = settleKey
+            guard hasTrailingActiveBlock else {
+                if settledKey != nil { settledKey = nil }
                 return
             }
-            if streamSettled { streamSettled = false }
+            guard settledKey != key else { return }
             try? await Task.sleep(nanoseconds: Self.selectionSettleNanoseconds)
             guard !Task.isCancelled else { return }
-            streamSettled = true
+            settledKey = key
         }
     }
 
@@ -257,12 +270,24 @@ public struct QCAnswer: View, Equatable {
     public var body: some View {
         if let place, let b = blocks?.first { block(b, place) }
         else {
+            let list = blocks ?? source.blocks(text)
+            let lastIndex = list.count - 1
             VStack(alignment: .leading, spacing: Self.spacing) {
-                ForEach(Array((blocks ?? source.blocks(text)).enumerated()), id: \.offset) { i, b in
-                    QCAnswer(text: "", blocks: [b], place: (from ?? 0) + i, marks: marks, selectable: selectable, source: source).equatable()
+                ForEach(Array(list.enumerated()), id: \.offset) { i, b in
+                    // Completed blocks stay selectable continuously; only the trailing active block defers selection.
+                    let blockSelectable = i < lastIndex || selectable || Self.isCompletedBlock(b)
+                    QCAnswer(text: "", blocks: [b], place: (from ?? 0) + i, marks: marks, selectable: blockSelectable, source: source).equatable()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private static func isCompletedBlock(_ b: QuickChatBlock) -> Bool {
+        switch b {
+        case .code(_, _, _, let closed): return closed
+        case .rule: return true
+        default: return false
         }
     }
 
@@ -461,7 +486,8 @@ public struct QCCodeBlock: View {
     @ViewBuilder private var codeText: some View {
         let lang = colours
         let hasMarks = !marks.ranges(block, 0).isEmpty
-        let _ = tint.recordEvaluation(code: code, language: lang, closed: closed, hasMarks: hasMarks, selectable: selectable)
+        let tailSelectable = selectable || closed
+        let _ = tint.recordEvaluation(code: code, language: lang, closed: closed, hasMarks: hasMarks, selectable: tailSelectable, scrolls: scrolls)
         Group {
             // still coming, or long: immutable 32-line frozen-prefix chunks behind monotonic IDs, so only the trailing active chunk
             // is cut, lexed and laid out again as tokens arrive. A short block that is done is one text again, selectable across all lines.
@@ -471,21 +497,21 @@ public struct QCCodeBlock: View {
                 let trailing = chunks.last
                 VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) {
                     ForEach(frozenPrefix) { chunk in
-                        QCCodeChunkView(chunk: chunk, selectable: selectable).equatable()
+                        QCCodeChunkView(chunk: chunk, selectable: true).equatable()
                     }
                     if let trailing {
-                        if trailing.subChunks.isEmpty {
-                            QCCodeChunkView(chunk: trailing, selectable: selectable).equatable()
+                        if trailing.subChunks.isEmpty || tailSelectable {
+                            QCCodeChunkView(chunk: trailing, selectable: tailSelectable).equatable()
                         } else {
                             ForEach(trailing.subChunks) { sub in
-                                QCCodeSubChunkView(sub: sub, selectable: selectable).equatable()
+                                QCCodeSubChunkView(sub: sub, selectable: false).equatable()
                             }
                         }
                     }
                 }
             } else {
                 let a = marks.highlighted(lang.map { tint.whole(code, $0) } ?? AttributedString(code), block, 0)
-                QCCodePiece.styled(Text(a), selectable: selectable)
+                QCCodePiece.styled(Text(a), selectable: tailSelectable)
                     .qcFindAnchor(marks.reveal(block, 0), length: marks.length(a, block, 0))
             }
         }

@@ -600,6 +600,8 @@ public struct QCCodeTintStats: Equatable, Sendable {
     public var doubleEvaluations = 0
     /// Whether the most recent `codeText` evaluation had text selection enabled.
     public var lastSelectable = true
+    /// Whether the most recent `codeText` evaluation rendered inside the horizontal `ScrollView` path.
+    public var lastScrolls = false
 
     public init() {}
 }
@@ -617,6 +619,7 @@ public final class QCCodeTint {
         let closed: Bool
         let hasMarks: Bool
         let selectable: Bool
+        let scrolls: Bool
     }
 
     private struct ActiveLine {
@@ -696,10 +699,11 @@ public final class QCCodeTint {
     }
 
     /// Records a single `codeText` evaluation and detects back-to-back duplicate evaluations of the same snapshot.
-    func recordEvaluation(code: String, language: QCCodeLanguage?, closed: Bool, hasMarks: Bool, selectable: Bool) {
-        let key = EvalKey(code: code, languageID: language.map(ObjectIdentifier.init), closed: closed, hasMarks: hasMarks, selectable: selectable)
+    func recordEvaluation(code: String, language: QCCodeLanguage?, closed: Bool, hasMarks: Bool, selectable: Bool, scrolls: Bool = false) {
+        let key = EvalKey(code: code, languageID: language.map(ObjectIdentifier.init), closed: closed, hasMarks: hasMarks, selectable: selectable, scrolls: scrolls)
         stats.evaluations += 1
         stats.lastSelectable = selectable
+        stats.lastScrolls = scrolls
         if lastEvalKey == key { stats.doubleEvaluations += 1 }
         lastEvalKey = key
     }
@@ -796,7 +800,7 @@ public final class QCCodeTint {
             let isColoured = language != nil
 
             func lexLine(_ text: String, from start: QCCodePlace) -> ActiveLine {
-                if let language, !text.isEmpty {
+                if let language, !text.isEmpty || language === QCCodeLanguage.diff {
                     let r = QCCodeReader.readAndTint(text, language, from: start)
                     lexed += 1
                     lexedBytes += text.utf8.count
