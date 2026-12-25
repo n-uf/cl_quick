@@ -73,7 +73,9 @@ private struct Turning: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsTiles(profiles: [.init(id: "s", name: "Studio", sub: "a@b.co", lamp: .ok, enabled: enabled), .init(id: "g", name: "Garden", sub: "bea@example.com", lamp: .waiting)],
+            // (an account narrower than "Disabled" and one wider, both turned, with a tile after them that must stay where it is)
+            SettingsTiles(profiles: [.init(id: "s", name: "Studio", sub: "a@b.co", lamp: .ok, enabled: enabled), .init(id: "g", name: "Garden", sub: "bea@example.com", lamp: .waiting, enabled: enabled),
+                                     .init(id: "q", name: "Q", sub: "q@b.co", lamp: .ok)],
                           page: .profile("s"))
             if page {
                 var actions = ProfilePageActions()
