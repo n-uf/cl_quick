@@ -473,6 +473,20 @@ final class QCMenuUsageRefresher {
         return ClaudeFolder.account(p.path) != nil && store.signInProblem(p) == nil && !isHeld(p, store: store, now: now)
     }
 
+    /// The earliest date any enabled signed-in profile next becomes due for a background read (`now` when already due;
+    /// nil when no profile is eligible). Used by `QCBackgroundReader` to arm a single one-shot timer instead of polling.
+    func nextBackgroundDue(store: ProfileStore = .shared, now: Date = Date()) -> Date? {
+        var earliest: Date?
+        for p in store.profiles where p.enabled {
+            guard ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { continue }
+            let lastTry = (running == p.id || queue.contains(p.id)) ? max(lastTried[p.id] ?? now, now) : lastTried[p.id]
+            var due = QCBackgroundDue.dueAt(numbersAt: store.level(of: p)?.at, lastTryStartedAt: lastTry, now: now)
+            if let busy = store.sharedReading(of: p)?.reading.busyUntil(now), busy > due { due = busy }
+            if earliest == nil || due < earliest! { earliest = due }
+        }
+        return earliest
+    }
+
     /// The timer's look (QCBackgroundReader): every due profile is queued and read one after the other, as after a menu
     /// open (the same ask, the same give-up, the same account rules), and the icon and an open menu follow as they follow
     /// that read. A profile that was removed leaves the schedule with its mark.
