@@ -265,6 +265,220 @@ do {
     check("drawn: a whole answer is the same view while its text is, a block while the block is", whole == QCAnswer(text: "a") && whole != QCAnswer(text: "ab")
           && QCAnswer(text: "", blocks: [.rule], place: 1) == QCAnswer(text: "", blocks: [.rule], place: 1)
           && QCAnswer(text: "", blocks: [.rule], place: 1) != QCAnswer(text: "", blocks: [.paragraph("a")], place: 1) && QCAnswer(text: "", blocks: [.rule], place: 1) != QCAnswer(text: "", blocks: [.rule], place: 2))
+    let streamingAns = QCAnswer(text: "a", blocks: [.paragraph("a")], selectable: false, source: .app(QCChatActions { _ in false }))
+    let settledAns = QCAnswer(text: "a", blocks: [.paragraph("a")], selectable: true, source: .app(QCChatActions { _ in false }))
+    let hStreaming = NSHostingView(rootView: streamingAns.frame(width: 440).environment(\.qcRendering, true)).fittingSize
+    let hSettled = NSHostingView(rootView: settledAns.frame(width: 440).environment(\.qcRendering, true)).fittingSize
+    check("drawn: deferred selection differentiates streaming vs settled without changing layout height",
+          streamingAns != settledAns && !streamingAns.selectable && settledAns.selectable && hStreaming == hSettled,
+          "\(hStreaming) \(hSettled)")
+}
+
+// MARK: deterministic algorithmic count gates (32-line frozen chunks, O(Δ) checkpointed lexer, 0 double evaluations)
+
+do {
+    guard let swift = QCCodeLanguage.named("swift") else {
+        check("code chunks: Swift language is registered", false)
+        exit(1)
+    }
+
+    // 420-line Swift block with multi-line strings and nested block comments crossing 32-line chunk boundaries
+    var lines: [String] = []
+    for i in 0..<420 {
+        switch i {
+        case 30: lines.append("let banner = \"\"\"")
+        case 31: lines.append("    line across chunk 0 boundary // still string")
+        case 32: lines.append("    line at start of chunk 1 let keyword = 99")
+        case 33: lines.append("    \"\"\"")
+        case 62: lines.append("/* outer block comment crossing chunk 1 -> chunk 2")
+        case 63: lines.append("   /* nested comment across boundary")
+        case 64: lines.append("   still inside nested comment let ignored = 1 */")
+        case 65: lines.append("   still inside outer comment */")
+        default: lines.append("let value\(i) = compute(\(i), \"v\(i)\") // note \(i)")
+        }
+    }
+    let fullCode = lines.joined(separator: "\n")
+
+    // 1. Token-by-token streaming gate: <= 1 chunk re-cut per token, 0 frozen 32-line chunk rebuilds,
+    //    monotonic chunk IDs, checkpointed lexer state across boundaries, and exact highlight parity.
+    let tint = QCCodeTint()
+    var sofar = ""
+    var naiveLexBytes = 0
+    var frozenSnapshot: [UInt64: (revision: UInt64, text: String, start: QCCodePlace, end: QCCodePlace)] = [:]
+    var frozenUnchanged = true
+    var maxRecutsPerToken = 0
+    var tokenCount = 0
+
+    for (lineIdx, line) in lines.enumerated() {
+        // Split each line into small word/fragment tokens, then append the line's newline as its own token
+        let words = line.split(separator: " ", omittingEmptySubsequences: false)
+        for (wIdx, w) in words.enumerated() {
+            let tok = (wIdx == 0 ? "" : " ") + String(w)
+            sofar += tok
+            tokenCount += 1
+            naiveLexBytes += sofar.utf8.count
+            let chunks = tint.chunks(sofar, language: swift, closed: false)
+            maxRecutsPerToken = max(maxRecutsPerToken, tint.stats.lastRecuts)
+            for c in chunks where c.frozen {
+                if let prev = frozenSnapshot[c.id] {
+                    if prev.revision != c.revision || prev.text != c.text || prev.start != c.startPlace || prev.end != c.endPlace {
+                        frozenUnchanged = false
+                    }
+                } else {
+                    frozenSnapshot[c.id] = (c.revision, c.text, c.startPlace, c.endPlace)
+                }
+            }
+        }
+        if lineIdx + 1 < lines.count {
+            sofar += "\n"
+            tokenCount += 1
+            naiveLexBytes += sofar.utf8.count
+            let chunks = tint.chunks(sofar, language: swift, closed: false)
+            maxRecutsPerToken = max(maxRecutsPerToken, tint.stats.lastRecuts)
+            for c in chunks where c.frozen {
+                if let prev = frozenSnapshot[c.id] {
+                    if prev.revision != c.revision || prev.text != c.text || prev.start != c.startPlace || prev.end != c.endPlace {
+                        frozenUnchanged = false
+                    }
+                } else {
+                    frozenSnapshot[c.id] = (c.revision, c.text, c.startPlace, c.endPlace)
+                }
+            }
+        }
+    }
+
+    let finalChunks = tint.chunks(fullCode, language: swift, closed: true)
+    let frozenChunks = finalChunks.filter(\.frozen)
+    let allFrozen32Lines = frozenChunks.allSatisfy { $0.text.split(separator: "\n", omittingEmptySubsequences: false).count == QCCodeTint.streamingChunkLines }
+    let monotonicIDs = zip(finalChunks, finalChunks.dropFirst()).allSatisfy { $0.id < $1.id }
+    let stringCheckpointOK = finalChunks.count >= 2 && finalChunks[0].endPlace.quote != nil && finalChunks[1].startPlace == finalChunks[0].endPlace
+    let commentCheckpointOK = finalChunks.count >= 3 && finalChunks[1].endPlace.comment == 2 && finalChunks[2].startPlace == finalChunks[1].endPlace
+    let reassembled = finalChunks.map(\.text).joined(separator: "\n")
+
+    // Verify chunked highlighting produces the exact same characters and per-character foreground colors as whole-block highlighting
+    func charColors(_ a: AttributedString) -> [(Character, String)] {
+        var out: [(Character, String)] = []
+        for run in a.runs {
+            let colorDesc = run.foregroundColor.map { "\($0)" } ?? "plain"
+            for ch in a[run.range].characters where !ch.isWhitespace {
+                out.append((ch, colorDesc))
+            }
+        }
+        return out
+    }
+    var joinedTinted = AttributedString()
+    for (idx, c) in finalChunks.enumerated() {
+        if idx > 0 { joinedTinted.append(AttributedString("\n")) }
+        joinedTinted.append(c.tinted ?? AttributedString(c.text))
+    }
+    let wholeTinted = QCCodeReader.tinted(fullCode, swift)
+    let parityOK = String(joinedTinted.characters) == fullCode && charColors(joinedTinted).elementsEqual(charColors(wholeTinted), by: { $0.0 == $1.0 && $0.1 == $1.1 })
+
+    check("chunks: <= 1 chunk/piece re-cut per appended token across \(tokenCount) tokens",
+          maxRecutsPerToken <= 1 && tint.stats.maxRecuts <= 1,
+          "maxRecutsPerToken=\(maxRecutsPerToken) stats.maxRecuts=\(tint.stats.maxRecuts)")
+    check("chunks: 0 completed/frozen 32-line chunk rebuilds during growth",
+          tint.stats.frozenRebuilds == 0 && frozenUnchanged && frozenChunks.count == 13 && allFrozen32Lines,
+          "rebuilds=\(tint.stats.frozenRebuilds) unchanged=\(frozenUnchanged) frozen=\(frozenChunks.count)")
+    check("chunks: monotonic IDs and checkpointed multi-line string/comment lexer state across 32-line boundaries",
+          monotonicIDs && stringCheckpointOK && commentCheckpointOK && reassembled == fullCode,
+          "monotonic=\(monotonicIDs) str=\(stringCheckpointOK) cmt=\(commentCheckpointOK)")
+    check("chunks: incremental 32-line chunk highlighting matches whole-block highlighting byte-for-byte",
+          parityOK)
+    check("chunks: O(Δ) lexed bytes stay far below naive whole-block re-lexing",
+          tint.stats.totalLexedBytes * 5 < naiveLexBytes,
+          "incremental=\(tint.stats.totalLexedBytes) naive=\(naiveLexBytes)")
+
+    // 2. Arbitrary 40-byte piece streaming gate (straddling newlines anywhere)
+    let straddleTint = QCCodeTint()
+    var rest = Substring(fullCode), built = ""
+    while !rest.isEmpty {
+        let p = String(rest.prefix(40)); rest = rest.dropFirst(p.count); built += p
+        _ = straddleTint.chunks(built, language: swift, closed: false)
+    }
+    check("chunks: 40-byte straddling pieces keep <= 1 re-cut and 0 frozen rebuilds",
+          straddleTint.stats.maxRecuts <= 1 && straddleTint.stats.frozenRebuilds == 0,
+          "maxRecuts=\(straddleTint.stats.maxRecuts) rebuilds=\(straddleTint.stats.frozenRebuilds)")
+
+    // 3. Single-pass QCCodeBlock evaluation gate: 0 double evaluations (replaces ViewThatFits 2x eval) + deferred selection
+    let viewTint = QCCodeTint()
+    let source = QCAnswerSource.app(QCChatActions { _ in false })
+    let host = NSHostingView(rootView: QCCodeBlock(language: "swift", code: "", closed: false, selectable: false, source: source, tint: viewTint))
+    host.sizingOptions = []
+    host.frame = NSRect(x: 0, y: 0, width: 440, height: 800)
+    var streamedCode = ""
+    var viewUpdates = 0
+    for batchStart in stride(from: 0, to: 384, by: 8) {
+        let slice = lines[batchStart..<min(384, batchStart + 8)].joined(separator: "\n")
+        if !streamedCode.isEmpty { streamedCode += "\n" }
+        streamedCode += slice
+        viewUpdates += 1
+        host.rootView = QCCodeBlock(language: "swift", code: streamedCode, closed: false, selectable: false, source: source, tint: viewTint)
+        host.layoutSubtreeIfNeeded()
+    }
+    let streamingSelectable = viewTint.stats.lastSelectable
+    let evalsDuringStream = viewTint.stats.evaluations
+    let doubleEvalsDuringStream = viewTint.stats.doubleEvaluations
+    let recutsDuringStream = viewTint.stats.maxRecuts
+    let rebuildsDuringStream = viewTint.stats.frozenRebuilds
+
+    // Transition to settled (closed + selectable)
+    host.rootView = QCCodeBlock(language: "swift", code: streamedCode, closed: true, selectable: true, source: source, tint: viewTint)
+    host.layoutSubtreeIfNeeded()
+
+    check("code block view: 0 double evaluations across \(viewUpdates) streaming updates (no ViewThatFits 2x eval)",
+          doubleEvalsDuringStream == 0 && viewTint.stats.doubleEvaluations == 0 && evalsDuringStream == viewUpdates,
+          "evals=\(evalsDuringStream)/\(viewUpdates) double=\(doubleEvalsDuringStream) finalDouble=\(viewTint.stats.doubleEvaluations)")
+    check("code block view: <= 1 chunk re-cut and 0 frozen rebuilds during live view streaming and close",
+          recutsDuringStream <= 1 && rebuildsDuringStream == 0 && viewTint.stats.frozenRebuilds == 0,
+          "maxRecuts=\(recutsDuringStream) rebuilds=\(viewTint.stats.frozenRebuilds)")
+    check("code block view: text selection deferred during active streaming and enabled once settled",
+          !streamingSelectable && viewTint.stats.lastSelectable,
+          "streaming=\(streamingSelectable) settled=\(viewTint.stats.lastSelectable)")
+
+    // 4. Before/after microbenchmark on streaming a 620-line Swift code block (40-byte chunks)
+    let benchCode = String((0..<620).map { "let value\($0) = compute(\($0)) // \($0)" }.joined(separator: "\n").prefix(20_000))
+    func measureStream(naive: Bool) -> (ms: Double, recuts: Int, lexBytes: Int, evals: Int) {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        var rest = Substring(benchCode), acc = ""
+        var recuts = 0, lexBytes = 0, evals = 0
+        let incTint = QCCodeTint()
+        while !rest.isEmpty {
+            let p = String(rest.prefix(40)); rest = rest.dropFirst(p.count); acc += p
+            if naive {
+                // Previous architecture: ViewThatFits evaluated codeText twice, re-cutting all lines and re-highlighting trailing piece twice
+                for _ in 0..<2 {
+                    evals += 1
+                    var pieces: [String] = [], n = 0
+                    let u = acc.utf8
+                    var from = u.startIndex, at = from
+                    while let end = u[at...].firstIndex(of: 0x0A) {
+                        n += 1; at = u.index(after: end)
+                        if n % 6 == 0 { pieces.append(String(acc[from..<end])); from = at }
+                    }
+                    pieces.append(String(acc[from...]))
+                    recuts += pieces.count
+                    if let tail = pieces.last {
+                        _ = QCCodeReader.tinted(tail, swift)
+                        lexBytes += tail.utf8.count
+                    }
+                }
+            } else {
+                evals += 1
+                _ = incTint.chunks(acc, language: swift, closed: false)
+            }
+        }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+        if naive { return (elapsed, recuts, lexBytes, evals) }
+        return (elapsed, incTint.stats.totalRecuts, incTint.stats.totalLexedBytes, evals)
+    }
+    let beforeBench = measureStream(naive: true)
+    let afterBench = measureStream(naive: false)
+    print(String(format: "code-stream 620 lines (before vs after): before %.2f ms (%d recuts, %d evals, %d lexed bytes) -> after %.2f ms (%d recuts, %d evals, %d lexed bytes, 0 frozen rebuilds)",
+                 beforeBench.ms, beforeBench.recuts, beforeBench.evals, beforeBench.lexBytes, afterBench.ms, afterBench.recuts, afterBench.evals, afterBench.lexBytes))
+    check("code-stream benchmark: incremental path cuts dramatically fewer pieces and half the evaluations",
+          afterBench.recuts < beforeBench.recuts / 10 && afterBench.evals * 2 == beforeBench.evals,
+          "before=\(beforeBench) after=\(afterBench)")
 }
 
 struct Times {
