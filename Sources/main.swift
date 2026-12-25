@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let look = { shared.look(store) }
         shared.follow(store)
         accountWatch = NotificationCenter.default.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { _ in look() }
-        icon = QCStatusIcon(button: it.button, look: look) { [chat] in store.profile(chat.settings.defaultProfile) ?? store.profiles.first }
+        icon = QCStatusIcon(button: it.button, look: look) { [chat] in store.profiles.inUse(chat.settings.defaultProfile) }
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                            useReset: { p in QCLimitReset.open(p) },
                            pick: { [chat = self.chat] id in chat.open(profile: id) })
             .forEach(menu.addItem)
+        if let all = QCStatusMenu.allDisabledItem(store.profiles, open: { SettingsWindow.shared.show(profile: $0) }) { menu.addItem(all) }
         if !store.profiles.isEmpty { menu.addItem(.separator()) }
         if let u = AppUpdates.shared.available {
             let up = NSMenuItem(title: "Update available: \(u.version)", action: #selector(openUpdate(_:)), keyEquivalent: "")

@@ -163,6 +163,7 @@ func exchangeChecks(_ store: ProfileStore, identity: String) {
     chat(store)
     alone(store)
     rollback(store)
+    disabled(store)
     removal(store)
 }
 
@@ -655,6 +656,99 @@ private func rollback(_ store: ProfileStore) {
     b.auditWrote(p, seat: ann.seat, week: 77, at: Date())
     b.look(store)
     check("rollback: cl_audit's newer number shows, and isn't written there", store.level(of: p)?.week == 77 && Files.read([String: Older].self, Files.levels)?[key]?.week == 12, "\(String(describing: store.level(of: p)))")
+}
+
+// ── a profile disabled in cl_quick ─────────────────────────────────────────────────────────────────────────
+/// cl_quick asks nothing for it and looks up nothing, and neither it nor any other program loses a thing: the choice is in cl_quick's own
+/// profiles.json and nowhere else.
+private func disabled(_ store: ProfileStore) {
+    // an older list, and what is kept of a profile while it is disabled
+    func read(_ json: String) -> [Profile]? { try? JSONDecoder().decode([Profile].self, from: Data(json.utf8)) }
+    let old = read(#"[{"id":"main","name":"Main","folder":"~/.claude","inPicker":false,"accounts":[]},{"id":"work","folder":"~/.claude-work"}]"#)
+    check("disabled: a list from before it reads every profile as enabled", old?.map(\.id) == ["main", "work"] && old?.allSatisfy(\.enabled) == true && old?.first?.inPicker == false, "\(String(describing: old))")
+    check("disabled: …as does a word that is neither", read(#"[{"id":"a","folder":"~/.claude","enabled":"no"}]"#)?.first?.enabled == true && read(#"[{"id":"a","folder":"~/.claude","enabled":null}]"#)?.first?.enabled == true)
+
+    let b = Bench("disabled")
+    var p = profile("off", ann), q = profile("on", ben)
+    p.name = "Off, named by hand"; p.inPicker = false; p.apiKeyUse = .always
+    let seen = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.down) * 3600)
+    p.accounts = [KnownAccount(key: AccountKey(ann.record)!, email: ann.email, lastSeen: seen), KnownAccount(uuid: "acct-standby", organization: "org-standby", email: "standby@example.com", lastSeen: seen.addingTimeInterval(-86400))]
+    q.accounts[0].lastSeen = seen
+    try? files.createDirectory(atPath: p.path + "/projects/-tmp", withIntermediateDirectories: true)
+    try? "{}".write(toFile: p.path + "/projects/-tmp/s.jsonl", atomically: true, encoding: .utf8)
+    /// Every file under a folder, with its bytes and when it was written.
+    func state(_ root: String) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: tree(root).map { f in
+            let a = try? files.attributesOfItem(atPath: root + "/" + f)
+            return (f, "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) \((files.contents(atPath: root + "/" + f) ?? Data()).base64EncodedString())")
+        })
+    }
+
+    // both read once, each written for the other programs
+    store.save([p, q])
+    let r = b.refresher()
+    var started: [String] = []
+    r.onStart = { started.append($0) }
+    b.run(r, store)
+    b.auditWrote(p, seat: ann.seat, week: 31, at: Date())
+    check("disabled: (both are read, and shared)", started.sorted() == ["off", "on"] && b.record(b.owner, ann.seat) != nil && b.record(b.owner, ben.seat) != nil && b.record(b.audit, ann.seat) != nil, "\(started)")
+    let readings = state(b.base), folder = state(p.path), levels = store.levels
+
+    Files.readOnly = false
+    defer { Files.readOnly = true; try? files.removeItem(at: Files.folder) }
+    store.save([p, q])
+    store.enable("off", false)
+    let kept = Files.read([Profile].self, Files.profiles)
+    var same = p; same.enabled = false
+    check("disabled: it is saved as disabled, with its name, folder, standby accounts and choices as they were", kept == [same, q], "\(String(describing: kept))")
+    check("disabled: its folder and its numbers are left as they were", state(p.path) == folder && store.levels == levels && store.profile("off")?.accounts.count == 2)
+
+    // much later everything of it is due, and nothing is asked
+    started = []
+    let later = Date().addingTimeInterval(3600)
+    r.readAgain("off", now: later)
+    check("disabled: it needs no numbers, however old: not for the menu, not in the background, not after a reset", !r.needs(store.profile("off")!, store: store, now: later)
+          && !r.backgroundDue(store.profile("off")!, store: store, now: later) && r.needs(store.profile("on")!, store: store, now: later) && r.backgroundDue(store.profile("on")!, store: store, now: later))
+    store.share("off", nil)
+    b.look(store)
+    check("disabled: what the other programs share of it isn't looked up either", store.sharedReadings["off"] == nil && store.sharedReadings["on"] != nil, "\(store.sharedReadings.keys)")
+    check("disabled: the menu has the other one alone", QCStatusMenu.infos(store).map(\.profile.id) == ["on"])
+    let now = state(b.base), records = now.filter { $0.key.contains("readings/v2/") && $0.key.hasSuffix(".json") }
+    check("disabled: its readings are as they were to the byte, cl_quick's own too", records.count == 3 && records == readings.filter { records[$0.key] != nil },
+          "\(records.keys.sorted()), changed \(now.filter { readings[$0.key] != $0.value }.keys.sorted())")
+    let theirs = UsageExchange(.init(owner: url(b.audit), peers: [url(b.owner)], notificationPrefix: notices)), shown = wait { try await theirs.peek(ann.seat, maxAge: .seconds(300)) }
+    check("disabled: cl_audit reads its account's numbers as ever", shown?.week?.usedPercent == 31, "\(String(describing: shown?.week))")
+    // (who is queued is said at once; what is recent enough by the real clock is then not asked for)
+    func queued(_ look: () -> Void) -> [String] {
+        look()
+        let q = ["off", "on"].filter { r.reading($0) }
+        spin(until: { !r.reading("on") && !r.reading("off") }, max: 20)
+        return q
+    }
+    let menu = queued { r.refresh(store: store, now: later) }, background = queued { r.backgroundCheck(store: store, now: later.addingTimeInterval(3600)) }
+    check("disabled: a menu opened, and the background's look, want the other one alone", menu == ["on"] && background == ["on"] && !started.contains("off"), "\(menu) \(background) \(started)")
+
+    // enabled again: all of it is back, and it is asked for again
+    store.enable("off", true)
+    check("disabled: enabled again it is what it was, on the disk too", Files.read([Profile].self, Files.profiles) == [p, q] && store.profiles == [p, q])
+    check("disabled: …and its numbers are wanted again", r.needs(p, store: store, now: later) && r.backgroundDue(p, store: store, now: later))
+    // one disabled while it waits its turn is not asked for
+    store.save([q, p])
+    let turn = b.refresher()
+    started = []; turn.onStart = { started.append($0) }
+    turn.readAgain("on"); turn.readAgain("off")
+    turn.refresh(store: store)
+    let waited = turn.reading("off")
+    store.enable("off", false)
+    spin(until: { !turn.reading("on") && !turn.reading("off") }, max: 20)
+    check("disabled: one that waited its turn as it was disabled is left out", waited && started == ["on"], "\(waited) \(started)")
+
+    // the icon is the default profile's while it is enabled, else the first enabled one's; none: no numbers, and no profile's name
+    var icon: String? { QCStatusIconState.make(name: store.profiles.inUse("off")?.name, level: nil, signedIn: false).spoken }
+    check("disabled: the icon goes over to the first enabled one", icon == "cl_quick, On: no usage numbers", icon ?? "-")
+    store.enable("on", false)
+    check("disabled: …and names none when there is none", icon == "cl_quick: no usage numbers", icon ?? "-")
+    store.save([])
 }
 
 // ── Remove cl_quick data… ──────────────────────────────────────────────────────────────────────────────────

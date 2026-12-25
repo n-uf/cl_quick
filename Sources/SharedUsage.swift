@@ -108,11 +108,12 @@ final class SharedUsage {
 
     // MARK: looking
 
-    /// What the exchange knows now of every profile's account, into the store. Files only: nothing is asked. Main thread.
+    /// What the exchange knows now of every enabled profile's account, into the store. Files only: nothing is asked. Main thread.
+    /// (Whose numbers are whose is still told with every profile's folder, a disabled one's too: `folders`.)
     func look(_ store: ProfileStore = .shared) {
         // (one look waiting its turn is enough for any number of notices)
-        guard !store.profiles.isEmpty, locked({ () -> Bool in if closed || lookWaiting { return false }; lookWaiting = true; return true }) else { return }
-        let profiles = store.profiles
+        let profiles = store.profiles.enabled
+        guard !profiles.isEmpty, locked({ () -> Bool in if closed || lookWaiting { return false }; lookWaiting = true; return true }) else { return }
         start {
             self.locked { self.lookWaiting = false }
             var seen: [(String, SharedReading?)] = []
