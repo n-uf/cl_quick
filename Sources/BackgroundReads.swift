@@ -2,13 +2,14 @@
 // minutes after which they are old (QuickChatLevel.ages' greyAfter), even when nobody opens the menu or the chat.
 //
 // What is decided where:
-// - QCBackgroundDue.isDue: the one rule, a pure function of the numbers' time, the last try's start and `now`. A profile's
+// - QCBackgroundDue.isDue / dueAt: the one rule, a pure function of the numbers' time, the last try's start and `now`. A profile's
 //   numbers are read again once they are 13 minutes old (or none are known), and after a try that brought none, 13 minutes after
 //   that try STARTED, so a slow or failed read never pushes the next one later. 13 and not 15: a read takes 10 to 40 seconds
-//   and the timer 15 seconds plus its tolerance, and the numbers must still be under 15 minutes when the answer is in.
+//   and the timer tolerance is 3 seconds, and the numbers must still be under 15 minutes when the answer is in.
 // - QCBackgroundClock: when a check may run at all, a pure value too: not before a minute after launch, not while the Mac
 //   sleeps, not before 30 seconds after it woke (the network needs them).
-// - QCBackgroundReader: the timer and the wake notifications. They only call the two above and the refresher's
+// - QCBackgroundReader: a single one-shot timer armed for `max(clock.notBefore, nextDueDate)` and the sleep/wake notifications
+//   (disarmed completely while asleep or when no profile is eligible: 0 wakeups). It calls the refresher's
 //   `backgroundCheck`, which queues the due profiles into the refresher's own queue (one at a time, the same 40 second give-up,
 //   the same account rules, a signed-out or broken sign-in left alone). cl_audit's numbers of the same account count as the
 //   profile's (ProfileStore.level), so while it reads them nothing is asked here; none are read sooner or later for it.
@@ -21,6 +22,7 @@
 // the one before has ended and their numbers may touch amber for a moment (Checks/menu simulates it).
 
 import AppKit
+import Combine
 
 /// Whether a background read is due.
 enum QCBackgroundDue {
@@ -33,6 +35,12 @@ enum QCBackgroundDue {
     static func isDue(numbersAt: Date?, lastTryStartedAt: Date?, now: Date) -> Bool {
         guard let last = [numbersAt, lastTryStartedAt].compactMap({ $0 }).max() else { return true }
         return now.timeIntervalSince(last) >= after
+    }
+
+    /// The earliest date at which this profile becomes due (`now` when already due or nothing is known yet).
+    static func dueAt(numbersAt: Date?, lastTryStartedAt: Date?, now: Date) -> Date {
+        guard let last = [numbersAt, lastTryStartedAt].compactMap({ $0 }).max() else { return now }
+        return max(now, last.addingTimeInterval(after))
     }
 }
 
@@ -51,55 +59,123 @@ struct QCBackgroundClock: Equatable {
     func mayCheck(_ now: Date) -> Bool { !asleep && now >= notBefore }
     /// The Mac is going to sleep: nothing runs until it wakes.
     mutating func slept() { asleep = true }
-    /// The Mac woke: the next check is 30 seconds on, and it is one check (the timer's missed ticks are not made up).
+    /// The Mac woke: the next check is 30 seconds on, and it is one check (the missed interval is not made up).
     mutating func woke(at now: Date) { asleep = false; notBefore = now.addingTimeInterval(Self.afterWake) }
 }
 
-/// The timer and the wake notifications. Started once by the app (`start()`), never by a picture or a check.
+/// The one-shot next-due timer and wake notifications. Started once by the app (`start()`), never by a picture or a check.
 final class QCBackgroundReader {
-    static let shared = QCBackgroundReader()
-    /// How often the timer looks, and how late the system may be (together 18 seconds: see QCBackgroundDue).
+    static let shared = QCBackgroundReader(observeStore: true)
+    /// Floor retry spacing (if a check leaves a due item unchanged) and timer tolerance (seconds).
     static let interval: TimeInterval = 15, tolerance: TimeInterval = 3
 
     /// What a tick does when a check may run (the app: the refresher's `backgroundCheck`); the checks replace it.
     var check: (Date) -> Void = { QCMenuUsageRefresher.shared.backgroundCheck(store: .shared, now: $0) }
+    /// The earliest date any eligible profile next becomes due (nil when nothing is eligible); the checks replace it.
+    var nextDue: (Date) -> Date? = { QCMenuUsageRefresher.shared.nextBackgroundDue(store: .shared, now: $0) }
     /// The clock (the checks replace it).
     var now: () -> Date = { Date() }
 
     private(set) var clock: QCBackgroundClock
-    private var timer: Timer?
-    private var observers: [NSObjectProtocol] = []
-    /// The timer is running.
-    var started: Bool { timer != nil }
+    private(set) var started = false
+    /// The exact target date the one-shot timer is currently armed for (nil while stopped, asleep, or when nothing is due).
+    private(set) var scheduledFor: Date?
+    /// Whether a one-shot timer is currently armed on the run loop.
+    var timerArmed: Bool { timer != nil }
 
-    init(launchedAt: Date = Date()) { clock = QCBackgroundClock(launchedAt: launchedAt) }
+    private let observeStore: Bool
+    private var timer: Timer?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var cancellables: Set<AnyCancellable> = []
+
+    init(launchedAt: Date = Date(), observeStore: Bool = false) {
+        self.observeStore = observeStore
+        clock = QCBackgroundClock(launchedAt: launchedAt)
+    }
+
+    deinit { stop() }
 
     func start() {
-        guard timer == nil else { return }
+        guard !started else { return }
+        started = true
         clock = QCBackgroundClock(launchedAt: now())
-        let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.tick() }
-        t.tolerance = Self.tolerance
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-        let nc = NSWorkspace.shared.notificationCenter
+        let ws = NSWorkspace.shared.notificationCenter
         observers = [
-            nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.willSleep() },
-            nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() },
+            (ws, ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.willSleep() }),
+            (ws, ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() }),
         ]
+        if observeStore {
+            let store = ProfileStore.shared
+            // @Published fires in willSet: reschedule on the next main turn after the new value is stored
+            store.$profiles.map { _ in () }
+                .merge(with: store.$levels.map { _ in () }, store.$sharedReadings.map { _ in () }, store.$authFailed.map { _ in () })
+                .sink { [weak self] _ in DispatchQueue.main.async { self?.reschedule() } }
+                .store(in: &cancellables)
+            QCMenuUsageRefresher.shared.changed
+                .sink { [weak self] _ in self?.reschedule() }
+                .store(in: &cancellables)
+            let dc = NotificationCenter.default
+            observers.append((dc, dc.addObserver(forName: AccountSwitcher.changed, object: nil, queue: .main) { [weak self] _ in
+                self?.reschedule()
+            }))
+        }
+        reschedule()
     }
 
     func stop() {
-        timer?.invalidate(); timer = nil
-        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver); observers = []
+        started = false
+        disarm()
+        cancellables = []
+        observers.forEach { $0.0.removeObserver($0.1) }
+        observers = []
     }
 
-    /// One look: a check when the clock lets it.
-    func tick() {
+    /// Arms a single non-repeating timer for `max(clock.notBefore, nextDueDate)`, or disarms when stopped, asleep, or nothing is due.
+    func reschedule() { reschedule(afterCheckAt: nil) }
+
+    private func reschedule(afterCheckAt checkedAt: Date?) {
+        guard started, !clock.asleep else { disarm(); return }
         let t = now()
-        guard clock.mayCheck(t) else { return }
-        check(t)
+        guard let due = nextDue(t) else { disarm(); return }
+        var fireAt = max(clock.notBefore, due)
+        if let checkedAt, fireAt <= checkedAt {
+            fireAt = checkedAt.addingTimeInterval(Self.interval)
+        }
+        if let existing = scheduledFor, timer != nil, abs(existing.timeIntervalSince(fireAt)) < 0.01 { return }
+        disarm()
+        let delay = max(0, fireAt.timeIntervalSince(t))
+        let tmr = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.tick() }
+        tmr.tolerance = Self.tolerance
+        RunLoop.main.add(tmr, forMode: .common)
+        timer = tmr
+        scheduledFor = fireAt
     }
 
-    func willSleep() { clock.slept() }
-    func didWake() { clock.woke(at: now()) }
+    private func disarm() {
+        timer?.invalidate()
+        timer = nil
+        scheduledFor = nil
+    }
+
+    /// One look: a check when the clock lets it, then arms the next one-shot timer.
+    func tick() {
+        disarm()
+        let t = now()
+        guard clock.mayCheck(t) else {
+            reschedule(afterCheckAt: nil)
+            return
+        }
+        check(t)
+        reschedule(afterCheckAt: t)
+    }
+
+    func willSleep() {
+        clock.slept()
+        disarm()
+    }
+
+    func didWake() {
+        clock.woke(at: now())
+        reschedule()
+    }
 }
