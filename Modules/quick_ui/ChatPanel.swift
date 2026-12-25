@@ -33,6 +33,8 @@ public final class QuickChatPanel: NSPanel {
     public var onCopyAnswer: () -> Void = {}
     /// ⌥⇧⌘C: copy the whole chat as Markdown (nothing if the chat is empty). The key is taken either way.
     public var onCopyChat: () -> Void = {}
+    /// ⇧⌘S: a full limit's first free way on (nothing if none is offered). The key is taken either way.
+    public var onSpareSeat: () -> Void = {}
     /// ⌘D: Dictation on or off, as the mic button does (the key's own repeat, its key code and the event's own time come with it:
     /// Hold to talk tells a tap from a hold by the events' times).
     public var onDictate: (Bool, UInt16, TimeInterval) -> Void = { _, _, _ in }
@@ -89,9 +91,9 @@ public final class QuickChatPanel: NSPanel {
     public var onMoved: () -> Void = {}
     /// Between the system's "will start" and "did end" of a live resize (a check calls these by hand).
     private(set) var isResizing = false
+    private let resizes = QCObservers()
     public var isIdle: Bool { !isMoving && !isResizing && !inLiveResize }
     /// The user finished sizing it.
-    private let resizes = QCObservers()
     public var onResized: () -> Void = {}
     /// Told of every pointer event the panel hands on to the window's own dispatch while the lightbox is up (a check reads it:
     /// a made-up event is dispatched to no tracking area's owner, so what the gate lets through is seen here); nil in the app.
@@ -110,7 +112,7 @@ public final class QuickChatPanel: NSPanel {
         guard let c = e.charactersIgnoringModifiers?.lowercased(), !c.isEmpty else { return nil }
         if c.unicodeScalars.count == 1, let u = c.unicodeScalars.first, u.isASCII { return c }
         let place: [Int: String] = [QCKeyCode.a: "a", QCKeyCode.c: "c", QCKeyCode.v: "v", QCKeyCode.x: "x", QCKeyCode.z: "z",
-                                    QCKeyCode.n: "n", QCKeyCode.w: "w", QCKeyCode.d: "d", QCKeyCode.j: "j", QCKeyCode.f: "f", QCKeyCode.g: "g"]
+                                    QCKeyCode.n: "n", QCKeyCode.w: "w", QCKeyCode.d: "d", QCKeyCode.j: "j", QCKeyCode.f: "f", QCKeyCode.g: "g", QCKeyCode.s: "s"]
         // (not the bracket keys: Ukrainian has ї and ґ on them, which stay their letters; ⌘[ and ⌘] are the US keys')
         // only a letter of another script falls back to the key's place: a digit, a symbol or a dead key stays as it is
         if c.unicodeScalars.count == 1, let u = c.unicodeScalars.first, u.properties.isAlphabetic, let l = place[Int(e.keyCode)] { return l }
@@ -180,6 +182,13 @@ public final class QuickChatPanel: NSPanel {
         // find in chat: ⌘F opens it (the field, an answer and a page all send it here first), ⌘G and ⇧⌘G step through the matches
         case "f" where isKeyWindow && !shift: if onFind() { return true }
         case "g" where isKeyWindow: if onFindStep(shift ? -1 : 1) { return true }
+        // ⇧⌘S while a limit is full: the first free way on the stop offers (Ask on …, Switch to …), as a click on it. Taken either way, so
+        // with none offered it does nothing at all, without a beep; one press, never a held key's repeats
+        case "s" where isKeyWindow && shift:
+            guard !e.isARepeat else { return true }
+            if let tv = firstResponder as? NSTextView, tv.hasMarkedText() { tv.unmarkText() }
+            onSpareSeat()
+            return true
         case "n" where !shift: onNewChat(); return true
         case "w" where !shift: onClose(); return true
         default: break

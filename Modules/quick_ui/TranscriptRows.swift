@@ -129,7 +129,9 @@ enum QCRowContent {
 
 // (what a notice's keys do is the same as long as they say the same: their closures ask the app as it is then)
 extension QCNoticeKey {
-    func same(_ o: QCNoticeKey) -> Bool { title == o.title && address == o.address && after == o.after && ghost == o.ghost && waits == o.waits }
+    func same(_ o: QCNoticeKey) -> Bool {
+        title == o.title && address == o.address && after == o.after && ghost == o.ghost && waits == o.waits && shortcut == o.shortcut
+    }
     static func same(_ a: [QCNoticeKey], _ b: [QCNoticeKey]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { $0.same($1) } }
 }
 extension QCProblemValue {

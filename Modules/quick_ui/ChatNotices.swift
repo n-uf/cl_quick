@@ -37,19 +37,24 @@ struct QCProblemView: View {
     }
 }
 
-/// A notice's keys, side by side.
+/// A notice's keys, side by side; where one of them says its shortcut and a narrow window has no room for all of their words, one under the
+/// other.
 struct QCNoticeKeys: View {
     let keys: [QCNoticeKey]
     let privacy: AddressPrivacy
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(keys.indices, id: \.self) { Self.button(keys[$0], privacy) }
-        }
+        if keys.contains(where: { $0.shortcut != nil }) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { row }
+                VStack(alignment: .leading, spacing: 6) { row }
+            }
+        } else { HStack(spacing: 8) { row } }
     }
+    private var row: some View { ForEach(keys.indices, id: \.self) { Self.button(keys[$0], privacy) } }
 
     static func button(_ key: QCNoticeKey, _ privacy: AddressPrivacy) -> some View {
-        QCButton(title: key.title, address: key.address, after: key.after, ghost: key.ghost, privacy: privacy, action: key.press)
+        QCButton(title: key.title, address: key.address, after: key.after, ghost: key.ghost, shortcut: key.shortcut, privacy: privacy, action: key.press)
             .disabled(key.waits).opacity(key.waits ? 0.55 : 1)
     }
 }
@@ -153,6 +158,8 @@ struct QCButton: View {
     var address: String? = nil
     var after = ""
     var ghost = false
+    /// The key that does the same, quieter, after the words.
+    var shortcut: String? = nil
     @ObservedObject var privacy: AddressPrivacy
     let action: () -> Void
     var body: some View {
@@ -164,6 +171,7 @@ struct QCButton: View {
                     BlurredAddress(address: address, privacy: privacy).qcPointingHand(privacy.blur)
                     Text(after)
                 }
+                if let shortcut { Text(shortcut).font(.system(size: 11, weight: .medium)).opacity(0.66).fixedSize().padding(.leading, 7) }
             }
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundColor(ghost ? QCColor.text : QCColor.bubble)
@@ -173,5 +181,6 @@ struct QCButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(address.map { title + AddressText.words($0, blur: privacy.blur) + after } ?? title)
+        .accessibilityHint(shortcut ?? "")
     }
 }

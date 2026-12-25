@@ -1452,6 +1452,32 @@ final class QuickChatModel: ObservableObject {
         takeField(front: false)          // what is typed goes after them; the hold is lifted, the queue goes on
     }
 
+    /// A free way on from a full limit, as the stop offers it: another profile, or the profile's own standby account.
+    enum SpareSeat: Equatable { case ask(QuickChatOffer), change(QuickChatSwitchOffer) }
+
+    /// The one the stop recommends (its first key), which ⇧⌘S takes too. nil: the stop isn't on show, it offers none, or a switch of
+    /// account is under way or has just gone wrong (its own note stands there, with its own keys).
+    var spareSeat: SpareSeat? {
+        guard limitStopShown, switchNotice == nil else { return nil }
+        return offer.map(SpareSeat.ask) ?? switchOffer.map(SpareSeat.change)
+    }
+
+    /// The full limit's stop is on show: under the question it refused, or by itself (ChatWiring's value).
+    private var limitStopShown: Bool {
+        if let t = turns.last, t.problem == .limitFull { return shownProblem(t) == .limitFull }
+        return blocked && (isWindow || barProblem == nil || barProblem == .limitFull)
+    }
+
+    /// ⇧⌘S: does what a click on that key does (Switch to … asks first, as ever). False: none is offered, and nothing happens.
+    @discardableResult func takeSpareSeat() -> Bool {
+        switch spareSeat {
+        case .ask: askOnOffer()
+        case .change(let s): switchTo(s)
+        case nil: return false
+        }
+        return true
+    }
+
     /// pendingQuestion() is the question a full limit stopped, not what is typed: it was asked before anything queued
     /// since, so it goes first again.
     private var pendingIsRefusedTurn: Bool {
@@ -2873,6 +2899,7 @@ final class QuickChat {
         p.onNewChat = { [weak self] in self?.model.newChat() }
         p.onCopyAnswer = { [weak self] in _ = self?.model.copyAnswerInView() }
         p.onCopyChat = { [weak self] in _ = self?.model.copyChat() }
+        p.onSpareSeat = { [weak self] in _ = self?.model.takeSpareSeat() }
         p.onNavigate = { [weak self] nav in
             guard let m = self?.model, m.isWindow else { return false }
             return m.scroll.perform(nav, turns: m.turns.count)

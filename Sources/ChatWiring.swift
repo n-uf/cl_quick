@@ -343,16 +343,18 @@ extension QuickChatModel {
             used.map { "\(who) has room (\(Int($0.rounded()))% at its last answer)." } ?? "\(who) has no numbers yet."
         }
         var words: [QCWords] = [], keys: [QCNoticeKey] = []
+        // (the key ⇧⌘S presses says so)
+        func shortcut(_ s: SpareSeat) -> String? { spareSeat == s ? QCKeysView.spareSeat : nil }
         if let o = offer {
             words.append(QCWords(room(o.name, o.used)))
-            keys.append(QCNoticeKey("Ask on \(o.name)") { [weak self] in self?.askOnOffer() })
+            keys.append(QCNoticeKey("Ask on \(o.name)", shortcut: shortcut(.ask(o))) { [weak self] in self?.askOnOffer() })
         }
         // a standby account shows no usage: it is offered, never described by numbers from its last time in use
         if let s = switchOffer {
             words.append(.address(s.email) + .text(" is on standby."))
             // the address blurred at rest, sharp after a click on it (a click beside it switches)
             if switchNotice == nil {
-                keys.append(QCNoticeKey("Switch to ", address: s.email, after: "…", ghost: offer != nil) { [weak self] in self?.switchTo(s) })
+                keys.append(QCNoticeKey("Switch to ", address: s.email, after: "…", ghost: offer != nil, shortcut: shortcut(.change(s))) { [weak self] in self?.switchTo(s) })
             }
         }
         // the profile has an API key: this one chat can go on with it (one more small link, only because a key is set)

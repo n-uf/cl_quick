@@ -2504,15 +2504,16 @@ if part("keys") {
     check("AZERTY: the key at A's place gives q, no select-all", sel() == 0, "\(sel())")
     _ = cmdKey("a", 12); spin(0.2)
     check("AZERTY: the key that gives a selects all", sel() == ("pasted layout" as NSString).length, "\(sel())")
-    // the letter a shortcut names: Russian and Ukrainian keys (N "т", W "ц" in both; Ukrainian has "і", "ї", "є", "ґ" on keys that
-    // are no edit key), a digit or a symbol stays as it is
+    // the letter a shortcut names: Russian and Ukrainian keys (N "т", W "ц" in both; Ukrainian has "ї", "є", "ґ" on keys that no
+    // shortcut is on), a digit or a symbol stays as it is
     func letter(_ ch: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) -> String? {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: p.windowNumber, context: nil,
                          characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: code).flatMap(QuickChatPanel.shortcutLetter)
     }
     check("Cyrillic ⌘N and ⌘W (т, ц) name n and w", letter("т", 45) == "n" && letter("ц", 13) == "w", "\(String(describing: letter("т", 45))) \(String(describing: letter("ц", 13)))")
     check("Cyrillic ⌘⇧Z (Я) names z", letter("Я", 6, [.command, .shift]) == "z")
-    check("Ukrainian keys that are no edit key stay as they are", letter("і", 1) == "і" && letter("ї", 30) == "ї" && letter("ґ", 42) == "ґ")
+    check("Ukrainian і names s (⇧⌘S)", letter("і", 1) == "s" && letter("І", 1, [.command, .shift]) == "s")
+    check("Ukrainian keys that are no shortcut of the chat's stay as they are", letter("є", 39) == "є" && letter("ї", 30) == "ї" && letter("ґ", 42) == "ґ")
     check("a digit, a symbol and an ASCII capital keep their letter", letter("1", 18) == "1" && letter(",", 43) == "," && letter("V", 9) == "v")
     // the fn arrows (Page Up, Page Down, End, Home key codes) are the same on every layout and read by key code, through the
     // window's sendEvent (the panel's check of the keys: chatKeyChecks, below). Here: the ⌥⌘ arrows are gone, every ⌘ arrow is
@@ -6105,6 +6106,8 @@ if part("waiting") { quickActionChecks() }
 
 // ── the send queue (Checks/panel/sendqueue.swift) ───────────────────────────────────────────────────────────────────────────
 if part("waiting") { sendQueueChecks() }
+// ⇧⌘S at a full limit: the stop's first free way on (Checks/panel/spareseat.swift)
+if part("waiting") { spareSeatChecks() }
 // the API key in a chat: each "Use it" setting at a full limit, the history going along, notes, cost, a refused key (Checks/panel/keychat.swift; not named apikey.swift: on a case-insensitive disk its object would replace Sources/APIKey.swift's)
 if part("waiting") { MainActor.assumeIsolated { apiKeyChatChecks() } }
 if part("voice") {
