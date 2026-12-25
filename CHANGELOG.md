@@ -4,11 +4,13 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
-- **Links and search is off by default, and turns off for the rest of a chat once local context enters it.** Fresh installs and settings
-  files without `webLinks` now start with Links and search off (an explicit saved `"webLinks": true` stays on). Even when on, attaching a
-  file, attaching/dropping/pasting an image or screenshot, or pasting multi-line text taints the chat monotonically so `WebFetch` and
-  `WebSearch` stay disabled until you start a new chat — including replacing an already-running web-enabled `claude` process before
-  dispatching a tainted or queued turn.
+- **Links and search is off by default, and turns off for the rest of a chat once local context enters it.** Fresh installs, and settings
+  files without `webLinks`, start with it off. **If you have cl_quick already and your settings file says `"webLinks": true`, it stays on
+  until you turn it off** in Settings ▸ General ▸ Chat ▸ Links and search. Even when it is on, a chat loses `WebFetch` and `WebSearch` once a
+  file, a picture or screenshot, or several lines of text (pasted, dropped, or from a `cl-quick://ask` link or the Services entry) enter it,
+  and only a new chat has them again. The chat goes on: a running `claude` that has the tools is replaced by one without them before the
+  message goes, and the earlier messages go along. A draft, a queued message, a question asked again on another profile or account, and one
+  brought back with ↑ keep the mark in the new chat too. One line with a line break at its end (a copied cell or link) is not several lines.
 - **A profile can be disabled.** Settings ▸ the profile ▸ **Enabled**: off, cl_quick leaves it out of the menus, the picker, the ways on from
   a full limit, Waiting on you and the usage reads, and keeps all it has (folder, sign-in, accounts, API key, settings) for when it is on
   again. An answer on its way comes whole first; then the chat goes on with the first enabled profile. cl_audit and Claude Code aren't

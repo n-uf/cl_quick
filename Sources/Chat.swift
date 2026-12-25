@@ -128,9 +128,20 @@ struct WebToolPolicy: Equatable {
         requested && !hasLocalContext
     }
 
-    /// Whether pasted text carries multi-line local context (contains `\n` or `\r`, including CRLF `\r\n`).
+    /// A line break of any kind: LF, VT, FF, CR (U+000A–U+000D), NEL (U+0085), the line and paragraph separators (U+2028, U+2029).
+    private static func isLineBreak(_ s: Unicode.Scalar) -> Bool {
+        (0x0A...0x0D).contains(s.value) || s.value == 0x85 || s.value == 0x2028 || s.value == 0x2029
+    }
+
+    /// Whether pasted text carries multi-line local context: a line break anywhere but one at its very end (a copied
+    /// spreadsheet cell or link often brings one along, and is still a single line; CRLF there is one break).
     static func isMultilinePaste(_ text: String) -> Bool {
-        text.utf8.contains { $0 == 0x0A || $0 == 0x0D }
+        var s = text.unicodeScalars[...]
+        if let last = s.last, isLineBreak(last) {
+            s.removeLast()
+            if last == "\n", s.last == "\r" { s.removeLast() }
+        }
+        return s.contains(where: isLineBreak)
     }
 
     /// Whether web tools are enabled for this chat given the requested `web` setting.
@@ -148,7 +159,7 @@ struct WebToolPolicy: Equatable {
         if imagesCount > 0 || filesCount > 0 { hasLocalContext = true }
     }
 
-    /// Marks the chat as tainted if pasted text is multi-line (`\n` or `\r`).
+    /// Marks the chat as tainted if pasted text is multi-line (`isMultilinePaste`).
     mutating func noteTextPaste(_ text: String) {
         if Self.isMultilinePaste(text) { hasLocalContext = true }
     }
@@ -267,8 +278,10 @@ struct QuickChatTurn: Identifiable, Equatable {
     var onKey = false
     /// The quiet line about the API key that belongs to this turn, if any.
     var keyNote: QuickChatKeyNote? = nil
-    /// Whether this turn introduced local context (files, images, or pasted multi-line text), preserved across ended-chat retries.
-    var hadLocalContext = false
+    /// Its text holds a multi-line paste: it goes wherever the question goes (a retry, the queue, back into the field).
+    var hadMultilinePaste = false
+    /// Whether this turn brought local context in (files, images, or pasted multi-line text).
+    var hadLocalContext: Bool { hadMultilinePaste || !images.isEmpty || !files.isEmpty }
 
     var busy: Bool { phase == .waiting || phase == .streaming }
 
@@ -292,22 +305,30 @@ struct QCQueuedMessage: Identifiable, Equatable {
     var isReady: Bool { reading.isEmpty }
     /// Pictures or files alone have no text.
     var hasText: Bool { !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Its text holds a multi-line paste, whatever is attached to it: the paste is still there once the attachments are removed.
+    var hadMultilinePaste = false
     /// Whether this queued message carries local context (files, images, or pasted multi-line text).
-    var hadLocalContext = false
-    var hasLocalContext: Bool { hadLocalContext || !images.isEmpty || !files.isEmpty }
+    var hasLocalContext: Bool { hadMultilinePaste || !images.isEmpty || !files.isEmpty }
 }
 
 /// ↑ in the empty field: the messages of this chat that can be brought back (the ones with text, a repeat of the one
 /// before left out), and which one is in the field now. Nothing of it is kept anywhere.
 struct QCRecall: Equatable {
     let messages: [String]
+    /// Which of them brought local context into the chat (`hadLocalContext`), one for each message.
+    let hadLocalContext: [Bool]
     var index: Int
     var shown: String { messages[index] }
+    var shownHadLocalContext: Bool { hadLocalContext[index] }
     /// The recall of a chat's questions, at the newest; nil when none has text (attachments alone are not recalled).
-    static func start(_ questions: [String]) -> QCRecall? {
-        var m: [String] = []
-        for q in questions where !q.isEmpty && q != m.last { m.append(q) }
-        return m.isEmpty ? nil : QCRecall(messages: m, index: m.count - 1)
+    /// `localContext`: for each question, whether it brought local context in (a repeat left out keeps its mark).
+    static func start(_ questions: [String], localContext: [Bool] = []) -> QCRecall? {
+        var m: [String] = [], local: [Bool] = []
+        for (i, q) in questions.enumerated() where !q.isEmpty {
+            let l = localContext.indices.contains(i) && localContext[i]
+            if q == m.last { local[local.count - 1] = local[local.count - 1] || l } else { m.append(q); local.append(l) }
+        }
+        return m.isEmpty ? nil : QCRecall(messages: m, hadLocalContext: local, index: m.count - 1)
     }
 }
 
@@ -430,7 +451,8 @@ final class QuickChatModel: ObservableObject {
     @Published var thinking: QuickChatThinking = .off
     /// Web links and search for the next message: the running `claude` is started with `effectiveWeb` (with or without
     /// web tools) and can't change it, so `effectiveWeb` is part of what the process is keyed on: a message sent with
-    /// another effective value stops the running process and starts a new `claude`.
+    /// another effective value stops the running process and starts a new `claude`. A changed setting starts a new chat with it;
+    /// when only local context turned the tools off, the chat goes on there (start()).
     var web = false
     /// Monotonic session taint: once local context (files, images/screenshots, or pasted multi-line text) enters a chat,
     /// `effectiveWeb` stays `false` for the rest of that chat until a new chat starts.
@@ -440,8 +462,14 @@ final class QuickChatModel: ObservableObject {
     /// Single-function effective web-tool allowance (`web && !sessionHasLocalContext`), used for all `claude` launches,
     /// warm-ups, and process-reuse keys.
     var effectiveWeb: Bool { webPolicy.effectiveWeb(requested: web) }
-    /// Whether the current unsent draft in `field` received a multi-line paste (kept only across `keepField` moves).
+    /// Whether the unsent draft in `field` holds a multi-line paste. It is the text's, not the chat's: it stays with the draft when
+    /// the chat moves or ends, goes with the message when it is sent, and comes back when that message's text does. Set it
+    /// before `field`: the first text after a chat ended starts a new chat (leaveEnded), which looks at it.
     private var draftHasMultilinePaste = false
+    /// What a new chat starts with already: a draft or a queued message with local context.
+    private var keptLocalContext: Bool {
+        draftHasMultilinePaste || !images.isEmpty || !files.isEmpty || !fieldReading.isEmpty || queued.contains(where: \.hasLocalContext)
+    }
     /// The setting changed while an answer was running: it applies when that answer has ended.
     private var wantedWeb: Bool?
     /// The setting changed, in either direction: the next message takes it whenever no answer is running (an idle chat, an
@@ -452,10 +480,14 @@ final class QuickChatModel: ObservableObject {
         guard let w = wantedWeb, !busy else { return }
         web = w; wantedWeb = nil
     }
-    /// A new chat starts from the setting as it is now, with a clean (untainted) session policy.
-    private func takeWebDefault() { web = defaults().webLinks; wantedWeb = nil; webPolicy.reset() }
-    /// Called by the composer when text is pasted (or dropped) into the field. Multi-line text (`\n` or `\r`) taints
-    /// the chat monotonically until a new chat starts.
+    /// A new chat starts from the setting as it is now, untainted but for what is kept from before (`keptLocalContext`).
+    private func takeWebDefault() {
+        web = defaults().webLinks; wantedWeb = nil
+        webPolicy.reset()
+        if keptLocalContext { webPolicy.markLocalContext() }
+    }
+    /// Called when text comes into the field from outside: pasted or dropped, a Services selection, a link's draft. Multi-line
+    /// text taints the chat monotonically until a new chat starts.
     func noteTextPaste(_ text: String) {
         guard WebToolPolicy.isMultilinePaste(text) else { return }
         draftHasMultilinePaste = true
@@ -721,11 +753,11 @@ final class QuickChatModel: ObservableObject {
             let note = QuickChatKeyNote(text: APIKeyWords.fullNote(level?.current().heldBack?.window), above: false)
             if let i = turns.indices.last, turns[i].phase == .failed, turns[i].problem == .limitFull {
                 let q = turns[i].question, imgs = turns[i].images, fls = turns[i].files
-                let hadLocal = turns[i].hadLocalContext || !imgs.isEmpty || !fls.isEmpty
-                turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title, hadLocalContext: hadLocal)]
+                turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title,
+                                       hadMultilinePaste: turns[i].hadMultilinePaste)]
                 ended = nil; accountNote = nil
                 takeWebDefault(); takeInstructionsDefault(); takeKeyDefault()
-                if hadLocal { webPolicy.markLocalContext() }
+                if turns[0].hadLocalContext { webPolicy.markLocalContext() }
                 keyNoteNext = note; onKey = true
                 scrollTick += 1; followTick += 1
                 ask(q, images: imgs, files: fls)
@@ -1016,17 +1048,26 @@ final class QuickChatModel: ObservableObject {
     func recallMessage(older: Bool) -> Bool {
         if let r = recall, r.shown == field {
             let i = older ? max(0, r.index - 1) : r.index + 1
-            if i >= r.messages.count { recall = nil; field = ""; return true }      // past the newest: empty again
-            recall = QCRecall(messages: r.messages, index: i)
-            field = r.messages[i]
+            if i >= r.messages.count { recall = nil; draftHasMultilinePaste = false; field = ""; return true }      // past the newest: empty again
+            showRecalled(QCRecall(messages: r.messages, hadLocalContext: r.hadLocalContext, index: i))
             return true
         }
         recall = nil
         // (the pictures are not recalled, so neither are their chips)
-        guard older, field.isEmpty, let r = QCRecall.start((turns.map(\.question) + queued.map(\.question)).map(QCAnchorText.stripped)) else { return false }
-        recall = r
-        field = r.shown
+        guard older, field.isEmpty,
+              let r = QCRecall.start((turns.map(\.question) + queued.map(\.question)).map(QCAnchorText.stripped),
+                                     localContext: turns.map(\.hadLocalContext) + queued.map(\.hasLocalContext)) else { return false }
+        showRecalled(r)
         return true
+    }
+
+    /// A recalled message goes into the field, with its mark: one that brought local context in taints the chat it is sent in,
+    /// also when that is a new one (the message's own chat ended, or the draft moves to another profile).
+    private func showRecalled(_ r: QCRecall) {
+        recall = r
+        draftHasMultilinePaste = r.shownHadLocalContext          // (before the field: its first text leaves an ended chat)
+        field = r.shown
+        if r.shownHadLocalContext { webPolicy.markLocalContext() }
     }
 
     /// Return, the Send button, an automatic resend: the field is taken at once (text, pictures and files, also pictures
@@ -1054,9 +1095,9 @@ final class QuickChatModel: ObservableObject {
         QCImageViewer.shared.detach(ids: images.map(\.id))          // what is open on a picture that leaves the field (sent or queued) is a view only
         // the message keeps its chips as the indices of its own pictures, and gives their characters back to the pool: sent
         // messages hold none of the 32
-        let draftTainted = draftHasMultilinePaste || !images.isEmpty || !files.isEmpty
-        if draftTainted { webPolicy.markLocalContext() }
-        let message = QCQueuedMessage(question: QCAnchorText.localized(q, images: images), images: images, files: files, reading: fieldReading, hadLocalContext: draftTainted)
+        let message = QCQueuedMessage(question: QCAnchorText.localized(q, images: images), images: images, files: files, reading: fieldReading,
+                                      hadMultilinePaste: draftHasMultilinePaste)
+        if message.hasLocalContext { webPolicy.markLocalContext() }
         recall = nil
         anchors.undoableText = nil
         field = ""
@@ -1103,10 +1144,9 @@ final class QuickChatModel: ObservableObject {
         barProblem = nil
         // the chat on screen ended: this message starts a new one, with nothing from the old one
         if ended != nil { turns = []; ended = nil; accountNote = nil; takeWebDefault(); takeInstructionsDefault(); takeKeyDefault() }
-        let turnLocal = next.hasLocalContext
-        if turnLocal { webPolicy.markLocalContext() }
+        if next.hasLocalContext { webPolicy.markLocalContext() }
         turns.append(QuickChatTurn(question: next.question, images: next.images, files: next.files,
-                                   thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title, hadLocalContext: turnLocal))
+                                   thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title, hadMultilinePaste: next.hadMultilinePaste))
         queued.removeFirst()
         scrollTick += 1
         ask(next.question, images: next.images, files: next.files)
@@ -1129,9 +1169,9 @@ final class QuickChatModel: ObservableObject {
         guard let i = queued.firstIndex(where: { $0.id == id }) else { return }
         let m = queued.remove(at: i)
         if ended == nil, field.isEmpty, images.isEmpty, files.isEmpty, preparing == 0 {
+            draftHasMultilinePaste = m.hadMultilinePaste
             field = QCAnchorText.restored(m.question, images: m.images); images = m.images; files = m.files
             fieldReading = m.reading; preparing = m.reading.values.reduce(0, +)
-            draftHasMultilinePaste = m.hadLocalContext && m.images.isEmpty && m.files.isEmpty
             focus(.input)
         }
         scrollTick += 1
@@ -1252,10 +1292,7 @@ final class QuickChatModel: ObservableObject {
                 }
                 if let o = owner {
                     self.queued[o].images = landedImages; self.queued[o].files = landedFiles
-                    if !landedImages.isEmpty || !landedFiles.isEmpty {
-                        self.queued[o].hadLocalContext = true
-                        self.webPolicy.markLocalContext()
-                    }
+                    if self.queued[o].hasLocalContext { self.webPolicy.markLocalContext() }
                     // a queued message whose pictures are all in goes in its turn (one left with nothing, every read failed,
                     // has nothing to ask: its note below says why)
                     if self.queued[o].isReady, !self.queued[o].hasText, landedImages.isEmpty, landedFiles.isEmpty { self.queued.remove(at: o) }
@@ -1401,11 +1438,11 @@ final class QuickChatModel: ObservableObject {
         queueHeld = false          // Retry lets a held queue go on behind it
         if ended != nil {
             let q = turns[i].question, imgs = turns[i].images, fls = turns[i].files
-            let hadLocal = turns[i].hadLocalContext || !imgs.isEmpty || !fls.isEmpty
-            turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title, hadLocalContext: hadLocal)]
+            turns = [QuickChatTurn(question: q, images: imgs, files: fls, thinkingTitle: effectiveThinking.effort == nil ? nil : effectiveThinking.title,
+                                   hadMultilinePaste: turns[i].hadMultilinePaste)]
             ended = nil; accountNote = nil
             takeWebDefault(); takeInstructionsDefault(); takeKeyDefault()
-            if hadLocal { webPolicy.markLocalContext() }
+            if turns[0].hadLocalContext { webPolicy.markLocalContext() }
             scrollTick += 1; followTick += 1
             ask(q, images: imgs, files: fls)
             return
@@ -1436,13 +1473,13 @@ final class QuickChatModel: ObservableObject {
         let waitingImages: [QCImage] = waitingQuestion == nil ? [] : turns.last?.images ?? []
         let waitingFiles: [QCFile] = waitingQuestion == nil ? [] : turns.last?.files ?? []
         ended = nil
-        if let q = waitingQuestion { field = QCAnchorText.restored(q, images: waitingImages); images = waitingImages; files = waitingFiles }
+        if let q = waitingQuestion {
+            if turns.last?.hadMultilinePaste == true { draftHasMultilinePaste = true }          // (its paste goes with it)
+            field = QCAnchorText.restored(q, images: waitingImages); images = waitingImages; files = waitingFiles
+        }
         turns = []
         QCSentText.forgetChips()          // the old chat's chip pictures (they hold thumbnails) go with its turns
         takeWebDefault(); takeInstructionsDefault(); takeKeyDefault()
-        if draftHasMultilinePaste || !images.isEmpty || !files.isEmpty || !fieldReading.isEmpty || queued.contains(where: \.hasLocalContext) {
-            webPolicy.markLocalContext()
-        }
         accountNote = nil
         barProblem = nil; screenAccessNote = false
         scrollTick += 1; followTick += 1
@@ -1472,7 +1509,7 @@ final class QuickChatModel: ObservableObject {
         // a message dispatched but never written to `claude` (its folder still being read, say) goes back to the front of
         // the queue instead of being lost with the turns
         if keepField, let t = turns.last, t.busy, t.answer.isEmpty, !messageSent {
-            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files, hadLocalContext: t.hadLocalContext), at: 0)
+            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files, hadMultilinePaste: t.hadMultilinePaste), at: 0)
         }
         generation += 1
         closeProcess()
@@ -1490,6 +1527,7 @@ final class QuickChatModel: ObservableObject {
         // the pictures still being read for them)
         if !keepField {
             anchors.undoableText = nil
+            draftHasMultilinePaste = false
             field = ""; images = []; files = []; imageNote = nil; attachGeneration += 1; preparing = 0; fieldReading = [:]; queued = []; queueHeld = false
             anchors.forget()
             QCImageViewer.shared.close(keepStrokes: false)          // the pictures it shows are gone with the chat
@@ -1503,16 +1541,8 @@ final class QuickChatModel: ObservableObject {
         accountNote = nil
         if dropsSwitch { dropSwitch() }
         let d = defaults()
-        choice = d.model; thinking = d.thinking; web = d.webLinks; wantedWeb = nil; instructions = d.instructions
-        webPolicy.reset()
-        if keepField {
-            if draftHasMultilinePaste || !images.isEmpty || !files.isEmpty || !fieldReading.isEmpty || queued.contains(where: \.hasLocalContext) {
-                webPolicy.markLocalContext()
-            }
-        } else {
-            draftHasMultilinePaste = false
-        }
-        takeKeyDefault()
+        choice = d.model; thinking = d.thinking; instructions = d.instructions
+        takeWebDefault(); takeKeyDefault()          // (a draft or a queue that is kept keeps its taint)
         focus(.input)
     }
 
@@ -1553,7 +1583,7 @@ final class QuickChatModel: ObservableObject {
         // the question the limit refused is the first of the queue again (before anything queued since), and nothing goes
         // until the chat is on the other profile: the move would otherwise let the next queued message go first
         if pendingIsRefusedTurn, let t = turns.last {
-            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files, hadLocalContext: t.hadLocalContext), at: 0)
+            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files, hadMultilinePaste: t.hadMultilinePaste), at: 0)
         }
         queueHeld = true
         pickProfile(o.profileID)
@@ -1611,23 +1641,42 @@ final class QuickChatModel: ObservableObject {
         field.isEmpty && images.isEmpty && files.isEmpty && preparing == 0 && turns.last?.problem == .limitFull ? turns.last?.files ?? [] : files
     }
 
+    /// pendingQuestion() holds a multi-line paste: the draft's, or the one of the question a full limit stopped.
+    private var pendingHasMultilinePaste: Bool {
+        draftHasMultilinePaste || (pendingIsRefusedTurn && turns.last?.hadMultilinePaste == true)
+    }
+
+    /// The question (and all that goes with it) a chat that moved takes along.
+    private struct Pending {
+        var question = "", images: [QCImage] = [], files: [QCFile] = [], hadMultilinePaste = false
+    }
+
     /// What goes into the field when the chat moves (pendingQuestion & co). With messages queued, the question a full limit
     /// refused joins the queue's front instead (it was asked before them), and the field keeps what is typed.
-    private func pendingForMove() -> (String, [QCImage], [QCFile]) {
+    private func pendingForMove() -> Pending {
         if pendingIsRefusedTurn, !queued.isEmpty, let t = turns.last {
-            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files, hadLocalContext: t.hadLocalContext), at: 0)
-            return ("", [], [])
+            queued.insert(QCQueuedMessage(question: t.question, images: t.images, files: t.files, hadMultilinePaste: t.hadMultilinePaste), at: 0)
+            return Pending(hadMultilinePaste: draftHasMultilinePaste)
         }
-        return (pendingQuestion(), pendingImages(), pendingFiles())
+        return pendingInField()
+    }
+    private func pendingInField() -> Pending {
+        Pending(question: pendingQuestion(), images: pendingImages(), files: pendingFiles(), hadMultilinePaste: pendingHasMultilinePaste)
+    }
+    /// It is the draft of the new chat, which its paste (as its pictures and files do) keeps from the web tools.
+    private func putInField(_ p: Pending) {
+        draftHasMultilinePaste = p.hadMultilinePaste
+        if p.hadMultilinePaste { webPolicy.markLocalContext() }
+        field = p.question; images = p.images; files = p.files
     }
 
     /// The profile is on another account now: a new chat on the same profile (a chat may not go on across accounts),
     /// what was typed (or the question the full limit stopped) is sent, and one line says where it is.
     /// The caller has set the new target.
     func continueSwitched(note: QCWords) {
-        let q = pendingQuestion(), imgs = pendingImages(), fls = pendingFiles(), refused = pendingIsRefusedTurn
+        let pending = pendingInField(), refused = pendingIsRefusedTurn
         newChat(keepField: true)
-        field = q; images = imgs; files = fls
+        putInField(pending)
         accountNote = note
         takeField(front: refused)
     }
@@ -1636,9 +1685,9 @@ final class QuickChatModel: ObservableObject {
     /// starts on the same profile; what was typed (or the question a full limit stopped) stays in the field, and one
     /// line says where it is. Not while an answer is on its way: the next message meets the same rule in ask().
     func accountChanged(to t: QuickChatTarget) {
-        let (q, imgs, fls) = pendingForMove()
+        let pending = pendingForMove()
         newChat(keepField: true, dropsSwitch: false)
-        field = q; images = imgs; files = fls
+        putInField(pending)
         forgetAccount()
         target = t
         accountNote = .isOn(t.name, address: t.email)
@@ -1648,9 +1697,9 @@ final class QuickChatModel: ObservableObject {
     /// `claude` was started on the old one, and the conversation lives only in it, so the chat ends and a new one starts
     /// on the same profile. What was typed stays.
     func folderChanged(to t: QuickChatTarget) {
-        let (q, imgs, fls) = pendingForMove()
+        let pending = pendingForMove()
         newChat(keepField: true, dropsSwitch: false)
-        field = q; images = imgs; files = fls
+        putInField(pending)
         forgetAccount()
         target = t
         accountNote = QCWords("\(t.name) uses another folder now. New chat.")
@@ -1761,7 +1810,11 @@ final class QuickChatModel: ObservableObject {
                                    instructions: instructions)
         var key = keyFor(path, target, onKey: useKey)
         // (target is the folder as read just now, freshTarget: the process must still be its account)
-        let goesOn = process?.isRunning == true && key == processKey && (trail == nil || processOnTarget)
+        let onAccount = process?.isRunning == true && (trail == nil || processOnTarget)
+        let goesOn = onAccount && key == processKey
+        // the running `claude` would do but for its web tools, and those are off only because local context entered the chat
+        // (the setting is still on): the same chat, on a `claude` without them
+        let losesWeb = onAccount && !goesOn && web && webPolicy.hasLocalContext && processKey == keyFor(path, target, onKey: useKey, web: true)
         if useKey, !goesOn {
             // a new run on the key: the one place the key is read, into that run's environment (QuickChatCommand.apiKey) and
             // nowhere else, and off the main thread. A message that goes on in the running run never reads it.
@@ -1778,7 +1831,7 @@ final class QuickChatModel: ObservableObject {
             if secret == nil { fail(.keyFailed(text: APIKeyWords.keyUnreadable + " " + APIKeyWords.checkInSettings)); return }
             cmd.apiKey = secret
         }
-        // what goes along with this message when the chat moves onto the key with turns behind it
+        // what goes along with this message when the chat moves onto the key, or off the web tools, with turns behind it
         var history: [QuickChatTurn] = []
         if goesOn {
             if cmd.model != appliedModel {
@@ -1786,13 +1839,13 @@ final class QuickChatModel: ObservableObject {
                 appliedModel = cmd.model
             }
             if cmd.effort != appliedEffort { process?.setThinking(cmd.effort); appliedEffort = cmd.effort }
-        } else if useKey, turns.count > 1 || wasOnKey {
-            // the chat goes on with the key: the same chat, with its own instructions and web setting (also a chat with only
-            // this message so far, whose first answer the full limit refused). The conversation lives only in a running
-            // `claude` and a key run is a new one, so the earlier turns go to it with this message
+        } else if losesWeb || (useKey && (turns.count > 1 || wasOnKey)) {
+            // the chat goes on with the key, or without the web tools: the same chat, with its own instructions and web setting
+            // (also a chat with only this message so far, whose first answer the full limit refused). The conversation lives only
+            // in a running `claude` and this run is a new one, so the earlier turns go to it with this message
             closeProcess()
             history = turns.dropLast().filter { ($0.phase == .done || $0.phase == .stopped) && !$0.answer.isEmpty }
-            if let why = launch(cmd, key: key, target: target, keyed: true) { fail(.stopped(detail: why)); return }
+            if let why = launch(cmd, key: key, target: target, keyed: useKey) { fail(.stopped(detail: why)); return }
         } else {
             // another account, folder or `claude`, or none running: a new chat begins, so nothing said before is on
             // screen as if the new `claude` knew it. It starts from the custom instructions as Settings has them now
@@ -1843,13 +1896,13 @@ final class QuickChatModel: ObservableObject {
     /// aren't part of the key, they're changed in the running one. The account's id (AccountBook.processAccount), not just
     /// its address: two accounts may share one, and must not share a running claude; two seats of one account are told
     /// apart by processOn (an entry whose seat becomes known keeps its chat). Web links and search is part of it too: the
-    /// tools are
-    /// fixed when `claude` starts, so a message in a chat whose setting differs from its process starts a new chat. So are
+    /// tools are fixed when `claude` starts, so a message in a chat whose setting differs from its process starts a new chat
+    /// (one whose tools only local context turned off goes on in another `claude`: start()). So are
     /// the custom instructions, which sit in its system prompt (QuickChatCommand.processKey); they differ from the process's
-    /// only for a bar with nothing on screen, since an open chat keeps its own.
-    private func keyFor(_ path: String, _ target: QuickChatTarget, onKey: Bool = false) -> String {
+    /// only for a bar with nothing on screen, since an open chat keeps its own. `web`: nil is the chat's own (`effectiveWeb`).
+    private func keyFor(_ path: String, _ target: QuickChatTarget, onKey: Bool = false, web: Bool? = nil) -> String {
         QuickChatCommand.processKey(claude: path, configDir: target.configDir, workFolder: target.workFolder,
-                                    account: AccountBook.processAccount(target.account) ?? target.email ?? "", web: effectiveWeb, instructions: instructions,
+                                    account: AccountBook.processAccount(target.account) ?? target.email ?? "", web: web ?? effectiveWeb, instructions: instructions,
                                     onKey: onKey, keyEpoch: keys.epoch(target.profileID))
     }
 
@@ -2227,6 +2280,7 @@ final class QuickChatModel: ObservableObject {
         // nothing asked yet and Claude Code isn't there: the bar says so and keeps the question
         // (with messages queued behind it, the failure stays on screen instead: the queue holds, nothing is lost)
         if p == .notInstalled || p == .noProfile, turns.count == 1, turns[i].answer.isEmpty, queued.isEmpty {
+            if turns[i].hadMultilinePaste { draftHasMultilinePaste = true }          // (its paste goes with it)
             field = QCAnchorText.restored(turns[i].question, images: turns[i].images)
             images = turns[i].images
             files = turns[i].files

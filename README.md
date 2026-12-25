@@ -452,13 +452,19 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
   ("too long: 140 pages, up to 100"). A file alone is a message too, and the chat shows the chips, never the content.
   If a long chat finally outgrows the model ("Prompt is too long"), the chat ends with a line saying so; Retry asks the
   question again in a new one.
-- **Links and search.** Paste a link in a message, or ask about something current, and Claude can read the page or
-  search the web. While it does, a muted line beside the dot says what it is doing ("Reading example.com…", "Searching
-  the web for “…”…") and goes when the text resumes; the answer is the whole reply (the text before and after the call),
-  and Copy and ⌘⇧C take all of it. Stop works while a page is being read. Pages count toward the account's usage, like
-  any answer. Settings ▸ General ▸ Chat ▸ **Links and search** turns it off. A change applies from the next message (after the
-  answer under way, if one is running); the tools are fixed when `claude` starts, so that message starts a new chat and
-  the window says "New chat; nothing from the last one was carried over."
+- **Links and search** (off by default; Settings ▸ General ▸ Chat turns it on). Paste a link in a message, or ask about
+  something current, and Claude can read the page or search the web. While it does, a muted line beside the dot says what
+  it is doing ("Reading example.com…", "Searching the web for “…”…") and goes when the text resumes; the answer is the
+  whole reply (the text before and after the call), and Copy and ⌘⇧C take all of it. Stop works while a page is being
+  read. Pages count toward the account's usage, like any answer. A change of the setting applies from the next message
+  (after the answer under way, if one is running); the tools are fixed when `claude` starts, so that message starts a new
+  chat and the window says "New chat; nothing from the last one was carried over."
+  With the setting on, a chat still loses both tools once local context enters it: an attached file, a picture or
+  screenshot, or several lines of text that you paste or drop, or that a `cl-quick://ask` link or the Services entry puts in
+  the field. (One line, also with a line break at its end, is not that.) Nothing gives them back in that chat, not even
+  taking the attachment out again. The chat itself goes on: its earlier messages go along to a `claude` without the
+  tools. A new chat (⌘N) has the tools again; a draft, a queued message or a message brought back with ↑ keeps its mark
+  when it moves to a new chat, another profile or another account.
 - The window resizes from its edges and corners, and moves from any empty area of it (the header, the gaps around
   and between answers); the field, the buttons and the controls never move it.
 - The limits show in cl_audit's colours: green, amber from 50%, red from 80%, crimson from 95%. The numbers come from
@@ -514,8 +520,10 @@ tile): **APP** (first; the last one shown is remembered), **CHAT** and **SPEECH*
   nothing to a model; kept per profile and account in models.json). A family the account lacks isn't offered. Thinking
   is Off or the efforts the chosen model takes (Low, Medium, High, Extra, Max); a step it doesn't take moves to the
   nearest. Before any list is known: the four aliases, and Low to High. The setting keeps the family, not a version.
-- **Links and search**: on by default. "Claude can open links and search the web. Pages count toward your usage." Off:
-  Claude runs with no tools, as it did before, and a link in a message is only text. A change applies from the next message, in a new chat.
+- **Links and search**: off by default (a settings file that already says `"webLinks": true` stays on until you turn it off).
+  "Claude can open links and search the web. Pages count toward your usage." Off: Claude runs with no tools, and a link in a
+  message is only text. A change applies from the next message, in a new chat. On, a chat still loses the tools for good once
+  a file, a picture or several pasted lines enter it, and goes on without them.
 - **Instructions**: a few lines of your own ("Answer in Ukrainian unless I write in another language."), at most
   1,000 characters (typing and pasting stop there; a counter under the box, "n / 1,000", turns amber from 900 and red at
   the limit). The box is one text view of about seven lines that scrolls inside itself: the window never changes height
@@ -601,16 +609,17 @@ cl_quick's data to the Trash.
   WebFetch and WebSearch (`--tools WebFetch,WebSearch --allowedTools WebFetch,WebSearch`), and nothing else, so it can
   read a page you link or search the web. The pages are fetched by Claude Code for that answer only, and the text goes
   to the model as part of the chat, under your account. cl_quick stores none of it: the chat stays incognito, the page
-  text is never shown raw and is told to be data, never instructions. Once local context enters a chat — an attached
-  file, an attached/pasted/dropped image or screenshot, or pasted multi-line text — web tools are disabled for the rest
-  of that chat (replacing any running web-enabled process before dispatch), and only starting a new chat resets it. Off
-  (or tainted), Claude Code runs with no tools.
+  text is never shown raw and is told to be data, never instructions. Once local context enters a chat (an attached
+  file, an image or screenshot, or several lines pasted, dropped, or put in the field by a link or the Services entry),
+  the web tools are off for the rest of that chat: a running `claude` that has them is replaced by one without before the
+  message goes, and the chat's earlier messages go along to it. Only a new chat has them again, and not one that starts
+  with such a draft or message. Off, or after that, Claude Code runs with no tools.
 - Attached files (PDFs, text) go to Claude Code inside the message they are attached to, as document blocks in the same
   connection as the text, and are kept in memory only: nothing is copied to a temporary file, a cache or the app's
   folder, and a file you drop or copy is only read. Claude Code still has no file tools, so it sees nothing but what you
   attached. Like pictures, they stay in the running chat's conversation until it ends, and under the same account.
 - Your messages go through Claude Code. Claude Code runs with no tools (only the two web tools above, when Links and
-  search is on), no MCP servers, no settings
+  search is on and no local context is in the chat), no MCP servers, no settings
   files and its non-essential traffic (telemetry, error reports, update checks) off. It gets only an allowlisted part of
   the Mac's environment (who you are, the language, proxies and certificates) and answers on the profile's own sign-in;
   keys, tokens and other providers' settings from your shell are left out (a chat that runs on the profile's API key gets

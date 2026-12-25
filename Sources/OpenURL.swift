@@ -211,6 +211,7 @@ extension QuickChatModel {
         else if QCOpenURL.tallerThanField(text) { dictationNote = QCOpenURL.scrollLine }
         else if let note = dictationNote, note == QCOpenURL.capNote || note == QCOpenURL.waitingLine || note == QCOpenURL.scrollLine { dictationNote = nil }
         guard r.field != field else { return }
+        noteTextPaste(text)          // (several lines from outside are local context, as a paste of them is)
         field = r.field
         linkDraftAt = ProcessInfo.processInfo.systemUptime
         focus(.input)
