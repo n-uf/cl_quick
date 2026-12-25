@@ -1,5 +1,6 @@
 // Sample answers for the chat's pictures (ChatPictures.swift): the tables (table, table-wide, table-scroll, table-inline) and
-// the html pages shown in place (page, page-tall, page-code, page-still), with the off-screen load that photographs a page.
+// the html pages shown in place (page, page-tall, page-code, page-still), with the off-screen load that photographs a page, and code
+// blocks in their colours (code, code-more, code-diff).
 // Part of cl_quick_render only (scripts/build-render.sh), never of the app.
 
 import AppKit
@@ -144,5 +145,42 @@ extension QCInlinePages {
         w.orderOut(nil)
         w.contentView = nil
         w.close()
+    }
+}
+
+/// Code blocks in their colours: code (a few languages), code-diff (a unified diff, and a block in no language that is known), code-more
+/// (the others).
+enum QCCodeRender {
+    static func turn(_ state: String) -> QuickChatTurn {
+        let blocks: [(String, String)]
+        switch state {
+        case "code-diff":
+            blocks = [("diff", """
+            diff --git a/Server.swift b/Server.swift
+            index 3f1c2aa..9b0d4ef 100644
+            --- a/Server.swift
+            +++ b/Server.swift
+            @@ -12,6 +12,7 @@ final class Server
+                 func listen() throws {
+            -        let port = 3000
+            +        let port = settings.port ?? 3000
+            +        log("listening on \\(port)")
+                     try socket.bind(port)
+                 }
+            """), ("text", "listening on 3000\nGET /health 200 \"ok\"")]
+        case "code-more":
+            blocks = [("rust", "#[derive(Debug)]\nstruct Port<'a> { name: &'a str, n: u16 }\n\nfn main() {\n    println!(\"{:?}\", Port { name: \"web\", n: 3000 });\n}"),
+                      ("go", "func main() {\n\tport := 3000 // the default\n\tfmt.Printf(\"listening on %d\\n\", port)\n}"),
+                      ("json", "{ \"port\": 3000, \"open\": true, \"host\": null }"),
+                      ("css", "@media (max-width: 600px) {\n  .card:hover { color: #c6613f; margin: 0 1.5rem; }\n}")]
+        default:
+            blocks = [("swift", "/// The port to listen on.\n@MainActor func port(from s: String) -> Int? {\n    guard let n = Int(s), (1...65_535).contains(n) else { return nil }\n    return n\n}"),
+                      ("ts", "export async function load(id: string): Promise<Item> {\n  const r = await fetch(`/items/${id}`);\n  return r.ok ? r.json() : null; // gone\n}"),
+                      ("python", "def ports(lines):\n    \"\"\"The ports in use.\"\"\"\n    return {int(l.split(':')[-1]) for l in lines if ':' in l}"),
+                      ("sql", "SELECT port, count(*) FROM listeners\nWHERE since > '2026-12-01' GROUP BY port;")]
+        }
+        var t = QuickChatTurn(question: "Show me.", answer: blocks.map { "```\($0.0)\n\($0.1)\n```" }.joined(separator: "\n\n"), model: "Sonnet 5.5")
+        t.phase = .done; t.seconds = 2.3
+        return t
     }
 }

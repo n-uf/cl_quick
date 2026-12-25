@@ -28,6 +28,17 @@ func transcriptChecks() {
     func tall<V: View>(_ v: V) -> CGFloat { NSHostingView(rootView: v).fittingSize.height }
     let whole = tall(QCCodePiece.styled(Text(code))), inPieces = tall(VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) { ForEach(pieces.indices, id: \.self) { QCCodePiece(text: pieces[$0]) } })
     check("rows: …and as tall in pieces as in one (2 pt at most between them over 130 lines)", abs(whole - inPieces) <= 2 && whole > 1500, "\(whole) \(inPieces)")
+    // its colours (Checks/codehighlight.sh has what they are): they change no line's height or width, in one text or in pieces
+    if let swift = QCCodeLanguage.named("swift") {
+        let tint = QCCodeTint(), small = QCCodePiece.cut(code, every: tint.lines(closed: false, colours: true)), places = tint.places(small, swift)
+        func size<V: View>(_ v: V) -> CGSize { NSHostingView(rootView: v).fittingSize }
+        let plain = size(QCCodePiece.styled(Text(code))), coloured = size(QCCodePiece.styled(Text(tint.whole(code, swift))))
+        let growing = tall(VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) { ForEach(small.indices, id: \.self) { QCCodePiece(text: small[$0], language: swift, place: places[$0]) } })
+        check("rows: code with colours is as large as without", abs(plain.height - coloured.height) < 0.6 && abs(plain.width - coloured.width) < 0.6, "\(plain) \(coloured)")
+        check("rows: …and as tall while it comes, in smaller pieces (half a point a piece at most)", small.count > pieces.count && abs(growing - whole) <= CGFloat(small.count) / 2, "\(growing) \(whole) \(small.count)")
+        check("rows: a block that came here keeps its small pieces once it is done; one made done has large ones, and so has plain code",
+              tint.lines(closed: true, colours: true) < 40 && QCCodeTint().lines(closed: true, colours: true) == 40 && QCCodeTint().lines(closed: false, colours: false) == 40)
+    } else { check("rows: Swift is a language with colours", false) }
 
     // (a scope of its own, so that nothing here holds the text afterwards)
     autoreleasepool { transcriptPanelChecks(p) }
