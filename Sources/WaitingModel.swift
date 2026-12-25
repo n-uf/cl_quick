@@ -76,9 +76,14 @@ final class WaitingModel: ObservableObject {
         var system: WaitingOpen.System = .real
         /// The queue the listeners renew their heartbeat on (the main queue in the app).
         var beatQueue: DispatchQueue = .main
-        /// The seconds between looks at the boards, and between looks at the settings (a switch changed outside cl_quick).
-        var every: TimeInterval = 2
-        var settingsEvery: TimeInterval = 30
+        /// The seconds between fallback sweeps of each active board watch (`BoardWatch`). `kqueue` delivers changes at once;
+        /// this catches disks that send no events and rows that age out with time alone.
+        var every: TimeInterval = 300
+        /// Explicit board sweep override when set; nil uses `every`.
+        var boardSweep: TimeInterval? = nil
+        /// The seconds between fallback looks at the settings (a switch changed outside cl_quick) while at least one slot is active.
+        var settingsEvery: TimeInterval = 300
+        var effectiveBoardSweep: TimeInterval { boardSweep ?? every }
         var claude: () -> String? = { ClaudeFinder.find()?.path }
         var version: ((String) -> String?)? = nil
         /// Where an administrator's settings may be (the checks give an empty place).
@@ -94,8 +99,10 @@ final class WaitingModel: ObservableObject {
 
     // all of this on `q`
     private struct Slot {
+        var token: UUID
         var profile: WaitingProfile
-        var board: Waiting.Board
+        var watch: Waiting.BoardWatch
+        var probe: BoardProbe
         var listener: Waiting.Ask.Listener
         var boardRows: [Waiting.Row] = []
         var requests: [Waiting.Ask.Request] = []
@@ -135,25 +142,20 @@ final class WaitingModel: ObservableObject {
 
     // MARK: running
 
-    /// The app started: the profiles known now, and the timer. Safe to call again.
+    /// The app started: the profiles known now, and wake observation. Safe to call again.
+    /// No idle timer runs while no enabled profile has Waiting on you active.
     func start(profiles list: [WaitingProfile]) {
         q.async { [weak self] in
             guard let self else { return }
             self.stopped = false
             self.profiles = list
-            self.reloadSettingsLocked()
-            // the Mac woke from sleep: processes ended meanwhile, and the timer's looks were missed
+            // the Mac woke from sleep: processes ended meanwhile, and external settings changes may have landed
             if self.wakeWatch == nil, self.config.watchesWake {
                 self.wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
-                    self?.recheck()
+                    self?.didWake()
                 }
             }
-            guard self.timer == nil else { return }
-            let t = DispatchSource.makeTimerSource(queue: self.q)
-            t.schedule(deadline: .now() + self.config.every, repeating: self.config.every)
-            t.setEventHandler { [weak self] in self?.tickLocked() }
-            self.timer = t
-            t.resume()
+            self.reloadSettingsLocked()
         }
     }
 
@@ -165,13 +167,13 @@ final class WaitingModel: ObservableObject {
         }
     }
 
-    /// The app quits: the listeners stop beating (so no helper asks again), nothing else changes.
+    /// The app quits: the listeners stop beating (so no helper asks again) and every board watch stops, nothing else changes.
     func stop() {
         q.sync {
             stopped = true
             if let w = wakeWatch { NSWorkspace.shared.notificationCenter.removeObserver(w); wakeWatch = nil }
             timer?.cancel(); timer = nil
-            for (_, s) in slots { s.listener.stop() }
+            for (_, s) in slots { stopSlotLocked(s) }
             slots = [:]
         }
     }
@@ -184,9 +186,35 @@ final class WaitingModel: ObservableObject {
 
     // MARK: the looks (on q)
 
-    private func tickLocked() {
-        if config.now().timeIntervalSince(lastSettingsLook) >= config.settingsEvery { reloadSettingsLocked() }
-        refreshLocked()
+    private func didWake() {
+        q.async {
+            guard !self.stopped else { return }
+            self.reloadSettingsLocked()
+            for (_, s) in self.slots { s.watch.lookNow() }
+            self.recomputeLocked()
+        }
+    }
+
+    /// Keeps the fallback settings timer armed only while at least one slot is active (zero wakeups when off).
+    private func syncTimerLocked() {
+        guard !stopped, !slots.isEmpty else {
+            timer?.cancel(); timer = nil
+            return
+        }
+        guard timer == nil else { return }
+        let every = max(1, config.settingsEvery)
+        let leewayMs = Int(min(max(every * 0.2, 1), 60) * 1000)
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now() + every, repeating: every, leeway: .milliseconds(leewayMs))
+        t.setEventHandler { [weak self] in self?.reloadSettingsLocked() }
+        timer = t
+        t.resume()
+    }
+
+    private func stopSlotLocked(_ s: Slot) {
+        s.probe.markStopped()
+        s.watch.stop()
+        s.listener.stop()
     }
 
     /// Which profiles have it on, by what their settings hold now; their slots started and stopped to match.
@@ -222,7 +250,7 @@ final class WaitingModel: ObservableObject {
         setupValues = values
         syncSlotsLocked()
         publishSetup()
-        refreshLocked()
+        recomputeLocked()
     }
 
     /// The folders whose Ask entry is being rewritten to the new cap, and the ones that couldn't be (not tried again until the next launch).
@@ -282,26 +310,45 @@ final class WaitingModel: ObservableObject {
         try? Folder(config.paths.root.path, followingLink: true).replace(config.paths.onFile.lastPathComponent, Data((onSet.sorted().joined(separator: "\n") + "\n").utf8))
     }
 
-    /// One slot per folder with at least one enabled profile on it that has it on: one board, one listener, whatever the number of profiles.
+    /// One slot per folder with at least one enabled profile on it that has it on: one board watch, one listener, whatever the number of profiles.
     private func syncSlotsLocked() {
         var want: [String: WaitingProfile] = [:]
         for p in profiles where p.enabled && setupValues[p.id]?.isOn == true && want[p.key] == nil { want[p.key] = p }
-        for key in slots.keys where want[key] == nil || stopped {
-            slots[key]?.listener.stop(); slots[key] = nil
+        for key in Array(slots.keys) where want[key] == nil || stopped {
+            if let s = slots.removeValue(forKey: key) { stopSlotLocked(s) }
         }
-        guard !stopped else { return }
-        for (key, p) in want {
-            if var s = slots[key] {
-                if s.profile != p { s.profile = p; slots[key] = s }
-                continue
+        if !stopped {
+            for (key, p) in want {
+                if var s = slots[key] {
+                    if s.profile != p { s.profile = p; slots[key] = s }
+                    continue
+                }
+                startSlotLocked(p)
             }
-            startSlotLocked(p)
         }
+        syncTimerLocked()
     }
 
     private func startSlotLocked(_ p: WaitingProfile) {
         let key = p.key
-        let board = Waiting.Board(log: config.paths.log(key), folder: p.auth, now: config.now, alive: config.alive)
+        let token = UUID()
+        let probe = BoardProbe()
+        let now = config.now
+        let board = Waiting.Board(log: config.paths.log(key), folder: p.auth, now: {
+            probe.markRefresh()
+            return now()
+        }, alive: config.alive)
+        let modelRef = WeakBox(self)
+        let queue = q
+        let watch = Waiting.BoardWatch(board, sweep: config.effectiveBoardSweep) { update in
+            // (never call `watch.stop()` synchronously from inside `onChange`: dispatch onto `q` asynchronously)
+            queue.async {
+                guard let self = modelRef.value, var slot = self.slots[key], slot.token == token else { return }
+                slot.boardRows = update.rows
+                self.slots[key] = slot
+                self.recomputeLocked()
+            }
+        }
         // a slot exists only while Waiting on you is on for a profile of this folder, so this is the one place questions are asked for:
         // the listener opts in (the kit's questions stamp), and `stop()` (the switch off, the folder's last profile gone, the app quitting)
         // takes the stamp away, so the helper leaves a question to Claude Code's own dialog again
@@ -315,19 +362,9 @@ final class WaitingModel: ObservableObject {
             now.ended = update.ended + now.ended
             self.apply(now, to: key, alsoSeen: update.requests)
         }
-        // not started: no one listens, so no request is asked; the board still shows what waits
+        // not started: no one listens, so no request is asked; the board watch still shows what waits
         _ = started
-        slots[key] = Slot(profile: p, board: board, listener: listener)
-    }
-
-    /// The board looked at again, the rows merged.
-    private func refreshLocked() {
-        for id in slots.keys {
-            guard var s = slots[id] else { continue }
-            s.boardRows = s.board.refresh().rows
-            slots[id] = s
-        }
-        recomputeLocked()
+        slots[key] = Slot(token: token, profile: p, watch: watch, probe: probe, listener: listener)
     }
 
     /// One look of a listener (on q): the requests waiting now; the ones that ended leave their rows, whatever the end word.
@@ -647,8 +684,17 @@ final class WaitingModel: ObservableObject {
 
     private func onMain<T>(_ body: @escaping () -> T) -> T { Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body) }
 
-    /// Every row's process looked at again now, without waiting for the next tick: the panel opened, the Mac woke. Not waited for.
-    func recheck() { q.async { self.refreshLocked() } }
+    /// Every row's process looked at again now, without waiting for the next sweep: the panel opened, the Mac woke. Not waited for.
+    func recheck() {
+        q.async {
+            guard !self.stopped else { return }
+            if self.config.now().timeIntervalSince(self.lastSettingsLook) >= self.config.settingsEvery {
+                self.reloadSettingsLocked()
+            }
+            for (_, s) in self.slots { s.watch.lookNow() }
+            self.recomputeLocked()
+        }
+    }
 
     /// The row as the views last drew it (main thread).
     func row(_ id: String) -> WaitingRowValue? { rows.first { $0.id == id } }
@@ -709,7 +755,7 @@ final class WaitingModel: ObservableObject {
             if WaitingSetup.state(folder: p.auth, paths: cfg.paths, profile: key, app: cfg.app) == .on {
                 self.onSet.insert(profile); self.saveOnLocked()
                 self.setupValues[profile] = WaitingSetupValue(phase: .on)
-                self.syncSlotsLocked(); self.publishSetup(); self.refreshLocked()
+                self.syncSlotsLocked(); self.publishSetup(); self.recomputeLocked()
                 done(true)
                 return
             }
@@ -729,7 +775,7 @@ final class WaitingModel: ObservableObject {
                     // (after quit nothing is started: syncSlotsLocked leaves it)
                     self.syncSlotsLocked()
                     self.publishSetup()
-                    self.refreshLocked()
+                    self.recomputeLocked()
                     done(self.setupValues[profile]?.phase == .on)
                 }
             }
@@ -756,7 +802,7 @@ final class WaitingModel: ObservableObject {
             // profile's wish goes
             if self.profiles.contains(where: { $0.id != profile && $0.key == key && (self.onSet.contains($0.id) || self.setupValues[$0.id]?.phase == .turningOn) }) {
                 self.setupValues[profile] = WaitingSetupValue(phase: .off)
-                self.syncSlotsLocked(); self.publishSetup(); self.refreshLocked()
+                self.syncSlotsLocked(); self.publishSetup(); self.recomputeLocked()
                 done(true)
                 return
             }
@@ -774,11 +820,11 @@ final class WaitingModel: ObservableObject {
                         // still on: the entry is there, so a new listener takes the place of the one stopped when the switch flipped
                         self.onSet.insert(profile); self.saveOnLocked()
                         self.setupValues[profile] = WaitingSetupValue(phase: .on, problem: f.words)
-                        self.slots[key]?.listener.stop(); self.slots[key] = nil
+                        if let s = self.slots.removeValue(forKey: key) { self.stopSlotLocked(s) }
                     }
                     self.syncSlotsLocked()
                     self.publishSetup()
-                    self.refreshLocked()
+                    self.recomputeLocked()
                     done(ok)
                 }
             }
@@ -808,7 +854,7 @@ final class WaitingModel: ObservableObject {
                     }
                     // what the folder's settings hold now says whether it is on (then a new listener takes the stopped one's place)
                     for id in mine { self.setupValues[id] = WaitingSetupValue(phase: .off, problem: problem) }
-                    self.slots[key] = nil
+                    if let s = self.slots.removeValue(forKey: key) { self.stopSlotLocked(s) }
                     self.reloadSettingsLocked()
                     done(ok)
                 }
@@ -821,14 +867,17 @@ final class WaitingModel: ObservableObject {
     /// A look now: the settings, the boards and the listeners (on the model's queue, waited for), and how every request that is gone
     /// ended (`parted`: when a listener's own look came first, its telling is waited for, a second at most).
     func lookNow() {
-        q.sync {
+        let sinceNs = DispatchTime.now().uptimeNanoseconds
+        let active: [(Waiting.BoardWatch, BoardProbe)] = q.sync {
             reloadSettingsLocked()
             for id in slots.keys {
                 guard let s = slots[id] else { continue }
                 apply(s.listener.poll(), to: id)
             }
-            refreshLocked()
+            return slots.values.map { ($0.watch, $0.probe) }
         }
+        for (watch, probe) in active { probe.flush(watch, sinceNs: sinceNs) }
+        q.sync { recomputeLocked() }
         let end = Date().addingTimeInterval(1)
         while q.sync(execute: { slots.values.contains { !$0.parted.isEmpty } }), Date() < end { usleep(1000) }
     }
@@ -856,4 +905,58 @@ final class WaitingModel: ObservableObject {
     /// and every listener asks for them).
     var listenerSnapshot: [String: Bool] { q.sync { slots.mapValues { $0.listener.includesQuestions } } }
     var bindingSnapshot: [String: WaitingBinding] { q.sync { bindings } }
+    /// Whether the fallback settings timer is currently armed (false when no slot is active or after `stop()`).
+    var timerActive: Bool { q.sync { timer != nil } }
+    /// How many active `BoardWatch` slots are attached right now.
+    var activeWatchCount: Int { q.sync { slots.count } }
+}
+
+/// Weak reference wrapper for crossing a `@Sendable` callback boundary onto `WaitingModel.q`.
+private final class WeakBox<T: AnyObject>: @unchecked Sendable {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
+}
+
+/// Synchronises `WaitingModel.lookNow()` (checks) with a slot's `BoardWatch` queue without touching `Board` off that queue.
+private final class BoardProbe: @unchecked Sendable {
+    private let cond = NSCondition()
+    private var count = 0
+    private var lastNs: UInt64 = 0
+    private var stopped = false
+
+    func markRefresh() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        cond.lock()
+        count += 1
+        lastNs = now
+        cond.broadcast()
+        cond.unlock()
+    }
+
+    func markStopped() {
+        cond.lock()
+        stopped = true
+        cond.broadcast()
+        cond.unlock()
+    }
+
+    /// Drives `watch` so a `Board.refresh()` strictly after `sinceNs` has finished its `onChange` delivery onto `WaitingModel.q`.
+    func flush(_ watch: Waiting.BoardWatch, sinceNs: UInt64, timeout: TimeInterval = 2) {
+        let deadline = Date().addingTimeInterval(timeout)
+        watch.lookNow()
+        guard let k1 = wait(until: deadline, predicate: { self.lastNs >= sinceNs }) else { return }
+        watch.lookNow()
+        guard let k2 = wait(until: deadline, predicate: { self.count > k1 }) else { return }
+        watch.lookNow()
+        _ = wait(until: deadline) { self.count > k2 }
+    }
+
+    private func wait(until deadline: Date, predicate: () -> Bool) -> Int? {
+        cond.lock()
+        defer { cond.unlock() }
+        while !stopped, !predicate() {
+            if !cond.wait(until: deadline) { return nil }
+        }
+        return stopped ? nil : count
+    }
 }

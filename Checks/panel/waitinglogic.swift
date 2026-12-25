@@ -1371,6 +1371,118 @@ func waitingLogicChecks() {
         check("ask chat: a draft in the field is never sent by it: the block is added after the draft", m.askAboutWaiting(row) == .putInField && m.field.hasPrefix("my own draft\n\n> ") && m.field.hasSuffix("What does this do? Is it safe?") && m.queued.isEmpty && m.turns.count == 1, m.field)
         m.shutdown(); try? FileManager.default.removeItem(at: c.dir)
     }
+
+    // ── WaitingModel idle & BoardWatch kqueue delivery: zero timers when off, instant event-driven updates when active ──
+    do {
+        let defCfg = WaitingModel.Config()
+        check("waiting idle: production defaults use >= 300s fallback sweep and settings re-check",
+              defCfg.effectiveBoardSweep >= 300 && defCfg.settingsEvery >= 300, "\(defCfg.effectiveBoardSweep) \(defCfg.settingsEvery)")
+
+        let paths = WaitingPaths(root: tmp.appendingPathComponent("support-kqueue").appendingPathComponent("waiting"))
+        let fK = tmp.appendingPathComponent("claude-kqueue").path
+        mkdir(fK); write(fK + "/settings.json", "{}\n", mode: 0o644)
+        let kK = WaitingPaths.key(folder: fK)
+        let nowLock = NSLock()
+        var nowCalls = 0
+        var cfg = WaitingModel.Config()
+        cfg.paths = paths; cfg.app = nil; cfg.alive = { _ in true }; cfg.startedAt = { _ in nil }
+        cfg.beatQueue = DispatchQueue(label: "waiting-kqueue-beat"); cfg.watchesWake = false
+        cfg.every = 3600; cfg.settingsEvery = 3600; cfg.claude = { "/fake/claude" }
+        cfg.version = { _ in "2.1.340 (Claude Code)" }
+        cfg.managed = Waiting.Managed(file: tmp.path + "/none/m.json", dropIns: tmp.path + "/none/d", plists: [])
+        cfg.now = { nowLock.lock(); nowCalls += 1; nowLock.unlock(); return Date() }
+
+        let mk = WaitingModel(config: cfg)
+        let pk = WaitingProfile(id: "kq", name: "KQ", folder: fK, isDefault: false)
+        mk.start(profiles: [pk]); _ = mk.sync { 0 }
+        // (a) when no profile has Waiting on you enabled: zero timer armed, zero active watches, zero wakeups
+        nowLock.lock(); let callsAfterStart = nowCalls; nowLock.unlock()
+        spin(0.15)
+        nowLock.lock(); let callsAfterIdle = nowCalls; nowLock.unlock()
+        check("waiting idle: when no profile has Waiting on you active, no timer is armed and zero wakeups happen",
+              !mk.timerActive && mk.activeWatchCount == 0 && mk.listenerSnapshot.isEmpty && callsAfterIdle == callsAfterStart,
+              "timer=\(mk.timerActive) watches=\(mk.activeWatchCount) calls=\(callsAfterStart)->\(callsAfterIdle)")
+
+        // (b) enabling attaches BoardWatch and delivers board updates on file change via kqueue without polling or lookNow()
+        mk.askToTurnOn("kq")
+        let onSem = DispatchSemaphore(value: 0)
+        var onOK = false
+        mk.allowTurnOn("kq") { onOK = $0; onSem.signal() }
+        _ = spinUntil(20) { onSem.wait(timeout: .now()) == .success }
+        check("waiting kqueue: enabling attaches one BoardWatch and arms the fallback settings timer",
+              onOK && mk.activeWatchCount == 1 && mk.timerActive && mk.listenerSnapshot == [kK: true],
+              "on=\(onOK) watches=\(mk.activeWatchCount) timer=\(mk.timerActive)")
+
+        // Wait briefly for initial BoardWatch.init look() to arm kqueue on the log path's parent folder
+        spin(0.1)
+        let ev1 = Waiting.Event(time: Date().addingTimeInterval(-10), hook: "Stop", kind: .wait(.finished), session: "kq1", pid: getpid(), attended: true, cwd: "/work/kqueue").line
+        write(paths.log(kK), ev1 + "\n")
+        let delivered = spinUntil(5) { mk.snapshot.rows.contains { $0.id.contains("|kq1|") } }
+        check("waiting kqueue: writing to the board log delivers the row via kqueue without polling or lookNow()",
+              delivered && mk.snapshot.rows.contains { $0.id.contains("|kq1|") && $0.kind == .finished },
+              "\(mk.snapshot.rows.map(\.id))")
+
+        // (c) disabling tears down BoardWatch and disarms the timer cleanly; re-enabling re-attaches; stop() tears down cleanly
+        mk.profilesChanged([WaitingProfile(id: "kq", name: "KQ", folder: fK, isDefault: false, enabled: false)])
+        _ = mk.sync { 0 }
+        check("waiting kqueue: disabling the profile tears down BoardWatch and disarms the timer",
+              mk.activeWatchCount == 0 && !mk.timerActive && mk.listenerSnapshot.isEmpty && mk.snapshot.rows.isEmpty,
+              "watches=\(mk.activeWatchCount) timer=\(mk.timerActive) rows=\(mk.snapshot.rows.count)")
+
+        mk.profilesChanged([pk])
+        let reattached = spinUntil(5) { mk.activeWatchCount == 1 && mk.snapshot.rows.contains { $0.id.contains("|kq1|") } }
+        check("waiting kqueue: re-enabling re-attaches BoardWatch cleanly", reattached && mk.timerActive)
+
+        mk.stop()
+        check("waiting kqueue: stop() tears down BoardWatch and disarms the timer",
+              mk.activeWatchCount == 0 && !mk.timerActive && mk.listenerSnapshot.isEmpty)
+        let ev2 = Waiting.Event(time: Date().addingTimeInterval(-5), hook: "Stop", kind: .wait(.finished), session: "kq2", pid: getpid(), attended: true, cwd: "/work/kqueue").line
+        write(paths.log(kK), ev1 + "\n" + ev2 + "\n")
+        spin(0.15)
+        check("waiting kqueue: writes after stop() deliver no updates", !mk.snapshot.rows.contains { $0.id.contains("|kq2|") })
+    }
+
+    // ── SettingsWindow lifecycle: close tears down hosted SwiftUI view & observers, reopen restores frame cleanly ──
+    do {
+        let sw = SettingsWindow()
+        let savedFrame = NSRect(x: -4200, y: -4200, width: 700, height: 710)
+        weak var weakContent: NSView?
+        var closedWin: NSWindow?
+
+        autoreleasepool {
+            let w1 = sw.ensureWindow(store: ProfileStore.shared)
+            weakContent = w1.contentView
+            closedWin = w1
+            w1.setFrame(savedFrame, display: false)
+            sw.state.startRecording()
+            var mac = Diagnostics.Mac()
+            mac.findClaude = { nil }
+            mac.loginItem = { .notRegistered }
+            mac.voice = { (.automatic, QCVoiceInputAvailability(), .undetermined) }
+            sw.state.openDiagnostics(DiagnosticsRun { mac })
+            check("settings lifecycle: open builds window, hosted content, and registers 2 observers",
+                  sw.isOpen && sw.currentWindow === w1 && sw.state.window === w1 && w1.contentView != nil && sw.observerCount == 2
+                  && sw.state.recording != nil && sw.state.showsDiagnostics && sw.state.diagnostics != nil)
+            w1.close()
+            check("settings lifecycle: close clears contentView, window refs, observers, recording and diagnostics, and remembers frame",
+                  w1.contentView == nil && !sw.isOpen && sw.currentWindow == nil && sw.state.window == nil && sw.observerCount == 0
+                  && sw.rememberedFrame == savedFrame && sw.state.recording == nil && !sw.state.showsDiagnostics && sw.state.diagnostics == nil,
+                  "open=\(sw.isOpen) obs=\(sw.observerCount) frame=\(String(describing: sw.rememberedFrame))")
+        }
+        spin(0.05)
+        check("settings lifecycle: detached hosted SwiftUI root is deallocated after close", weakContent == nil)
+
+        let w2 = sw.ensureWindow(store: ProfileStore.shared)
+        check("settings lifecycle: reopen rebuilds a fresh window with restored frame and exactly 2 observers (no double-registration)",
+              w2 !== closedWin && w2.contentView != nil && sw.isOpen && sw.state.window === w2 && sw.observerCount == 2 && w2.frame == savedFrame,
+              "obs=\(sw.observerCount) frame=\(w2.frame)")
+        // Posting resign-key on the old closed window must not affect the reopened window's recording state
+        sw.state.startRecording()
+        if let old = closedWin { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: old) }
+        check("settings lifecycle: notifications from the old closed window no longer fire after teardown", sw.state.recording != nil)
+        w2.close()
+        check("settings lifecycle: second close tears down cleanly again", !sw.isOpen && sw.observerCount == 0 && sw.state.recording == nil && w2.contentView == nil)
+    }
 }
 
 private let ActionNone = WaitingRowValue.ActionState.none
