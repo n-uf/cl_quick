@@ -53,24 +53,33 @@ fi
 "$here/scripts/ui-guard.sh"
 # build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
 [ "$modules_clean" = 1 ] && rm -rf "$out"
-mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app"
+mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app" "$out/$name.unstripped" "$out/$name.linkmap"
 # The shared modules (the kit's six layers, AddressPrivacy, MenuRows and AgentUsageExchange; never its AgentUsageDirect) from the
 # vendored cl_kit tag (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh). Then cl_ui, the look (the
 # vendored tag Vendor/CL_UI names, or CL_UI_LOCAL's worktree), and cl_quick's own UI module, quick_ui (Modules/quick_ui/,
 # scripts/modules.sh), the same way, before Sources/ and linked with it. agent-usage's library comes built (modules_link adds it);
-# -dead_strip leaves out what nothing here calls, most of all of that library.
+# -dead_strip leaves out what nothing here calls, most of all of that library, and -dead_strip_dylibs the system libraries nothing of
+# which is used; -no_exported_symbols, for no other program loads this one. The program as linked stays, with its symbols and the
+# linker's map of it, as build/cl_quick.unstripped and build/cl_quick.linkmap (what a crash report's addresses and the size are read
+# with); the app gets it stripped.
 repo="$here"
 . "$here/scripts/modules.sh"
 echo "compiling the shared modules, cl_ui and the UI module…"
 build_modules "$out/modules" -O
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules")
 echo "compiling…"
-swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name" "$here"/Sources/*.swift "${link[@]}" \
-  -Xlinker -dead_strip -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
+swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name.unstripped" "$here"/Sources/*.swift "${link[@]}" \
+  -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -map -Xlinker "$out/$name.linkmap" \
+  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
+# what the program may not hold, read while it still has the symbols that say it (scripts/check-binary.sh, stage A)
+"$here/scripts/check-binary.sh" --stage-a "$out/$name.unstripped"
 
 app="$out/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$out/$name" "$app/Contents/MacOS/$name"
+cp "$out/$name.unstripped" "$app/Contents/MacOS/$name"
+# before it is signed; -x takes the symbols alone, never a section (SwiftUI reads the types' fields from __swift5_fieldmd and
+# __swift5_reflstr as the app runs)
+strip -x "$app/Contents/MacOS/$name"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -112,6 +121,8 @@ PLIST
 # The app is the one thing to sign (no helper, plug-in, framework or dylib inside it: the shared modules are static
 # libraries linked into the program), so sign_plan in scripts/signing.sh has one line. Ad hoc: the command this file always ran.
 sign_app "$app"
+# the app holds the program stage A read, stripped, and is within its size (both stages)
+"$here/scripts/check-binary.sh" "$app" "$out/$name.unstripped"
 echo "built $name $version ($build), $(du -sh "$app" | cut -f1)"
 [ -z "${CL_KIT_LOCAL:-}" ] || echo "cl_kit: LOCAL $modules_kit $kit_describe: this build is a try, not installable"
 [ -z "${CL_UI_LOCAL:-}" ] || echo "cl_ui: LOCAL $ui_root $ui_describe: this build is a try, not installable"

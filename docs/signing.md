@@ -47,6 +47,8 @@ runtime and a secure timestamp, which notarization requires; the timestamp needs
 the app is one program (`Contents/MacOS/cl_quick`) and an `Info.plist`; the shared modules from cl_kit are static
 libraries linked into it, and there is no helper app, login-item helper, plug-in, framework or dylib. If one is ever added
 it goes into `sign_plan` in `scripts/signing.sh` and into `build.sh`, before the app, never with `--deep`.
+The program is stripped (`strip -x`) before it is signed, never after: a change to a signed program breaks its signature. The
+same program with its symbols stays in `build/cl_quick.unstripped`; `scripts/check-binary.sh` reads both.
 
 `scripts/release.sh --push` (and `--local`, which `--push` runs), before anything is pushed (a failure undoes the release
 commit and tag, as today):
@@ -104,7 +106,8 @@ The first notarized release replaces an ad hoc signature (identified by its code
 
 - **Open at login:** a user who turned it on may see "Background Items Added" again, now with the developer's name. From
   then on, updates signed by the same team don't ask again.
-- **Automation:** no question, cl_quick sends no Apple Events itself.
+- **Automation:** cl_quick sends Apple Events only for Open on a Waiting on you row of a terminal session (the table above). A
+  user who had allowed it to control Terminal or iTerm may be asked once more, at the next Open; without an Open macOS asks nothing.
 - **Keychain:** cl_quick reads nothing from Claude Code's Keychain items (`claude` does that itself). The only item it touches
   is its own "cl_quick API key" entry (the profile's Console API key, if you add one), asked for by its exact name. A rebuilt
   or re-signed app may ask once to allow that entry again.
