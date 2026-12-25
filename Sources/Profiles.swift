@@ -33,9 +33,12 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
     /// When this profile's chats run on its API key, if it has one (Settings ▸ the profile ▸ API key). The key itself is in the
     /// Keychain (APIKeyStore.swift); this is only the choice.
     var apiKeyUse: APIKeyUse = .whenFull
+    /// Off: cl_quick leaves the profile alone (no menu, picker, offer, Waiting on you or usage read) and keeps all it knows of it. It is
+    /// cl_quick's own choice, in its profiles.json only: never in the readings it shares, so cl_audit and the others go on as before.
+    var enabled = true
 
-    init(id: String, name: String, folder: String, inPicker: Bool = true, accounts: [KnownAccount] = [], apiKeyUse: APIKeyUse = .whenFull) {
-        self.id = id; self.name = name; self.folder = folder; self.inPicker = inPicker; self.accounts = accounts; self.apiKeyUse = apiKeyUse
+    init(id: String, name: String, folder: String, inPicker: Bool = true, accounts: [KnownAccount] = [], apiKeyUse: APIKeyUse = .whenFull, enabled: Bool = true) {
+        self.id = id; self.name = name; self.folder = folder; self.inPicker = inPicker; self.accounts = accounts; self.apiKeyUse = apiKeyUse; self.enabled = enabled
     }
     /// Tolerant: a field added later never makes older profiles.json files unreadable.
     init(from decoder: Decoder) throws {
@@ -46,12 +49,35 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
         inPicker = (try? c.decodeIfPresent(Bool.self, forKey: .inPicker)) ?? true
         accounts = (try? c.decodeIfPresent([KnownAccount].self, forKey: .accounts)) ?? []
         apiKeyUse = (try? c.decodeIfPresent(APIKeyUse.self, forKey: .apiKeyUse)) ?? .whenFull
+        enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
     }
 
     var path: String { expand(folder) }
     /// The plain ~/.claude: Claude Code runs on it without CLAUDE_CONFIG_DIR, as in Terminal.
     var isDefaultFolder: Bool { ClaudeFolder.isDefault(path) }
     var workFolder: String { Files.work.appendingPathComponent(id).path }
+}
+
+/// Which profiles are in use, and where a chat goes when its own is disabled. Values alone.
+extension [Profile] {
+    var enabled: [Profile] { filter(\.enabled) }
+    /// There are profiles and every one is disabled (none at all is the first run, another thing).
+    var allDisabled: Bool { !isEmpty && !contains(where: \.enabled) }
+    /// The one asked for while it is enabled, else the first that is; nil: none is.
+    func inUse(_ wanted: String?) -> Profile? { first { $0.enabled && $0.id == wanted } ?? first(where: \.enabled) }
+
+    enum ChatMove: Equatable {
+        case stays
+        /// Its profile is disabled, and an answer is on its way: that comes whole first.
+        case afterAnswer
+        /// To the first enabled profile; nil: there is none.
+        case goes(Profile?)
+    }
+    /// What a chat on `current` does now (a profile that isn't there is not a disabled one: `stays`).
+    func chatMove(from current: String, answering: Bool) -> ChatMove {
+        guard let p = first(where: { $0.id == current }), !p.enabled else { return .stays }
+        return answering ? .afterAnswer : .goes(inUse(nil))
+    }
 }
 
 /// What a Claude Code folder says about itself, read from its .claude.json (never the Keychain).
@@ -334,6 +360,13 @@ final class ProfileStore: ObservableObject {
 
     func add(_ p: Profile) { save(profiles + [p]); noteAccount(of: p.id) }
     func update(_ p: Profile) { save(profiles.map { $0.id == p.id ? p : $0 }) }
+    /// Disables a profile or enables it again: this choice alone changes. The chat, the menus and Settings look again.
+    func enable(_ id: String, _ on: Bool) {
+        guard var p = profile(id), p.enabled != on else { return }
+        p.enabled = on
+        update(p)
+        NotificationCenter.default.post(name: AccountSwitcher.changed, object: nil)
+    }
     /// cl_quick forgets the profile; its folder and sessions stay.
     func remove(_ id: String) {
         save(profiles.filter { $0.id != id })
