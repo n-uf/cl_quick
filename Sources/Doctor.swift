@@ -66,7 +66,11 @@ struct Diagnostics: @unchecked Sendable {
     let mac: Mac
     /// The profile list as its file has it, nothing tidied; nil: it isn't there or can't be read.
     let profiles: [Profile]?
-    private var list: [Profile] { profiles ?? [] }
+    private var all: [Profile] { profiles ?? [] }
+    /// The ones looked at: a disabled profile is left alone, so nothing about it is found wrong. (The redactor knows them all.)
+    private var list: [Profile] { all.enabled }
+    /// Why there is none to look at.
+    private var none: String { all.isEmpty ? "no profile yet" : "all profiles disabled" }
 
     /// Reads the profile list: off the main thread.
     init(_ mac: Mac) { self.mac = mac; profiles = Files.read([Profile].self, Files.profiles) }
@@ -153,7 +157,7 @@ struct Diagnostics: @unchecked Sendable {
         let known = [("/opt/homebrew/", "Homebrew's"), ("/usr/local/", "in /usr/local"), (mac.home + "/.local/", "in ~/.local"), (mac.home + "/.claude/local/", "in ~/.claude/local"),
                      (mac.home + "/.npm-global/", "npm's"), (mac.home + "/.bun/", "bun's"), (mac.home + "/.volta/", "Volta's"), (mac.home + "/.nvm/", "nvm's")]
         let place = found.fromApp ? "the Claude app's own copy" : known.first { found.path.hasPrefix($0.0) }?.1 ?? "found by your shell"
-        guard let said = mac.claudeVersion(found.path, ClaudeFolder.auth(list.first?.path ?? "~/.claude")) else { return (.failed, "\(place), and it doesn't say its version") }
+        guard let said = mac.claudeVersion(found.path, ClaudeFolder.auth((list.first ?? all.first)?.path ?? "~/.claude")) else { return (.failed, "\(place), and it doesn't say its version") }
         // ("2.1.400 (Claude Code)": the number alone)
         let number = said.split(separator: " ").first.map(String.init) ?? said
         return Waiting.versionOK(said) ? (.ok, "\(number), \(place)") : (.warning, "\(number), \(place). Waiting on you needs \(Waiting.minimumClaude) or later")
@@ -162,7 +166,10 @@ struct Diagnostics: @unchecked Sendable {
     // MARK: the profiles
 
     private var profileList: Found {
-        if profiles != nil { return list.isEmpty ? (.note, "no profile yet") : (.ok, Self.count(list.count, "profile")) }
+        if profiles != nil {
+            let off = all.count - list.count
+            return all.isEmpty ? (.note, none) : (.ok, Self.count(all.count, "profile") + (off == 0 ? "" : ", \(off) disabled"))
+        }
         var st = stat()
         return lstat(Files.profiles.path, &st) == 0 ? (.failed, "it is there and can't be read") : (.note, "no profile yet")
     }
@@ -173,14 +180,14 @@ struct Diagnostics: @unchecked Sendable {
     }
 
     private var folders: Found {
-        said(list.filter { !Self.isFolder($0.path) }.map { (.warning, "\(quoted($0)) has none here") }, fine: "every profile has its own", none: "no profile yet")
+        said(list.filter { !Self.isFolder($0.path) }.map { (.warning, "\(quoted($0)) has none here") }, fine: "every profile has its own")
     }
 
     /// The folder's `.claude.json`: whether it is there, can be read and names an account (never which), and whether Claude took that sign-in
     /// the last time a chat used it. Files and what cl_quick saw, never the sign-in itself.
     private var signIns: Found {
         let here = list.filter { Self.isFolder($0.path) }
-        guard !here.isEmpty else { return (.note, "no profile with a folder yet") }
+        guard !here.isEmpty else { return (.note, list.isEmpty ? none : "no profile with a folder yet") }
         return said(here.compactMap { p in
             let path = ClaudeFolder.auth(p.path).recordPath, who = quoted(p)
             guard FileManager.default.fileExists(atPath: path) else { return (.warning, "\(who) isn't signed in: its folder has no account record") }
@@ -189,7 +196,7 @@ struct Diagnostics: @unchecked Sendable {
             }
             guard SignedInAccount.record(record["oauthAccount"] as? [String: Any]) != nil else { return (.warning, "\(who) is signed out") }
             return mac.refused.contains(p.id) ? (.warning, "the sign-in of \(who) stopped working") : nil
-        }, fine: "each names its account", none: "")
+        }, fine: "each names its account")
     }
 
     private var apart: Found {
@@ -202,11 +209,11 @@ struct Diagnostics: @unchecked Sendable {
                 else if let a = seats[i], a == seats[j] { bad.append((.note, "\(quoted(list[i])) and \(quoted(list[j])) are on one account, with one limit")) }
             }
         }
-        return said(bad, fine: "no two share a folder or an account", none: "no profile yet")
+        return said(bad, fine: "no two share a folder or an account")
     }
 
     private var numbers: Found {
-        guard !list.isEmpty else { return (.note, "no profile yet") }
+        guard !list.isEmpty else { return (.note, none) }
         let now = mac.clock()
         let words = list.map { p in "\(quoted(p)) \(mac.measured[p.id].map { AccountBook.ago($0, now: now) } ?? "none yet")" }.joined(separator: ", ")
         // (as the menu tells them apart: old ones turn amber there)
@@ -255,8 +262,8 @@ struct Diagnostics: @unchecked Sendable {
             else if !WaitingSetup.askHelperIsCurrent(mac.waiting.askHelper) { bad.append((.warning, "\(who) has it on, with an older helper. Turn it off and on again")) }
             else { on += 1 }
         }
-        if bad.isEmpty, on == 0 { return (.note, "off for every profile") }
-        return said(bad, fine: "in place for \(Self.count(on, "profile"))", none: "off for every profile")
+        if bad.isEmpty, on == 0 { return (.note, all.allDisabled ? none : "off for every profile") }
+        return said(bad, fine: "in place for \(Self.count(on, "profile"))")
     }
 
     // MARK: voice
@@ -293,8 +300,8 @@ struct Diagnostics: @unchecked Sendable {
 
     private static func count(_ n: Int, _ what: String) -> String { "\(n) \(what)\(n == 1 ? "" : "s")" }
 
-    /// The findings of several profiles as one: the worst, and each said. None: `fine`, or `none` with no profile at all.
-    private func said(_ bad: [Found], fine: String, none: String) -> Found {
+    /// The findings of several profiles as one: the worst, and each said. None: `fine`, or `none` with no profile to look at.
+    private func said(_ bad: [Found], fine: String) -> Found {
         guard !bad.isEmpty else { return list.isEmpty ? (.note, none) : (.ok, fine) }
         return (Doctor.Status.allCases.last { s in bad.contains { $0.0 == s } } ?? .ok, bad.map(\.1).joined(separator: "; "))
     }
@@ -313,7 +320,7 @@ struct Diagnostics: @unchecked Sendable {
     var redactor: Redactor {
         var names = [NSFullUserName()]
         let records = FolderRecordReader()
-        for p in list {
+        for p in all {
             names += [p.name, p.id, (p.path as NSString).lastPathComponent]
             for a in p.accounts { names += [a.uuid, a.organization, a.email, Self.local(a.email)].compactMap { $0 } }
             if let r = records.look(ClaudeFolder.auth(p.path)).account {

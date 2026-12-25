@@ -229,6 +229,25 @@ do {
     expect(examine().report, "Helper", .ok, "1 profile", what: "the current one again")
     put(home + "/no/managed.json", "{\"disableAllHooks\": true}"); expect(examine().report, "Helper", .warning, "switch such helpers off", what: "helpers off")
     try! fm.removeItem(atPath: home + "/no")
+    // disabled profiles: counted, and nothing about them is found wrong, whatever is
+    var offThird = third, offFifth = fifth, offStudio = studio, offGarden = garden
+    offThird.enabled = false; offFifth.enabled = false; offStudio.enabled = false; offGarden.enabled = false
+    signIn(home + "/.claude-fifth/.claude.json", account: nil)
+    put(paths.onFile.path, "garden\nfifth\n")
+    save([studio, garden, offThird, offFifth])
+    r = examine(mac { $0.refused = ["third", "fifth"] }).report
+    expect(r, "Profile list", .ok, "4 profiles, 2 disabled", what: "two disabled")
+    for name in ["Claude Code folders", "Sign-ins", "Kept apart", "Usage numbers", "Helper"] { expect(r, name, .ok, what: "two disabled, one with no folder, one signed out") }
+    check(!r.all.contains { $0.detail.contains("Third") || $0.detail.contains("Fifth") }, "a disabled profile is named nowhere")
+    save([offStudio, offGarden])
+    r = examine().report
+    expect(r, "Profile list", .ok, "2 profiles, 2 disabled", what: "every one disabled")
+    for name in ["Claude Code folders", "Sign-ins", "Kept apart", "Usage numbers", "Helper"] { expect(r, name, .note, "all profiles disabled", what: "every one disabled") }
+    check(!r.all.contains { $0.detail.contains("no profile yet") }, "…and never that there is no profile yet")
+    // (what leaves still hides their names: the redactor knows every profile)
+    let hides = examine(mac()).redactor.redact("Studio and Garden")
+    check(!hides.contains("Studio") && !hides.contains("Garden"), "a disabled profile's name is taken out of what leaves (\(hides))")
+    put(paths.onFile.path, "garden\n"); save([studio, garden])
     // the list itself, and the folder it is in
     let list = try! Data(contentsOf: Files.profiles)
     put(Files.profiles.path, "[{\"id\":")
