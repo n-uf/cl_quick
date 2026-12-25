@@ -92,6 +92,10 @@ final class WaitingModel: ObservableObject {
         var watchesWake = true
         /// How long a notice stays.
         var noticeSeconds: TimeInterval = 6
+        /// Follow-up delay (seconds) when a newly arrived row's transcript title or summary is still flushing.
+        var transcriptRetry: TimeInterval = 2
+        /// Maximum bounded transcript follow-up retries per row.
+        var transcriptRetryLimit = 2
     }
 
     let config: Config
@@ -129,6 +133,9 @@ final class WaitingModel: ObservableObject {
     private var drawnSince: [String: Date] = [:]
     private var transcripts: [String: (stamp: String, look: WaitingTranscript.Look)] = [:]
     private var timer: DispatchSourceTimer?
+    private var rowTimer: DispatchSourceTimer?
+    private var rowTimerFireAt: Date?
+    private var transcriptRetries: [String: (count: Int, nextAt: Date)] = [:]
     private var lastSettingsLook: Date = .distantPast
     private var setupValues: [String: WaitingSetupValue] = [:]
     private var noticeGen = 0
@@ -173,6 +180,8 @@ final class WaitingModel: ObservableObject {
             stopped = true
             if let w = wakeWatch { NSWorkspace.shared.notificationCenter.removeObserver(w); wakeWatch = nil }
             timer?.cancel(); timer = nil
+            cancelRowTimerLocked()
+            transcriptRetries = [:]
             for (_, s) in slots { stopSlotLocked(s) }
             slots = [:]
         }
@@ -199,6 +208,8 @@ final class WaitingModel: ObservableObject {
     private func syncTimerLocked() {
         guard !stopped, !slots.isEmpty else {
             timer?.cancel(); timer = nil
+            cancelRowTimerLocked()
+            transcriptRetries = [:]
             return
         }
         guard timer == nil else { return }
@@ -209,6 +220,117 @@ final class WaitingModel: ObservableObject {
         t.setEventHandler { [weak self] in self?.reloadSettingsLocked() }
         timer = t
         t.resume()
+    }
+
+    private func cancelRowTimerLocked() {
+        rowTimer?.cancel()
+        rowTimer = nil
+        rowTimerFireAt = nil
+    }
+
+    /// Earliest future date at which `WaitingWords.since(d, now:)` changes its label.
+    static func nextSinceChange(from d: Date, now: Date) -> Date {
+        let s = now.timeIntervalSince(d)
+        if s < 60 { return d.addingTimeInterval(60) }
+        let m = Int(s / 60)
+        if m < 60 { return d.addingTimeInterval(TimeInterval((m + 1) * 60)) }
+        let h = m / 60
+        if h < 24 { return d.addingTimeInterval(TimeInterval((h + 1) * 3600)) }
+        return d.addingTimeInterval(TimeInterval(((h / 24) + 1) * 86_400))
+    }
+
+    private func rowSinceLocked(for row: WaitingRowValue) -> Date? {
+        guard let b = bindings[row.id] else { return nil }
+        if let rid = b.request, let r = slots[b.profile]?.requests.first(where: { $0.id == rid }) { return r.time }
+        if row.actions == .answered || row.actions == .answeredInSession,
+           let q = endedAt[b.profile + "|" + b.session]?.question { return q.time }
+        return b.since
+    }
+
+    private func needsTranscriptFollowUpLocked(_ row: WaitingRowValue) -> Bool {
+        guard row.actions != .answered, row.actions != .answeredInSession else { return false }
+        guard let b = bindings[row.id], let slot = slots[b.profile] else { return false }
+        if let rid = b.request {
+            guard let r = slot.requests.first(where: { $0.id == rid }),
+                  WaitingTranscript.path(named: r.transcript, folder: slot.profile.folder) != nil else { return false }
+            return row.title == nil || row.detail?.claudeSaid == nil
+        }
+        let hasDerived = slot.boardRows.contains {
+            $0.session == b.session && WaitingTranscript.derivedPath(folder: slot.profile.folder, cwd: $0.cwd, session: $0.session) != nil
+        }
+        let hasEndedQuestion = endedAt[b.profile + "|" + b.session]?.question.flatMap {
+            WaitingTranscript.path(named: $0.transcript, folder: slot.profile.folder)
+        } != nil
+        guard hasDerived || hasEndedQuestion else { return false }
+        return row.title == nil || (row.kind != .permission && row.detail == nil)
+    }
+
+    /// Arms a single one-shot timer on `q` for the earliest next visible time change (answered-row expiry, age-label boundary,
+    /// or bounded follow-up for a newly arrived row whose transcript is still flushing); disarms completely when idle.
+    private func syncRowTimerLocked(now t: Date) {
+        let shown = Set(merged.rows.map(\.id))
+        transcriptRetries = transcriptRetries.filter { shown.contains($0.key) }
+        guard !stopped, !slots.isEmpty, !(merged.rows.isEmpty && endedAt.isEmpty) else {
+            transcriptRetries = [:]
+            cancelRowTimerLocked()
+            return
+        }
+        var earliest: Date?
+        func consider(_ date: Date) { if earliest == nil || date < earliest! { earliest = date } }
+        for (_, e) in endedAt where e.question != nil && (e.word == .answered || e.word == .elsewhere) {
+            let exp = e.at.addingTimeInterval(WaitingEnd.answeredSeconds)
+            if exp > t { consider(exp) }
+        }
+        for row in merged.rows {
+            if let since = rowSinceLocked(for: row) {
+                consider(Self.nextSinceChange(from: since, now: t))
+            }
+        }
+        let retryDelay = max(0.05, config.transcriptRetry)
+        let maxRetries = max(0, config.transcriptRetryLimit)
+        for row in merged.rows {
+            guard maxRetries > 0, needsTranscriptFollowUpLocked(row) else {
+                transcriptRetries[row.id] = nil
+                continue
+            }
+            if var entry = transcriptRetries[row.id] {
+                if entry.count < maxRetries {
+                    if t >= entry.nextAt {
+                        entry.count += 1
+                        if entry.count < maxRetries {
+                            entry.nextAt = t.addingTimeInterval(retryDelay)
+                            consider(entry.nextAt)
+                        }
+                        transcriptRetries[row.id] = entry
+                    } else {
+                        consider(entry.nextAt)
+                    }
+                }
+            } else {
+                let nextAt = t.addingTimeInterval(retryDelay)
+                transcriptRetries[row.id] = (count: 0, nextAt: nextAt)
+                consider(nextAt)
+            }
+        }
+        guard let fireAt = earliest else {
+            cancelRowTimerLocked()
+            return
+        }
+        if let existing = rowTimerFireAt, rowTimer != nil, abs(existing.timeIntervalSince(fireAt)) < 0.05 { return }
+        cancelRowTimerLocked()
+        let delay = max(0.02, fireAt.timeIntervalSince(t) + 0.02)
+        let leewayMs = delay <= 5 ? 20 : delay <= 120 ? 250 : 1000
+        let src = DispatchSource.makeTimerSource(queue: q)
+        src.schedule(deadline: .now() + delay, repeating: .never, leeway: .milliseconds(leewayMs))
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.cancelRowTimerLocked()
+            guard !self.stopped else { return }
+            self.recomputeLocked()
+        }
+        rowTimer = src
+        rowTimerFireAt = fireAt
+        src.resume()
     }
 
     private func stopSlotLocked(_ s: Slot) {
@@ -439,8 +561,10 @@ final class WaitingModel: ObservableObject {
         let parted = Set(slots.flatMap { key, s in s.parted.values.map { "\(key)|\($0.session)|\($0.id)" } })
         sentWords = sentWords.filter { shown.contains($0.key) || parted.contains($0.key) }
         bindings = m.bindings
-        guard m != merged else { return }
+        let changed = m != merged
         merged = m
+        syncRowTimerLocked(now: t)
+        guard changed else { return }
         let rows = m.rows, strip = m.strip
         let since = m.bindings.mapValues(\.since)
         DispatchQueue.main.async {
@@ -907,6 +1031,10 @@ final class WaitingModel: ObservableObject {
     var bindingSnapshot: [String: WaitingBinding] { q.sync { bindings } }
     /// Whether the fallback settings timer is currently armed (false when no slot is active or after `stop()`).
     var timerActive: Bool { q.sync { timer != nil } }
+    /// Whether the one-shot row-refresh timer is currently armed (false when no visible time changes are pending or after `stop()`).
+    var rowTimerActive: Bool { q.sync { rowTimer != nil } }
+    /// Target fire date of the one-shot row-refresh timer, if armed.
+    var rowTimerTarget: Date? { q.sync { rowTimerFireAt } }
     /// How many active `BoardWatch` slots are attached right now.
     var activeWatchCount: Int { q.sync { slots.count } }
 }

@@ -80,6 +80,8 @@ final class QCBackgroundReader {
     private(set) var started = false
     /// The exact target date the one-shot timer is currently armed for (nil while stopped, asleep, or when nothing is due).
     private(set) var scheduledFor: Date?
+    /// How many times a one-shot timer has been armed (for checks verifying idempotent `reschedule()`).
+    private(set) var armCount = 0
     /// Whether a one-shot timer is currently armed on the run loop.
     var timerArmed: Bool { timer != nil }
 
@@ -134,14 +136,22 @@ final class QCBackgroundReader {
     func reschedule() { reschedule(afterCheckAt: nil) }
 
     private func reschedule(afterCheckAt checkedAt: Date?) {
-        guard started, !clock.asleep else { disarm(); return }
+        guard started, !clock.asleep else {
+            if timer != nil || scheduledFor != nil { disarm() }
+            return
+        }
         let t = now()
-        guard let due = nextDue(t) else { disarm(); return }
+        guard let due = nextDue(t) else {
+            if timer != nil || scheduledFor != nil { disarm() }
+            return
+        }
         var fireAt = max(clock.notBefore, due)
         if let checkedAt, fireAt <= checkedAt {
             fireAt = checkedAt.addingTimeInterval(Self.interval)
         }
-        if let existing = scheduledFor, timer != nil, abs(existing.timeIntervalSince(fireAt)) < 0.01 { return }
+        if let existing = scheduledFor, let timer, timer.isValid, abs(existing.timeIntervalSince(fireAt)) <= Self.tolerance {
+            return
+        }
         disarm()
         let delay = max(0, fireAt.timeIntervalSince(t))
         let tmr = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.tick() }
@@ -149,6 +159,7 @@ final class QCBackgroundReader {
         RunLoop.main.add(tmr, forMode: .common)
         timer = tmr
         scheduledFor = fireAt
+        armCount += 1
     }
 
     private func disarm() {
