@@ -2,13 +2,13 @@
 # The checks that only read the repository: no compiler, no app, nothing of macOS, a few seconds. They run the same on a Mac and
 # on Linux (nuf.yaml's steps and a job of .github/workflows/checks.yml), so they say no before any Mac is asked to build.
 #   scripts/static-checks.sh              all of them
-#   scripts/static-checks.sh STEP...      some: shell ui modules sources yaml secrets
+#   scripts/static-checks.sh STEP...      some: shell ui modules package sources yaml secrets
 # Needs bash, git, awk, sed, python3, and to read YAML either a python3 on the PATH that has yaml (python3-yaml, PyYAML) or ruby.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo" || exit 1
 . scripts/ui-module.sh
-steps=("$@"); [ $# -gt 0 ] || steps=(shell ui modules sources yaml secrets)
+steps=("$@"); [ $# -gt 0 ] || steps=(shell ui modules package sources yaml secrets)
 status=0
 fail() { echo "FAIL $*"; status=1; }
 
@@ -31,6 +31,8 @@ modules_step() {
   if scripts/module-lint.sh "$repo/$ui_module_dir" ui; then echo "modules: $ui_module_name ok"; else fail "modules: $ui_module_name"; fi
   if scripts/module-lint.sh "$repo/Modules/cl_speech" speech; then echo "modules: cl_speech ok"; else fail "modules: cl_speech"; fi
 }
+# Package.swift names the same modules and what they import (building it needs a Mac: scripts/package.sh)
+package_step() { scripts/package.sh --check || fail "package: the lines above"; }
 # the waiting keys, the voice code, the sign-in's calls
 sources_step() { scripts/source-lint.sh || fail "sources: the lines above"; }
 # the YAML files are YAML, with whichever reader is here (each python3 on the PATH is asked: the first may be one without yaml).
@@ -61,7 +63,7 @@ secrets_step() {
 
 for s in "${steps[@]}"; do
   case "$s" in
-    shell|ui|modules|sources|yaml|secrets) "${s}_step" ;;
+    shell|ui|modules|package|sources|yaml|secrets)"${s}_step" ;;
     *) echo "no static check named $s" >&2; exit 64 ;;
   esac
 done
