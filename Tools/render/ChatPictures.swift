@@ -397,6 +397,10 @@ enum QuickChatRender {
             m.accountNote = .isOn("Main", address: "ultra-2@example.com")
             m.turns = [t]
         case "ended-idle": m.turns = [t1]; m.ended = .idle
+        case "ended-disabled": m.turns = [t1]; m.ended = .disabled(profile: "Main", next: "Work")          // its profile was disabled in Settings
+        case "disabled-all", "disabled-all-chat":
+            ProfileStore.shared.save([Profile(id: "main", name: "Main", folder: "~/.claude", enabled: false)]); m.target = nil; m.level = nil
+            if state == "disabled-all-chat" { m.turns = [t1]; m.ended = .disabled(profile: "Main", next: nil) }
         case "ended-stopped": var t = t1; t.answer = String(a1.prefix(60)); t.phase = .stopped; m.turns = [t]; m.ended = .stopped
         case "ended-failed": var t = t1; t.answer = String(a1.prefix(60)); t.phase = .failed
             t.problem = .stopped(detail: "claude exited with code 1: API Error: Connection error."); m.turns = [t]; m.ended = .failed

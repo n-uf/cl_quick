@@ -137,7 +137,7 @@ extension QCNoticeKey {
 extension QCProblemValue {
     static func same(_ a: QCProblemValue?, _ b: QCProblemValue?) -> Bool {
         guard let a, let b else { return a == nil && b == nil }
-        return a.words == b.words && a.detail == b.detail && QCNoticeKey.same(a.keys, b.keys) && a.found == b.found
+        return a.words == b.words && a.calm == b.calm && a.detail == b.detail && QCNoticeKey.same(a.keys, b.keys) && a.found == b.found
             && QCNoticeKey.same(a.reopen.map { [$0] } ?? [], b.reopen.map { [$0] } ?? [])
     }
 }

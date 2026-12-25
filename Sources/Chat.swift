@@ -275,10 +275,13 @@ enum QuickChatEnd: Equatable {
     case closed
     /// An answer failed because the conversation (pictures and files included) is longer than the model takes.
     case tooLong
+    /// Its profile was disabled in Settings; `next`: the one the next message goes to, nil when every one is disabled.
+    case disabled(profile: String, next: String?)
 
     /// The plain line under the chat.
     var line: String {
         switch self {
+        case .disabled(let name, let next): return "\(name) is disabled, so this chat ended." + (next.map { " The next message starts a new one on \($0)." } ?? "")
         case .tooLong: return "This chat got too long for the model; start a new chat (⌘N)."
         case .idle: return "This chat ended after 15 minutes idle. Nothing was saved."
         case .stopped: return "Stop ended this chat. Nothing was saved."
@@ -577,6 +580,10 @@ final class QuickChatModel: ObservableObject {
     var keys: APIKeys = .shared
     /// When a profile's chats use its key (Settings): the profile's own choice.
     var keyUse: (String) -> APIKeyUse = { ProfileStore.shared.profile($0)?.apiKeyUse ?? .whenFull }
+    /// The profile was disabled in Settings: the answer on its way comes whole, and nothing more is asked on it.
+    var isDisabled: (String) -> Bool = { ProfileStore.shared.profile($0)?.enabled == false }
+    /// The chat has no profile because every one is disabled: said calmly, with the way to Settings (never as a first run).
+    var allDisabled: Bool { target == nil && ProfileStore.shared.profiles.allDisabled }
     /// This chat goes on with the profile's API key, until it ends: set when it began under "Always", when the plan's limit
     /// was full and the key took over, or by "Use the API key". The header says so.
     @Published private(set) var onKey = false
@@ -1011,6 +1018,8 @@ final class QuickChatModel: ObservableObject {
         // a Return can't lift the hold while there is no profile to ask on: the bar says so, the queue stays held
         if userAsked, target != nil { queueHeld = false }
         if userAsked, target == nil, !queued.isEmpty { barProblem = .noProfile; return }
+        // its profile was disabled while it answered: what is queued waits for the user, as when the chat moves (it does in a moment)
+        if !busy, let t = target, isDisabled(t.profileID) { holdQueue(); return }
         guard !queueHeld, let next = queued.first, next.isReady, !busy, !blocked, target != nil else { return }
         barProblem = nil
         // the chat on screen ended: this message starts a new one, with nothing from the old one
@@ -1556,6 +1565,19 @@ final class QuickChatModel: ObservableObject {
         target = nil
     }
 
+    /// The chat's profile was disabled, with no answer on its way: the chat ends with its `claude`, its turns stay to be read, what is typed
+    /// or queued stays, and the next message starts a new one on `next` (nil: every profile is disabled).
+    func profileDisabled(next: QuickChatTarget?) {
+        guard let old = target else { return }
+        generation += 1
+        holdQueue()
+        endChat(.disabled(profile: old.name, next: next?.name))
+        accountNote = nil
+        takeKeyDefault()
+        forgetAccount()
+        target = next
+    }
+
     /// Another profile: its own account line, nothing carried over from the last one.
     func forgetAccount() { level = nil; offer = nil; switchOffer = nil; switchNotice = nil; switchNoteHidden = false; drawnBlocked = false }
 
@@ -1776,6 +1798,7 @@ final class QuickChatModel: ObservableObject {
     /// them again, at most once a minute. Nothing goes to a model either way, and it starts no MCP servers or hooks
     /// (--strict-mcp-config, no setting sources); a `claude` that can't start says so only when a message is sent.
     func warm() {
+        if let t = target, isDisabled(t.profileID) { return }          // (an answer still on its way there)
         if let p = process, p.isRunning {
             // a run on the API key has no plan numbers to ask for
             if processKeyed { return }
@@ -1945,7 +1968,7 @@ final class QuickChatModel: ObservableObject {
                 // the plan's limit is full and the profile has a key to go on with ("When the plan's limit is full"): the
                 // question that was refused goes on with the key, in this chat, instead of the stop
                 // (unless a free way on is offered: Ask on … or Switch to …; the stop shows them, with "Use the API key" beside)
-                if turns[i].problem == .limitFull, let t = target, onKey == false,
+                if turns[i].problem == .limitFull, let t = target, onKey == false, !isDisabled(t.profileID),
                    keyUse(t.profileID) == .whenFull, keys.has(t.profileID), keys.status(t.profileID) != .failed {
                     // the offers as the profiles are now (the level just reported reaches the model a moment later)
                     let now = offersNow?(t.profileID) ?? (offer, switchOffer)
@@ -1973,7 +1996,8 @@ final class QuickChatModel: ObservableObject {
             // a running `claude`'s environment (a replaced one is another run: the next message starts it on the new key)
             if processKeyed, !processKeyCurrent { closeProcess() }
             // the limits after this answer (rate_limit_event stays as the fallback); a run on the key has none of the plan's to ask
-            if !processKeyed, let p = process, askUsage(p) { usageAsked = Date() }
+            // (nor a profile disabled meanwhile: its answer was the last thing asked of it)
+            if !processKeyed, let p = process, target.map({ isDisabled($0.profileID) }) != true, askUsage(p) { usageAsked = Date() }
             // the chat may have ended meanwhile (reporting the level can refresh the profile): nothing more to draw
             guard turns.indices.contains(i) else { return }
             scrollTick += 1
@@ -2195,6 +2219,9 @@ final class QuickChat {
     private var modeWatch: AnyCancellable?
     /// A key added, replaced or removed in Settings: the chat looks again at what it may use.
     private var keyWatch: AnyCancellable?
+    private var answerWatch: AnyCancellable?
+    /// The chat lost its profile because every one was disabled: it takes the first that is enabled again.
+    private var waitsForProfile = false
     /// Where the user put the panel, by display (PanelFrames.swift). nil in the checks (QCQuiet: the panel stands on no display there), but
     /// for the one that hands it a memory of its own.
     lazy var frames: PanelFrames? = QCQuiet.on ? nil : .stored()
@@ -2262,7 +2289,15 @@ final class QuickChat {
         keyWatch = model.keys.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.model.keysChanged() } }
         model.pickable = { [weak self] in
             guard let self else { return [] }
-            return self.store.profiles.filter(\.inPicker).map { ($0, self.store.pickerLevel(of: $0)) }
+            return self.store.profiles.enabled.filter(\.inPicker).map { ($0, self.store.pickerLevel(of: $0)) }
+        }
+        // an answer ended: a chat whose profile was disabled meanwhile moves on now that it is whole (on the next turn: never from inside
+        // the answer's own handling)
+        answerWatch = model.turnsWillChange.map { $0.last?.busy ?? false }.removeDuplicates().filter { !$0 }.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, let id = self.model.target?.profileID, self.model.isDisabled(id) else { return }
+                self.refresh()
+            }
         }
         model.pickProfile = { [weak self] id in self?.move(to: id) }
         // refresh() may end the chat (profile removed, account or folder changed): never from inside the answer's own handling
@@ -2322,7 +2357,7 @@ final class QuickChat {
     /// on another one, the notice says so. A switch begun in Settings only updates the account line.
     private func switched(_ goal: SwitchGoal, _ outcome: SwitchOutcome) {
         guard goal.origin == .chat, outcome == .reached, !goal.again, model.target?.profileID == goal.profileID,
-              let p = store.profile(goal.profileID) else { refresh(); return }
+              let p = store.profile(goal.profileID), p.enabled else { refresh(); return }
         // what is queued waits while the new account lands (refresh() would let it go before continueSwitched starts the
         // new chat, which then threw it away); continueSwitched lets it go on, the user having asked for this switch
         model.holdQueue()
@@ -2361,11 +2396,11 @@ final class QuickChat {
     }
 
     /// The free ways on from a profile whose limit is full: the other profile with the most room (Ask on …), and the profile's
-    /// own standby account (Switch to …).
+    /// own standby account (Switch to …). A disabled profile is never one, nor are its accounts.
     private func freeOptions(of p: Profile) -> (QuickChatOffer?, QuickChatSwitchOffer?) {
         // the most room first; one with no fresh numbers comes after, as it may have room too (old numbers say nothing:
         // shownLevel leaves them out)
-        let others = store.profiles.filter { $0.inPicker && $0.id != p.id }
+        let others = store.profiles.enabled.filter { $0.inPicker && $0.id != p.id }
             .compactMap { o -> QuickChatOffer? in
                 guard let l = store.shownLevel(of: o) else { return QuickChatOffer(profileID: o.id, name: o.name, used: nil) }
                 let d = l.current()
@@ -2376,12 +2411,24 @@ final class QuickChat {
         // the profile's own standby account seen most recently. A standby account shows no usage (one folder holds one
         // sign-in, so its limits aren't known here), so none is picked or described by numbers kept from its last time
         // in use
-        let standby = store.standby(p).first.map { QuickChatSwitchOffer(key: $0.key, email: $0.email) }
+        let standby = !p.enabled ? nil : store.standby(p).first.map { QuickChatSwitchOffer(key: $0.key, email: $0.email) }
         return (others.first, standby)
     }
 
     /// The chat's profile, its account and its level now, and while its limit is full the profile with the most room.
     func refresh() {
+        var restarted = false
+        if model.target == nil, waitsForProfile, let p = store.profiles.inUse(settings.defaultProfile) {
+            // one is enabled again after all were disabled
+            model.target = QuickChatTarget(p)
+            if model.barProblem == .noProfile { model.barProblem = nil }
+            restarted = isOpen
+        } else if let id = model.target?.profileID, case .goes(let p) = store.profiles.chatMove(from: id, answering: model.busy) {
+            // its profile was disabled: the chat goes on with the first enabled one (an answer on its way comes whole first: `answerWatch`)
+            model.profileDisabled(next: p.map(QuickChatTarget.init))
+            restarted = isOpen
+        }
+        waitsForProfile = model.target == nil && store.profiles.allDisabled
         guard let id = model.target?.profileID, store.profile(id) != nil else {
             model.profileRemoved()
             model.update(target: nil, level: nil, offer: nil)
@@ -2392,7 +2439,6 @@ final class QuickChat {
         // the profile uses another folder (or work folder) than the chat's: its `claude` is on the old one, so a new chat
         // starts. While an answer is on its way the next message meets the same rule in start().
         let now = QuickChatTarget(p)
-        var restarted = false
         if let old = model.target, old.profileID == id, old.configDir != now.configDir || old.workFolder != now.workFolder, !model.busy {
             model.folderChanged(to: now)
             restarted = true
@@ -2444,9 +2490,11 @@ final class QuickChat {
     func open(profile: String? = nil) {
         // a chat that ended while away is gone: a fresh bar, ready to type (warm() below asks for the limits anew)
         model.leaveEnded()
-        let list = store.profiles
-        let wanted = profile ?? (model.isWindow ? model.target?.profileID : nil) ?? settings.defaultProfile
-        let pick = list.first { $0.id == wanted } ?? list.first
+        // (a disabled one is as good as none named, but for the chat that is still answering on it: it stays until it has)
+        let asked = profile.flatMap { model.isDisabled($0) ? nil : $0 }
+        let wanted = asked ?? (model.isWindow ? model.target?.profileID : nil) ?? settings.defaultProfile
+        let answering = asked == nil && model.busy ? store.profile(model.target?.profileID) : nil
+        let pick = answering ?? store.profiles.inUse(wanted)
         if let t = model.target, let p = pick, t.profileID != p.id { model.newChat(); model.forgetAccount() }
         // the same profile keeps its target: refresh() sees whether its folder moved to another account since
         if model.target?.profileID != pick?.id { model.target = pick.map(QuickChatTarget.init) }
@@ -2490,7 +2538,7 @@ final class QuickChat {
 
     /// The profile picker: a new chat on that profile; what you typed stays.
     private func move(to id: String) {
-        guard let p = store.profile(id), p.id != model.target?.profileID else { return }
+        guard let p = store.profile(id), p.enabled, p.id != model.target?.profileID else { return }
         model.newChat(keepField: true)
         model.forgetAccount()
         model.target = QuickChatTarget(p)

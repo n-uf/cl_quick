@@ -160,10 +160,12 @@ extension QuickChatModel {
             }
             // a switch of account under way (or gone wrong) stands in place of the full limit's own notice; a limit filled since the last
             // answer is said once (the last question may have said it already)
-            if switchNotice != nil { v.notice = .switching(switchValue) }
+            if allDisabled { v.notice = .problem(value(of: .noProfile, answered: false)) }
+            else if switchNotice != nil { v.notice = .switching(switchValue) }
             else if blocked, turns.last?.problem != .limitFull { v.notice = .problem(value(of: .limitFull, answered: false)) }
         } else {
-            if let p = barProblem { v.notice = .problem(value(of: p, answered: false)) }
+            if allDisabled { v.notice = .problem(value(of: .noProfile, answered: false)) }
+            else if let p = barProblem { v.notice = .problem(value(of: p, answered: false)) }
             else if switchNotice != nil { v.notice = .switching(switchValue) }
             else if blocked { v.notice = .problem(value(of: .limitFull, answered: false)) }
         }
@@ -302,6 +304,10 @@ extension QuickChatModel {
         case .refused(let text):
             title = text
             if last { keys = [QCNoticeKey("Retry", press: retry)] }
+        case .noProfile where allDisabled:
+            title = QCStatusMenu.allDisabledTitle + "."
+            more = QCWords("Enable one in Settings to chat on it.")
+            keys = [QCNoticeKey("Open Settings") { [weak self] in self?.openSettings(ProfileStore.shared.profiles.first?.id) }]
         case .noProfile:
             title = "There's no profile to chat on yet."
             more = QCWords("Pick a Claude Code folder in Settings.")
@@ -326,6 +332,7 @@ extension QuickChatModel {
         var v = QCProblemValue(words: more.isEmpty ? lead : lead + .text(" ") + more)
         v.detail = detail
         v.keys = keys
+        v.calm = problem == .noProfile && allDisabled
         // what Verify (or Reopen) found; a chat under way closes with the old copy: the key says so
         if problem == .noScreenAccess, let line = screenAccessLine {
             v.found = line.words

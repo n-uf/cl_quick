@@ -174,9 +174,12 @@ extension QCOpenURL {
     static let unmatchedLine = "No profile uses that folder; on %@."
     static let underwayLine = "A chat is under way on %@."
 
-    static func action(_ r: (id: String?, unmatched: Bool), current: String?, underway: Bool) -> Action {
+    static let disabledLine = "That folder's profile is disabled; on %@."
+
+    static func action(_ r: (id: String?, unmatched: Bool), current: String?, underway: Bool, isDisabled: (String) -> Bool = { _ in false }) -> Action {
         if r.unmatched { return .openSaying(unmatchedLine) }
         guard let id = r.id else { return .open(profile: nil) }
+        if isDisabled(id), id != current { return .openSaying(disabledLine) }
         return !underway || id == current ? .open(profile: id) : .openSaying(underwayLine)
     }
 }
@@ -226,7 +229,7 @@ extension QuickChat {
         // with something under way the bar opens on the chat's own profile (a bare open() would go to the default one and
         // start a new chat there, dropping a draft); with nothing under way a bare open() is the default profile
         let keep = underway ? model.target?.profileID : nil
-        switch QCOpenURL.action(r, current: model.target?.profileID, underway: underway) {
+        switch QCOpenURL.action(r, current: model.target?.profileID, underway: underway, isDisabled: model.isDisabled) {
         case .open(let id): open(profile: id ?? keep)
         case .openSaying(let line):
             open(profile: keep)
