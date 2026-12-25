@@ -139,6 +139,16 @@ final class SharedUsage {
     /// The Claude Code folders on this Mac: the usual places and the profiles'.
     private func folders(_ profiles: [Profile]) -> [AuthFolder] { (ClaudeFolder.found() + profiles.map(\.path)).map(ClaudeFolder.auth) }
 
+    /// How many accounts one program's records are of, as the library reads them; it throws when it can't. A look of its own (Diagnostics),
+    /// at that folder alone, by an owner nobody can write as: an owner's own folder is left out of what it looks at.
+    static func accounts(in folder: URL, home: String, clock: @escaping @Sendable () -> Date) async throws(AgentUsageError) -> Int {
+        let look = UsageExchange(.init(owner: URL(fileURLWithPath: "/var/empty"), peers: [folder], home: home, notificationPrefix: "local.n-uf", isReadOnly: true, clock: clock))
+        let seats: PeerSeats
+        do { seats = try await look.peerSeats() } catch { await look.close(); throw error }
+        await look.close()
+        return Set(seats.seats.map(\.seatKey)).count
+    }
+
     // MARK: writing what a chat's claude said
 
     /// What a chat's `claude` said of its account's limits, with what is needed to show whose they are.

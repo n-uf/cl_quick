@@ -44,7 +44,12 @@ public struct SettingsValue {
     public var tiles: [SettingsTiles.Item]
     public var page: SettingsPage
     public var content: Content
-    public init(tiles: [SettingsTiles.Item], page: SettingsPage, content: Content) { self.tiles = tiles; self.page = page; self.content = content }
+    /// What the Diagnostics sheet shows, until it has gone from the screen; and whether it is up.
+    public var diagnostics: DiagnosticsValue?
+    public var showsDiagnostics: Bool
+    public init(tiles: [SettingsTiles.Item], page: SettingsPage, content: Content, diagnostics: DiagnosticsValue? = nil, showsDiagnostics: Bool = false) {
+        self.tiles = tiles; self.page = page; self.content = content; self.diagnostics = diagnostics; self.showsDiagnostics = showsDiagnostics
+    }
 }
 
 /// What the window's pages do. `profile`: the actions of a profile's page, by its id.
@@ -53,8 +58,10 @@ public struct SettingsActions {
     let general: GeneralActions
     let add: AddActions
     let profile: (String) -> ProfilePageActions
-    public init(open: @escaping (SettingsPage) -> Void, general: GeneralActions, add: AddActions, profile: @escaping (String) -> ProfilePageActions) {
-        self.open = open; self.general = general; self.add = add; self.profile = profile
+    let diagnostics: DiagnosticsActions
+    public init(open: @escaping (SettingsPage) -> Void, general: GeneralActions, add: AddActions, profile: @escaping (String) -> ProfilePageActions,
+                diagnostics: DiagnosticsActions = DiagnosticsActions()) {
+        self.open = open; self.general = general; self.add = add; self.profile = profile; self.diagnostics = diagnostics
     }
 }
 
@@ -85,6 +92,9 @@ public struct SettingsRoot: View {
         }
         .frame(minWidth: 600, minHeight: 460)          // the shortcut's seven choices in one row
         .background(RaisedShape(finish: face.chassis, radius: 0))
+        .sheet(isPresented: Binding(get: { now.showsDiagnostics }, set: { if !$0 { actions.diagnostics.close() } }), onDismiss: actions.diagnostics.gone) {
+            if let d = now.diagnostics { DiagnosticsSheet(value: d, actions: actions.diagnostics).face(.std) }
+        }
     }
 
     /// The pages as a window's content.

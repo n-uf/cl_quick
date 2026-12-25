@@ -158,6 +158,28 @@ enum SettingsRender {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.2)))
                 .frame(maxWidth: .infinity)
             })
+        case "diagnostics", "diagnostics-looking", "diagnostics-end":
+            // Settings ▸ General ▸ App ▸ Diagnostics…: the sheet over nothing (its window can't be drawn), found or on its first look; -end:
+            // the sections a scroll to the end shows, and a file that couldn't be saved
+            typealias F = DiagnosticsValue.Finding
+            let all: [DiagnosticsValue.Section] = [
+                .init(title: "This cl_quick", findings: [F(name: "Version", status: .ok, detail: "26.12.1, build 1100"), F(name: "macOS", status: .ok, detail: "Version 26.2 (Build 25C56)"),
+                                                         F(name: "Data folder", status: .ok, detail: "in its place"), F(name: "Shortcut", status: .ok, detail: "on"),
+                                                         F(name: "Open at login", status: .note, detail: "off")]),
+                .init(title: "Claude Code", findings: [F(name: "Program and version", status: .ok, detail: "2.1.400, in ~/.local")]),
+                .init(title: "Profiles", findings: [F(name: "Profile list", status: .ok, detail: "2 profiles"), F(name: "Sign-ins", status: .warning, detail: "“Work” is signed out"),
+                                                    F(name: "Usage numbers", status: .note, detail: "read: “Main” 3 min ago, “Work” 2 days ago")]),
+                .init(title: "Waiting on you", findings: [F(name: "Helper", status: .failed, detail: "“Main” has it on, but Claude Code's settings there don't run all of it. Turn it off and on again")]),
+                .init(title: "Voice", findings: [F(name: "Voice input", status: .ok, detail: "Automatic: On this Mac"), F(name: "Microphone", status: .ok, detail: "allowed")])]
+            let looking = page == "diagnostics-looking", end = page == "diagnostics-end"
+            let sheet = DiagnosticsSheet(value: DiagnosticsValue(sections: looking ? [] : end ? Array(all.suffix(3)) : all, checked: looking ? nil : "14:02", running: looking,
+                                                                 problem: end ? "The report couldn't be saved: cl_quick may not write there." : nil), actions: DiagnosticsActions())
+            let r = ImageRenderer(content: sheet.environment(\.qcRendering, true).face(.std))
+            r.scale = 2
+            if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
+            return
         case "add", "first", "add-refused", "add-empty":
             // the + tile: folders found (one to add, one not signed in, one whose account is on Work); after a chosen
             // folder was refused; with nothing left to add; the first run (no profiles yet)

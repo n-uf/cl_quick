@@ -1,7 +1,7 @@
 // The UI module (Modules/quick_ui): Settings ▸ General. Three sub-pages, chosen on the strip's track: APP, one grid for the shortcut, Blur
-// addresses, Open at login and Updates; CHAT, what new chats start with (the model and thinking, Links and search, Instructions); SPEECH,
-// how you talk to the chat (Dictation, Hold to talk, Voice input and its language); then, under all three, one strip for cl_quick's own
-// data. Values and closures: each choice applies at once, by the app.
+// addresses, Open at login, Updates and Diagnostics (its sheet: DiagnosticsView.swift); CHAT, what new chats start with (the model and
+// thinking, Links and search, Instructions); SPEECH, how you talk to the chat (Dictation, Hold to talk, Voice input and its language); then,
+// under all three, one strip for cl_quick's own data. Values and closures: each choice applies at once, by the app.
 
 import AppKit
 import SwiftUI
@@ -106,6 +106,7 @@ public struct GeneralActions {
     public var setBlur: (Bool) -> Void = { _ in }
     public var setLogin: (Bool) -> Void = { _ in }
     public var setUpdates: (Bool) -> Void = { _ in }
+    public var openDiagnostics: () -> Void = {}
     public var pickModel: (String) -> Void = { _ in }
     public var pickThinking: (String) -> Void = { _ in }
     public var setWebLinks: (Bool) -> Void = { _ in }
@@ -187,7 +188,7 @@ private struct RowNote: View {
 
 // MARK: - App
 
-/// App: one card, one grid (the shortcut, Blur addresses, Open at login, Updates): every label on the left, every control in the
+/// App: one card, one grid (the shortcut, Blur addresses, Open at login, Updates, Diagnostics): every label on the left, every control in the
 /// column beside them.
 private struct AppCard: View {
     let value: GeneralAppValue
@@ -222,6 +223,12 @@ private struct AppCard: View {
                     RowNote(text: value.checkForUpdates
                             ? "About once a day, asks GitHub for a newer version; the menu says so. Nothing is downloaded."
                             : "No check: cl_quick makes no request to GitHub.")
+                }
+            }
+            GridLine(label: "Diagnostics") {
+                VStack(alignment: .leading, spacing: 7) {
+                    Button("Diagnostics…", action: actions.openDiagnostics).buttonStyle(.sentenceKey())
+                    RowNote(text: "What cl_quick finds on this Mac, and a report to send that names nobody.")
                 }
             }
         }
