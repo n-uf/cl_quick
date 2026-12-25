@@ -1,14 +1,13 @@
-# Checks for the public, free-only nuf runner: Linux, the repository read as text, no secrets. A request for them names
-# "free-only" in requires.capabilities, so a runner that costs anything never takes them; a full free pool waits.
-#
-# Not covered here, because it needs macOS (AppKit, WebKit, the sandbox): the build, scripts/check-binary.sh and every suite of
-# Checks/ that compiles. Those run in .github/workflows/checks.yml.
+# Checks for the public, free-only nuf runners (no secrets):
+#   - Linux (`remote-check`, `full`): repository text/static checks (scripts/static-checks.sh).
+#   - macOS (`remote-check-macos`, `mac-*`): app build, binary gate, and sharded Checks/ suites sized <= 19m each.
+#     Not covered: Checks/real.sh (needs a real `claude` and account) and scripts/vendor.sh --check-remote (network tag check).
 version: 1
 ceilings:
-  total: 8m # the steps' time limits below add up to this; a set over it is refused whole
+  total: 19m
 env:
   CI: "1"
-  PATH: "/usr/bin:/bin:/usr/local/bin" # (the yaml step's reader, python3 with yaml or ruby, may be in either)
+  PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
   HOME: "/tmp"
 checks:
   full:
@@ -16,6 +15,61 @@ checks:
     - { name: ui, run: [bash, scripts/static-checks.sh, ui], timeout: 1m, proving: true }
     - { name: modules, run: [bash, scripts/static-checks.sh, modules], timeout: 2m, proving: true }
     - { name: package, run: [bash, scripts/static-checks.sh, package], timeout: 1m, proving: true }
-    - { name: sources,run: [bash, scripts/static-checks.sh, sources], timeout: 1m, proving: true }
+    - { name: sources, run: [bash, scripts/static-checks.sh, sources], timeout: 1m, proving: true }
     - { name: yaml, run: [bash, scripts/static-checks.sh, yaml], timeout: 1m, proving: true }
     - { name: secrets, run: [bash, scripts/static-checks.sh, secrets], timeout: 1m, proving: true }
+  mac-build:
+    - { name: mac-vendor-fetch, run: [bash, scripts/vendor.sh, --check], timeout: 1m, proving: false }
+    - { name: mac-build-app, run: [bash, build.sh, --no-install], timeout: 9m, proving: true }
+    - { name: mac-binarygate, run: [bash, Checks/binarygate.sh], timeout: 3m, proving: true }
+  mac-app-signin:
+    - mac-vendor-fetch
+    - mac-build-app
+    - { name: mac-signin, run: [bash, Checks/signin.sh], timeout: 9m, proving: true }
+  mac-app-service:
+    - mac-vendor-fetch
+    - mac-build-app
+    - { name: mac-service, run: [bash, Checks/service.sh], timeout: 6m, proving: true }
+  mac-bars:
+    - mac-vendor-fetch
+    - { name: mac-bars-suite, run: [bash, Checks/bars.sh], timeout: 17m, proving: true }
+  mac-bars-guards:
+    - mac-vendor-fetch
+    - { name: mac-uiguard, run: [bash, Checks/uiguard.sh], timeout: 6m, proving: true }
+    - { name: mac-quietsuite, run: [bash, Checks/quietsuite.sh], timeout: 5m, proving: true }
+    - { name: mac-silence, run: [bash, Checks/silence.sh], timeout: 2m, proving: true }
+  mac-menu:
+    - mac-vendor-fetch
+    - { name: mac-menu-suite, run: [bash, Checks/menu.sh], timeout: 10m, proving: true }
+    - { name: mac-instructions, run: [bash, Checks/instructions.sh], timeout: 7m, proving: true }
+    - { name: mac-pagepolicy, run: [bash, Checks/pagepolicy.sh], timeout: 1m, proving: true }
+  mac-menu-render:
+    - mac-vendor-fetch
+    - { name: mac-markdown, run: [sh, -c, "QC_NO_BENCH=1 exec bash Checks/markdown.sh"], timeout: 9m, proving: true }
+    - { name: mac-build-render, run: [bash, scripts/build-render.sh], timeout: 9m, proving: true }
+  mac-kit:
+    - mac-vendor-fetch
+    - { name: mac-vendor-suite, run: [bash, Checks/vendor.sh], timeout: 9m, proving: true }
+    - { name: mac-addressprivacy, run: [bash, Checks/addressprivacy.sh], timeout: 2m, proving: true }
+    - { name: mac-run-suite, run: [bash, Checks/run.sh], timeout: 7m, proving: true }
+  mac-homeguard:
+    - mac-vendor-fetch
+    - { name: mac-homeguard-suite, run: [bash, Checks/homeguard.sh], timeout: 10m, proving: true }
+  mac-parts:
+    - mac-vendor-fetch
+    - { name: mac-shard-check, run: [bash, Checks/shard.sh], timeout: 1m, proving: true }
+    - { name: mac-package-check, run: [bash, scripts/package.sh], timeout: 3m, proving: true }
+    - { name: mac-codehighlight, run: [bash, Checks/codehighlight.sh], timeout: 2m, proving: true }
+    - { name: mac-doctor, run: [bash, Checks/doctor.sh], timeout: 11m, proving: true }
+  mac-panel-1:
+    - mac-vendor-fetch
+    - { name: mac-panel-shard-1, run: [bash, Checks/panel.sh, --shard, "1/4"], timeout: 18m, proving: true }
+  mac-panel-2:
+    - mac-vendor-fetch
+    - { name: mac-panel-shard-2, run: [bash, Checks/panel.sh, --shard, "2/4"], timeout: 18m, proving: true }
+  mac-panel-3:
+    - mac-vendor-fetch
+    - { name: mac-panel-shard-3, run: [bash, Checks/panel.sh, --shard, "3/4"], timeout: 18m, proving: true }
+  mac-panel-4:
+    - mac-vendor-fetch
+    - { name: mac-panel-shard-4, run: [bash, Checks/panel.sh, --shard, "4/4"], timeout: 18m, proving: true }
