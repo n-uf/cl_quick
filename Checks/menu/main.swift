@@ -351,8 +351,35 @@ let wideNote = QCMenuProfile(id: "main", title: "Claude Main", dotP: nil, fullNo
 narrow.reload(wideNote)
 check("live: a header note wider than the block was given is not taken in place (it would be cut)", narrow.model.fullNote == nil)
 
-// ── pace: how much of a limit's window has gone (ProfileCore's Pace, the kit's one rule), the badge and the time bar ─────────────
+// ── pace: how much of a limit's window has gone (quick_ui's QCPace), the badge and the time bar ─────────────
 func near(_ a: Double?, _ b: Double, _ eps: Double = 1e-6) -> Bool { a.map { abs($0 - b) < eps } ?? false }
+/// cl_audit still goes by the kit's own rule (ProfileCore's Pace, on its way out): the two apps say the same of every number.
+@available(*, deprecated, message: "goes with the kit's Pace")
+func asTheKitSays() -> [String] {
+    typealias Kit = ProfileCore.Pace
+    var apart: [String] = Kit.fiveHourWindow == QCPace.fiveHourWindow && Kit.weeklyWindow == QCPace.weeklyWindow ? [] : ["the windows"]
+    let ends: [Date?] = [nil, now, now.addingTimeInterval(-60), .distantFuture, .distantPast] + (0...60).map { now.addingTimeInterval(Double($0) * 700) }
+    for end in ends {
+        for window in [0, -1, .infinity, .nan, Kit.fiveHourWindow, Kit.weeklyWindow] where Kit.elapsed(end, window, now: now) != QCPace.elapsed(end, window, now: now) {
+            apart.append("elapsed \(String(describing: end)) \(window)")
+        }
+    }
+    let shares: [Double?] = [nil, 0, 0.4, 0.99, 1, 9.99, 10, 38, 50.001, 89.9, 90, 99.4, 99.5, 100, 130]
+    for used in shares {
+        for elapsed in shares + [.nan] {
+            for stale in [false, true] {
+                let kit = Kit.shown(used: used, elapsed: elapsed, stale: stale), own = QCPace.shown(used: used, elapsed: elapsed, stale: stale)
+                if kit?.words != own?.words || Kit.spoken(used: used, elapsed: elapsed, stale: stale) != QCPace.spoken(used: used, elapsed: elapsed, stale: stale) {
+                    apart.append("\(String(describing: used)) \(String(describing: elapsed)) \(stale)")
+                }
+            }
+        }
+    }
+    return apart
+}
+let apart = asTheKitSays()
+check("pace: the same as ProfileCore's own rule, for every window, share and age", apart.isEmpty, apart.prefix(5).joined(separator: "; "))
+typealias Pace = QCPace
 let fiveW = Pace.fiveHourWindow, weekW = Pace.weeklyWindow
 check("pace windows: 5 hours and 7 days, as cl_audit's", fiveW == 5 * 3600 && weekW == 7 * 86400)
 check("elapsed: a reset a whole window away is 0% gone, one half a window away 50%, one at `now` 100%",

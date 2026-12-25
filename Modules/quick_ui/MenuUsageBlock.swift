@@ -35,7 +35,7 @@ public struct QCMenuProfile: Equatable {
         /// Old numbers (more than 15 minutes: QuickChatLevel.ages' greyAfter): the bar is hatched and the share dimmed, with no time
         /// bar and no chip.
         public var stale = false
-        /// How much of the limit's window has gone (0–100, Pace.elapsed) when the menu was built; nil: no reset time known,
+        /// How much of the limit's window has gone (0–100, QCPace.elapsed) when the menu was built; nil: no reset time known,
         /// old numbers, or no number now. The time bar is drawn from it and the pace said from it.
         public var elapsed: Double? = nil
 
@@ -45,15 +45,15 @@ public struct QCMenuProfile: Equatable {
 
         /// The level's colour (cl_audit's: green, amber from 50%, red from 80%, crimson from 95%); grey when stale (drawn dimmed).
         var colour: NSColor { LevelInk.color(p, stale: stale) }
-        /// The pace the chip after the limit's name shows (Pace.shown); nil: no chip.
-        var pace: Pace.Verdict? { Pace.shown(used: p, elapsed: elapsed, stale: stale) }
+        /// The pace the chip after the limit's name shows (QCPace.shown); nil: no chip.
+        var pace: QCPace.Verdict? { QCPace.shown(used: p, elapsed: elapsed, stale: stale) }
         private var base: String { [label, share, resets].filter { !$0.isEmpty }.joined(separator: " ") }
         /// The row's words in the order they are drawn: the name, the chip's words, the share, the time to the reset.
         var text: String { [label, pace?.words ?? "", share, resets].filter { !$0.isEmpty }.joined(separator: " ") }
         /// What VoiceOver reads: the words, and how much of the window has gone with the pace ("Week 38% in 4d 3h, 41% of the
         /// window gone, on pace").
         var spoken: String {
-            [base, Pace.spoken(used: p, elapsed: elapsed, stale: stale)].compactMap { $0 }.joined(separator: ", ")
+            [base, QCPace.spoken(used: p, elapsed: elapsed, stale: stale)].compactMap { $0 }.joined(separator: ", ")
         }
     }
 
@@ -192,11 +192,6 @@ public struct QCMenuProfile: Equatable {
     }
 }
 
-extension Pace.Verdict {
-    /// The badge's colours for the pace.
-    var tone: QCPaceTone { self == .ahead ? .ahead : self == .spare ? .spare : .even }
-}
-
 // MARK: - The view
 
 /// A profile's block in the menu: drawn by hand (like the profile menu's row, QCProfileMenuRow), so the address can be
@@ -268,7 +263,7 @@ public final class QCMenuUsageBlock: NSView {
     /// just reset: a fresh answer that brings chips is taken in place in an open menu and the menu never changes width as the
     /// numbers do (docs/design/usage-pace-harmonize-sketch.html, H: 36 + 6 + 86 = 128 pt).
     static let labelW = max(w("5-hour", rowFont), w("Week", rowFont))
-    static let widestChip = [Pace.Verdict.ahead, .onPace, .spare].map { QCPaceBadge.width($0.words) }.max() ?? 0
+    static let widestChip = [QCPace.Verdict.ahead, .onPace, .spare].map { QCPaceBadge.width($0.words) }.max() ?? 0
     static let nameColumn = labelW + QCPaceBadge.nameGap + widestChip
     /// Where the chips start: right after the name, one x for every row.
     static let chipX = padX + labelW + QCPaceBadge.nameGap

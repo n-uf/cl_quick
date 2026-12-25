@@ -2,7 +2,7 @@
 // and a dot in the colour of its fuller limit, the account in use with a green lamp (its address blurred until the
 // click shows it, as in the profile menu; quick_ui draws both, MenuUsageBlock.swift and ProfileMenuRow.swift), two bars
 // ("5-hour", "Week") with their share and the time to the reset, a thin time bar above each used bar (how much of the limit's window has gone) and right after the limit's name
-// a pace chip (ahead of pace, on pace, room to spare: ProfileCore's Pace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
+// a pace chip (ahead of pace, on pace, room to spare: QCPace, QCPaceBar and QCPaceBadge, cl_audit's look), and how old the
 // numbers are. Only the account in use shows usage; a standby account shows none.
 //
 // The numbers are the ones cl_quick already keeps (levels.json, from Claude Code's `get_usage`), or cl_audit's of the same account
@@ -86,8 +86,8 @@ extension QCMenuProfile {
             var words = ""
             if let p, let at { words = p.rounded() >= 100 ? TimeWords.back(at, now: now) : "in " + TimeWords.countdown(at, now: now) }
             // how much of the window has gone, from the reset time and `now` (the menu is built as it opens); none for an old
-            // number or one that says nothing now (Pace.shown)
-            let gone = !old && p != nil ? Pace.elapsed(at, id == "5h" ? Pace.fiveHourWindow : Pace.weeklyWindow, now: now) : nil
+            // number or one that says nothing now (QCPace.shown)
+            let gone = !old && p != nil ? QCPace.elapsed(at, id == "5h" ? QCPace.fiveHourWindow : QCPace.weeklyWindow, now: now) : nil
             return Row(id: id, label: label, p: p, share: QuickChatLevel.pct(p), resets: words, stale: old, elapsed: gone)
         }
         var rows: [Row] = []
