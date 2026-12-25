@@ -4,6 +4,10 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **A profile can be disabled.** Settings ▸ the profile ▸ **Enabled**: off, cl_quick leaves it out of the menus, the picker, the ways on from
+  a full limit, Waiting on you and the usage reads, and keeps all it has (folder, sign-in, accounts, API key, settings) for when it is on
+  again. An answer on its way comes whole first; then the chat goes on with the first enabled profile. cl_audit and Claude Code aren't
+  affected.
 - **Code has colours.** A code block shows its keywords, strings, comments and the rest in colours of their own, while it streams in too:
   Swift, TypeScript and JavaScript, Python, Rust, Go, shell, JSON, HTML and XML, CSS and SQL. In a `diff` or `patch` block added lines are
   green, removed ones red. A block in another language, with none named, or over 32 KB stays plain. Copy and Find are as before.
