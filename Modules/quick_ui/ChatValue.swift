@@ -126,10 +126,13 @@ public struct QCNoticeKey {
     let after: String
     let ghost: Bool
     let waits: Bool
+    let shortcut: String?
     let press: () -> Void
-    /// `ghost`: the quieter look, beside another key. `waits`: what it does is under way (dimmed, and off).
-    public init(_ title: String, address: String? = nil, after: String = "", ghost: Bool = false, waits: Bool = false, press: @escaping () -> Void) {
-        self.title = title; self.address = address; self.after = after; self.ghost = ghost; self.waits = waits; self.press = press
+    /// `ghost`: the quieter look, beside another key. `waits`: what it does is under way (dimmed, and off). `shortcut`: the panel's own
+    /// key that does the same, shown on it ("⇧⌘S").
+    public init(_ title: String, address: String? = nil, after: String = "", ghost: Bool = false, waits: Bool = false, shortcut: String? = nil,
+                press: @escaping () -> Void) {
+        self.title = title; self.address = address; self.after = after; self.ghost = ghost; self.waits = waits; self.shortcut = shortcut; self.press = press
     }
 }
 

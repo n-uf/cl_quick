@@ -121,11 +121,15 @@ public struct QCKeysView: View {
 
     public init(opener: String, keys: QCKeys) { self.opener = opener; self.keys = keys }
 
+    /// The key of a full limit's first free way on (QuickChatPanel.onSpareSeat), as it stands here and on the stop's own key.
+    public nonisolated static let spareSeat = "⇧⌘S"
+
     /// The rows of each page, key and what it does (a check reads them).
     static func pages(opener: String) -> [(page: QCKeysPage, rows: [(String, String)])] {
         [(.modelWindow, [("fn↑  fn↓", "Thinking up, down"),
                          ("fn→  fn←", "Model up, down"),
-                         ("Click a label", "Right half: up; left half: down")] + QCDigitKeys.rows),
+                         ("Click a label", "Right half: up; left half: down")] + QCDigitKeys.rows
+                         + [(spareSeat, "Limit full: go on with a spare seat")]),
          (.move, [("⌘J", "Jump to latest, and follow"),
                   ("⇧⌘J", "Start of the answer in view"),
                   ("⌘[  ⌘]", "Previous, next message of mine"),
