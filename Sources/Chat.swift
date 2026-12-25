@@ -2585,7 +2585,7 @@ final class QuickChat {
     /// left alone). A start still waiting for its notice is cancelled the same way.
     private func dictateOff() {
         if let p = panel, model.dictation != .off || model.isDictationActive {
-            QCDictation.end(for: p.firstResponder) { p.makeFirstResponder(nil); p.focusField() }
+            QCDictation.end(for: p.firstResponder) { _ = p.makeFirstResponder(nil); p.focusField() }
             dictationStopped = Date()           // an enter notice just after is the stopped Dictation's, not a new one
         }
         setDictation(.off)
