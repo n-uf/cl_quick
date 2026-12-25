@@ -18,6 +18,8 @@
 #                      synthetic message with error invalid_request, then an error result)
 #   mode=toolongquiet  the same synthetic message without an error field, and a result with is_error false
 #   mode=talkslong     an ordinary answer whose text talks about a prompt being too long (not that)
+#   mode=flood         the first answer comes after a line of 5 MB, the second one's result is such a line (more than the chat
+#                      reads at once), every later one is ok
 #   mode=limit         Claude Code's refusal on a full limit (synthetic message with error rate_limit, an error result)
 #   mode=web           a web answer shaped like Claude Code 2.1.318's (captured from a real one, sample text): text ("Let me
 #                      open that page."), a WebFetch tool_use (stream events, then the assistant message), a rate_limit_event,
@@ -140,6 +142,13 @@ while IFS= read -r line; do
   m="$mode"; [ "$mode" = abort ] && [ "$n" -gt 1 ] && m=ok      # abort mode aborts the first answer only
   [ "$mode" = webhold ] && [ "$n" -gt 1 ] && m=web              # so does webhold
   [ "$mode" = limit2 ] && { if [ "$n" -gt 1 ]; then m=limit; else m=ok; fi; }      # limit2: the first answer, then the plan's limit is full
+  if [ "$mode" = flood ]; then      # a line of 5 MB, then the first answer; the second one's result is the line of 5 MB; then as ok
+    long() { head -c 5242880 /dev/zero | tr '\0' x; }
+    case "$n" in
+      1) printf '{"type":"user","message":{"content":"'; long; printf '"}}\n' ;;
+      2) printf '{"type":"result","subtype":"success","is_error":false,"result":"'; long; printf '"}\n'; continue ;;
+    esac
+  fi
   keyed=""; [ -n "${ANTHROPIC_API_KEY:-}" ] && { keyed=1; m="${keymode:-ok}"; }      # a run on a key follows keymode
   [ -n "$keyed" ] && [ -n "$answerdelay" ] && sleep "$answerdelay"      # a run on a key answers that many seconds late
   cost=""; [ -n "$keyed" ] && cost=',"total_cost_usd":'"$(awk -v n="$n" 'BEGIN { printf "%.4f", n * 0.0125 }')"

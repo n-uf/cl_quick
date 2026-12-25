@@ -920,6 +920,46 @@ run("webhold", web: true) { p, events, exit in
     check("webhold: and is answered, the conversation going on", p.pid == pid && events().contains(.done(isError: false, text: "It is a sample page.", ms: 1200, session: "00000000-0000-4000-8000-000000000001")), events())
 }
 
+// MARK: a line with no end is not kept (QuickChatLines)
+
+do {
+    /// The pieces of these chunks, and the most bytes held after any of them.
+    func pieces(_ chunks: [String], most: Int) -> (got: [QuickChatLines.Piece], held: Int, left: Data?) {
+        var l = QuickChatLines(most: most), got: [QuickChatLines.Piece] = [], held = 0
+        for c in chunks { got += l.take(line(c)); held = max(held, l.held.count) }
+        return (got, held, l.end())
+    }
+    let split = pieces(["ab", "c\nde\n", "\nf"], most: 8)
+    check("lines: put together from chunks, the last one without its end", split.got == [.line(line("abc")), .line(line("de")), .line(Data())] && split.left == line("f"), split)
+    let full = pieces(["1234", "5678\nx\n"], most: 8)
+    check("lines: one of exactly the most is whole", full.got == [.line(line("12345678")), .line(line("x"))], full)
+    let over = pieces(["1234", "56789\nx\n"], most: 8)
+    check("lines: one byte more is told once, by its start, and the next line is read", over.got == [.tooLong(head: line("123456789")), .line(line("x"))], over)
+    let endless = pieces(Array(repeating: "123456", count: 1000), most: 8)
+    check("lines: one that never ends holds no more than the most, and is told once", endless.got.count == 1 && endless.held <= 8 && endless.left == nil, endless)
+    let long = QuickChatLines.most
+    var real = QuickChatLines(), told = 0, held = 0
+    for _ in 0..<(3 * long / 65536) { told += real.take(Data(repeating: 0x78, count: 65536)).count; held = max(held, real.held.count) }
+    check("lines: the chat's own most is 4 MB, whatever comes", long == 4 * 1024 * 1024 && told == 1 && held <= long, (told, held))
+    check("a result too long to read still ends its answer, as an error", QuickChatParse.tooLong(head: line(#"{"type":"result","subtype":"success","result":"xx"#))
+          == [.done(isError: true, text: QuickChatParse.tooLongWords, ms: 0, session: "")])
+    check("any other line too long to read is left out", QuickChatParse.tooLong(head: line(#"{"type":"user","message":{"content":"\"type\":\"result\""#)).isEmpty)
+    let words = QuickChatParse.tooLongWords
+    check("its words are taken for no other refusal", !QuickChatParse.isTooLong(words) && !QuickChatParse.isLimit(error: nil, text: words) && !QuickChatParse.isKeyProblem(error: nil, text: words))
+}
+// the same through the process: a 5 MB line before an ordinary answer, then a result of 5 MB, then an ordinary answer again
+run("flood") { p, events, exit in
+    p.send("one")
+    wait(10) { done(events()) == 1 }
+    check("flood: the answer after a line too long is read", events().contains(.done(isError: false, text: "Answer 1", ms: 1200, session: "00000000-0000-4000-8000-000000000001")), events())
+    p.send("two")
+    wait(10) { done(events()) == 2 }
+    check("flood: a result too long ends its answer with an error", events().last == .done(isError: true, text: QuickChatParse.tooLongWords, ms: 0, session: ""), events().last as Any)
+    p.send("three")
+    wait(10) { done(events()) == 3 }
+    check("flood: the same process goes on", p.isRunning && exit() == nil && events().contains(.done(isError: false, text: "Answer 3", ms: 1200, session: "00000000-0000-4000-8000-000000000001")), events())
+}
+
 // a `claude` that isn't there: start throws, nothing crashes
 let missing = QuickChatProcess(QuickChatCommand(claude: "/nonexistent/claude", configDir: "/x", isDefaultDir: false, workFolder: work, model: ""))
 check("a missing claude throws", (try? missing.start()) == nil)

@@ -594,6 +594,69 @@ struct QuickChatCommand: Equatable {
     }
 }
 
+// MARK: - Its output, in lines
+
+/// Lines put together from the chunks a pipe gives, with an end to what one line may take: a line over `most` bytes is told once, as
+/// soon as it is over, by its first bytes; what was held of it goes, and the rest up to its end is passed over. So a `claude` that
+/// prints without a line end costs the app `most` bytes at the most, and the lines after it are read as ever.
+struct QuickChatLines {
+    /// Far more than any line cl_quick reads (an answer's text, the models, the limits).
+    static let most = 4 * 1024 * 1024
+
+    enum Piece: Equatable {
+        case line(Data)
+        case tooLong(head: Data)
+    }
+
+    private let most: Int
+    /// The line under way, as far as it came.
+    private(set) var held = Data()
+    private var skipping = false        // the line under way was too long: nothing of it is kept
+
+    init(most: Int = QuickChatLines.most) { self.most = most }
+
+    mutating func take(_ chunk: Data) -> [Piece] {
+        var out: [Piece] = [], rest = chunk[...]
+        while let nl = rest.firstIndex(of: 0x0A) {
+            add(rest[..<nl], to: &out)
+            if !skipping { out.append(.line(held)) }
+            held = Data(); skipping = false
+            rest = rest[(nl + 1)...]
+        }
+        add(rest, to: &out)
+        return out
+    }
+
+    /// The last line, when the output ended without a line end; nil when there is none, or it was too long.
+    mutating func end() -> Data? {
+        defer { held = Data(); skipping = false }
+        return held.isEmpty ? nil : held
+    }
+
+    private mutating func add(_ part: Data, to out: inout [Piece]) {
+        guard !skipping else { return }
+        guard held.count + part.count <= most else {
+            var head = Data(held.prefix(64))
+            head.append(part.prefix(64 - head.count))
+            out.append(.tooLong(head: head))
+            held = Data(); skipping = true
+            return
+        }
+        held.append(part)
+    }
+}
+
+extension QuickChatParse {
+    static let tooLongWords = "Claude Code sent back more than cl_quick can read. Ask for a shorter answer."
+
+    /// What a line too long to read still says, by its first bytes: a `result` ends its answer (as an error, or the chat would wait for
+    /// it for ever); any other is left out, for the answer goes on without it.
+    static func tooLong(head: Data) -> [QuickChatEvent] {
+        guard head.starts(with: Data(#"{"type":"result""#.utf8)) else { return [] }
+        return [.done(isError: true, text: tooLongWords, ms: 0, session: "")]
+    }
+}
+
 // MARK: - The process
 
 /// One `claude` for one chat: started once, sent each message, read line by line. Its events and its end come on the
@@ -649,17 +712,17 @@ final class QuickChatProcess {
         let drained = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             defer { drained.signal() }
-            var buffer = Data()
+            var lines = QuickChatLines()
             while let chunk = Self.read(out) {
-                buffer.append(chunk)
-                while let nl = buffer.firstIndex(of: 0x0A) {
-                    let line = buffer[buffer.startIndex..<nl]
-                    buffer.removeSubrange(buffer.startIndex...nl)
-                    for e in QuickChatParse.events(Data(line)) { self?.deliver(e) }
+                for piece in lines.take(chunk) {
+                    switch piece {
+                    case .line(let line): for e in QuickChatParse.events(line) { self?.deliver(e) }
+                    case .tooLong(let head): for e in QuickChatParse.tooLong(head: head) { self?.deliver(e) }
+                    }
                 }
             }
-            if !buffer.isEmpty {
-                for e in QuickChatParse.events(buffer) { self?.deliver(e) }
+            if let rest = lines.end() {
+                for e in QuickChatParse.events(rest) { self?.deliver(e) }
             }
         }
         // the process's exit: once `claude` is gone, what it wrote is read within a moment (at once, when its output
