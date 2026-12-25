@@ -281,6 +281,8 @@ enum QuickChatEnd: Equatable {
     /// The plain line under the chat.
     var line: String {
         switch self {
+        // (enabled again since, and the first there is)
+        case .disabled(let name, let next?) where next == name: return "\(name) was disabled, so this chat ended. The next message starts a new one on it."
         case .disabled(let name, let next): return "\(name) is disabled, so this chat ended." + (next.map { " The next message starts a new one on \($0)." } ?? "")
         case .tooLong: return "This chat got too long for the model; start a new chat (⌘N)."
         case .idle: return "This chat ended after 15 minutes idle. Nothing was saved."
@@ -1571,7 +1573,10 @@ final class QuickChatModel: ObservableObject {
         guard let old = target else { return }
         generation += 1
         holdQueue()
-        endChat(.disabled(profile: old.name, next: next?.name))
+        // (a chat that ended this way already was the first one's: the one it would have gone on with is disabled now too)
+        var name = old.name
+        if case .disabled(let first, _)? = ended { name = first }
+        endChat(.disabled(profile: name, next: next?.name))
         accountNote = nil
         takeKeyDefault()
         forgetAccount()
@@ -1780,7 +1785,8 @@ final class QuickChatModel: ObservableObject {
         keyCost.reset()
         p.initialize()          // the account's models, for the model and thinking bars (nothing goes to a model)
         usageRequests = []
-        if !keyed { _ = askUsage(p) }            // its limits now, before anything is asked
+        // its limits now, before anything is asked (not for a profile disabled as its last message was on its way)
+        if !keyed, !isDisabled(target.profileID) { _ = askUsage(p) }
         usageAsked = Date()
         processKey = key
         appliedModel = cmd.model
@@ -1813,7 +1819,8 @@ final class QuickChatModel: ObservableObject {
         guard process == nil, !busy, target != nil else { return }
         let gen = generation
         resolveClaude { [weak self] path in
-            guard let self, let path, gen == self.generation, self.process == nil, !self.busy, let t = self.target else { return }
+            guard let self, let path, gen == self.generation, self.process == nil, !self.busy, let t = self.target,
+                  !self.isDisabled(t.profileID) else { return }          // (disabled while `claude` was looked for)
             let cmd = QuickChatCommand(claude: path, configDir: t.configDir, isDefaultDir: t.isDefaultDir,
                                        workFolder: t.workFolder, model: self.resolvedModel.value, effort: self.effectiveThinking.effort,
                                        web: self.web, instructions: self.instructions)
@@ -2038,9 +2045,9 @@ final class QuickChatModel: ObservableObject {
 
     /// What Claude Code said about its limits is the account the `claude` is (numbersOwner), kept for that account: an
     /// answer that arrives after the folder moved to another account stays that account's, never the new one's. The
-    /// account line shows it while the target is that account.
+    /// account line shows it while the target is that account. Nothing is kept for a profile that is disabled by then.
     private func reportLevel(_ l: QuickChatLevel) {
-        guard let t = target, let u = numbersOwner else { return }
+        guard let t = target, !isDisabled(t.profileID), let u = numbersOwner else { return }
         if AccountBook.owns(t.account, email: t.email, u) { level = l }
         levelReported(t.profileID, u, l)
     }
@@ -2048,8 +2055,8 @@ final class QuickChatModel: ObservableObject {
     /// The same for the other usage readers on this Mac: what was said, with the record as this `claude` started and its own word
     /// (SharedUsage looks at the record once more and drops what isn't proven to be one account's).
     private func measure(_ meters: [ClaudeMeter], outcome: SourceCheck.Outcome = .ok, stage: String? = nil) {
-        guard !processKeyed, target != nil, let trail, let bracket else { return }
-        measured(.init(bracket: bracket, word: trail.word, meters: meters, outcome: outcome, stage: stage, at: Date()))
+        guard !processKeyed, let t = target, !isDisabled(t.profileID), let trail, let bracket else { return }
+        measured(.init(profileID: t.profileID, bracket: bracket, word: trail.word, meters: meters, outcome: outcome, stage: stage, at: Date()))
     }
 
     /// The model an answer came from, as Claude Code says it. It names the chosen family's model only when it is that family: a
@@ -2422,13 +2429,17 @@ final class QuickChat {
             // one is enabled again after all were disabled
             model.target = QuickChatTarget(p)
             if model.barProblem == .noProfile { model.barProblem = nil }
+            if case .disabled(let first, nil)? = model.ended { model.ended = .disabled(profile: first, next: p.name) }
             restarted = isOpen
         } else if let id = model.target?.profileID, case .goes(let p) = store.profiles.chatMove(from: id, answering: model.busy) {
             // its profile was disabled: the chat goes on with the first enabled one (an answer on its way comes whole first: `answerWatch`)
             model.profileDisabled(next: p.map(QuickChatTarget.init))
             restarted = isOpen
         }
+        let waited = waitsForProfile
         waitsForProfile = model.target == nil && store.profiles.allDisabled
+        // the last disabled one was removed: nothing of the chat's own changed, but "All profiles disabled" is true no longer
+        if waited, !waitsForProfile, model.target == nil { model.objectWillChange.send() }
         guard let id = model.target?.profileID, store.profile(id) != nil else {
             model.profileRemoved()
             model.update(target: nil, level: nil, offer: nil)
@@ -2489,13 +2500,17 @@ final class QuickChat {
     /// The shortcut names none: a chat under way stays on its profile, a new one goes to the default profile.
     func open(profile: String? = nil) {
         // a chat that ended while away is gone: a fresh bar, ready to type (warm() below asks for the limits anew)
+        // (one that ended because its profile was disabled said that what is typed or queued stays: it does here too, though the bar may go
+        // to the default profile and not to the one the chat went on with)
+        var keeps = false
+        if profile == nil, case .disabled? = model.ended { keeps = true }
         model.leaveEnded()
         // (a disabled one is as good as none named, but for the chat that is still answering on it: it stays until it has)
         let asked = profile.flatMap { model.isDisabled($0) ? nil : $0 }
         let wanted = asked ?? (model.isWindow ? model.target?.profileID : nil) ?? settings.defaultProfile
         let answering = asked == nil && model.busy ? store.profile(model.target?.profileID) : nil
         let pick = answering ?? store.profiles.inUse(wanted)
-        if let t = model.target, let p = pick, t.profileID != p.id { model.newChat(); model.forgetAccount() }
+        if let t = model.target, let p = pick, t.profileID != p.id { model.newChat(keepField: keeps); model.forgetAccount() }
         // the same profile keeps its target: refresh() sees whether its folder moved to another account since
         if model.target?.profileID != pick?.id { model.target = pick.map(QuickChatTarget.init) }
         refresh()

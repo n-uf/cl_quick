@@ -6,6 +6,7 @@
 
 import AppKit
 import ClaudeAuth
+import Combine
 @testable import quick_ui
 
 func profileOffRules() {
@@ -119,6 +120,38 @@ func profileOffChecks() {
     check("profile off: …and says so in a line", m.shown.ended == "Offa is disabled, so this chat ended. The next message starts a new one on Offb.", m.shown.ended ?? "-")
     set(7)
     check("profile off: enabled again, it doesn't pull the chat back", m.target?.profileID == "offb")
+    // one after the other: the chat was the first one's, whichever it would have gone on with since
+    func said(_ next: String?, _ line: String) -> Bool { m.ended == .disabled(profile: "Offa", next: next) && m.shown.ended == line && m.turns.count == 1 && m.field == "a draft" }
+    started(on: "offa")
+    m.turns = [oneTurn()]; m.field = "a draft"
+    set(6); store.enable("offb", false)
+    check("profile off: the next one disabled too: the chat was still the first one's, and goes on with the one after",
+          m.target?.profileID == "offc" && said("Offc", "Offa is disabled, so this chat ended. The next message starts a new one on Offc."), "\(String(describing: m.ended)) \(m.shown.ended ?? "-")")
+    store.enable("offc", false)
+    check("profile off: …and the last: it goes on with none", m.target == nil && said(nil, "Offa is disabled, so this chat ended."), "\(String(describing: m.ended)) \(m.shown.ended ?? "-")")
+    store.enable("offb", true)
+    check("profile off: …one enabled again: the line says it goes on there", m.target?.profileID == "offb" && said("Offb", "Offa is disabled, so this chat ended. The next message starts a new one on Offb."), "\(String(describing: m.ended)) \(m.shown.ended ?? "-")")
+    store.enable("offb", false); store.enable("offa", true)
+    check("profile off: …and when that is the first one itself, never that it is disabled", m.target?.profileID == "offa" && said("Offa", "Offa was disabled, so this chat ended. The next message starts a new one on it."), "\(String(describing: m.ended)) \(m.shown.ended ?? "-")")
+
+    // ── the panel opened again, with a default profile that is neither ──
+    let settings = chat.settings
+    let sample = QCImage(payload: QuickChatImageData(mediaType: "image/png", data: Data("a sample".utf8)), thumbnail: NSImage(size: NSSize(width: 44, height: 44)), pixels: CGSize(width: 44, height: 44))
+    var withDefault = settings; withDefault.defaultProfile = "offc"
+    m.resolveClaude = { $0(nil) }
+    chat.settingsChanged(withDefault)
+    started(on: "offa")
+    m.turns = [oneTurn()]; m.field = "a draft"; m.images = [sample]
+    set(6)
+    let wentOn = m.target?.profileID
+    chat.hide(); chat.open(); spin(0.2)
+    check("profile off: opened again after its chat ended so, the bar is on the default profile with what was typed and attached",
+          wentOn == "offb" && m.target?.profileID == "offc" && m.ended == nil && m.turns.isEmpty && m.field == "a draft" && m.images.count == 1, "\(wentOn ?? "-") \(m.target?.profileID ?? "-") '\(m.field)' \(m.images.count)")
+    started(on: "offb"); m.field = "a draft"
+    chat.hide(); chat.open(); spin(0.2)
+    check("profile off: (a draft on another profile than the default one goes as ever when nothing was disabled)", m.target?.profileID == "offc" && m.field.isEmpty, "\(m.target?.profileID ?? "-") '\(m.field)'")
+    chat.settingsChanged(settings)
+    m.resolveClaude = realFind
 
     // ── none enabled ──
     started(on: "offa"); set(0)
@@ -141,6 +174,17 @@ func profileOffChecks() {
     check("profile off: opened with none enabled, it says so too", m.target == nil && notice().words == calm.words)
     store.enable("offc", true)
     check("profile off: one enabled again is taken at once, with what was typed", m.target?.profileID == "offc" && notice().words.isEmpty && m.field == "hello", "\(m.target?.profileID ?? "-") \(notice())")
+    // the last disabled one is removed: nothing is left that is disabled, and the panel is drawn again without the notice
+    started(on: "offa"); set(0)
+    store.remove("offb"); store.remove("offc"); chat.refresh()
+    let still = notice().words
+    store.remove("offa")
+    var drawn = 0
+    let watch = m.objectWillChange.sink { drawn += 1 }
+    chat.refresh()
+    watch.cancel()
+    check("profile off: the last disabled one removed, it no longer says that all are disabled", still == calm.words && drawn > 0 && m.target == nil && notice().words != calm.words, "'\(still)' \(drawn) \(notice())")
+    store.save(all)
 
     // ── an answer on its way, over every way the three can be then ──
     m.resolveClaude = { $0(stub) }

@@ -50,6 +50,9 @@ All UI is built "the UI library way": first as an internal module inside this re
   the redactor, `uses`, `nameUsing`, Remove) goes over all of them. Which one is in use, and where a chat on a disabled one goes, is
   `[Profile].inUse` and `chatMove` (Sources/Profiles.swift). Only `ProfileStore.enable` changes it.
 - A chat never moves while it answers. Disabling writes nothing in a Claude Code folder and removes nothing (keys, readings, `waiting/on`).
+- A profile can be disabled or removed while something is under way for it: whatever comes back later (a `claude` found, an answer, a turn in
+  a queue) looks again before it starts, keeps or writes anything, on the main thread by `store.profile(id)?.enabled == true`, off it by
+  `store.isEnabled(id)`. That is never a failed read: the try counts as not made.
 
 ## Usage readings shared with cl_audit
 

@@ -504,19 +504,28 @@ final class QCMenuUsageRefresher {
     private func pump(_ store: ProfileStore) {
         guard running == nil, let id = queue.first else { return }
         queue.removeFirst()
-        // (one disabled while it waited its turn is not asked for either)
-        guard let p = store.profile(id), p.enabled, ClaudeFolder.account(p.path) != nil else { pump(store); return }
+        // (one disabled while it waited its turn is not asked for either, and is due as before once it is enabled again)
+        guard let p = store.profile(id), p.enabled, ClaudeFolder.account(p.path) != nil else {
+            lastTried[id] = triedBefore[id]
+            changed.send()
+            pump(store); return
+        }
         running = id
         startedAt[id] = Date()
         // first what the other readers on this Mac know: numbers recent enough there, and nothing is asked
         exchange.prepare(p, store) { [weak self] route in
             guard let self, self.running == id else { return }
-            // (disabled meanwhile: nothing is asked)
-            if store.profile(id)?.enabled == false || store.sharedReading(of: p) != nil && !self.wanted(p, store) {
-                self.lastTried[id] = self.triedBefore[id]          // (this try asked nothing, so it holds no later one back)
-                self.finish(id, store, .held)
-            } else { self.begin(p, route, store) }
+            // (disabled or removed meanwhile: nothing is asked)
+            if store.profile(id)?.enabled != true || store.sharedReading(of: p) != nil && !self.wanted(p, store) { self.drop(id, store) }
+            else { self.begin(p, route, store) }
         }
+    }
+
+    /// Ends the try under way as if it had never been: it asked nothing, or its profile was disabled or removed meanwhile. It holds no
+    /// later one back and is no failure.
+    private func drop(_ id: String, _ store: ProfileStore) {
+        lastTried[id] = triedBefore[id]
+        finish(id, store, .held)
     }
 
     /// Whether the profile whose turn it is still needs an ask, now that the shared readings are looked at.
@@ -530,8 +539,10 @@ final class QCMenuUsageRefresher {
     private func begin(_ p: Profile, _ route: SharedUsage.Route, _ store: ProfileStore) {
         guard !stopped else { finish(p.id, store, .held); return }
         let start = { [weak self] (path: String?) in
-            guard let self else { return }
-            guard let path, !self.stopped else { self.finish(p.id, store, .none(.other)); return }
+            guard let self, self.running == p.id else { return }
+            // (disabled or removed while `claude` was looked for: it isn't started)
+            if self.stopped || store.profile(p.id)?.enabled != true { self.drop(p.id, store); return }
+            guard let path else { self.finish(p.id, store, .none(.other)); return }
             self.claudePath = path
             switch route {
             case .alone: self.askAlone(p, claude: path, store)
@@ -541,7 +552,9 @@ final class QCMenuUsageRefresher {
                 // (forced when one window alone is recent there: the library would take that for enough)
                 let partly = store.level(of: p)?.at.map { Date().timeIntervalSince($0) >= maxAge } ?? false
                 self.exchange.ask(p, seat: seat, claude: path, maxAge: maxAge, force: self.readsAgain(p.id) || partly, limit: Self.giveUp, store) {
-                    [weak self] outcome in self?.finish(p.id, store, outcome)
+                    [weak self] outcome in
+                    guard let self, self.running == p.id else { return }
+                    if store.profile(p.id)?.enabled != true { self.drop(p.id, store) } else { self.finish(p.id, store, outcome) }
                 }
             }
         }
@@ -568,6 +581,8 @@ final class QCMenuUsageRefresher {
             asking.leave()
             DispatchQueue.main.async {
                 guard let self, self.running == p.id else { return }
+                // (disabled or removed while it was asked: its answer is kept nowhere, and none is no failure)
+                if store.profile(p.id)?.enabled != true { self.drop(p.id, store); return }
                 trail.said(SignedInAccount.process(answer.account.map { $0 as [String: Any] }))
                 // kept for the account the numbers belong to (the kit's numbersBelongTo with the process's trail): an
                 // answer that comes after the folder moved to another account stays that account's, never the new one's.
