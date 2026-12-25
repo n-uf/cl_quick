@@ -184,10 +184,28 @@ jobs:
         if: ${{ !cancelled() }}
         run: Checks/homeguard.sh
 
+  # short ones, beside the others so that none of those gets longer
+  parts:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # the two modules as Package.swift has them, for editors (its names alone are the static job's)
+      - name: scripts/package.sh
+        run: scripts/package.sh
+      # a code block's colours
+      - name: Checks/codehighlight.sh
+        if: ${{ !cancelled() }}
+        run: Checks/codehighlight.sh
+      # Diagnostics, and that its report names nobody
+      - name: Checks/doctor.sh
+        if: ${{ !cancelled() }}
+        run: Checks/doctor.sh
+
   # one word for all of them, under the name the one job had
   checks:
     if: always()
-    needs: [static, build, app-suites, panel-build, panel, bars, menu, kit]
+    needs: [static, build, app-suites, panel-build, panel, bars, menu, kit, parts]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
