@@ -27,6 +27,9 @@ struct WaitingProfile: Equatable {
     /// The Claude Code folder.
     var folder: String
     var isDefault: Bool
+    /// Off: nobody listens for it and none of its rows show. Its switch stays as it was left and nothing is written in its folder, so the
+    /// helper there finds nobody listening (as when cl_quick isn't running) and Claude Code asks by itself.
+    var enabled = true
     /// The folder by its real path (links resolved), however the profile spells it: the entries name the folder, so profiles on one
     /// folder, and a folder reached through a link, must all write and compare the same text.
     var auth: AuthFolder { AuthFolder(path: WaitingTranscript.resolved(folder), isDefault: isDefault) }
@@ -35,7 +38,7 @@ struct WaitingProfile: Equatable {
 }
 
 extension WaitingProfile {
-    init(_ p: Profile) { self.init(id: p.id, name: p.name, folder: p.path, isDefault: p.isDefaultFolder) }
+    init(_ p: Profile) { self.init(id: p.id, name: p.name, folder: p.path, isDefault: p.isDefaultFolder, enabled: p.enabled) }
 }
 
 /// What the Settings switch shows for a profile.
@@ -231,7 +234,7 @@ final class WaitingModel: ObservableObject {
     /// it; a running session keeps the hook it started with until it is restarted.
     private func upgradeCapsLocked(_ looked: [String: WaitingSetup.State]) {
         for (key, st) in looked where st == .on && !capUpgrading.contains(key) && !capFailed.contains(key) {
-            guard let p = profiles.first(where: { $0.key == key && onSet.contains($0.id) }) else { continue }
+            guard let p = profiles.first(where: { $0.enabled && $0.key == key && onSet.contains($0.id) }) else { continue }
             if profiles.contains(where: { $0.key == key && (setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff) }) { continue }
             guard WaitingSetup.legacyCap(folder: p.auth, paths: config.paths, profile: key) else { continue }
             capUpgrading.insert(key)
@@ -255,7 +258,7 @@ final class WaitingModel: ObservableObject {
     /// the settings are not touched. Retried at the next look when it couldn't be written; never for a folder that has it off.
     private var helperUpgradeFailed = false
     private func upgradeHelperLocked(_ looked: [String: WaitingSetup.State]) {
-        guard profiles.contains(where: { looked[$0.key] == .on && onSet.contains($0.id) }),
+        guard profiles.contains(where: { $0.enabled && looked[$0.key] == .on && onSet.contains($0.id) }),
               !profiles.contains(where: { setupValues[$0.id]?.phase == .turningOn || setupValues[$0.id]?.phase == .turningOff }),
               capUpgrading.isEmpty else { return }          // (a cap rewrite under way writes the helper itself)
         switch WaitingSetup.upgradeHelper(paths: config.paths) {
@@ -279,10 +282,10 @@ final class WaitingModel: ObservableObject {
         try? Folder(config.paths.root.path, followingLink: true).replace(config.paths.onFile.lastPathComponent, Data((onSet.sorted().joined(separator: "\n") + "\n").utf8))
     }
 
-    /// One slot per folder with at least one profile on it that has it on: one board, one listener, whatever the number of profiles.
+    /// One slot per folder with at least one enabled profile on it that has it on: one board, one listener, whatever the number of profiles.
     private func syncSlotsLocked() {
         var want: [String: WaitingProfile] = [:]
-        for p in profiles where setupValues[p.id]?.isOn == true && want[p.key] == nil { want[p.key] = p }
+        for p in profiles where p.enabled && setupValues[p.id]?.isOn == true && want[p.key] == nil { want[p.key] = p }
         for key in slots.keys where want[key] == nil || stopped {
             slots[key]?.listener.stop(); slots[key] = nil
         }

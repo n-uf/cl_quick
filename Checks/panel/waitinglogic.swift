@@ -1339,6 +1339,22 @@ func waitingLogicChecks() {
         }
         spinUntil(10) { !actions("lr").isEmpty }
         check("late: a question that came and ended while the model was busy says \"Answered in the session\"", sawIt && actions("lr") == [.answeredInSession], "\(sawIt) \(actions("lr"))")
+
+        // the profile disabled in cl_quick: nobody listens and nothing shows; its switch, the record of it and Claude Code's settings stay
+        let settings = text(fL + "/settings.json"), chosen = text(paths.onFile.path)
+        func enabled(_ on: Bool) { m.profilesChanged([WaitingProfile(id: "late", name: "Late", folder: fL, isDefault: false, enabled: on)]); m.lookNow() }
+        write(ask + "/req/lo", question("lo"))
+        spinUntil(10) { !actions("lo").isEmpty }
+        let asking = actions("lo")
+        enabled(false)
+        check("disabled: a profile with it on is listened to by nobody, and none of its rows show", asking == [.ready] && m.listenerSnapshot.isEmpty && m.snapshot.rows.isEmpty && m.snapshot.strip == WaitingStripValue(needYou: 0, waiting: 0),
+              "\(asking) \(m.listenerSnapshot) \(m.snapshot.rows.count)")
+        check("disabled: …with its switch as it was left, and not a byte of Claude Code's settings or of the record changed", m.setupSnapshot["late"]?.phase == .on && settings.contains(Waiting.Ask.mark)
+              && text(fL + "/settings.json") == settings && text(paths.onFile.path) == chosen && !chosen.isEmpty && exists(ask + "/req/lo"))
+        enabled(true)
+        spinUntil(10) { !actions("lo").isEmpty }
+        check("disabled: enabled again, it listens and shows what waits, with nothing asked anew", m.listenerSnapshot == [kL: true] && actions("lo") == [.ready] && m.setupSnapshot["late"]?.asking == false && text(fL + "/settings.json") == settings,
+              "\(m.listenerSnapshot) \(actions("lo"))")
         m.stop()
     }
 
