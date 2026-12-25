@@ -3,10 +3,10 @@
 // General, a tile per profile with its lamp, and the + tile to add one. A profile's page in three layers: its name and folder; its
 // accounts (the one in use with its 5 hours and week, standby ones with when they were last in use, Add an account…); how the chat uses it
 // (the default, the picker); then Remove. General has three sub-pages, chosen on a track (APP | CHAT | SPEECH) under the
-// tiles in the same tray: APP, one grid for the shortcut, Blur addresses, Open at login and Updates (the daily look for a
-// newer release); CHAT, what new chats start with (the model and thinking, Links and search, Instructions); SPEECH, how
-// you talk to the chat (Dictation, Hold to talk, Voice input and its language); then, under all three, one strip for
-// cl_quick's own data.
+// tiles in the same tray: APP, one grid for the shortcut, Blur addresses, Open at login, Updates (the daily look for a
+// newer release) and Diagnostics… (Doctor.swift); CHAT, what new chats start with (the model and thinking, Links and search,
+// Instructions); SPEECH, how you talk to the chat (Dictation, Hold to talk, Voice input and its language); then, under all three,
+// one strip for cl_quick's own data.
 
 import AddressPrivacy
 import AppKit
@@ -120,6 +120,34 @@ final class SettingsState: ObservableObject {
     }
     private var signInTickets: [String: UUID] = [:]
 
+    // MARK: Diagnostics…
+
+    /// Its sheet is up. The look at this Mac behind it is kept until the sheet has gone from the screen, so it goes with what it showed; then
+    /// it goes too, and ends whatever it was still looking at (DiagnosticsRun).
+    @Published private(set) var showsDiagnostics = false
+    private(set) var diagnostics: DiagnosticsRun?
+    private var diagnosticsWatch: AnyCancellable?
+
+    func openDiagnostics(_ run: DiagnosticsRun = DiagnosticsRun()) {
+        guard diagnostics == nil else { return }
+        diagnostics = run
+        diagnosticsWatch = run.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        showsDiagnostics = true
+        run.start()
+    }
+    func closeDiagnostics() { showsDiagnostics = false }
+    func diagnosticsGone() { guard !showsDiagnostics else { return }; diagnosticsWatch = nil; diagnostics = nil }
+
+    var diagnosticsActions: DiagnosticsActions {
+        var a = DiagnosticsActions()
+        a.run = { [weak self] in self?.diagnostics?.start() }
+        a.copy = { [weak self] in self?.diagnostics?.copy() ?? false }
+        a.save = { [weak self] in self?.diagnostics?.export() }
+        a.close = { [weak self] in self?.closeDiagnostics() }
+        a.gone = { [weak self] in self?.diagnosticsGone() }
+        return a
+    }
+
     func save() { QuickChat.shared.settingsChanged(settings) }
 
     /// Remove cl_quick data…: the custom instructions this window holds go too. Nothing is saved on the way: the settings
@@ -204,12 +232,14 @@ extension SettingsRoot {
                 if let p = store.profile(id) { content = .profile(ProfilePage(state: state, store: store, profile: p).value) }
                 else { content = .general(general.value) }
             }
-            return SettingsValue(tiles: store.profiles.map { Self.tile(for: $0, state, store) }, page: state.page, content: content)
+            return SettingsValue(tiles: store.profiles.map { Self.tile(for: $0, state, store) }, page: state.page, content: content,
+                                 diagnostics: state.diagnostics?.value, showsDiagnostics: state.showsDiagnostics)
         }
         live.follow(state).follow(store).follow(state.facts).follow(WaitingModel.shared).follow(APIKeys.shared)
         self.init(live: live, tab: { state.generalTab }, setTab: { state.generalTab = $0 },
                   actions: SettingsActions(open: { state.page = $0 }, general: general.actions, add: AddPage(state: state, store: store).actions,
-                                           profile: { id in store.profile(id).map { ProfilePage(state: state, store: store, profile: $0).pageActions } ?? ProfilePageActions() }),
+                                           profile: { id in store.profile(id).map { ProfilePage(state: state, store: store, profile: $0).pageActions } ?? ProfilePageActions() },
+                                           diagnostics: state.diagnosticsActions),
                   privacy: .shared)
     }
 
@@ -693,6 +723,7 @@ struct GeneralWiring {
         a.setBlur = { state.settings.blurAddresses = $0; state.save() }
         a.setLogin = setLogin
         a.setUpdates = { state.settings.checkForUpdates = $0; state.save() }
+        a.openDiagnostics = { state.openDiagnostics() }
         a.pickModel = { if let m = QuickChatModelChoice(rawValue: $0) { state.settings.model = m; state.save() } }
         a.pickThinking = { if let t = QuickChatThinking(rawValue: $0) { state.settings.thinking = t; state.save() } }
         a.setWebLinks = { state.settings.webLinks = $0; state.save() }
