@@ -4518,11 +4518,12 @@ if part("pictures") {
     om.newChat()
     om.webSettingChanged(false)
     check("web: a bar with no chat takes the setting at once", om.web == false)
-    check("web: a missing key is on; off and on are read; a wrong type is on",
-          (try? JSONDecoder().decode(QuickChatSettings.self, from: Data("{}".utf8)))?.webLinks == true
+    check("web: a missing key is off; off and on are read; a wrong type is off",
+          (try? JSONDecoder().decode(QuickChatSettings.self, from: Data("{}".utf8)))?.webLinks == false
+          && (try? JSONDecoder().decode(QuickChatSettings.self, from: Data(#"{"webLinks":true}"#.utf8)))?.webLinks == true
           && (try? JSONDecoder().decode(QuickChatSettings.self, from: Data(#"{"webLinks":false}"#.utf8)))?.webLinks == false
-          && (try? JSONDecoder().decode(QuickChatSettings.self, from: Data(#"{"webLinks":"no"}"#.utf8)))?.webLinks == true
-          && QuickChatSettings().webLinks == true)
+          && (try? JSONDecoder().decode(QuickChatSettings.self, from: Data(#"{"webLinks":"no"}"#.utf8)))?.webLinks == false
+          && QuickChatSettings().webLinks == false)
     for x in [m, sm, hm, om] { x.shutdown() }
     for d in [c.dir, s.dir, h.dir, o.dir] { try? FileManager.default.removeItem(at: d) }
 }

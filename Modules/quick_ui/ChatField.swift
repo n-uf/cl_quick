@@ -102,6 +102,7 @@ struct QCTextField: NSViewRepresentable {
         tv.onEdited = { [weak c = context.coordinator] in c?.edited() }     // marked text (Dictation) changed: no textDidChange
         tv.onCaps = { [weak c = context.coordinator] on in DispatchQueue.main.async { c?.parent.onCaps(on) } }
         tv.pasteImages = { [weak c = context.coordinator] in c?.parent.act(.paste($0)) ?? false }
+        tv.onPasteText = { [weak c = context.coordinator] in c?.parent.act(.pastedText($0)) }
         tv.dropImages = { [weak c = context.coordinator] in c?.parent.act(.drop($0)) ?? false }
         tv.dragImages = { [weak c = context.coordinator] on in c?.parent.act(.dragOver(on)) }
         tv.board = board

@@ -247,6 +247,8 @@ public enum QCChatAct {
     case typed(String), submit(marked: Bool), escape, resized, deleteEmpty, recall(older: Bool), focusField
     /// Pictures or files on a pasteboard: true when they were taken.
     case paste(NSPasteboard), drop(NSPasteboard)
+    /// Text pasted (or dropped) into the field, so multi-line local text taints the chat's web tool policy.
+    case pastedText(String)
     /// A drag with pictures came over the panel, or left it.
     case dragOver(Bool)
     case hoverAttachment(UUID?), removeAttachment(UUID)
