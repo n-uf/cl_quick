@@ -52,7 +52,7 @@ public enum QCZoom {
 public enum QCViewerBar {
     /// `divider` sets the zoom group off from what follows; `copyDivider` sets the drawing group (when there is one) off from Copy
     /// (a second divider is its own item: an item list is keyed by its items).
-    public enum Item: Hashable { case zoomOut, percent, zoomIn, fit, divider, pencil, tool(QCTool), colour, undo, reset, copyDivider, copy }
+    public enum Item: Hashable, Sendable { case zoomOut, percent, zoomIn, fit, divider, pencil, tool(QCTool), colour, undo, reset, copyDivider, copy }
 
     /// A key (the chat's corner buttons' square), the gap between two items, the capsule's padding round its keys (none) and its
     /// height. The capsule takes the ✕'s look: the chat's darker capsule, 28 pt keys on a 2 pt gap.
@@ -314,7 +314,7 @@ public enum QCViewerLayout {
 }
 
 /// What the pen draws.
-public enum QCTool: CaseIterable {
+public enum QCTool: CaseIterable, Sendable {
     case pen, highlighter, box, arrow
     var name: String {
         switch self { case .pen: return "Pen"; case .highlighter: return "Highlighter"; case .box: return "Box"; case .arrow: return "Arrow" }

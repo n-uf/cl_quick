@@ -7,7 +7,7 @@ import AppKit
 import SwiftUI
 
 /// The chip's measures and look: the sketch's, read from the app's own tokens.
-struct QCChipLook {
+struct QCChipLook: Sendable {
     /// The pill: 19 pt in the field (15 pt text), 17 pt in a sent message (14 pt text); the thumbnail 1.5 pt in from its edge.
     let height: CGFloat
     let thumb: CGFloat
@@ -32,8 +32,9 @@ struct QCChipLook {
     static let field = QCChipLook(height: 19, thumb: 16, thumbCorner: 4)
     static let sent = QCChipLook(height: 17, thumb: 14, thumbCorner: 3)
 
-    static let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-    static let sizeFont = NSFont.systemFont(ofSize: 11)
+    // (AppKit keeps the fonts it made)
+    static var nameFont: NSFont { .systemFont(ofSize: 12, weight: .medium) }
+    static var sizeFont: NSFont { .systemFont(ofSize: 11) }
 
     /// What the chip's pill is made of for one picture: its name, cut in the middle when it is too long for the pill (so the
     /// extension stays), and its size.
@@ -158,7 +159,10 @@ final class QCChipCell: NSTextAttachmentCell {
     var isLit: Bool { value?.lit ?? false }
     private func words(_ v: QCChipValue?) -> QCChipLook.Words { look.words(title: v?.title ?? "image.png", size: v?.size ?? "") }
 
-    override func cellSize() -> NSSize { NSSize(width: look.width(words(value)), height: look.cellHeight) }
+    override func cellSize() -> NSSize {
+        // (asked by the text view's own layout, on the main thread)
+        MainActor.assumeIsolated { NSSize(width: look.width(words(value)), height: look.cellHeight) }
+    }
     /// The pill sits a little below the baseline, so its middle is level with the middle of the 15 pt text line.
     override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -look.drop(fontSize: 15)) }
     override func wantsToTrackMouse() -> Bool { false }

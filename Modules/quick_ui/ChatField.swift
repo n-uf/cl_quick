@@ -27,7 +27,7 @@ struct QCField: View {
                 .font(.system(size: size)).foregroundColor(value.text.isEmpty ? QCColor.muted : QCColor.text)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         } else {
-            QCTextField(text: Binding(get: value.now, set: { [act = parts.act] in act(.typed($0)) }), height: $height, placeholder: placeholder, size: size,
+            QCTextField(text: Binding(get: { value.now() }, set: { [act = parts.act] in act(.typed($0)) }), height: $height, placeholder: placeholder, size: size,
                         focus: value.focus, reading: value.reading, anchors: value.chips, board: parts.board, act: parts.act, onCaps: { caps = $0 })
                 .frame(minHeight: height, maxHeight: grows ? .infinity : height)
                 .background(QCFieldArea().padding(EdgeInsets(top: -area.top, leading: -area.leading, bottom: -area.bottom, trailing: -area.trailing)))
@@ -136,7 +136,7 @@ struct QCTextField: NSViewRepresentable {
         tv.placeholder = NSAttributedString(string: placeholder, attributes: [.font: font, .foregroundColor: NSColor(QCColor.muted)])
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @preconcurrency @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: QCTextField
         weak var textView: QCTextView?
         /// The last request for the keyboard it took (nil: made anew, it has taken none).

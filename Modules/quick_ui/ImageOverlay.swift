@@ -279,7 +279,7 @@ public final class QCViewerOverlay: NSView {
 
     /// What runs a drag from a card zone (a check replaces it: no pointer can be driven there). The default tracks the pointer
     /// until it is let go, step by step through `resizeBegin`, `resizeApply` and `resizeEnd`.
-    static var trackResize: (NSWindow, QCViewerOverlay, QCViewerLayout.CardZone) -> Void = { w, o, zone in
+    static var trackResize: @MainActor (NSWindow, QCViewerOverlay, QCViewerLayout.CardZone) -> Void = { w, o, zone in
         // the panel is held from the start to the end of the drag: whatever happens to the overlay meanwhile (the viewer closed
         // by a key, a send, the chat), the panel is told the drag is over, so it is never left "being sized"
         guard let panel = o.resizeBegin() else { return }
@@ -812,7 +812,7 @@ public final class QCCanvasView: NSView {
 /// size, soft at rest and in the text colour under the pointer or pressed, the same hover and press fills; and the viewer's own
 /// states: the chosen tool a neutral highlight with a white glyph, the drawing toggle on by its accent glyph with no fill, a key
 /// that can't be pressed greyed. (The app is dark, so there is no light variant.)
-enum QCViewerLook {
+@preconcurrency @MainActor enum QCViewerLook {
     /// The chosen tool, and the card's chosen thickness: a neutral highlight, white 14 % on dark.
     static let lit = QCCornerKeyStyle.litFill
     /// A key that can't be pressed now.
@@ -988,7 +988,7 @@ struct QCPenDot: View {
 struct QCPenCard: View {
     @ObservedObject var live: QCLive<QCViewerValue>
     let setPen: (QCPen) -> Void
-    static let size = CGSize(width: 184, height: 112)
+    nonisolated static let size = CGSize(width: 184, height: 112)
 
     enum Key: Equatable { case thickness(QCThickness), ink(QCInk) }
     /// Where its choices lie (from the card's top left): 10 pt of padding, a 13 pt label and 6 pt, the thicknesses (52 × 26,

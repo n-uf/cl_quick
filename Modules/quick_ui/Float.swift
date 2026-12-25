@@ -78,7 +78,7 @@ final class QCFloatHost: NSHostingView<AnyView> {
 /// (cursor updates and moves, active always) and sets the pointing hand over a tab (a QCCursorView, as everywhere in the
 /// app) and the arrow over the rest, and the panel's cursor rectangles are off while the pointer is on the float, back
 /// (rebuilt) when it leaves or the float goes.
-public final class QCFloat {
+@preconcurrency @MainActor public final class QCFloat {
     /// The panel on screen it is shown over; nil: none.
     private let panel: () -> NSWindow?
     public init(panel: @escaping () -> NSWindow?) { self.panel = panel }

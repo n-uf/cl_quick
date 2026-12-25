@@ -100,13 +100,10 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
         addSubview(scrollView)
         // (told at once, before the table lets go of the rows that went out of view)
         scrollView.contentView.postsBoundsChangedNotifications = true
-        moves = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil) { [weak self] _ in
-            self?.keepSelection()
-        }
+        moves.add(NSView.boundsDidChangeNotification, of: scrollView.contentView, queue: nil) { [weak self] in self?.keepSelection() }
     }
     required init?(coder: NSCoder) { fatalError("not from a nib") }
-    private var moves: NSObjectProtocol?
-    deinit { moves.map(NotificationCenter.default.removeObserver) }
+    private let moves = QCObservers()
 
     override var isFlipped: Bool { true }
     /// The window's own fill behind the text. (Opaque, so that AppKit, which works out after every change of layout where a press may drag the

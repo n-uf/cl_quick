@@ -6,16 +6,16 @@
 import AppKit
 
 /// Where on its screen the panel sits: one of six places (⌃1 … ⌃6).
-public struct QCSpot: Equatable {
-    public enum Across { case left, centre, right }
-    public enum Down { case bottom, top }
+public struct QCSpot: Equatable, Sendable {
+    public enum Across: Sendable { case left, centre, right }
+    public enum Down: Sendable { case bottom, top }
     var across: Across
     var down: Down
     public init(across: Across, down: Down) { self.across = across; self.down = down }
 }
 
 /// The panel's size (⌘1 … ⌘5).
-public enum QCPanelSize: Equatable, CaseIterable {
+public enum QCPanelSize: Equatable, CaseIterable, Sendable {
     case small, standard, large, tall, wide
 
     var title: String {
@@ -41,7 +41,7 @@ public enum QCPanelSize: Equatable, CaseIterable {
     }
 }
 
-public enum QCDigitAction: Equatable {
+public enum QCDigitAction: Equatable, Sendable {
     case place(QCSpot)
     case size(QCPanelSize)
 }
@@ -54,7 +54,7 @@ enum QCDigitKeys {
     }
 
     /// One modifier combination and what its digits do. Another group (the next set of keys) is another row here.
-    struct Group {
+    struct Group: Sendable {
         let flags: NSEvent.ModifierFlags
         let actions: [Int: QCDigitAction]
     }

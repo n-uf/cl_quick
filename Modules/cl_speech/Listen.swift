@@ -340,7 +340,7 @@ public final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
         while !isFlushed, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
 
-    private func deliver(_ body: @escaping () -> Void) {
+    private func deliver(_ body: @escaping @MainActor () -> Void) {
         DispatchQueue.main.async { [weak self] in if self?.isEnded == false { body() } }
     }
 
@@ -438,6 +438,15 @@ public final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
         feed?.finish(); feed = nil
     }
 
+    /// A buffer that is handed over once. (AVAudioConverter's block is declared as one any thread may call, and a buffer is not made for that:
+    /// the lock is what lets it go in. The converter does call it before `convert` returns.)
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var buffer: AVAudioPCMBuffer?
+        init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+        func take() -> AVAudioPCMBuffer? { lock.withLock { defer { buffer = nil }; return buffer } }
+    }
+
     /// The tap's block, made outside any actor (it runs on the audio thread): converts a buffer to the analyzer's format and feeds it.
     nonisolated private static func tap(from inFormat: AVAudioFormat, to format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation)
         -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
@@ -446,12 +455,11 @@ public final class QCTranscriberRun: QCVoiceRecognizing, @unchecked Sendable {
             guard let converter else { feed.yield(AnalyzerInput(buffer: buffer)); return }
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / inFormat.sampleRate) + 1024
             guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-            var given = false
+            let once = Once(buffer)
             var error: NSError?
             converter.convert(to: out, error: &error) { _, status in
-                if given { status.pointee = .noDataNow; return nil }
-                given = true
-                status.pointee = .haveData
+                let buffer = once.take()
+                status.pointee = buffer == nil ? .noDataNow : .haveData
                 return buffer
             }
             if error == nil, out.frameLength > 0 { feed.yield(AnalyzerInput(buffer: out)) }

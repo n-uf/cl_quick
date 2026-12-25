@@ -229,14 +229,14 @@ private struct QCWindowProbe: NSViewRepresentable {
 
 /// Each card's frame in the row's space, by the card's id.
 private struct QCAttachFramesKey: PreferenceKey {
-    static var defaultValue: [UUID: CGRect] = [:]
+    static let defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { _, new in new } }
 }
 
 /// What a check sets, before it builds its views, to drive the row with no pointer: `forced` shows (true) or hides (false)
 /// every card's ✕; `pointer` is where the pointer is, in the row's space (top left origin). nil (always, in the app): the
 /// pointer decides.
-enum QCAttachHover {
+@preconcurrency @MainActor enum QCAttachHover {
     static var forced: Bool?
     static var pointer: CGPoint?
 }

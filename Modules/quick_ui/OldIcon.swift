@@ -3,7 +3,7 @@
 
 import AppKit
 
-public enum QCOldIcon {
+@preconcurrency @MainActor public enum QCOldIcon {
     /// The age beside the icon, three characters wide (a no-break space pads "3h"), in a monospaced font so the menu bar does not shift
     /// as the age steps from "59m" to "1h" to "1d".
     public static func ageTitle(_ age: String) -> String { " " + age + String(repeating: "\u{00A0}", count: max(0, 3 - age.count)) }

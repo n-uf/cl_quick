@@ -7,14 +7,14 @@ import AppKit
 import SwiftUI
 
 /// One piece of text in a turn: the message (block -1) or the sub-th text of an answer's block.
-public struct QCSegKey: Hashable {
+public struct QCSegKey: Hashable, Sendable {
     public var block: Int
     public var sub: Int
     public init(block: Int, sub: Int) { self.block = block; self.sub = sub }
 }
 
 /// What the view paints: a match, and whether it is the current one.
-public struct QCFindRange: Equatable {
+public struct QCFindRange: Equatable, Sendable {
     public var start: Int
     public var length: Int
     public var current: Bool
@@ -22,7 +22,7 @@ public struct QCFindRange: Equatable {
 }
 
 /// The current match is in this segment: it scrolls it into view once per token.
-public struct QCFindReveal: Equatable {
+public struct QCFindReveal: Equatable, Sendable {
     public var key: QCSegKey
     public var utf16: Int
     public var token: Int
@@ -30,7 +30,7 @@ public struct QCFindReveal: Equatable {
 }
 
 /// A turn's matches, as its views read them.
-public struct QCFindMarks: Equatable {
+public struct QCFindMarks: Equatable, Sendable {
     public var ranges: [QCSegKey: [QCFindRange]] = [:]
     public var reveal: QCFindReveal? = nil
     public init() {}
@@ -97,7 +97,7 @@ public struct QCFindBar: View {
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundColor(QCColor.muted)
             // (the text is read as it is, not as it was when the bar was drawn: a key typed and deleted at once is both)
-            QCFindField(text: Binding(get: find.now, set: { [act] in act(.findType($0)) }), focus: find.focus,
+            QCFindField(text: Binding(get: { find.now() }, set: { [act] in act(.findType($0)) }), focus: find.focus,
                         onNext: { act(.findStep(1)) }, onPrevious: { act(.findStep(-1)) }, onClose: { act(.findEscape) })
                 .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
             Text(find.count).font(.system(size: 11.5).monospacedDigit()).foregroundColor(QCColor.muted).lineLimit(1).fixedSize()

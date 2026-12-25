@@ -6,7 +6,7 @@
 import AppKit
 
 /// What the field asks of the app about its chips. (The chips look up what they show here each time they are drawn.)
-public protocol QCFieldChips: AnyObject {
+@preconcurrency @MainActor public protocol QCFieldChips: AnyObject {
     /// What the chip with this character (`tag`) shows; nil: it stands for no picture any more.
     func chip(_ tag: Int) -> QCChipValue?
     /// A press on the chip: its picture opens.
@@ -67,7 +67,7 @@ public enum QCAnchorText {
 
     /// `s` as the text view holds it: each chip character an attachment with its cell, the rest plain with `attrs`. A chip
     /// character with no picture behind it (`anchors.chip` finds none) is left out.
-    static func attributed(_ s: String, attrs: [NSAttributedString.Key: Any], anchors: QCFieldChips?) -> NSAttributedString {
+    @preconcurrency @MainActor static func attributed(_ s: String, attrs: [NSAttributedString.Key: Any], anchors: QCFieldChips?) -> NSAttributedString {
         guard hasChips(s) else { return NSAttributedString(string: s, attributes: attrs) }
         let out = NSMutableAttributedString()
         var run: [UInt16] = []
@@ -86,7 +86,7 @@ public enum QCAnchorText {
     }
 
     /// One chip as an attributed character.
-    static func chip(_ tag: Int, anchors: QCFieldChips?, attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
+    @preconcurrency @MainActor static func chip(_ tag: Int, anchors: QCFieldChips?, attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
         let a = NSTextAttachment()
         a.attachmentCell = QCChipCell(tag: tag, source: anchors)
         let s = NSMutableAttributedString(attachment: a)

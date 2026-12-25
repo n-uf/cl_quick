@@ -178,19 +178,19 @@ extension View {
 /// Who holds a window's cursor rectangles off: the usage card or the keys list over the panel (QCFloatHost), the picture
 /// viewer's lightbox in it (QCViewerOverlay). AppKit's switch is a flag, not a count (off twice, on once: on again), so the
 /// holders are kept here: the rectangles are off while anyone holds them, and on again, rebuilt, when the last lets go.
-enum QCCursorRects {
+@preconcurrency @MainActor enum QCCursorRects {
     private static var holders: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
     /// A window that closes takes its entry with it (its identifier may be another window's later).
-    private static var closing: [ObjectIdentifier: NSObjectProtocol] = [:]
+    private static var closing: [ObjectIdentifier: QCObservers] = [:]
 
     static func hold(_ w: NSWindow, by holder: AnyObject) {
         let key = ObjectIdentifier(w)
         holders[key, default: []].insert(ObjectIdentifier(holder))
         w.disableCursorRects()
         if closing[key] == nil {
-            closing[key] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: nil) { [weak w] _ in
-                forget(key, w)
-            }
+            let watch = QCObservers()
+            watch.add(NSWindow.willCloseNotification, of: w, queue: nil) { [weak w] in forget(key, w) }
+            closing[key] = watch
         }
     }
 
@@ -198,7 +198,7 @@ enum QCCursorRects {
     /// held is not left with them off, should it be shown again).
     private static func forget(_ key: ObjectIdentifier, _ w: NSWindow?) {
         holders[key] = nil
-        if let o = closing.removeValue(forKey: key) { NotificationCenter.default.removeObserver(o) }
+        closing[key] = nil
         w?.enableCursorRects()
     }
 

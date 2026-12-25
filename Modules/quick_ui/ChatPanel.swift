@@ -10,7 +10,7 @@ import SwiftUI
 /// laid out against a stand-in screen far off every real one (place, fit, the screen clamps), ordered in invisible,
 /// click-through and without a shadow, and never takes the keyboard: makeKey only notes it (isKeyWindow answers from
 /// that) and does what becoming key does to the panel's own first responder. Off in the app.
-public enum QCQuiet {
+@preconcurrency @MainActor public enum QCQuiet {
     public static var on = false
     public static var screen = NSRect(x: -24000, y: -24000, width: 2400, height: 1400)      // a check may try a smaller one
 }
@@ -91,6 +91,7 @@ public final class QuickChatPanel: NSPanel {
     private(set) var isResizing = false
     public var isIdle: Bool { !isMoving && !isResizing && !inLiveResize }
     /// The user finished sizing it.
+    private let resizes = QCObservers()
     public var onResized: () -> Void = {}
     /// Told of every pointer event the panel hands on to the window's own dispatch while the lightbox is up (a check reads it:
     /// a made-up event is dispatched to no tracking area's owner, so what the gate lets through is seen here); nil in the app.
@@ -199,12 +200,8 @@ public final class QuickChatPanel: NSPanel {
         if #available(macOS 11, *) { titlebarSeparatorStyle = .none }
         for b: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(b)?.isHidden = true }
         tabbingMode = .disallowed
-        NotificationCenter.default.addObserver(forName: NSWindow.willStartLiveResizeNotification, object: self, queue: .main) { [weak self] _ in
-            self?.beginResize()
-        }
-        NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: self, queue: .main) { [weak self] _ in
-            self?.endResize()
-        }
+        resizes.add(NSWindow.willStartLiveResizeNotification, of: self) { [weak self] in self?.beginResize() }
+        resizes.add(NSWindow.didEndLiveResizeNotification, of: self) { [weak self] in self?.endResize() }
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]

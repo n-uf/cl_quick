@@ -87,7 +87,7 @@ struct WaitingKeyCatcher: NSViewRepresentable {
 }
 
 /// The section's way to the catcher's view (a reference, so it is the same across redraws).
-final class WaitingKeyLink {
+@preconcurrency @MainActor final class WaitingKeyLink {
     weak var view: WaitingKeyView?
     /// The list has the keyboard right now: the view is first responder in a window that is key and on screen.
     var live: Bool { view?.isLive == true }
@@ -105,7 +105,7 @@ final class WaitingKeyView: NSView {
     var dIsDown: () -> Bool = waitingDIsDown
     /// The last request for the keyboard it took (made with the list, it takes none until one is asked).
     var served = ChatFocusRequest()
-    private var observers: [Any] = []
+    private let observers = QCObservers()
 
     override var acceptsFirstResponder: Bool { active }
     override func becomeFirstResponder() -> Bool { onFocus(true); return super.becomeFirstResponder() }
@@ -119,18 +119,15 @@ final class WaitingKeyView: NSView {
     /// first responder doesn't change then, so resignFirstResponder isn't called.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        for o in observers { NotificationCenter.default.removeObserver(o) }
-        observers = []
+        observers.clear()
         guard let w = window else { return }
-        let center = NotificationCenter.default
         for name in [NSWindow.didResignKeyNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
-            observers.append(center.addObserver(forName: name, object: w, queue: nil) { [weak self] _ in self?.onRelease() })
+            observers.add(name, of: w, queue: nil) { [weak self] in self?.onRelease() }
         }
-        observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: nil) { [weak self, weak w] _ in
+        observers.add(NSWindow.didChangeOcclusionStateNotification, of: w, queue: nil) { [weak self, weak w] in
             if w?.occlusionState.contains(.visible) != true { self?.onRelease() }
-        })
+        }
     }
-    deinit { for o in observers { NotificationCenter.default.removeObserver(o) } }
 
     override func keyDown(with event: NSEvent) {
         if active, let key = Self.key(event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers) {
@@ -209,7 +206,7 @@ final class WaitingKeyView: NSView {
 }
 
 /// The key codes the list reads, for the checks (the same table the catcher uses); `chars` is the key's character without modifiers.
-func waitingKey(forKeyCode code: UInt16, flags: NSEvent.ModifierFlags = [], chars: String? = nil) -> WaitingKey? { WaitingKeyView.key(code, flags: flags, chars: chars) }
+@preconcurrency @MainActor func waitingKey(forKeyCode code: UInt16, flags: NSEvent.ModifierFlags = [], chars: String? = nil) -> WaitingKey? { WaitingKeyView.key(code, flags: flags, chars: chars) }
 
 /// Whether ⌘ and ↩ are both still down right now (the system's own state, read without an event): the held chord's clock asks it, since
 /// a key-up with ⌘ down is not always delivered. A check passes its own answer instead.

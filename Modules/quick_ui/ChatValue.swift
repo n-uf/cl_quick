@@ -259,7 +259,7 @@ public struct QCChatActions {
 
 /// The words of the answer on its way, straight to the chat's text: `grew` says that there are more, and the text reads the last turn as it
 /// is when it is laid out next. Nothing around the text is read or drawn for them, as it is for any other change (the window's QCLive).
-public final class QCTextFeed {
+@preconcurrency @MainActor public final class QCTextFeed {
     /// The last turn now, and the scroll tick that came with its words.
     let last: () -> (turn: QCTurnValue, tick: Int)?
     weak var transcript: QCTranscriptView?

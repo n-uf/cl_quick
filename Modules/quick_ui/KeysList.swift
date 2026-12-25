@@ -7,7 +7,7 @@ import cl_ui
 /// The keys list, opened by the keys button at the end of the controls: a small window of its own above the row (the
 /// row never moves for it). A click anywhere else, in cl_quick or another app, or Esc closes it; so does the panel
 /// hiding. Main thread.
-public final class QCKeys: ObservableObject {
+@preconcurrency @MainActor public final class QCKeys: ObservableObject {
     @Published public private(set) var shown = false
     /// The page shown: Model & window the first time, then the last one shown (kept while cl_quick runs).
     @Published public var page = QCKeysPage.modelWindow

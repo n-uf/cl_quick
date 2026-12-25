@@ -168,7 +168,7 @@ struct QCAPIKeyCard: View {
             }
             .padding(.vertical, 6)
             SRow(label: "Use it", stacked: true) {
-                SSegments(options: QCKeyUse.allCases, selection: Binding(get: { value.use }, set: setUse), title: \.title)
+                SSegments(options: QCKeyUse.allCases, selection: Binding(get: { value.use }, set: { setUse($0) }), title: \.title)
             }
             SRowLine(text: value.use.line(profile: value.profile))
             VStack(alignment: .leading, spacing: 3) {

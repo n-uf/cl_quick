@@ -207,18 +207,18 @@ private struct AppCard: View {
             }
             GridLine(label: "Blur addresses") {
                 VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { value.blurAddresses }, set: actions.setBlur), on: "", off: "")
+                    SSwitch(isOn: Binding(get: { value.blurAddresses }, set: { actions.setBlur($0) }), on: "", off: "")
                     RowNote(text: value.blurAddresses
                             ? "Account addresses stay blurred until you click one."
                             : "Account addresses show in full.")
                 }
             }
             GridLine(label: "Open at login") {
-                SSwitch(isOn: Binding(get: { value.openAtLogin }, set: actions.setLogin), on: "", off: "")
+                SSwitch(isOn: Binding(get: { value.openAtLogin }, set: { actions.setLogin($0) }), on: "", off: "")
             }
             GridLine(label: "Updates") {
                 VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { value.checkForUpdates }, set: actions.setUpdates), on: "", off: "")
+                    SSwitch(isOn: Binding(get: { value.checkForUpdates }, set: { actions.setUpdates($0) }), on: "", off: "")
                     RowNote(text: value.checkForUpdates
                             ? "About once a day, asks GitHub for a newer version; the menu says so. Nothing is downloaded."
                             : "No check: cl_quick makes no request to GitHub.")
@@ -282,7 +282,7 @@ private struct SpeechCard: View {
             // the second line of the Dictation row: one switch, off until chosen (a key that sends is a change in behaviour)
             GridLine(label: value.holdLabel) {
                 VStack(alignment: .leading, spacing: 7) {
-                    SSwitch(isOn: Binding(get: { value.holdToTalk }, set: actions.setHold), on: value.holdLine, off: value.holdLine)
+                    SSwitch(isOn: Binding(get: { value.holdToTalk }, set: { actions.setHold($0) }), on: value.holdLine, off: value.holdLine)
                     RowNote(text: value.holdNote)
                 }
             }
@@ -328,7 +328,7 @@ private struct ChatCard: View {
                 KeySegments(choices: value.steps, selected: value.step, pick: actions.pickThinking)
             }
             GridLine(label: "Links and search") {
-                SSwitch(isOn: Binding(get: { value.webLinks }, set: actions.setWebLinks),
+                SSwitch(isOn: Binding(get: { value.webLinks }, set: { actions.setWebLinks($0) }),
                         on: "Claude can open links and search; pages count toward usage.",
                         off: "Claude can't open links or search; links stay text.")
             }
@@ -351,7 +351,7 @@ private struct ChatCard: View {
             SJumpLinks(active: shownPart) { part in jumpID += 1; jump = SJump(part: part, id: jumpID) }
                 .frame(height: 28, alignment: .center)
             SInstructionsBox(placeholder: "For example: “Answer in Ukrainian.” “Prefer tables for comparisons.”",
-                             text: Binding(get: value.instructions, set: { actions.setInstructions(QuickChatInstructions.clamp($0)) }),
+                             text: Binding(get: { value.instructions() }, set: { actions.setInstructions(QuickChatInstructions.clamp($0)) }),
                              builtIn: value.builtIn,
                              active: $active, jump: jump, limit: QuickChatInstructions.limit, label: "Instructions",
                              drawnAt: shownPart)
