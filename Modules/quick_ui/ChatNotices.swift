@@ -11,8 +11,9 @@ struct QCProblemView: View {
     let privacy: AddressPrivacy
 
     var body: some View {
+        let tint = problem.calm ? QCColor.muted : QCColor.crimson
         HStack(alignment: .top, spacing: 10) {
-            Circle().fill(QCColor.crimson).frame(width: 8, height: 8).padding(.top, 5)
+            Circle().fill(tint).frame(width: 8, height: 8).padding(.top, 5)
             VStack(alignment: .leading, spacing: 7) {
                 QCSentence(words: problem.words, size: 13, color: QCColor.soft, privacy: privacy)
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -32,8 +33,8 @@ struct QCProblemView: View {
             Spacer(minLength: 0)
         }
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(QCColor.crimson.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(QCColor.crimson.opacity(0.38)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.38)))
     }
 }
 

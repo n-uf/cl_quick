@@ -6108,6 +6108,8 @@ if part("waiting") { quickActionChecks() }
 if part("waiting") { sendQueueChecks() }
 // ⇧⌘S at a full limit: the stop's first free way on (Checks/panel/spareseat.swift)
 if part("waiting") { spareSeatChecks() }
+// a profile disabled in Settings: what is offered, and where a chat on it goes (Checks/panel/profileoff.swift)
+if part("waiting") { profileOffChecks() }
 // the API key in a chat: each "Use it" setting at a full limit, the history going along, notes, cost, a refused key (Checks/panel/keychat.swift; not named apikey.swift: on a case-insensitive disk its object would replace Sources/APIKey.swift's)
 if part("waiting") { MainActor.assumeIsolated { apiKeyChatChecks() } }
 if part("voice") {

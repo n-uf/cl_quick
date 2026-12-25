@@ -146,6 +146,8 @@ public struct QCProblemValue {
     /// What Verify found, under the keys, and the key that reopens cl_quick then.
     public var found: String?
     public var reopen: QCNoticeKey?
+    /// Nothing went wrong (every profile is disabled, as the person chose): said without the red.
+    public var calm = false
     public init(words: QCWords) { self.words = words }
 }
 
