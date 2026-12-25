@@ -165,10 +165,18 @@ enum QCStatusMenu {
         var apiSpent: Double? = nil
     }
 
-    /// Every profile as the store has it now: the account in use and its numbers (a standby account's never).
+    /// Every enabled profile as the store has it now: the account in use and its numbers (a standby account's never).
     static func infos(_ store: ProfileStore = .shared) -> [Info] {
-        store.profiles.map { info($0, store) }
+        store.profiles.enabled.map { info($0, store) }
     }
+
+    /// In the profiles' place when every one is disabled: the one line that says so, which opens Settings on the first of them. nil: one is
+    /// enabled, or there is no profile at all.
+    static func allDisabledItem(_ profiles: [Profile], open: @escaping (String) -> Void) -> NSMenuItem? {
+        guard profiles.allDisabled, let first = profiles.first else { return nil }
+        return QCMenuAction.item(allDisabledTitle + "…") { open(first.id) }
+    }
+    static let allDisabledTitle = "All profiles disabled"
     static func info(_ p: Profile, _ store: ProfileStore = .shared, keys: APIKeys = .shared) -> Info {
         Info(profile: p, level: store.level(of: p), address: ClaudeFolder.account(p.path)?.email, problem: store.signInProblem(p),
              standby: store.standby(p), apiSpent: keys.has(p.id) ? keys.spent(p.id) : nil)
@@ -441,7 +449,7 @@ final class QCMenuUsageRefresher {
 
     /// Whether a profile's numbers are worth asking for now.
     func needs(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
-        guard ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { return false }
+        guard p.enabled, ClaudeFolder.account(p.path) != nil, store.signInProblem(p) == nil else { return false }
         guard running != p.id, !queue.contains(p.id) else { return false }
         if isHeld(p, store: store, now: now) { return false }
         if readsAgain(p.id, now: now) { return true }      // a reset may have been used meanwhile: asked for whatever the numbers' age
@@ -457,9 +465,9 @@ final class QCMenuUsageRefresher {
     /// Whether a read in the background is due for a profile (BackgroundReads.swift): its numbers are 13 minutes old or more
     /// (or it has none), counted from the later of the numbers' time and the start of the last try (the menu's or a
     /// background one), whatever the last tries brought; never the menu-open wait (`wait`), which is the menu's own. Nothing
-    /// for a profile being read or waiting its turn, with no account signed in, or whose sign-in is broken.
+    /// for a profile that is disabled, being read or waiting its turn, with no account signed in, or whose sign-in is broken.
     func backgroundDue(_ p: Profile, store: ProfileStore = .shared, now: Date = Date()) -> Bool {
-        guard running != p.id, !queue.contains(p.id) else { return false }
+        guard p.enabled, running != p.id, !queue.contains(p.id) else { return false }
         // (the cheap test first: the account is looked up in the profile's file only for one that is due)
         guard QCBackgroundDue.isDue(numbersAt: store.level(of: p)?.at, lastTryStartedAt: lastTried[p.id], now: now) else { return false }
         return ClaudeFolder.account(p.path) != nil && store.signInProblem(p) == nil && !isHeld(p, store: store, now: now)
@@ -496,13 +504,15 @@ final class QCMenuUsageRefresher {
     private func pump(_ store: ProfileStore) {
         guard running == nil, let id = queue.first else { return }
         queue.removeFirst()
-        guard let p = store.profile(id), ClaudeFolder.account(p.path) != nil else { pump(store); return }
+        // (one disabled while it waited its turn is not asked for either)
+        guard let p = store.profile(id), p.enabled, ClaudeFolder.account(p.path) != nil else { pump(store); return }
         running = id
         startedAt[id] = Date()
         // first what the other readers on this Mac know: numbers recent enough there, and nothing is asked
         exchange.prepare(p, store) { [weak self] route in
             guard let self, self.running == id else { return }
-            if store.sharedReading(of: p) != nil, !self.wanted(p, store) {
+            // (disabled meanwhile: nothing is asked)
+            if store.profile(id)?.enabled == false || store.sharedReading(of: p) != nil && !self.wanted(p, store) {
                 self.lastTried[id] = self.triedBefore[id]          // (this try asked nothing, so it holds no later one back)
                 self.finish(id, store, .held)
             } else { self.begin(p, route, store) }
