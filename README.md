@@ -286,7 +286,8 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
   - The handles keep clear of the window's resize band (under 4 pt deep), the drag surfaces and the answers' scroller: the left
     one stands 5 pt in, the right one inward of the scroller's track (17 pt), and the text column starts after them.
 - Answers stream in as Markdown; tables (header, alignment row, rows) are drawn as a grid whose cells wrap to the
-  panel's width and scroll sideways when there are too many columns; code blocks have Copy; under each answer Copy and a line like "answered by Haiku 5.5 ·
+  panel's width and scroll sideways when there are too many columns; code blocks have Copy, and colours for Swift, TypeScript,
+  JavaScript, Python, Rust, Go, shell, JSON, HTML, XML, CSS, SQL and diffs (any other, and one over 32 KB, is plain); under each answer Copy and a line like "answered by Haiku 5.5 ·
   2.4 s"; under the last one also Ask again.
   - **Preview: an `html` block shows its page in place.** Once its fence has closed (while it streams it is code), the
     block shows the page inside itself. Its top row has **Code | Page** (the side shown is marked; your click wins for that
@@ -333,7 +334,8 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
   - The keys button opens a list of the shortcuts on three pages, under tabs in the look of the cl_audit site's (Model &
     window · Move · Write; click a tab to turn the page; the last page is remembered while cl_quick runs). The pointer is a
     hand over the tabs and an arrow elsewhere on the list, and the text cursor is back once it leaves the list:
-    - **Model & window:** fn↑ fn↓ (thinking), fn→ fn← (model), the label halves, ⌘1–⌘5 (size) and ⌃1–⌃6 (place).
+    - **Model & window:** fn↑ fn↓ (thinking), fn→ fn← (model), the label halves, ⌘1–⌘5 (size), ⌃1–⌃6 (place) and ⇧⌘S
+      (a full limit's first free way on).
     - **Move:** ⌘J (latest, and follow), ⇧⌘J, ⌘[ ⌘], ⌥⌘[ ⌥⌘] and ⇧fn↑ ⇧fn↓ (scroll the answers) (see "Moving in a chat" above), ⌘F
       (find in chat) and ⌘G ⇧⌘G (next, previous match).
     - **Write:** Return, ⇧Return, ⌘N, ⌘D (Dictation on/off), ⇧⌘C (copy the answer in view), Esc and ⌘W, the shortcut
@@ -463,7 +465,8 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
   profile has a standby account, it also offers the one seen most recently, with no numbers (a standby account shows no
   usage: "<address> is on standby."), as
   **Switch to <address>…** (the address blurred): after the sign-in the chat starts a new chat on the same profile (a chat may not
-  carry across accounts) and sends what you had typed, with a line saying "Main is on <address> now."
+  carry across accounts) and sends what you had typed, with a line saying "Main is on <address> now." **⇧⌘S** presses the first
+  of the two (it shows the key; Switch to … still asks first); with none offered, or while a switch is under way, it does nothing.
 - If a profile's Claude Code isn't signed in, the notice offers **Sign in…** (Claude Code's own sign-in, in Terminal)
   and Try again, which asks the question in a new chat.
 - **Stop** ends the answer where it is and the chat goes on (an interrupt to the same `claude`, which still remembers
@@ -492,6 +495,11 @@ tile): **APP** (first; the last one shown is remembered), **CHAT** and **SPEECH*
   once a day cl_quick checks GitHub Releases and, when a newer version exists, the
   menu bar menu shows **Update available: 26.11.3**; it opens the release's page in your browser. Nothing is
   downloaded or installed by the app. Off: no request at all (see "What it keeps, and what it sends").
+- **Diagnostics…**: what cl_quick finds out about itself on this Mac, each with whether it is fine: its version, folder and shortcut;
+  Claude Code and its version (`claude --version`, the one program it starts); your profiles, their folders, sign-ins and how old their
+  numbers are; the readings shared with cl_audit; Waiting on you's helper; and voice input. It only reads: it writes no file of its
+  own, sends nothing and never opens the Keychain or a sign-in. **Copy Report** and **Save Report…** give the same as a text you can send to someone:
+  without addresses, account ids, keys, your folders, your name or your profiles' names, and never a word of a chat.
 
 **CHAT**, "What new chats start with. Changes apply to new chats; open chats keep theirs.":
 
@@ -671,6 +679,9 @@ stream has it) with Stop in the middle of a tool. `Checks/panel.sh` runs the who
 whole answer, the activity line shown and then gone, Stop mid-tool, ⌘⇧C copying the full answer, the setting.
 `Checks/markdown.sh` checks an answer's Markdown as it streams: thousands of random texts cut anywhere read as the whole text
 does, the work for a piece doesn't grow with the answer, and it prints how long an update of a 50-turn chat takes.
+`Checks/codehighlight.sh` checks a code block's colours: every language, a diff, random texts read in pieces and whole, the colours'
+contrast and a huge block's time. `Checks/doctor.sh` checks Diagnostics: what it says in good order and with everything wrong, that a look
+changes nothing on the disk, and that nothing which names anyone is left in the report.
 `Checks/instructions.sh` checks Custom instructions on the stand-in: what is stored and read back (the user's text only),
 the box in the real text view (the built-in part above the user's is never changed by an edit or a paste, the caret stays out
 of it, Links and search swaps it live, and the 1,000-character cap counts the user's part alone), the prompt a chat starts with (an empty box changes nothing, the text comes

@@ -1,6 +1,6 @@
 cl_quick: a macOS menu bar app with a floating quick chat. Swift, AppKit and SwiftUI, built with plain `swiftc`
-(`build.sh`); no Xcode project, no SwiftPM. The shared kit and the shared look are vendored in `Vendor/cl_kit-<tag>/` and
-`Vendor/cl_ui-<tag>/` and never edited.
+(`build.sh`); no Xcode project. `Package.swift` is for editors and quick typechecks only and ships nothing. The shared kit
+and the shared look are vendored in `Vendor/cl_kit-<tag>/` and `Vendor/cl_ui-<tag>/` and never edited.
 
 ## UI: the UI library way (operator's standing rule, 2026-12-02)
 
@@ -49,7 +49,8 @@ All UI is built "the UI library way": first as an internal module inside this re
   cl_kit's `AgentUsageExchange` (what may be written, an account proven three ways; one ask for every program; the notices). cl_kit's
   `AgentUsageDirect` and the library's consumer variant, which read with a token, never come here: `scripts/modules.sh`,
   `Checks/signin.sh` and `scripts/check-binary.sh` each refuse them. `Sources/SharedUsage.swift` is the one file that makes an exchange:
-  what is looked at, when, and what the store is told. cl_quick must work the same with cl_audit absent, and never names a missing one.
+  what is looked at, when, and what the store is told (and Diagnostics' look at each program's records, `SharedUsage.accounts`).
+  cl_quick must work the same with cl_audit absent, and never names a missing one.
 - `Sources/ShortAsk.swift` asks a `claude` by cl_quick alone, only for a sign-in's confirmation and for an account the exchange can't be
   sure of. The kit's own `ClaudeAsk` is going away: never use it.
 - `ProfileStore.level` is for showing (cl_audit's numbers may be in it); `shownLevel` is what a chat acts on, cl_quick's own only. Another
@@ -74,6 +75,10 @@ All UI is built "the UI library way": first as an internal module inside this re
   `.shape` when it can change the height. Where things are comes from the rows (`QCTranscriptView.places`), never from views in them.
 - More words of the last answer don't go through the window's root: `QuickChatModel.turns` tells `feed` (`QCTextFeed`) and the transcript reads
   the last turn; every other change is `objectWillChange` as ever. A picture (`qcRendering`) draws the same turns in one piece.
+- A code block's colours are `Modules/quick_ui/CodeHighlight.swift`, by a table of languages (`CodeLanguages.swift`), no library. A line hands
+  the next only its `QCCodePlace`, so that a block is read in pieces and a growing one only at its end; `Checks/codehighlight.sh` holds pieces and whole to
+  each other. Coloured text costs SwiftUI three times what plain text does to lay out: look at the third time `Checks/markdown.sh` prints
+  before changing the pieces' sizes (`QCCodeTint.lines`).
 
 ## Building and checking
 
@@ -81,8 +86,12 @@ All UI is built "the UI library way": first as an internal module inside this re
   the module stamps; a module whose sources, flags and imports are unchanged is not compiled again). Never plain `./build.sh`.
   Since `nuf.yaml` is here the queue refuses a long local job without a reason: this app builds and runs on a Mac only, so give it,
   `heavy.sh --local-only-why="macOS build" -- …` (`quiet-suite.sh` gives its own).
+- `Modules/quick_ui/` and `Modules/cl_speech/` are built in the Swift 6 mode, with no warning of it and no `nonisolated(unsafe)`; `Sources/`
+  and the checks are still in the Swift 5 mode, so what they reach on the main actor is `@preconcurrency @MainActor`. Notifications a view
+  listens to go through `QCObservers`, which ends with it. Quick typecheck of the two: `scripts/package.sh` through the queue
+  (`Package.swift`; a new module or import goes there too: `scripts/static-checks.sh package` says what is missing).
 - `scripts/static-checks.sh` reads the repository only (scripts parse, the UI guard, the modules' and the sources'
-  lints, YAML, a scan for secrets): seconds, no compiler, the same on macOS and Linux. `nuf.yaml` declares it for a free Linux
+  lints, Package.swift's names, YAML, a scan for secrets): seconds, no compiler, the same on macOS and Linux. `nuf.yaml` declares it for a free Linux
   runner, and CI has a job for it. A private word list for the scan is never committed (`scripts/secret-scan.py` says why).
 - CI (`.github/workflows/checks.yml`) runs everything side by side. The panel suite is built once and run in four shares,
   `Checks/panel.sh --shard k/4`: `Checks/panel/parts.swift` lists its parts, every block of `Checks/panel/main.swift` after the opening
@@ -92,9 +101,9 @@ All UI is built "the UI library way": first as an internal module inside this re
   fails when its log reader was not delivering, and refuses a suite that builds no binary in `build/checks`
   (`Checks/quietsuite.sh` checks it, under `heavy.sh` too). Every binary a
   `Checks/*.sh` here builds links the alert-sound silencer (`Checks/silence/`). `vendor` and `addressprivacy` run
-  cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu, markdown and
+  cl_kit's binaries, which have neither the silencer nor `CheckQuiet`. panel, bars, instructions, service, menu, markdown, doctor and
   signin run `CheckQuiet` (`Checks/quiet.swift`: it stops the run on a visible window on a screen, a key window or an
-  active app); ask, real, run, silence, homeguard, pagepolicy and shard open no window and don't. No guard stops a clipboard write: a check
+  active app); ask, real, run, silence, homeguard, pagepolicy, codehighlight and shard open no window and don't. No guard stops a clipboard write: a check
   passes its own pasteboard or writer.
   Checks never touch the screen, keyboard, clipboard or sound. `Checks/uiguard.sh` needs no compile.
 - Checks use sample data only: a suite runs app code through `Checks/home.sh` (`check_home`, `check_run`: a throwaway home

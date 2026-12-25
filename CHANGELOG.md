@@ -4,6 +4,16 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Code has colours.** A code block shows its keywords, strings, comments and the rest in colours of their own, while it streams in too:
+  Swift, TypeScript and JavaScript, Python, Rust, Go, shell, JSON, HTML and XML, CSS and SQL. In a `diff` or `patch` block added lines are
+  green, removed ones red. A block in another language, with none named, or over 32 KB stays plain. Copy and Find are as before.
+- **⇧⌘S goes on with a spare seat.** When a limit is full and the chat offers a free way on (**Ask on …** another profile, or **Switch to
+  …** a standby account), ⇧⌘S presses the first one; the key shows it. With none offered it does nothing.
+- **Diagnostics…** in Settings ▸ General ▸ App says what cl_quick finds on this Mac: Claude Code and its version, your profiles and their
+  sign-ins, the readings shared with cl_audit, Waiting on you's helper, voice input. **Copy Report** and **Save Report…** give a text you
+  can send: addresses, account ids, keys, your folders, your name and your profiles' names are taken out. It only looks.
+- **Internal: `quick_ui` and `cl_speech` are built in the Swift 6 mode,** and a root `Package.swift` opens them in an editor (`scripts/package.sh`
+  builds it). The app itself is built by `build.sh` as before.
 - **A long chat streams as quickly as a new one.** The chat draws only the messages in view, and only the end of the answer as it grows. The
   longer the chat was, the longer each new word used to take.
 - **The panel opens where you last put it, on each display.** cl_quick remembers its place and size for every display and resolution, also
