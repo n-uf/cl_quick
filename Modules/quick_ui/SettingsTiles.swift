@@ -116,7 +116,11 @@ public struct SettingsTiles: View {
         public let name: String
         public let sub: String
         public let lamp: Lamp
-        public init(id: String, name: String, sub: String, lamp: Lamp) { self.id = id; self.name = name; self.sub = sub; self.lamp = lamp }
+        /// Off: the tile is dimmed, its lamp out, and "Disabled" stands where the account is. It opens its page as ever.
+        public let enabled: Bool
+        public init(id: String, name: String, sub: String, lamp: Lamp, enabled: Bool = true) {
+            self.id = id; self.name = name; self.sub = sub; self.lamp = lamp; self.enabled = enabled
+        }
     }
     let profiles: [Item]
     let page: SettingsPage
@@ -160,10 +164,7 @@ public struct SettingsTiles: View {
                 .onTapGesture { pick(.general) }
             ForEach(profiles) { p in
                 TileKey(selected: page == .profile(p.id), leading: 10) {
-                    HStack(spacing: 8) {
-                        LED(color: p.lamp.color(face), size: 7)
-                        TileText(title: p.name, sub: p.sub)
-                    }
+                    ProfileTileFace(item: p)
                 }
                 .onTapGesture { pick(.profile(p.id)) }
             }
@@ -171,6 +172,28 @@ public struct SettingsTiles: View {
                 .onTapGesture { pick(.add) }
                 .help("Add a profile")
         }
+    }
+}
+
+/// A profile's tile: its lamp, its name and its account, or "Disabled" there. As wide as the wider of the two either way, so the tiles after
+/// it stay where they are.
+private struct ProfileTileFace: View {
+    let item: SettingsTiles.Item
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                LED(color: item.lamp.color(face), size: 7).opacity(item.enabled ? 1 : 0)
+                LED(color: face.muted, lit: false, size: 7).opacity(item.enabled ? 0 : 1)
+            }
+            ZStack(alignment: .leading) {
+                TileText(title: item.name, sub: item.sub).opacity(item.enabled ? 1 : 0).accessibilityHidden(!item.enabled)
+                TileText(title: item.name, sub: "Disabled").opacity(item.enabled ? 0 : face.highContrast ? 0.9 : 0.8).accessibilityHidden(item.enabled)
+            }
+        }
+        .animation(face.animation(.standard, reduceMotion: still), value: item.enabled)
     }
 }
 

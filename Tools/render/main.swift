@@ -16,7 +16,8 @@
 //                                       switch (a full week with Switch to…), switching (waiting for the sign-in),
 //                                       wrong, wrong-also (another account signed in; also in use on Work),
 //                                       timedout (no sign-in in 10 minutes), declined, unverified,
-//                                       switched (the new chat's first line); incognito: ended-idle, ended-stopped,
+//                                       switched (the new chat's first line); a profile disabled in Settings: ended-disabled,
+//                                       disabled-all, disabled-all-chat; incognito: ended-idle, ended-stopped,
 //                                       ended-failed, ended-closed (the line under a chat that ended)); the model and
 //                                       thinking controls: models3, models2 (three or two families), haiku (levels it
 //                                       doesn't take), tint-fable, tint-extra, tint-max, tint-fablemax, hover-m0…m3 and
@@ -37,7 +38,7 @@
 //                                       the muted line and Reopen cl_quick), noscreenaccess-onreopen, noscreenaccess-reopenchat (a chat under way),
 //                                       noscreenaccess-reopenfailed, noscreenaccess-checking, noscreenaccess-reopening, noscreenaccess-on (Verify
 //                                       found it on)
-//   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, accounts-one,
+//   --render-settings OUT.png PAGE      the settings window with sample profiles: a profile (profile, profile-disabled, accounts-one,
 //                                       accounts-two, accounts-switching, accounts-wrong, accounts-wrong-also,
 //                                       accounts-timedout, accounts-declined, accounts-unverified, accounts-failed,
 //                                       accounts-again, accounts-stopped, accounts-signedout, accounts-signing,

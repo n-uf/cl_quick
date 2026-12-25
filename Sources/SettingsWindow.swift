@@ -251,7 +251,7 @@ extension SettingsRoot {
         let lamp: Lamp = waiting ? .waiting : problem != nil ? .broken : .ok
         let adding = AccountSwitcher.shared.waiting[p.id]?.adding == true
         let who = adding ? "adding…" : waiting ? "switching…" : problem == .signedOut ? "signed out" : store.inUse(p)?.email ?? tilde(p.path)
-        return .init(id: p.id, name: p.name, sub: (p.id == defaultID ? "default · " : "") + who, lamp: lamp)
+        return .init(id: p.id, name: p.name, sub: (p.id == defaultID ? "default · " : "") + who, lamp: lamp, enabled: p.enabled)
     }
 }
 
@@ -369,6 +369,7 @@ struct ProfileModel {
     var waitOnYou: WaitingProfileRow? = nil
     /// The "API key" card under Accounts (APIKeys); nil: the page has no such card (pictures that don't show it).
     var apiKey: QCAPIKeyValue? = nil
+    var enabled = true
     /// A sign-in is being waited for: switching and adding wait.
     var busy: Bool { waiting != nil || folderSigning }
 
@@ -381,12 +382,14 @@ struct ProfileModel {
                                                showTerminal: actions.showTerminal, drop: actions.drop, retry: actions.retry),
                      isDefault: isDefault, inPicker: inPicker,
                      waitOnYou: waitOnYou.map { WaitingSwitchValue(title: $0.title, sub: $0.sub, lit: $0.lit, busy: $0.busy, asking: $0.asking ? $0.dialog : nil, problem: $0.problem) },
-                     apiKey: apiKey)
+                     apiKey: apiKey, enabled: enabled)
     }
 }
 
 /// What a profile's page does: the page's own actions, handed in so its pictures can draw it with none.
 struct ProfileActions {
+    /// Disabled, the profile keeps all it has (its folder, accounts, key, numbers and choices); only cl_quick's use of it stops.
+    var setEnabled: (Bool) -> Void = { _ in }
     var reveal: () -> Void = {}
     var showTerminal: () -> Void = {}
     var switchTo: (AccountEntry) -> Void = { _ in }
@@ -439,13 +442,17 @@ struct ProfilePage {
             added: switcher.added[profile.id],
             isDefault: (state.settings.defaultProfile ?? store.profiles.first?.id) == profile.id, inPicker: profile.inPicker,
             waitOnYou: WaitingSettingsWords.row(profile: profile.name, setup: waitingModel.setup[profile.id] ?? WaitingSetupValue()),
-            apiKey: APIKeyWords.card(profile: profile, keys: keys, problem: state.keyProblem))
+            apiKey: APIKeyWords.card(profile: profile, keys: keys, problem: state.keyProblem), enabled: profile.enabled)
     }
     var value: ProfileValue { model.value(id: profile.id, actions: actions) }
 
     /// What the page's keys do (the checks press them as they are wired, with the page's real store and switcher).
     var actions: ProfileActions {
         ProfileActions(
+            setEnabled: { on in
+                if !on { WaitingModel.shared.cancelTurnOn(profile.id) }          // its open Allow closes, nothing is added
+                store.enable(profile.id, on)
+            },
             reveal: { Files.reveal(URL(fileURLWithPath: profile.path)) },
             showTerminal: { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")) },
             switchTo: { e in switcher.confirmAndSwitch(profile, key: AccountKey(text: e.id), email: e.email, origin: .settings) },
@@ -479,6 +486,7 @@ struct ProfilePage {
         var p = ProfilePageActions()
         p.appeared = { store.noteAccount(of: profile.id); WaitingModel.shared.reload() }
         p.rename = { n in var p = profile; p.name = n; store.update(p) }
+        p.setEnabled = a.setEnabled
         p.reveal = a.reveal; p.showTerminal = a.showTerminal
         p.switchTo = { entry($0, a.switchTo) }; p.forget = { entry($0, a.forget) }
         p.signInAgain = a.signInAgain; p.addAccount = a.addAccount; p.signInSignedOut = a.signInSignedOut
@@ -802,7 +810,7 @@ struct GeneralWiring {
     /// a chat on it has started once.
     private var models: [QuickChatModelEntry]? {
         if let sample { return sample.models }
-        guard let p = store.profile(state.settings.defaultProfile) ?? store.profiles.first else { return nil }
+        guard let p = store.profiles.inUse(state.settings.defaultProfile) ?? store.profiles.first else { return nil }
         return ModelCatalog.shared.list(profile: p.id, account: AccountBook.processAccount(store.inUse(p)?.key))
     }
 

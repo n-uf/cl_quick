@@ -85,9 +85,12 @@ public struct ProfileValue {
     public var waitOnYou: WaitingSwitchValue?
     /// The "API key" card under Accounts; nil: the page has no such card (pictures that don't show it).
     public var apiKey: QCAPIKeyValue?
+    /// Off: cl_quick leaves the profile alone. Its page stays whole; how the chat uses it is dimmed, as it was left.
+    public var enabled: Bool
 
     public init(id: String, name: String, path: String, moves: String, accounts: [AccountValue], folderSignedOut: Bool, folderSigning: Bool, switching: Bool,
-                busy: Bool, notice: SwitchNoticeValue?, isDefault: Bool, inPicker: Bool, waitOnYou: WaitingSwitchValue?, apiKey: QCAPIKeyValue?) {
+                busy: Bool, notice: SwitchNoticeValue?, isDefault: Bool, inPicker: Bool, waitOnYou: WaitingSwitchValue?, apiKey: QCAPIKeyValue?, enabled: Bool = true) {
+        self.enabled = enabled
         self.id = id; self.name = name; self.path = path; self.moves = moves; self.accounts = accounts; self.folderSignedOut = folderSignedOut
         self.folderSigning = folderSigning; self.switching = switching; self.busy = busy; self.notice = notice; self.isDefault = isDefault; self.inPicker = inPicker
         self.waitOnYou = waitOnYou; self.apiKey = apiKey
@@ -99,6 +102,8 @@ public struct ProfilePageActions {
     /// The page came on screen.
     public var appeared: () -> Void = {}
     public var rename: (String) -> Void = { _ in }
+    /// Enabled in cl_quick, or disabled: nothing of the profile is lost either way.
+    public var setEnabled: (Bool) -> Void = { _ in }
     public var reveal: () -> Void = {}
     public var showTerminal: () -> Void = {}
     public var switchTo: (String) -> Void = { _ in }
@@ -145,7 +150,32 @@ struct ProfileForm: View {
     }
 }
 
-/// A profile's page in three layers: who it is (its name and folder), its accounts, and how the chat uses it; then
+/// The line under a profile's name: its folder, and whether cl_quick uses the profile. The switch keeps its size and place whatever it says.
+struct ProfileEnabledLine: View {
+    let path: String
+    let enabled: Bool
+    let set: (Bool) -> Void
+    static let label = "Enabled", on = "active in cl_quick", off = "disabled"
+    @Environment(\.face) private var face
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(path).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(face.muted).padding(.leading, 2)
+                .fixedSize(horizontal: false, vertical: true).labelEdgeWatch(path)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Text(Self.label).font(.system(size: 12.5)).foregroundStyle(face.text).cutLabelWatch(Self.label, font: .system(size: 12.5)).accessibilityHidden(true)
+                SSwitch(isOn: Binding(get: { enabled }, set: { set($0) }), on: Self.on, off: Self.off)
+                    .environment(\.settingsRowLabel, Self.label).labelEdgeWatch("[enabled switch]")
+            }
+            .fixedSize()
+            .padding(.vertical, -4)          // (the key's 22 pt round the folder's one line of 14: the page is as tall as it was without it)
+            .help("Off: not in the menus or the chat, no Waiting on you, no usage read. Its folder, accounts, key and settings stay as they are.")
+        }
+    }
+}
+
+/// A profile's page in three layers: who it is (its name and folder, and whether it is enabled), its accounts, and how the chat uses it; then
 /// Remove, alone and quiet, with what it leaves behind.
 public struct ProfileContent<Name: View>: View {
     let value: ProfileValue
@@ -153,6 +183,7 @@ public struct ProfileContent<Name: View>: View {
     let privacy: AddressPrivacy
     let nameField: Name
     @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
 
     public init(value: ProfileValue, actions: ProfilePageActions = ProfilePageActions(), privacy: AddressPrivacy, @ViewBuilder nameField: () -> Name) {
         self.value = value; self.actions = actions; self.privacy = privacy; self.nameField = nameField()
@@ -162,13 +193,13 @@ public struct ProfileContent<Name: View>: View {
         // (10 pt between its blocks, not 14: the strip's track row, which every page keeps, takes 34 pt, and a profile's
         // page must stay no taller than General was: 666 pt in its picture)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 12) {
                     nameField
-                    Text(value.path).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(face.muted).padding(.leading, 2)
+                    Spacer(minLength: 8)
+                    Button("Show in Finder", action: actions.reveal).buttonStyle(.sentenceKey())
                 }
-                Spacer(minLength: 8)
-                Button("Show in Finder", action: actions.reveal).buttonStyle(.sentenceKey())
+                ProfileEnabledLine(path: value.path, enabled: value.enabled, set: actions.setEnabled)
             }
             SCard(title: "Accounts", line: "One account is signed in to this folder at a time. Switching moves " + value.moves
                   + " to the other account, sessions running now included; the Claude app keeps its own sign-in.") {
@@ -214,6 +245,10 @@ public struct ProfileContent<Name: View>: View {
                     if let p = w.problem { WaitingSettingsNote(text: p, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: face.muted, caution: face.caution)) }
                 }
             }
+            // (as it was left, and in its place: it counts again once the profile is enabled)
+            .disabled(!value.enabled)
+            .opacity(value.enabled ? 1 : face.highContrast ? 0.85 : 0.7)
+            .animation(face.animation(.standard, reduceMotion: still), value: value.enabled)
             HStack(spacing: 12) {
                 Text("Removing leaves the folder, its sign-in and its sessions as they are.").font(.system(size: 11)).foregroundStyle(face.muted)
                     .fixedSize(horizontal: false, vertical: true)
