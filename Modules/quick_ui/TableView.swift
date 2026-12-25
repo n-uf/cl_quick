@@ -121,18 +121,20 @@ struct QCTableView: View, Equatable {
     /// `columns + row * columns + column`).
     var block = 0
     var marks = QCFindMarks()
+    /// Deferred while the turn is actively streaming; enabled once settled.
+    var selectable = true
     /// A cell's inline Markdown, as every text of an answer is read.
     let inline: (String) -> AttributedString
     @Environment(\.qcRendering) private var rendering
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.header == b.header && a.align == b.align && a.rows == b.rows && a.block == b.block && a.marks == b.marks
+        a.header == b.header && a.align == b.align && a.rows == b.rows && a.block == b.block && a.marks == b.marks && a.selectable == b.selectable
     }
 
     private var columns: Int { header.count }
 
-    init(header: [String], align: [QuickChatAlign], rows: [[String]], block: Int, marks: QCFindMarks, inline: @escaping (String) -> AttributedString) {
-        self.header = header; self.align = align; self.rows = rows; self.block = block; self.marks = marks; self.inline = inline
+    init(header: [String], align: [QuickChatAlign], rows: [[String]], block: Int, marks: QCFindMarks, selectable: Bool = true, inline: @escaping (String) -> AttributedString) {
+        self.header = header; self.align = align; self.rows = rows; self.block = block; self.marks = marks; self.selectable = selectable; self.inline = inline
     }
 
     var body: some View {
@@ -160,7 +162,7 @@ struct QCTableView: View, Equatable {
     }
 
     private func cell(_ s: String, column c: Int, head: Bool, sub: Int) -> some View {
-        QCTableCell(text: s, align: align[c], head: head, block: block, sub: sub, marks: marks, inline: inline).equatable()
+        QCTableCell(text: s, align: align[c], head: head, block: block, sub: sub, marks: marks, selectable: selectable, inline: inline).equatable()
     }
 }
 
@@ -174,10 +176,11 @@ private struct QCTableCell: View, Equatable {
     let block: Int
     let sub: Int
     let marks: QCFindMarks
+    let selectable: Bool
     let inline: (String) -> AttributedString
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.text == b.text && a.align == b.align && a.head == b.head && a.block == b.block && a.sub == b.sub && a.marks == b.marks
+        a.text == b.text && a.align == b.align && a.head == b.head && a.block == b.block && a.sub == b.sub && a.marks == b.marks && a.selectable == b.selectable
     }
 
     var body: some View {
@@ -187,7 +190,7 @@ private struct QCTableCell: View, Equatable {
             .foregroundColor(QCColor.text)
             .lineSpacing(3)
             .multilineTextAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
-            .textSelection(.enabled)
+            .qcSelectable(selectable)
             .qcFindAnchor(marks.reveal(block, sub), length: marks.length(shown, block, sub))
             .padding(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align == .right ? .topTrailing : align == .center ? .top : .topLeading)

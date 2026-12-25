@@ -52,28 +52,29 @@ struct QCCodeSpan: Sendable {
 // MARK: - The reading
 
 /// Where a line begins, when it isn't plain code: what the lines before it left open.
-struct QCCodePlace: Equatable, Sendable {
+public struct QCCodePlace: Equatable, Sendable {
     /// Inside this many comments.
-    var comment = 0
+    public var comment = 0
     /// Inside a string: its place in the language's quotes (in a tag, the quote's byte), its hashes, and how deep in a hole of it.
-    var quote: Int?, hashes = 0, depth = 0
+    public var quote: Int?, hashes = 0, depth = 0
     /// Inside a <<EOF: the word that ends it.
-    var heredoc: String?
+    public var heredoc: String?
     /// Inside a tag; and the name of one whose content is another language, "script" or "style": the one that begins after this tag, and the
     /// one this is inside of.
-    var tag = false, opening: String?, inner: String?
+    public var tag = false, opening: String?, inner: String?
     /// What is left of a diff's hunk, by the numbers of its @@ line.
-    var old = 0, new = 0
+    public var old = 0, new = 0
 
-    static let start = QCCodePlace()
+    public init() {}
+    public static let start = QCCodePlace()
 }
 
-struct QCCodeReader {
+public struct QCCodeReader {
     /// A line longer than this, in bytes, stays plain (minified code, data): nobody reads it by its colours.
     static let longLine = 1000
     /// So does a whole block over this (some thousand lines): its colours would take SwiftUI a tenth of a second to lay out whenever it comes
     /// into view, three times what the plain text takes.
-    static let longBlock = 32 * 1024
+    public static let longBlock = 32 * 1024
 
     private let b: UnsafeBufferPointer<UInt8>
     private var i = 0
@@ -480,9 +481,18 @@ struct QCCodeReader {
 // MARK: - In a block
 
 extension QCCodeReader {
+    /// The text with its colours and where the line after it begins, in a single pass.
+    public static func readAndTint(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start) -> (text: AttributedString, end: QCCodePlace) {
+        let result = read(text, language, from: place)
+        return (attribute(text, spans: result.spans), result.end)
+    }
+
     /// The text with its colours, for SwiftUI's Text; the same characters.
-    static func tinted(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start) -> AttributedString {
-        let spans = read(text, language, from: place).spans
+    public static func tinted(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start) -> AttributedString {
+        readAndTint(text, language, from: place).text
+    }
+
+    private static func attribute(_ text: String, spans: [QCCodeSpan]) -> AttributedString {
         guard !spans.isEmpty else { return AttributedString(text) }
         let u = text.utf8
         var out = AttributedString(), at = u.startIndex, passed = 0
@@ -500,19 +510,162 @@ extension QCCodeReader {
     }
 }
 
+/// One small (up to 4-line) sub-chunk inside the single trailing active 32-line chunk, so SwiftUI only re-lays out 1-4 lines per token
+/// while completed sub-chunks inside the active chunk stay skipped in `O(1)` until the 32-line chunk freezes.
+public struct QCCodeSubChunk: Identifiable, Equatable, Sendable {
+    public let id: UInt64
+    public let text: String
+    public let tinted: AttributedString?
+    public let complete: Bool
+    public let revision: UInt64
+
+    public nonisolated static func == (a: Self, b: Self) -> Bool {
+        if a.complete && b.complete && a.id == b.id && a.revision == b.revision { return true }
+        return a.id == b.id && a.revision == b.revision && a.complete == b.complete && a.text == b.text
+    }
+}
+
+/// One chunk of a streaming or long code block (up to 32 lines): frozen prefix chunks are immutable behind monotonic IDs,
+/// with checkpointed lexer state (`startPlace` / `endPlace`) and pre-highlighted text built incrementally in `O(Δ)` per line.
+public struct QCCodeChunk: Identifiable, Equatable, Sendable {
+    public let id: UInt64
+    private let storedText: String?
+    public let startPlace: QCCodePlace
+    public let endPlace: QCCodePlace
+    private let storedTinted: AttributedString?
+    /// Non-empty only for the trailing active (unfrozen) chunk: up to 8 four-line sub-chunks for minimal SwiftUI relayout.
+    public let subChunks: [QCCodeSubChunk]
+    private let coloured: Bool
+    public let frozen: Bool
+    public let revision: UInt64
+
+    /// Raw text of this chunk (the separator newline between chunks belongs to neither).
+    public var text: String {
+        if let storedText { return storedText }
+        if subChunks.count == 1, let only = subChunks.first { return only.text }
+        return subChunks.map(\.text).joined(separator: "\n")
+    }
+
+    /// Highlighted text of this chunk (nil when plain/no language). Frozen chunks return their pre-built `AttributedString` in `O(1)`.
+    public var tinted: AttributedString? {
+        if let storedTinted { return storedTinted }
+        guard coloured, !subChunks.isEmpty else { return nil }
+        if subChunks.count == 1, let only = subChunks.first { return only.tinted }
+        var out = AttributedString()
+        for (idx, sub) in subChunks.enumerated() {
+            if idx > 0 { out.append(AttributedString("\n")) }
+            out.append(sub.tinted ?? AttributedString(sub.text))
+        }
+        return out
+    }
+
+    init(id: UInt64, text: String, startPlace: QCCodePlace, endPlace: QCCodePlace, tinted: AttributedString?, frozen: Bool, revision: UInt64) {
+        self.id = id; self.storedText = text; self.startPlace = startPlace; self.endPlace = endPlace
+        self.storedTinted = tinted; self.subChunks = []; self.coloured = tinted != nil; self.frozen = frozen; self.revision = revision
+    }
+
+    init(id: UInt64, startPlace: QCCodePlace, endPlace: QCCodePlace, subChunks: [QCCodeSubChunk], coloured: Bool, revision: UInt64) {
+        self.id = id; self.storedText = nil; self.startPlace = startPlace; self.endPlace = endPlace
+        self.storedTinted = nil; self.subChunks = subChunks; self.coloured = coloured; self.frozen = false; self.revision = revision
+    }
+
+    public nonisolated static func == (a: Self, b: Self) -> Bool {
+        if a.frozen && b.frozen && a.id == b.id && a.revision == b.revision { return true }
+        return a.id == b.id && a.revision == b.revision && a.frozen == b.frozen && a.startPlace == b.startPlace
+            && a.subChunks == b.subChunks && a.storedText == b.storedText
+    }
+}
+
+/// Deterministic algorithmic counters for streaming code blocks (chunks, lexing, and view evaluations).
+public struct QCCodeTintStats: Equatable, Sendable {
+    /// Existing chunks re-cut on the most recent `chunks(...)` call.
+    public var lastRecuts = 0
+    /// Peak existing chunks re-cut on any single `chunks(...)` call.
+    public var maxRecuts = 0
+    /// Total existing chunks re-cut across all calls.
+    public var totalRecuts = 0
+    /// Already-frozen chunks invalidated and rebuilt (0 during append-only growth).
+    public var frozenRebuilds = 0
+    /// Lines lexed/highlighted on the most recent `chunks(...)` call.
+    public var lastLexed = 0
+    /// Peak lines lexed/highlighted on any single `chunks(...)` call.
+    public var maxLexed = 0
+    /// Total lines lexed/highlighted across all calls.
+    public var totalLexed = 0
+    /// Total UTF-8 bytes lexed across all calls.
+    public var totalLexedBytes = 0
+    /// Number of `codeText` evaluations performed.
+    public var evaluations = 0
+    /// Number of duplicate back-to-back evaluations for the same code snapshot (0 without `ViewThatFits`).
+    public var doubleEvaluations = 0
+    /// Whether the most recent `codeText` evaluation had text selection enabled.
+    public var lastSelectable = true
+
+    public init() {}
+}
+
 /// What a code block keeps of its reading while it is on screen, so that a piece of it that is done isn't read again. No view watches it.
-final class QCCodeTint {
+public final class QCCodeTint {
+    /// Number of lines in each immutable frozen-prefix chunk while streaming or displaying long code blocks.
+    public static let streamingChunkLines = 32
+    /// Number of lines per sub-chunk inside the single trailing active chunk (limits per-token CoreText relayout to 1-4 lines).
+    private static let activeSubChunkLines = 4
+
+    private struct EvalKey: Equatable {
+        let code: String
+        let languageID: ObjectIdentifier?
+        let closed: Bool
+        let hasMarks: Bool
+        let selectable: Bool
+    }
+
+    private struct ActiveLine {
+        var text: String
+        var tinted: AttributedString?
+        var endPlace: QCCodePlace
+    }
+
     private var language: QCCodeLanguage?
     private var read: [(text: String, end: QCCodePlace)] = []
     private var last: (code: String, text: AttributedString)?
     private var grew = false
 
-    /// How many lines a piece has (QCCodePiece): fewer while code with colours is still coming, for they take three times as long to lay out,
-    /// and the last piece is laid out at every few words. The pieces of a block that grew here stay as small when it is done: as larger ones
-    /// all of it would be laid out anew at once.
+    // Incremental 32-line frozen-prefix chunk state with O(Δ) per-line active-chunk lexing
+    private var chunkLanguage: QCCodeLanguage?
+    private var chunkSize: Int = streamingChunkLines
+    private var nextID: UInt64 = 1
+    private var nextRevision: UInt64 = 1
+    private var frozen: [QCCodeChunk] = []
+    private var frozenRanges: [Range<Int>] = []
+    /// Byte offset in `lastChunkCode` where the trailing active chunk begins (immediately after the last frozen chunk's `\n`).
+    private var frozenBytes = 0
+    private var active: QCCodeChunk?
+    private var activeID: UInt64 = 0
+    /// Lines inside the trailing active 32-line chunk (0..<chunkSize); all but the last are complete and never re-lexed.
+    private var activeLines: [ActiveLine] = []
+    /// True when no incomplete trailing line is currently open in `activeLines`.
+    private var activeLineComplete = true
+    /// Byte offset in `lastChunkCode` where the current trailing line begins.
+    private var activeLineStartByte = 0
+    /// 4-line sub-chunks of `activeLines` (complete sub-chunks stay immutable until the 32-line chunk freezes).
+    private var activeSubChunks: [QCCodeSubChunk] = []
+    private var cachedChunks: [QCCodeChunk] = []
+    private var lastChunkCode: String?
+    private var lastEvalKey: EvalKey?
+
+    /// Cached container and content widths for single-pass horizontal scroll detection (non-observed: zero `@State` churn).
+    var availableWidth: CGFloat = 0
+    var contentWidth: CGFloat = 0
+
+    /// Deterministic algorithmic counts for testing and regression gates.
+    public private(set) var stats = QCCodeTintStats()
+
+    public init() {}
+
+    /// How many lines a piece has (QCCodePiece): 32-line chunks while code with colours is still coming, kept once it is done.
     func lines(closed: Bool, colours: Bool) -> Int {
         if !closed { grew = true }
-        return grew && colours ? 6 : 40
+        return grew && colours ? Self.streamingChunkLines : 40
     }
 
     private func turn(to language: QCCodeLanguage) {
@@ -540,5 +693,280 @@ final class QCCodeTint {
         let text = QCCodeReader.tinted(code, language)
         last = (code, text)
         return text
+    }
+
+    /// Records a single `codeText` evaluation and detects back-to-back duplicate evaluations of the same snapshot.
+    func recordEvaluation(code: String, language: QCCodeLanguage?, closed: Bool, hasMarks: Bool, selectable: Bool) {
+        let key = EvalKey(code: code, languageID: language.map(ObjectIdentifier.init), closed: closed, hasMarks: hasMarks, selectable: selectable)
+        stats.evaluations += 1
+        stats.lastSelectable = selectable
+        if lastEvalKey == key { stats.doubleEvaluations += 1 }
+        lastEvalKey = key
+    }
+
+    /// Splits `code` into immutable `every`-line frozen-prefix chunks plus one trailing active chunk behind monotonic IDs,
+    /// checkpointing `QCCodePlace` lexer state at every line and chunk boundary so appending a token only lexes the newly arrived
+    /// line(s) (`O(Δ)`) and never rebuilds completed 32-line chunks.
+    public func chunks(_ code: String, language: QCCodeLanguage?, closed: Bool = false, every lines: Int = QCCodeTint.streamingChunkLines) -> [QCCodeChunk] {
+        if !closed { grew = true }
+        let chunkLines = max(1, lines)
+        let subLines = min(Self.activeSubChunkLines, chunkLines)
+        if let prev = lastChunkCode, prev == code, chunkLanguage === language, chunkSize == chunkLines {
+            stats.lastRecuts = 0
+            stats.lastLexed = 0
+            return cachedChunks
+        }
+
+        var codeCopy = code
+        return codeCopy.withUTF8 { bytes in
+            var recuts = 0
+            var lexed = 0
+            var lexedBytes = 0
+            var scanFrom = 0
+            var oldByteCount = 0
+            var hadActive = false
+            var activeModified = false
+
+            if let prev = lastChunkCode, chunkLanguage === language, chunkSize == chunkLines {
+                var prevCopy = prev
+                let isAppend = prevCopy.withUTF8 { prevBytes -> Bool in
+                    oldByteCount = prevBytes.count
+                    guard bytes.count >= prevBytes.count else { return false }
+                    guard prevBytes.count > 0 else { return true }
+                    return memcmp(bytes.baseAddress!, prevBytes.baseAddress!, prevBytes.count) == 0
+                }
+                if isAppend {
+                    // Append-only fast path: all frozen chunks and completed lines of the active chunk stay untouched.
+                    scanFrom = oldByteCount
+                    hadActive = active != nil
+                } else {
+                    // Non-append edit: keep as many leading frozen chunks as still match byte-for-byte.
+                    var keep = 0
+                    while keep < frozen.count {
+                        let r = frozenRanges[keep]
+                        guard r.upperBound < bytes.count, bytes[r.upperBound] == 0x0A else { break }
+                        var chunkStr = frozen[keep].text
+                        let matches = chunkStr.withUTF8 { cb -> Bool in
+                            guard cb.count == r.count else { return false }
+                            guard cb.count > 0 else { return true }
+                            return memcmp(bytes.baseAddress!.advanced(by: r.lowerBound), cb.baseAddress!, cb.count) == 0
+                        }
+                        if !matches { break }
+                        keep += 1
+                    }
+                    if keep < frozen.count {
+                        stats.frozenRebuilds += frozen.count - keep
+                        frozen.removeSubrange(keep...)
+                        frozenRanges.removeSubrange(keep...)
+                        frozenBytes = keep == 0 ? 0 : frozenRanges[keep - 1].upperBound + 1
+                        cachedChunks = frozen
+                        active = nil
+                        activeID = allocateID()
+                    } else if active != nil {
+                        // All frozen chunks survived; only the trailing active chunk changed.
+                        recuts += 1
+                        active = nil
+                    }
+                    activeLines.removeAll(keepingCapacity: true)
+                    activeSubChunks.removeAll(keepingCapacity: true)
+                    activeLineComplete = true
+                    activeLineStartByte = frozenBytes
+                    oldByteCount = frozenBytes
+                    scanFrom = frozenBytes
+                }
+            } else {
+                // Initial build or language/chunkSize change.
+                if lastChunkCode != nil, !frozen.isEmpty { stats.frozenRebuilds += frozen.count }
+                chunkLanguage = language
+                chunkSize = chunkLines
+                frozen.removeAll(keepingCapacity: true)
+                frozenRanges.removeAll(keepingCapacity: true)
+                frozenBytes = 0
+                active = nil
+                activeID = allocateID()
+                activeLines.removeAll(keepingCapacity: true)
+                activeSubChunks.removeAll(keepingCapacity: true)
+                activeLineComplete = true
+                activeLineStartByte = 0
+                cachedChunks.removeAll(keepingCapacity: true)
+                oldByteCount = 0
+                scanFrom = 0
+            }
+
+            let isColoured = language != nil
+
+            func lexLine(_ text: String, from start: QCCodePlace) -> ActiveLine {
+                if let language, !text.isEmpty {
+                    let r = QCCodeReader.readAndTint(text, language, from: start)
+                    lexed += 1
+                    lexedBytes += text.utf8.count
+                    return ActiveLine(text: text, tinted: r.text, endPlace: r.end)
+                }
+                return ActiveLine(text: text, tinted: nil, endPlace: start)
+            }
+
+            func rebuildTrailingSubChunk(complete: Bool) {
+                let count = activeLines.count
+                guard count > 0 else { return }
+                let group = (count - 1) / subLines
+                let start = group * subLines
+                let slice = activeLines[start..<count]
+                let text: String
+                let tinted: AttributedString?
+                if slice.count == 1, let only = slice.first {
+                    text = only.text
+                    tinted = only.tinted
+                } else {
+                    var s = ""
+                    var total = slice.count - 1
+                    for l in slice { total += l.text.utf8.count }
+                    s.reserveCapacity(total)
+                    var a: AttributedString? = isColoured ? AttributedString() : nil
+                    for (idx, l) in slice.enumerated() {
+                        if idx > 0 {
+                            s.append("\n")
+                            a?.append(AttributedString("\n"))
+                        }
+                        s.append(l.text)
+                        if isColoured { a?.append(l.tinted ?? AttributedString(l.text)) }
+                    }
+                    text = s
+                    tinted = a
+                }
+                let id = group < activeSubChunks.count ? activeSubChunks[group].id : allocateID()
+                let sub = QCCodeSubChunk(id: id, text: text, tinted: tinted, complete: complete, revision: allocateRevision())
+                if group < activeSubChunks.count { activeSubChunks[group] = sub } else { activeSubChunks.append(sub) }
+            }
+
+            func freezeActiveChunk(endingAt nl: Int) {
+                if hadActive && activeModified { recuts += 1 }
+                hadActive = false
+                activeModified = false
+                let frozenText: String
+                let frozenTinted: AttributedString?
+                if activeSubChunks.count == 1, let only = activeSubChunks.first {
+                    frozenText = only.text
+                    frozenTinted = only.tinted
+                } else {
+                    var s = ""
+                    var total = max(0, activeSubChunks.count - 1)
+                    for sub in activeSubChunks { total += sub.text.utf8.count }
+                    s.reserveCapacity(total)
+                    var a: AttributedString? = isColoured ? AttributedString() : nil
+                    for (idx, sub) in activeSubChunks.enumerated() {
+                        if idx > 0 {
+                            s.append("\n")
+                            a?.append(AttributedString("\n"))
+                        }
+                        s.append(sub.text)
+                        if isColoured { a?.append(sub.tinted ?? AttributedString(sub.text)) }
+                    }
+                    frozenText = s
+                    frozenTinted = a
+                }
+                let startPlace = frozen.last?.endPlace ?? .start
+                let endPlace = activeLines.last?.endPlace ?? startPlace
+                let id = activeID != 0 ? activeID : allocateID()
+                let frozenChunk = QCCodeChunk(id: id, text: frozenText, startPlace: startPlace, endPlace: endPlace,
+                                              tinted: frozenTinted, frozen: true, revision: allocateRevision())
+                let slot = frozen.count
+                frozen.append(frozenChunk)
+                frozenRanges.append(frozenBytes..<nl)
+                if slot < cachedChunks.count { cachedChunks[slot] = frozenChunk } else { cachedChunks.append(frozenChunk) }
+                frozenBytes = nl + 1
+                active = nil
+                activeID = allocateID()
+                activeLines.removeAll(keepingCapacity: true)
+                activeSubChunks.removeAll(keepingCapacity: true)
+                activeLineComplete = true
+                activeLineStartByte = frozenBytes
+            }
+
+            // Scan ONLY the newly arrived bytes (`scanFrom..<bytes.count`) for `\n`, lexing only newly modified/added lines.
+            var cursor = scanFrom
+            while cursor < bytes.count {
+                guard let nl = bytes[cursor..<bytes.count].firstIndex(of: 0x0A) else { break }
+                if !activeLineComplete, !activeLines.isEmpty, nl == oldByteCount {
+                    // The `\n` arrived immediately after the already-lexed trailing line: 0 re-lexing needed.
+                    if activeLines.count % subLines == 0, let lastSub = activeSubChunks.last, !lastSub.complete {
+                        activeSubChunks[activeSubChunks.count - 1] = QCCodeSubChunk(
+                            id: lastSub.id, text: lastSub.text, tinted: lastSub.tinted, complete: true, revision: lastSub.revision)
+                    }
+                } else {
+                    let lineText = Self.utf8Slice(bytes, activeLineStartByte..<nl)
+                    let prevPlace: QCCodePlace
+                    if !activeLineComplete, !activeLines.isEmpty {
+                        prevPlace = activeLines.count >= 2 ? activeLines[activeLines.count - 2].endPlace : (frozen.last?.endPlace ?? .start)
+                        activeLines[activeLines.count - 1] = lexLine(lineText, from: prevPlace)
+                        activeModified = true
+                    } else {
+                        prevPlace = activeLines.last?.endPlace ?? (frozen.last?.endPlace ?? .start)
+                        activeLines.append(lexLine(lineText, from: prevPlace))
+                        activeModified = true
+                    }
+                    rebuildTrailingSubChunk(complete: activeLines.count % subLines == 0)
+                }
+                activeLineComplete = true
+                activeLineStartByte = nl + 1
+                cursor = nl + 1
+                oldByteCount = nl + 1
+                if activeLines.count == chunkLines {
+                    freezeActiveChunk(endingAt: nl)
+                }
+            }
+
+            // Handle the trailing incomplete line (`activeLineStartByte..<bytes.count`), lexing ONLY that single line.
+            let tailText = Self.utf8Slice(bytes, activeLineStartByte..<bytes.count)
+            if activeLineComplete {
+                let prevPlace = activeLines.last?.endPlace ?? (frozen.last?.endPlace ?? .start)
+                activeLines.append(lexLine(tailText, from: prevPlace))
+                activeLineComplete = false
+                if !tailText.isEmpty || !activeSubChunks.isEmpty { activeModified = true }
+                rebuildTrailingSubChunk(complete: false)
+            } else if bytes.count > oldByteCount {
+                let prevPlace = activeLines.count >= 2 ? activeLines[activeLines.count - 2].endPlace : (frozen.last?.endPlace ?? .start)
+                activeLines[activeLines.count - 1] = lexLine(tailText, from: prevPlace)
+                activeModified = true
+                rebuildTrailingSubChunk(complete: false)
+            }
+
+            if hadActive && activeModified { recuts += 1 }
+            let tailStart = frozen.last?.endPlace ?? .start
+            let tailEnd = activeLines.last?.endPlace ?? tailStart
+            let tailID = activeID != 0 ? activeID : allocateID()
+            activeID = tailID
+            let tailChunk = QCCodeChunk(id: tailID, startPlace: tailStart, endPlace: tailEnd,
+                                        subChunks: activeSubChunks, coloured: isColoured, revision: allocateRevision())
+            active = tailChunk
+            if cachedChunks.count == frozen.count + 1 { cachedChunks[frozen.count] = tailChunk }
+            else { cachedChunks.append(tailChunk) }
+
+            lastChunkCode = code
+            stats.lastRecuts = recuts
+            stats.maxRecuts = max(stats.maxRecuts, recuts)
+            stats.totalRecuts += recuts
+            stats.lastLexed = lexed
+            stats.maxLexed = max(stats.maxLexed, lexed)
+            stats.totalLexed += lexed
+            stats.totalLexedBytes += lexedBytes
+            return cachedChunks
+        }
+    }
+
+    private func allocateID() -> UInt64 {
+        let id = nextID
+        nextID &+= 1
+        return id
+    }
+
+    private func allocateRevision() -> UInt64 {
+        let rev = nextRevision
+        nextRevision &+= 1
+        return rev
+    }
+
+    private static func utf8Slice(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>) -> String {
+        guard !range.isEmpty else { return "" }
+        return String(decoding: bytes[range], as: UTF8.self)
     }
 }

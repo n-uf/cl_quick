@@ -31,13 +31,33 @@ struct QCTurnView: View {
     var hovered = false
     var onHover: ((Bool) -> Void)? = nil
     @State private var hover = false
+    /// Deferred selection during active streaming: flips to true once streaming pauses or finishes.
+    @State private var streamSettled = false
     @Environment(\.qcFooterBelow) private var footerBelow
+
+    /// Pause duration after the last arriving token before enabling text selection on an active streaming turn.
+    static let selectionSettleNanoseconds: UInt64 = 300_000_000
+
+    private struct StreamSettleKey: Equatable, Sendable {
+        let busy: Bool
+        let length: Int
+        let blockCount: Int
+    }
+
+    private var settleKey: StreamSettleKey {
+        let shownBlocks = blocks ?? turn.blocks
+        let length = piece == .whole ? turn.answer.utf8.count : (shownBlocks?.reduce(0) { $0 + $1.bytes } ?? 0)
+        return StreamSettleKey(busy: turn.busy, length: length, blockCount: shownBlocks?.count ?? 0)
+    }
+
+    /// Selection is deferred while tokens actively stream, and enabled immediately when streaming finishes or pauses.
+    private var answerSelectable: Bool { !turn.busy || streamSettled }
 
     var body: some View {
         stack {
             if piece.begins { asked }
             if !turn.answer.isEmpty, piece != .foot {
-                QCAnswer(text: turn.answer, blocks: blocks ?? turn.blocks, from: piece.blocks?.lowerBound, marks: turn.marks, source: parts.answers).equatable()
+                QCAnswer(text: turn.answer, blocks: blocks ?? turn.blocks, from: piece.blocks?.lowerBound, marks: turn.marks, selectable: answerSelectable, source: parts.answers).equatable()
                     .background(lit)
                     // (under the question, or under the row before, as far as two blocks are apart)
                     .qcPart(.answer, under: !piece.begins ? QCAnswer.spacing : turn.thought != nil ? 4 : 10)
@@ -46,6 +66,16 @@ struct QCTurnView: View {
         }
         .background(alignment: .top) { litEnd }
         .onHover { if let onHover { onHover($0) } else { hover = $0 } }
+        .task(id: settleKey) {
+            guard turn.busy else {
+                if streamSettled { streamSettled = false }
+                return
+            }
+            if streamSettled { streamSettled = false }
+            try? await Task.sleep(nanoseconds: Self.selectionSettleNanoseconds)
+            guard !Task.isCancelled else { return }
+            streamSettled = true
+        }
     }
 
     /// The parts one under the other: in the chat by a layout that notes where they are.
@@ -209,17 +239,19 @@ public struct QCAnswer: View, Equatable {
     let from: Int?
     /// Find in chat: the matches in this answer, painted into its texts (equal marks: nothing is drawn again).
     let marks: QCFindMarks
+    /// Deferred while streaming is active; enabled once streaming pauses or completes.
+    public let selectable: Bool
     let source: QCAnswerSource
 
     /// Between two blocks.
     static let spacing: CGFloat = 10
 
-    public init(text: String, blocks: [QuickChatBlock]? = nil, place: Int? = nil, from: Int? = nil, marks: QCFindMarks = QCFindMarks(), source: QCAnswerSource) {
-        self.text = text; self.blocks = blocks; self.place = place; self.from = from; self.marks = marks; self.source = source
+    public init(text: String, blocks: [QuickChatBlock]? = nil, place: Int? = nil, from: Int? = nil, marks: QCFindMarks = QCFindMarks(), selectable: Bool = true, source: QCAnswerSource) {
+        self.text = text; self.blocks = blocks; self.place = place; self.from = from; self.marks = marks; self.selectable = selectable; self.source = source
     }
 
     public nonisolated static func == (a: QCAnswer, b: QCAnswer) -> Bool {
-        a.place == b.place && a.from == b.from && a.marks == b.marks && (a.place == nil && a.from == nil ? a.text == b.text : a.blocks == b.blocks)
+        a.place == b.place && a.from == b.from && a.marks == b.marks && a.selectable == b.selectable && (a.place == nil && a.from == nil ? a.text == b.text : a.blocks == b.blocks)
     }
 
     public var body: some View {
@@ -227,7 +259,7 @@ public struct QCAnswer: View, Equatable {
         else {
             VStack(alignment: .leading, spacing: Self.spacing) {
                 ForEach(Array((blocks ?? source.blocks(text)).enumerated()), id: \.offset) { i, b in
-                    QCAnswer(text: "", blocks: [b], place: (from ?? 0) + i, marks: marks, source: source).equatable()
+                    QCAnswer(text: "", blocks: [b], place: (from ?? 0) + i, marks: marks, selectable: selectable, source: source).equatable()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -241,7 +273,7 @@ public struct QCAnswer: View, Equatable {
         case .heading(let level, let s):
             let a = marks.highlighted(Self.styled(source.inline(s)), i, 0)
             Text(a).font(.system(size: level <= 2 ? 17 : 15, weight: .semibold))
-                .foregroundColor(QCColor.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .foregroundColor(QCColor.text).fixedSize(horizontal: false, vertical: true).qcSelectable(selectable)
                 .qcFindAnchor(marks.reveal(i, 0), length: marks.length(a, i, 0))
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 4) {
@@ -262,17 +294,17 @@ public struct QCAnswer: View, Equatable {
             prose(s, i).padding(.leading, 12)
                 .overlay(Rectangle().fill(QCColor.line).frame(width: 2), alignment: .leading)
         case .code(let lang, let code, let meta, let closed):
-            QCCodeBlock(language: lang, code: code, meta: meta, closed: closed, block: i, marks: marks, source: source)
+            QCCodeBlock(language: lang, code: code, meta: meta, closed: closed, block: i, marks: marks, selectable: selectable, source: source)
         case .rule:
             Rectangle().fill(QCColor.line).frame(height: 1)
         case .table(let header, let align, let rows):
-            QCTableView(header: header, align: align, rows: rows, block: i, marks: marks) { Self.styled(source.inline($0)) }
+            QCTableView(header: header, align: align, rows: rows, block: i, marks: marks, selectable: selectable) { Self.styled(source.inline($0)) }
         }
     }
 
     /// `block` and `sub` name the text for Find.
     private func prose(_ s: String, _ block: Int, _ sub: Int = 0) -> some View {
-        QCProse(text: s, block: block, sub: sub, marks: marks, inline: source.inline).equatable()
+        QCProse(text: s, block: block, sub: sub, marks: marks, selectable: selectable, inline: source.inline).equatable()
     }
 
     /// Inline Markdown as it is read, with `code` in the mono font and a warm colour.
@@ -293,9 +325,12 @@ private struct QCProse: View, Equatable {
     let block: Int
     let sub: Int
     let marks: QCFindMarks
+    let selectable: Bool
     let inline: (String) -> AttributedString
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.block == b.block && a.sub == b.sub && a.marks == b.marks }
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.text == b.text && a.block == b.block && a.sub == b.sub && a.marks == b.marks && a.selectable == b.selectable
+    }
 
     var body: some View {
         let a = marks.highlighted(QCAnswer.styled(inline(text)), block, sub)
@@ -304,12 +339,12 @@ private struct QCProse: View, Equatable {
             .foregroundColor(QCColor.text)
             .lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+            .qcSelectable(selectable)
             .qcFindAnchor(marks.reveal(block, sub), length: marks.length(a, block, sub))
     }
 }
 
-struct QCCodeBlock: View {
+public struct QCCodeBlock: View {
     let language: String
     let code: String
     /// The fence's words after the language: ```html code shows an html block's code first.
@@ -319,14 +354,28 @@ struct QCCodeBlock: View {
     /// Find in chat: which block of the answer this is, and the matches in it.
     var block = 0
     var marks = QCFindMarks()
+    /// Deferred while streaming is active; enabled once settled.
+    var selectable = true
     let source: QCAnswerSource
+    /// Optional externally-owned tint cache (used by deterministic checks to inspect algorithmic counts).
+    private let externalTint: QCCodeTint?
     /// The side the user clicked (Code | Page): it wins for this block.
     @State private var picked: Bool?
     /// The page couldn't be made safe (the rule list didn't compile): the code, and a line saying so.
     @State private var unsafe = false
     /// What was read of the code for its colours.
-    @State private var tint = QCCodeTint()
+    @State private var ownedTint = QCCodeTint()
+    /// Single-pass overflow flag: flips only when `contentWidth` crosses `availableWidth`, avoiding `ViewThatFits` 2x evaluation.
+    @State private var scrolls = false
     @Environment(\.qcRendering) private var rendering
+
+    public init(language: String, code: String, meta: String = "", closed: Bool = true, block: Int = 0, marks: QCFindMarks = QCFindMarks(),
+                selectable: Bool = true, source: QCAnswerSource, tint: QCCodeTint? = nil) {
+        self.language = language; self.code = code; self.meta = meta; self.closed = closed; self.block = block
+        self.marks = marks; self.selectable = selectable; self.source = source; self.externalTint = tint
+    }
+
+    private var tint: QCCodeTint { externalTint ?? ownedTint }
 
     /// A complete html block: it has the Code | Page switch and ⤢.
     private var html: Bool { QCFence.isHTML(language) && closed }
@@ -335,7 +384,7 @@ struct QCCodeBlock: View {
     /// The page is the side on show (and marked in the switch): not when it couldn't be made safe.
     private var pageShown: Bool { html && pageSide && !unsafe }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // a 28 pt top row: the language (and an html block's Code | Page), then ⤢ and Copy as icons; it stays above
             // the page, which is drawn only inside the block below it
@@ -361,12 +410,21 @@ struct QCCodeBlock: View {
                 if rendering {        // a picture can't draw a scroll view
                     codeText.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
                 } else {
-                    // (lines that fit need no scroll view of their own, and most do)
-                    ViewThatFits(in: .horizontal) {
-                        codeText
-                        ScrollView(.horizontal, showsIndicators: false) { codeText }
+                    // Single-pass width measurement: lines that fit need no scroll view, and `codeText` is evaluated at most once per chunk.
+                    Group {
+                        if scrolls {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                codeText.qcOnWidthChange { updateContentWidth($0) }
+                            }
+                        } else {
+                            codeText
+                                .qcOnWidthChange { updateContentWidth($0) }
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                                .clipped()
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .qcOnWidthChange { updateAvailableWidth($0) }
                 }
             }
         }
@@ -375,6 +433,18 @@ struct QCCodeBlock: View {
         // another block in this place (Ask again wrote a new answer): the last one's click and its failure don't carry over
         .onChange(of: code) { _ in picked = nil; unsafe = false }
         .onChange(of: meta) { _ in picked = nil }
+    }
+
+    private func updateAvailableWidth(_ width: CGFloat) {
+        tint.availableWidth = width
+        let needed = width > 0 && tint.contentWidth > width + 0.5
+        if needed != scrolls { scrolls = needed }
+    }
+
+    private func updateContentWidth(_ width: CGFloat) {
+        tint.contentWidth = width
+        let needed = tint.availableWidth > 0 && width > tint.availableWidth + 0.5
+        if needed != scrolls { scrolls = needed }
     }
 
     private var copy: () -> Void { { [act = source.act, code] in act(.copy(code)) } }
@@ -389,23 +459,81 @@ struct QCCodeBlock: View {
     private var colours: QCCodeLanguage? { code.utf8.count > QCCodeReader.longBlock ? nil : QCCodeLanguage.named(language) }
 
     @ViewBuilder private var codeText: some View {
+        let lang = colours
+        let hasMarks = !marks.ranges(block, 0).isEmpty
+        let _ = tint.recordEvaluation(code: code, language: lang, closed: closed, hasMarks: hasMarks, selectable: selectable)
         Group {
-            // still coming, or long: in pieces of some lines each, so that only the last is laid out again as it grows. A block that is
-            // done is one text again, selected from its first line to its last. (With a match of Find in it, one text too: the marks
-            // are places in the whole.)
-            if !rendering, !closed || isLong, marks.ranges(block, 0).isEmpty {
-                let pieces = QCCodePiece.cut(code, every: tint.lines(closed: closed, colours: colours != nil))
-                let places = colours.map { tint.places(pieces, $0) }
+            // still coming, or long: immutable 32-line frozen-prefix chunks behind monotonic IDs, so only the trailing active chunk
+            // is cut, lexed and laid out again as tokens arrive. A short block that is done is one text again, selectable across all lines.
+            if !rendering, !closed || isLong, !hasMarks {
+                let chunks = tint.chunks(code, language: lang, closed: closed)
+                let frozenPrefix = chunks.dropLast()
+                let trailing = chunks.last
                 VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) {
-                    ForEach(pieces.indices, id: \.self) { QCCodePiece(text: pieces[$0], language: colours, place: places?[$0] ?? .start).equatable() }
+                    ForEach(frozenPrefix) { chunk in
+                        QCCodeChunkView(chunk: chunk, selectable: selectable).equatable()
+                    }
+                    if let trailing {
+                        if trailing.subChunks.isEmpty {
+                            QCCodeChunkView(chunk: trailing, selectable: selectable).equatable()
+                        } else {
+                            ForEach(trailing.subChunks) { sub in
+                                QCCodeSubChunkView(sub: sub, selectable: selectable).equatable()
+                            }
+                        }
+                    }
                 }
             } else {
-                let a = marks.highlighted(colours.map { tint.whole(code, $0) } ?? AttributedString(code), block, 0)
-                QCCodePiece.styled(Text(a))
+                let a = marks.highlighted(lang.map { tint.whole(code, $0) } ?? AttributedString(code), block, 0)
+                QCCodePiece.styled(Text(a), selectable: selectable)
                     .qcFindAnchor(marks.reveal(block, 0), length: marks.length(a, block, 0))
             }
         }
         .padding(EdgeInsets(top: 8, leading: 12, bottom: 10, trailing: 12))
+    }
+}
+
+/// One immutable 32-line chunk of a code block, keyed by its monotonic ID and rendering the pre-highlighted text cached in `QCCodeTint`.
+private struct QCCodeChunkView: View, Equatable {
+    let chunk: QCCodeChunk
+    let selectable: Bool
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.selectable == b.selectable && a.chunk == b.chunk
+    }
+
+    var body: some View {
+        QCCodePiece.styled(chunk.tinted.map { Text($0) } ?? Text(chunk.text), selectable: selectable)
+    }
+}
+
+/// One 1-4 line sub-chunk inside the single trailing active 32-line chunk, limiting per-token CoreText layout to the active tail.
+private struct QCCodeSubChunkView: View, Equatable {
+    let sub: QCCodeSubChunk
+    let selectable: Bool
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.selectable == b.selectable && a.sub == b.sub
+    }
+
+    var body: some View {
+        QCCodePiece.styled(sub.tinted.map { Text($0) } ?? Text(sub.text), selectable: selectable)
+    }
+}
+
+private extension View {
+    /// Single-pass width observer using `onGeometryChange` on macOS 15+ and a zero-cost fallback on macOS 13-14.
+    @ViewBuilder func qcOnWidthChange(_ action: @escaping @MainActor (CGFloat) -> Void) -> some View {
+        if #available(macOS 15.0, *) {
+            onGeometryChange(for: CGFloat.self) { $0.size.width } action: { action($0) }
+        } else {
+            background(GeometryReader { g in
+                let width = g.size.width
+                Color.clear
+                    .onAppear { action(width) }
+                    .onChange(of: width) { action($0) }
+            })
+        }
     }
 }
 
@@ -415,18 +543,21 @@ struct QCCodePiece: View, Equatable {
     /// How it is read for its colours (nil: plain), and where in the code it begins.
     var language: QCCodeLanguage?
     var place = QCCodePlace.start
+    var selectable = true
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.language === b.language && a.place == b.place }
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.text == b.text && a.language === b.language && a.place == b.place && a.selectable == b.selectable
+    }
 
     static let lineSpacing: CGFloat = 3
 
-    var body: some View { Self.styled(language.map { Text(QCCodeReader.tinted(text, $0, from: place)) } ?? Text(text)) }
+    var body: some View { Self.styled(language.map { Text(QCCodeReader.tinted(text, $0, from: place)) } ?? Text(text), selectable: selectable) }
 
-    static func styled(_ text: Text) -> some View {
+    static func styled(_ text: Text, selectable: Bool = true) -> some View {
         text.font(.system(size: 12.5, design: .monospaced))
             .lineSpacing(lineSpacing)
             .foregroundColor(QCColor.codeText)
-            .textSelection(.enabled)
+            .qcSelectable(selectable)
             .fixedSize()
     }
 
