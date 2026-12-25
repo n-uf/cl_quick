@@ -118,7 +118,8 @@ final class SharedUsage {
             self.locked { self.lookWaiting = false }
             var seen: [(String, SharedReading?)] = []
             for p in profiles { seen.append((p.id, await self.see(p.path))) }
-            return { [seen] in for (id, s) in seen { store.share(id, s) } }
+            // (one disabled meanwhile is left as it was)
+            return { [seen] in for (id, s) in seen where store.profile(id)?.enabled == true { store.share(id, s) } }
         }
     }
 
@@ -154,6 +155,8 @@ final class SharedUsage {
 
     /// What a chat's `claude` said of its account's limits, with what is needed to show whose they are.
     struct Measurement: Equatable {
+        /// The chat's profile: nothing is written for one that is disabled by then.
+        var profileID: String
         /// The folder's record as that `claude` started.
         var bracket: AccountBracket
         /// Its own word on who it is.
@@ -169,14 +172,16 @@ final class SharedUsage {
         }
     }
 
-    /// Writes it for the other programs when its account is proven, and drops it when it isn't. Main thread.
+    /// Writes it for the other programs when its account is proven, and drops it when it isn't, or when its profile is disabled by the
+    /// time its turn has come. Main thread.
     func publish(_ m: Measurement, store: ProfileStore = .shared) {
-        guard writes() else { return }
+        guard writes(), store.profile(m.profileID)?.enabled == true else { return }
         let profiles = store.profiles
         start {
             // the third look at the record is now; the library looks once more right before the file takes the old one's place
             guard case .proven(let proof)? = try? await self.exchange.verify(m.bracket, said: m.word, others: self.folders(profiles)),
-                  let record = m.record(proof.seat), case .published? = try? await self.exchange.publish(record, verifiedBy: proof) else { return nil }
+                  let record = m.record(proof.seat), store.isEnabled(m.profileID),
+                  case .published? = try? await self.exchange.publish(record, verifiedBy: proof) else { return nil }
             return { self.wrote(); self.look(store) }
         }
     }
@@ -200,7 +205,10 @@ final class SharedUsage {
             let tells = await self.canTell(p.path, others: self.folders(profiles))
             // (asked together at every try: an ask that couldn't show its account, or showed another, was that ask's alone)
             let route: Route = s.flatMap { tells ? .together($0.seat) : nil } ?? .alone
-            return { store.share(p.id, s); done(route) }
+            return {
+                if store.profile(p.id)?.enabled == true { store.share(p.id, s) }          // (not one disabled meanwhile)
+                done(route)
+            }
         }
         if !started { done(.alone) }
     }
@@ -223,7 +231,8 @@ final class SharedUsage {
     }
 
     /// Asks Claude Code for a seat's numbers, once among all this user's programs. The store has the result, cl_quick's own numbers in
-    /// levels.json too, as `done` comes on the main thread.
+    /// levels.json too, as `done` comes on the main thread. A profile disabled meanwhile is asked for no more: what comes for it is kept
+    /// nowhere here, and that is no failure (`.held`).
     func ask(_ p: Profile, seat: SeatKey, claude: String, maxAge: TimeInterval, force: Bool, limit: TimeInterval, _ store: ProfileStore,
              done: @escaping (Outcome) -> Void) {
         let started = start(inTurn: false) {
@@ -234,9 +243,11 @@ final class SharedUsage {
                                          isManual: force, wait: .milliseconds(500))
             var r: UsageResult?
             repeat {
+                guard store.isEnabled(p.id) else { break }
                 request.timeout = .seconds(max(1, limit - Date().timeIntervalSince(began)))
                 r = try? await self.exchange.refresh(request)
             } while r?.refresh == .inProgress && self.isOpen && Date().timeIntervalSince(began) < limit
+            guard store.isEnabled(p.id) else { return { [r] in if r?.published == true { self.wrote() }; done(.held) } }
             let s = await self.see(p.path)
             // the answer cl_quick itself got, for levels.json: never what another program found (its own record; the result, when that
             // couldn't be written: the ask was made under the lock, so what is that new and Claude Code's there is its own)
@@ -244,6 +255,7 @@ final class SharedUsage {
             if r?.refresh == .refreshed { own = r?.published == true ? try? await self.exchange.peek(seat, maxAge: .seconds(maxAge), scope: .own) : r }
             return { [r, own] in
                 if r?.published == true { self.wrote() }
+                guard store.profile(p.id)?.enabled == true else { done(.held); return }
                 store.share(p.id, s)
                 if let own, let account = ClaudeFolder.account(p.path), let s, s.seat == seat, AccountKey(account) == s.account {
                     var l = store.base(p.id, for: account) ?? QuickChatLevel()

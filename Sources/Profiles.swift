@@ -152,7 +152,14 @@ enum ClaudeFolder {
 final class ProfileStore: ObservableObject {
     static let shared = ProfileStore()
 
-    @Published private(set) var profiles: [Profile] = []
+    @Published private(set) var profiles: [Profile] = [] { didSet { noteEnabled() } }
+    /// The enabled profiles' ids beside the list, for `isEnabled` alone.
+    private var enabledIDs: Set<String> = []
+    private let enabledLock = NSLock()
+    private func noteEnabled() { let ids = Set(profiles.enabled.map(\.id)); enabledLock.lock(); enabledIDs = ids; enabledLock.unlock() }
+    /// Whether a profile is there and enabled now, asked from any thread (all else here is the main thread's): for work under way that
+    /// must not go on once it isn't, and can't wait for the main thread, which may be waiting for it.
+    func isEnabled(_ id: String) -> Bool { enabledLock.lock(); defer { enabledLock.unlock() }; return enabledIDs.contains(id) }
     /// Each seat's week as last reported, kept per profile and seat (AccountBook.levelKey: "<profile id>|<account>" while
     /// the seat isn't known, "<profile id>|<account>|<organisation>" once it is). A switch shows the seat's own last week,
     /// not the one it replaced.
@@ -163,6 +170,7 @@ final class ProfileStore: ObservableObject {
 
     private init() {
         profiles = Files.read([Profile].self, Files.profiles) ?? []
+        noteEnabled()          // (an init's own assignment tells no observer)
         let read = Files.read([String: QuickChatLevel].self, Files.levels) ?? [:]
         // keys as the kit writes them (AccountKey); one an older build wrote ("<profile>|<uuid>") is a seat not known yet,
         // upgraded in place only when the numbers' own source names its seat (record)

@@ -52,11 +52,12 @@ private final class Bench {
     static let conf = NSTemporaryDirectory() + "stub.conf"
     var args: String { base + "/args" }
 
-    init(_ name: String) {
+    /// `clock`: what the library's looks and writes ask for the time (a Gate holds them there).
+    init(_ name: String, clock: @escaping @Sendable () -> Date = { Date() }) {
         base = homeFolder + "/exchange/" + name; owner = base + "/Application Support/cl_quick"; audit = base + "/Application Support/usage-n-uf"
         try? files.removeItem(atPath: base)
         try? files.createDirectory(atPath: base + "/Application Support", withIntermediateDirectories: true)
-        exchange = SharedUsage(.init(owner: url(owner), peers: [url(audit), url(base + "/tmp/n-uf-au/v2/cli")], notificationPrefix: notices))
+        exchange = SharedUsage(.init(owner: url(owner), peers: [url(audit), url(base + "/tmp/n-uf-au/v2/cli")], notificationPrefix: notices, clock: clock))
         exchange.wrote = { [weak self] in self?.told += 1 }
         stub("")
     }
@@ -106,6 +107,24 @@ private final class Bench {
         r.refresh(store: store, now: now)
         spin(until: { store.profiles.allSatisfy { !r.reading($0.id) } }, max: 20)
         spin(0.05)
+    }
+}
+
+/// Holds whoever passes while it is shut (30 s at most), so that something can happen in the middle of a look or before a write's turn.
+private final class Gate: @unchecked Sendable {
+    private let state = NSCondition()
+    private var shut = false, inside = 0
+    var time: @Sendable () -> Date { { [self] in pass(); return Date() } }
+    /// Somebody is held now.
+    var holds: Bool { state.lock(); defer { state.unlock() }; return inside > 0 }
+    func close() { state.lock(); shut = true; state.unlock() }
+    func open() { state.lock(); shut = false; state.broadcast(); state.unlock() }
+    private func pass() {
+        state.lock(); defer { state.unlock() }
+        let end = Date().addingTimeInterval(30)
+        inside += 1
+        while shut, state.wait(until: end) {}
+        inside -= 1
     }
 }
 
@@ -164,6 +183,8 @@ func exchangeChecks(_ store: ProfileStore, identity: String) {
     alone(store)
     rollback(store)
     disabled(store)
+    late(store)
+    lateChat(store)
     removal(store)
 }
 
@@ -543,7 +564,7 @@ private func switches(_ store: ProfileStore) {
     let q = profile("alike", ann)
     signIn(homeFolder + "/.claude-twin", twin)
     store.save([q])
-    var measured = SharedUsage.Measurement(bracket: FolderRecords.bracket(ClaudeFolder.auth(q.path)), word: ann.word, meters: [.init(.weekly, usedPercent: 5)], at: Date())
+    var measured = SharedUsage.Measurement(profileID: q.id, bracket: FolderRecords.bracket(ClaudeFolder.auth(q.path)), word: ann.word, meters: [.init(.weekly, usedPercent: 5)], at: Date())
     c.exchange.publish(measured, store: store)
     _ = off { c.exchange.settle(5) }
     check("alike: a chat's numbers aren't written while another folder's account goes by the same words", tree(c.owner).isEmpty && c.told == 0, "\(tree(c.owner))")
@@ -748,6 +769,193 @@ private func disabled(_ store: ProfileStore) {
     check("disabled: the icon goes over to the first enabled one", icon == "cl_quick, On: no usage numbers", icon ?? "-")
     store.enable("on", false)
     check("disabled: …and names none when there is none", icon == "cl_quick: no usage numbers", icon ?? "-")
+    store.save([])
+}
+
+/// Disabled, or removed, while something is under way for it: nothing more is started, kept or written, and it is no failed read.
+private func late(_ store: ProfileStore) {
+    let p = profile("late", ann), q = profile("late-on", ben), seat = ann.seat
+    // (its record names no organisation: cl_quick asks for it alone)
+    let old = Profile(id: "late-alone", name: "Late Alone", folder: homeFolder + "/.claude-late-alone", accounts: [KnownAccount(uuid: "acct-late", email: "late@example.com")])
+    try? files.createDirectory(atPath: old.path, withIntermediateDirectories: true)
+    try? #"{"oauthAccount":{"emailAddress":"late@example.com","accountUuid":"acct-late"}}"#.write(toFile: old.path + "/.claude.json", atomically: true, encoding: .utf8)
+    let ways: [(name: String, off: (Profile) -> Void)] = [("disabled", { store.enable($0.id, false) }), ("removed", { _ in store.save([]) })]
+    /// No failure, and once it is there and enabled again it is asked for at once.
+    func clean(_ r: QCMenuUsageRefresher, _ p: Profile) -> Bool {
+        store.save([p])
+        return !r.reading(p.id) && r.lastFailure(p.id) == nil && r.lastFailureWhy(p.id) == nil && r.wait(p.id) == QCMenuUsageRefresher.retryAfter && r.needs(p, store: store)
+    }
+
+    // the look before the ask, then the search for `claude`
+    for (name, turnOff) in ways {
+        store.save([p]); store.share(p.id, nil)
+        let b = Bench("late-find"), r = b.refresher()
+        var looked = 0, started = 0, found: ((String?) -> Void)?
+        r.onStart = { _ in started += 1 }
+        r.findClaude = { looked += 1; found = $0 }
+        r.refresh(store: store); turnOff(p)
+        spin(until: { !r.reading(p.id) }, max: 10)
+        check("late: \(name) as the shared readings are looked at: `claude` isn't even looked for", looked == 0 && started == 0 && clean(r, p), "\(looked) \(started)")
+        for path in [stubPath, nil] {
+            r.refresh(store: store)
+            spin(until: { found != nil }, max: 10)
+            let waited = r.reading(p.id)
+            turnOff(p); found?(path); found?(path); found = nil
+            spin(until: { !r.reading(p.id) }, max: 10)
+            check("late: \(name) while `claude` is looked for (\(path == nil ? "there is none" : "it is found")): none is started, and it is no failure", waited && started == 0 && b.asks == 0 && clean(r, p),
+                  "\(waited) \(started) \(b.asks) \(String(describing: r.lastFailureWhy(p.id)))")
+        }
+    }
+
+    // while Claude Code answers: asked with the other programs, or by cl_quick alone; with numbers, or none (which is a failure else)
+    for (who, one) in [("with the others", p), ("alone", old)] {
+        for (name, turnOff) in ways {
+            for (answer, conf) in [("numbers", ""), ("no numbers", "usage=null\n")] {
+                store.save([one]); store.share(one.id, nil)
+                let b = Bench("late-ask"), r = b.refresher(), levels = store.levels
+                b.stub(conf + "usagedelay=1\n")
+                r.refresh(store: store)
+                spin(until: { b.asks == 1 }, max: 10)
+                let waited = r.reading(one.id)
+                turnOff(one)
+                spin(until: { !r.reading(one.id) }, max: 20); spin(0.05)
+                let shared = store.sharedReadings[one.id]?.reading
+                check("late: \(name) while it is asked \(who) (\(answer)): the answer is kept nowhere here", waited && b.asks == 1 && store.levels == levels && shared?.week == nil && shared?.asked == nil
+                      && b.told == (one.id == p.id ? 1 : 0), "\(waited) \(b.asks) \(b.told) \(String(describing: shared))")
+                check("late: …and no answer is no failure", clean(r, one), "\(String(describing: r.lastFailureWhy(one.id)))")
+            }
+        }
+    }
+
+    // while another program's ask is waited for: the wait ends at once, before the other's does, and no ask of cl_quick's own follows
+    store.save([p, q])
+    let w = Bench("late-wait"), other = w.other()
+    w.stub("account=\(ben.email)\norg=\(ben.org)\nusagedelay=6\n")
+    var theirs: SharedUsage.Outcome?, ours: SharedUsage.Outcome?
+    other.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 20, store) { theirs = $0 }
+    spin(until: { w.asks == 1 }, max: 10)
+    store.share(p.id, nil)
+    w.exchange.ask(p, seat: seat, claude: stubPath, maxAge: 300, force: true, limit: 20, store) { ours = $0 }
+    spin(1)
+    let waits = ours == nil
+    store.enable(p.id, false)
+    spin(until: { ours != nil }, max: 15)
+    let first = theirs == nil
+    spin(until: { theirs != nil }, max: 20); spin(0.6)
+    check("late: disabled while another program's ask is waited for: the wait ends, and nobody asks again", waits && first && ours == .held && w.asks == 1 && w.told == 0 && store.sharedReadings[p.id] == nil,
+          "\(waits) \(first) \(String(describing: ours)) \(w.asks) \(w.told)")
+
+    // a look under way, by itself and before an ask
+    let gate = Gate()
+    defer { gate.open() }
+    let g = Bench("late-look", clock: gate.time)
+    store.save([p, q])
+    g.auditWrote(p, seat: seat, week: 62, at: Date().addingTimeInterval(-60))
+    var route: SharedUsage.Route?
+    let looks: [(String, () -> Void)] = [("a look", { g.exchange.look(store) }), ("the look before an ask", { g.exchange.prepare(p, store) { route = $0 } })]
+    for (name, look) in looks {
+        for disables in [true, false] {
+            store.enable(p.id, true); store.share(p.id, nil); route = nil
+            gate.close(); look()
+            spin(until: { gate.holds }, max: 10)
+            let held = gate.holds
+            if disables { store.enable(p.id, false) }
+            gate.open()
+            let ended = off { g.exchange.settle(10) }
+            spin(0.05)
+            check("late: \(name) ends \(disables ? "after it was disabled: the store is told nothing" : "with it still enabled: the store has the reading")",
+                  held && ended && (store.sharedReadings[p.id]?.reading.week?.usedPercent == 62) == !disables && (name == "a look" || route != nil), "\(held) \(ended) \(String(describing: store.sharedReadings[p.id])) \(String(describing: route))")
+        }
+    }
+
+    // a chat's numbers that wait their turn to be written
+    let c = Bench("late-publish", clock: gate.time)
+    store.save([p, q])
+    let said = SharedUsage.Measurement(profileID: p.id, bracket: FolderRecords.bracket(ClaudeFolder.auth(p.path)), word: ann.word, meters: [.init(.weekly, usedPercent: 5)], at: Date())
+    for (name, turnOff) in ways {
+        store.save([p, q])
+        gate.close(); c.exchange.look(store)
+        spin(until: { gate.holds }, max: 10)
+        let held = gate.holds
+        c.exchange.publish(said, store: store)
+        turnOff(p)
+        gate.open()
+        let ended = off { c.exchange.settle(10) }
+        spin(0.05)
+        check("late: \(name) while a chat's numbers wait to be written: they aren't", held && ended && tree(c.owner).isEmpty && c.told == 0, "\(held) \(ended) \(tree(c.owner))")
+        c.exchange.publish(said, store: store)
+        _ = off { c.exchange.settle(10) }
+        check("late: …nor are any that come once it is \(name)", tree(c.owner).isEmpty && c.told == 0, "\(tree(c.owner))")
+    }
+    store.save([p, q])
+    c.exchange.publish(said, store: store)
+    _ = off { c.exchange.settle(10) }
+    spin(0.05)
+    check("late: …and enabled, the same are", c.told == 1 && c.record(c.owner, seat) != nil, "\(c.told)")
+
+    // disabled in the queue and enabled again: that turn asked nothing, so it doesn't count as a try
+    store.save([q, p]); store.share(p.id, nil); store.share(q.id, nil)
+    let t = Bench("late-turn"), r = t.refresher()
+    var started: [String] = []
+    r.onStart = { started.append($0) }
+    r.refresh(store: store)
+    let queued = r.reading(p.id)
+    store.enable(p.id, false)
+    spin(until: { !r.reading(q.id) && !r.reading(p.id) }, max: 20)
+    store.enable(p.id, true)
+    check("late: one skipped in the queue is wanted at once when it is enabled again", queued && started == [q.id] && r.needs(p, store: store), "\(queued) \(started)")
+    store.save([])
+}
+
+/// The same in a chat: what its `claude` says once its profile is disabled is kept for nobody, and it is asked for no numbers.
+private func lateChat(_ store: ProfileStore) {
+    let p = profile("late-chat", ann)
+    store.save([p])
+    var off = false, levels = 0, said: [SharedUsage.Measurement] = []
+    func model(_ b: Bench, looking: @escaping () -> Void = {}) -> QuickChatModel {
+        off = false; levels = 0; said = []
+        let m = QuickChatModel()
+        var t = QuickChatTarget(p); t.workFolder = b.base + "/work"
+        try? files.createDirectory(atPath: t.workFolder, withIntermediateDirectories: true)
+        try? "mode=ok\nusagedelay=1\nargs=\(b.args)\n".write(toFile: b.base + "/stub.conf", atomically: true, encoding: .utf8)
+        m.target = t
+        m.resolveClaude = { looking(); $0(stubPath) }
+        m.freshTarget = { _, done in done(t) }
+        m.isDisabled = { _ in off }
+        m.levelReported = { _, _, _ in levels += 1 }
+        m.measured = { said.append($0) }
+        return m
+    }
+    func answered(_ m: QuickChatModel) -> Bool { spin(until: { m.turns.last?.phase == .done || m.turns.last?.phase == .failed }, max: 15); return m.turns.last?.phase == .done }
+
+    let a = Bench("late-chat"), m = model(a)
+    m.field = "hello"; m.send()
+    let whole = answered(m)
+    check("late chat: (enabled, its limits are told, with the profile they are of)", whole && levels > 0 && !said.isEmpty && said.allSatisfy { $0.profileID == p.id }, "\(levels) \(said.count)")
+    m.newChat()
+    // (the stand-in answers in order: with the answer there, so was what it said of the limits, asked and by itself)
+    let b = Bench("late-chat-answer"), n = model(b)
+    n.field = "hello"; n.send()
+    spin(until: { b.asks == 1 }, max: 10)
+    off = true
+    let came = answered(n)
+    check("late chat: disabled while it answers: the answer comes whole, what it says of the limits is kept for nobody", came && n.turns.last?.answer == "Answer 1" && b.asks == 1 && levels == 0 && said.isEmpty && n.level == nil,
+          "\(came) \(b.asks) \(levels) \(said.count)")
+    n.newChat()
+    let c = Bench("late-chat-start"), s = model(c) { off = true }
+    s.field = "hello"; s.send()
+    let done = answered(s)
+    check("late chat: disabled as its message was on its way: that is answered, and the limits aren't asked for", done && c.asks == 0 && levels == 0 && said.isEmpty, "\(done) \(c.asks) \(levels)")
+    s.newChat()
+    let d = Bench("late-chat-warm"), x = model(d) { off = true }
+    x.warm()
+    spin(1)
+    let none = !files.fileExists(atPath: d.args)
+    let y = model(d)
+    y.warm()
+    spin(until: { files.fileExists(atPath: d.args) }, max: 10)
+    check("late chat: disabled while `claude` was looked for as the bar opened: none is started", none && files.fileExists(atPath: d.args), "\(none)")
+    x.newChat(); y.newChat()
     store.save([])
 }
 
