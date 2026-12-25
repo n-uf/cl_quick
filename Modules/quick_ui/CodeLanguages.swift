@@ -4,7 +4,7 @@
 import Foundation
 
 /// One language, as a table of what it has. (A class: it is handed on with every piece of a block, and there is one of each.)
-final class QCCodeLanguage: Sendable {
+public final class QCCodeLanguage: Sendable {
     struct Quote: Sendable {
         let mark: [UInt8]
         /// It may go on over the end of a line.
@@ -52,7 +52,7 @@ final class QCCodeLanguage: Sendable {
     }
 
     /// The language a fence names ("ts", "Swift"); nil: one it doesn't know, or none.
-    static func named(_ word: String) -> QCCodeLanguage? {
+    public static func named(_ word: String) -> QCCodeLanguage? {
         let word = word.lowercased()
         return all.first { $0.fences.contains(word) }
     }
