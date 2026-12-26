@@ -486,13 +486,14 @@ final class HoldJob {
     check("dictation: Esc while holding drops what Dictation wrote, the draft is back, nothing is sent", chat.holdTakes(event(.keyDown, [], UInt16(kVK_Escape), chars: "\u{1b}")) && m.field == "draft" && texts().isEmpty && m.dictation == .off,
           "\(m.field.debugDescription) \(texts())")
     // Dictation listens a moment longer so the last words land
-    reopen("draft"); mode = .dictation; QuickChat.holdSettle = 0.25
+    reopen("draft"); mode = .dictation; QuickChat.holdSettle = 0.5
     chat.dictateKey(isRepeat: false, keyCode: dKey, timestamp: now); spinUntil(5) { !dictationSent.isEmpty }; chat.dictationEntered(); spin(0.05)
     holdFor(0.5)
     let late = field
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { late?.insertText(" last words", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { late?.insertText(" last words", replacementRange: NSRange(location: NSNotFound, length: 0)) }
     let t0 = Date(); now += 0.5; chat.holdRelease(at: now)
-    check("dictation: it listens a moment longer after the release (the settle), and words that come in during it are in the message", Date().timeIntervalSince(t0) >= 0.24 && texts() == ["draft last words"], "\(Date().timeIntervalSince(t0)) \(texts())")
+    check("dictation: it listens a moment longer after the release (the settle), and words that come in during it are in the message",
+          late != nil && Date().timeIntervalSince(t0) >= 0.48 && texts() == ["draft last words"], "\(late != nil) \(Date().timeIntervalSince(t0)) \(texts())")
     // A busy main thread over the whole hold: the release is handled before the queued start's turn (no turn of the run
     // loop between the press and the release here). Nothing was sent, so nothing may start once the key is let go.
     QuickChat.holdSettle = 0.25
