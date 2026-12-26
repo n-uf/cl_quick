@@ -43,12 +43,14 @@ commit, a tag or a push, use `--local` with the same two settings: it leaves `di
 
 `build.sh` signs `cl_quick.app` with `codesign --force --sign "$CL_SIGN_ID" --options runtime --timestamp` (the hardened
 runtime and a secure timestamp, which notarization requires; the timestamp needs the network during the build). Without
-`CL_SIGN_ID` it is the `codesign --force --sign -` it always ran. There is nothing to sign inside out:
-the app is one program (`Contents/MacOS/cl_quick`) and an `Info.plist`; the shared modules from cl_kit are static
-libraries linked into it, and there is no helper app, login-item helper, plug-in, framework or dylib. If one is ever added
+`CL_SIGN_ID` it is the `codesign --force --sign -` it always ran. Two things are signed, inside out: first the HTML preview's
+plug-in (`Contents/PlugIns/QuickHTMLPreview.bundle`, `local.n-uf.cl-quick.html-preview`, no entitlements), then the app that
+seals it. Beside them the app is one program (`Contents/MacOS/cl_quick`) and an `Info.plist`; the shared modules from cl_kit are
+static libraries linked into it, and there is no helper app, login-item helper, framework or dylib. If one is ever added
 it goes into `sign_plan` in `scripts/signing.sh` and into `build.sh`, before the app, never with `--deep`.
-The program is stripped (`strip -x`) before it is signed, never after: a change to a signed program breaks its signature. The
-same program with its symbols stays in `build/cl_quick.unstripped`; `scripts/check-binary.sh` reads both.
+Both programs are stripped (`strip -x`) before they are signed, never after: a change to a signed program breaks its signature.
+The same programs with their symbols stay in `build/cl_quick.unstripped` and `build/QuickHTMLPreview.unstripped`;
+`scripts/check-binary.sh` reads all four.
 
 `scripts/release.sh --push` (and `--local`, which `--push` runs), before anything is pushed (a failure undoes the release
 commit and tag, as today):
@@ -81,13 +83,13 @@ one by one in `Sources/` and in the cl_kit modules it links:
 | Receives a `cl-quick://` link (`kAEGetURL`, `handleURLEvent`) | Receiving Apple Events is allowed | None |
 | Sends Apple Events | Only for Open on a Waiting on you row of a terminal session (`Sources/WaitingOpen.swift`): `AEDeterminePermissionToAutomateTarget` (macOS asks the person once) and `NSAppleScript` to the running Terminal or iTerm, to read its tabs' ttys and select one; never at launch, never to an app that isn't running. cl_kit's sign-in can open Terminal through `/usr/bin/osascript`, but only for its `.scripted` window, which cl_quick doesn't use: it takes the default `.settingsFile` window (Terminal opens a settings file like any document) | `com.apple.security.automation.apple-events`, and `NSAppleEventsUsageDescription` in Info.plist (`build.sh`) |
 | Runs `claude` (the chat, the sign-in) and other tools as child processes | Allowed: they are separate programs with their own signatures; the runtime's limits don't pass to them | None |
-| WebKit (`WKWebView` in the HTML preview and the inline pages) | The page runs in WebKit's own processes, which hold their own JIT rights; the app itself maps no executable memory | None (no `allow-jit`) |
+| WebKit (`WKWebView` in the HTML preview and the inline pages, in the plug-in) | The page runs in WebKit's own processes, which hold their own JIT rights; the app itself maps no executable memory | None (no `allow-jit`) |
 | Carbon hot key (`RegisterEventHotKey`, `Shortcut.swift`) | Allowed, and needs no Accessibility permission | None |
 | Distributed notifications (`DictationIMNotificationDidEnterDictationMode` and its twin, `Modules/cl_speech/Dictation.swift`) | Allowed: it only listens to what macOS posts | None |
 | Reading aloud (`AVSpeechSynthesizer`), Dictation (`startDictation:`, macOS's own) | Speech out and macOS's Dictation, which listens, not the app | None |
 | Voice input (`AVAudioEngine`'s microphone into `SpeechAnalyzer`, `Modules/cl_speech/Listen.swift`) | The microphone needs the audio-input entitlement, or the runtime delivers silence; the question comes from `NSMicrophoneUsageDescription` (Info.plist) | `com.apple.security.device.audio-input` |
 | Open at login (`SMAppService.mainApp`), the Services entry | Allowed | None |
-| Loads code | Only Apple's frameworks; the modules are linked in statically. No `dlopen`, no plug-ins | None (library validation stays on) |
+| Loads code | Apple's frameworks, and one plug-in of its own, `Contents/PlugIns/QuickHTMLPreview.bundle`, when a page is first shown (`Sources/PreviewLoader.swift`: from inside the app only, whatever the environment says). It is signed by the same team as the app, which is what library validation asks for; the modules are linked in statically | None (library validation stays on) |
 | JIT, unsigned memory, DYLD variables, debugging | Not used | None |
 | Files and network | cl_quick isn't sandboxed (it reads the Claude Code folders and talks to GitHub for the update check) | None; no App Sandbox entitlements either |
 

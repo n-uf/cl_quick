@@ -20,6 +20,6 @@ while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
 swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/markdown" "${sources[@]}" "$here/quiet.swift" "$here/home.swift" "$here/homeapp.swift" "$here/markdown/reference.swift" "$here/markdown/main.swift" "${link[@]}" \
-  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
+  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement
 check_home "$out/markdown"
 check_run "$out/markdown"

@@ -10,10 +10,9 @@
 #     (scripts/swift-scan.awk does the reading);
 #   - a file in Sources/ that imports SwiftUI (or SwiftUICore), in any form;
 #   - a scripts/ui-legacy.txt: the list of views Sources/ was once allowed. It is gone, and nothing is allowed again.
-# There is no list of exceptions and no way to add one. One declaration is exempt, named in this script: the single top-level
-# `QCPreviewWebView: WKWebView` in Sources/HTMLPreview.swift. The module may not import WebKit (Modules/quick_ui/,
-# scripts/module-lint.sh), so the page's web view is the app's, and goes into the module's host as a plain NSView. Any other
-# WK*View, any subclass of QCPreviewWebView, and a QCPreviewWebView declared otherwise or elsewhere fail.
+# There is no list of exceptions, no way to add one, and nothing is exempt. The module may not import WebKit (Modules/quick_ui/,
+# scripts/module-lint.sh), and the app links none (scripts/check-binary.sh): the page's web view is the preview plug-in's
+# (PlugIns/QuickHTMLPreview/), and goes into the module's host as a plain NSView.
 # It fails closed: a directory that is missing or can't be read in full, or holds no .swift file, is no pass.
 #   scripts/ui-guard.sh             check the tree; exit 1 on any of the above
 #   scripts/ui-guard.sh --root DIR  a tree other than this repo (the check's planted copy)
@@ -34,24 +33,24 @@ done
 export LC_ALL=C
 [ -d "$root/Sources" ] || { echo "ui-guard: no Sources/ in $root" >&2; exit 1; }
 
-# scan MODE DIR [VIEWS] [ALLOW]: scripts/swift-scan.awk over the Swift files below DIR, sorted. VIEWS: names that are view
-# types already; ALLOW: the one `FILE:Name` web view left out of the output. Returns 1 when DIR can't be read in full or
-# holds no Swift file. (find runs on its own: in a `< <(...)` its exit status would be lost.)
+# scan MODE DIR [VIEWS]: scripts/swift-scan.awk over the Swift files below DIR, sorted. VIEWS: names that are view types already.
+# Returns 1 when DIR can't be read in full or holds no Swift file. (find runs on its own: in a `< <(...)` its exit status would
+# be lost.)
 scan() {
-  local mode="$1" dir="$2" views="${3:-}" allow="${4:-}" files=() f raw sorted
+  local mode="$1" dir="$2" views="${3:-}" files=() f raw sorted
   [ -d "$dir" ] || { echo "ui-guard: no directory $dir" >&2; return 1; }
   raw="$(find "$dir" -type f -name '*.swift')" || { echo "ui-guard: can't read all of $dir (find failed)" >&2; return 1; }
   [ -n "$raw" ] || { echo "ui-guard: no .swift file in $dir" >&2; return 1; }
   sorted="$(LC_ALL=C sort <<< "$raw")" || return 1
   while IFS= read -r f; do files+=("$f"); done <<< "$sorted"
-  awk -v mode="$mode" -v root="$root/" -v views="$views" -v allow_webkit="$allow" -f "$here/swift-scan.awk" "${files[@]}" | LC_ALL=C sort -u
+  awk -v mode="$mode" -v root="$root/" -v views="$views" -f "$here/swift-scan.awk" "${files[@]}" | LC_ALL=C sort -u
 }
 
 # (a subclass of one of the module's own AppKit classes is a view type as well)
 unread="ui-guard: no view type found in $root/$ui_module_dir, where all of them are: the guard can't read it"
 views="$(scan names "$root/$ui_module_dir" | tr '\n' ' ')" || { echo "$unread" >&2; exit 1; }
 [ -n "$views" ] || { echo "$unread" >&2; exit 1; }
-current="$(scan scan "$root/Sources" "$views" "Sources/HTMLPreview.swift:QCPreviewWebView")" || exit 1
+current="$(scan scan "$root/Sources" "$views")" || exit 1
 [ "$list" = 1 ] && { [ -z "$current" ] || cut -d' ' -f2- <<< "$current"; exit 0; }
 
 red=0
