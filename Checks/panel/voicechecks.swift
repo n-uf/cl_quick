@@ -81,8 +81,10 @@ final class FakeVoiceRun: QCVoiceRecognizing {
         late = nil
         var done = false
         let at = DispatchTime.now() + lateDelay
-        DispatchQueue.main.asyncAfter(deadline: at) { self.onFinal?(words) }
-        DispatchQueue.main.asyncAfter(deadline: at) { done = true }
+        DispatchQueue.main.asyncAfter(deadline: at) {
+            self.onFinal?(words)
+            DispatchQueue.main.async { done = true }
+        }
         let end = Date().addingTimeInterval(seconds)
         while !done, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
@@ -875,7 +877,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
             defer { QCDictation.isOff = { false } }
             chat.dictationOffSaid = false; m.dictationNote = nil
             m.dictate(true)
-            if expectRun { spinUntil(5) { runs.count == n + 1 } } else { spin(0.3) }
+            if expectRun { spinUntil(5) { runs.count == n + 1 } } else { spinUntil(5) { !chat.voiceBusy && m.dictation == .off } }
             let r = runs.count == n + 1 ? runs[n] : nil
             check("engine (the button): \(why)",
                   expectRun ? (r != nil && sent.isEmpty && r?.installFirst == true && mac.installs.isEmpty && voiceWords(m.voiceEngine) == "transcriber(en-US)" && m.dictationNote == nil)
@@ -884,10 +886,10 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
             if !expectRun {
                 // the line is said once; a send takes it away and the next press says it again (it stayed silent before)
                 m.dictationNote = nil
-                m.dictate(true); spin(0.2)
+                m.dictate(true); spinUntil(5) { !chat.voiceBusy && m.dictation == .off }
                 let silent = m.dictationNote == nil
                 m.clearDictationNote()
-                m.dictate(true); spin(0.2)
+                m.dictate(true); spinUntil(5) { !chat.voiceBusy && m.dictation == .off }
                 check("engine (the button): nothing works and the line was taken away by a send: the next press says it again (once per note)",
                       silent && m.dictationNote == QCDictation.offWords && chat.dictationOffSaid && sent.isEmpty, "\(silent) \(String(describing: m.dictationNote)) \(sent.count)")
             }
