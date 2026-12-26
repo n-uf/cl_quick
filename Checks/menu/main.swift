@@ -1621,7 +1621,129 @@ do {
     tickNow = wake.addingTimeInterval(31); reader.tick()
     check("reader: …one check after the 30 s (no burst of catch-up checks for the hours asleep)", checkedAt == [n0.addingTimeInterval(60), wake.addingTimeInterval(31)], "\(checkedAt.count)")
     check("reader: no timer runs in a check build (only the app starts it)", !reader.started && !QCBackgroundReader.shared.started
+          && !reader.timerArmed && !QCBackgroundReader.shared.timerArmed
           && QCBackgroundReader.interval + QCBackgroundReader.tolerance <= 20)
+
+    // exact next-due one-shot scheduling: no 15s polling, sleep disarms completely, wake re-arms after 30s
+    do {
+        var cur = n0
+        var due: Date? = n0.addingTimeInterval(10 * m)
+        var ran: [Date] = []
+        let r = QCBackgroundReader(launchedAt: n0)
+        r.now = { cur }
+        r.nextDue = { _ in due }
+        r.check = { t in
+            ran.append(t)
+            due = t.addingTimeInterval(QCBackgroundDue.after)
+        }
+        r.start()
+        check("reader schedule: start arms one-shot for exact next-due (not 15s)",
+              r.started && r.timerArmed && r.scheduledFor == n0.addingTimeInterval(10 * m),
+              "\(String(describing: r.scheduledFor))")
+        // already due at launch: clamped to clock.notBefore (+60s)
+        due = n0
+        r.reschedule()
+        check("reader schedule: overdue at launch is scheduled at clock.notBefore (+60s)",
+              r.timerArmed && r.scheduledFor == n0.addingTimeInterval(QCBackgroundClock.firstCheckAfter),
+              "\(String(describing: r.scheduledFor))")
+        // tick at +60s runs check once and re-arms for +13 min (no 15s polling)
+        cur = n0.addingTimeInterval(60)
+        r.tick()
+        check("reader schedule: tick runs check and re-arms one-shot for exact next due (+13 min)",
+              ran == [cur] && r.timerArmed && r.scheduledFor == cur.addingTimeInterval(QCBackgroundDue.after),
+              "\(ran) \(String(describing: r.scheduledFor))")
+        // nothing due: timer disarmed completely (0 idle wakeups)
+        due = nil
+        r.reschedule()
+        check("reader schedule: when nothing is due, timer is disarmed (no 15s polling)",
+              r.started && !r.timerArmed && r.scheduledFor == nil)
+        // profile becomes due again -> reschedule re-arms
+        due = cur.addingTimeInterval(5 * m)
+        r.reschedule()
+        check("reader schedule: reschedule re-arms when a profile becomes due", r.timerArmed && r.scheduledFor == cur.addingTimeInterval(5 * m))
+        // sleep: timer cancelled completely (0 wakeups while asleep)
+        r.willSleep()
+        check("reader schedule: willSleep disarms timer completely while staying started",
+              r.started && r.clock.asleep && !r.timerArmed && r.scheduledFor == nil)
+        // wake when overdue: re-arms for wake + 30s
+        let wakeAt = cur.addingTimeInterval(3600)
+        cur = wakeAt
+        r.didWake()
+        check("reader schedule: didWake re-arms one-shot at max(wake + 30s, nextDue) when overdue",
+              !r.clock.asleep && r.timerArmed && r.scheduledFor == wakeAt.addingTimeInterval(QCBackgroundClock.afterWake),
+              "\(String(describing: r.scheduledFor))")
+        // wake when not yet due: re-arms for exact later due date
+        due = wakeAt.addingTimeInterval(8 * m)
+        r.willSleep(); r.didWake()
+        check("reader schedule: didWake with a later due date arms for that exact date",
+              r.timerArmed && r.scheduledFor == wakeAt.addingTimeInterval(8 * m),
+              "\(String(describing: r.scheduledFor))")
+        r.stop()
+        check("reader schedule: stop clears started and disarms timer", !r.started && !r.timerArmed && r.scheduledFor == nil)
+
+        // idempotent reschedule(): arms from disarmed once eligible, never churns matching timer, no-ops while stopped or asleep
+        var due2: Date? = nil
+        var nextDueCalls = 0
+        let r2 = QCBackgroundReader(launchedAt: n0)
+        r2.now = { n0 }
+        r2.nextDue = { _ in nextDueCalls += 1; return due2 }
+        r2.reschedule()
+        check("reader idempotent: reschedule() before start() is a no-op (does not arm or query nextDue)",
+              !r2.started && !r2.timerArmed && r2.armCount == 0 && nextDueCalls == 0)
+        r2.start()
+        check("reader idempotent: start with nextDue == nil stays disarmed",
+              r2.started && !r2.timerArmed && r2.scheduledFor == nil && r2.armCount == 0)
+        r2.reschedule()
+        check("reader idempotent: reschedule() while still nil stays disarmed",
+              !r2.timerArmed && r2.armCount == 0)
+        due2 = n0.addingTimeInterval(5 * m)
+        r2.reschedule()
+        check("reader idempotent: disarmed reader arms promptly when reschedule() runs after a profile becomes eligible",
+              r2.timerArmed && r2.scheduledFor == n0.addingTimeInterval(5 * m) && r2.armCount == 1,
+              "armed=\(r2.timerArmed) for=\(String(describing: r2.scheduledFor)) arms=\(r2.armCount)")
+        r2.reschedule()
+        r2.reschedule()
+        due2 = n0.addingTimeInterval(5 * m + QCBackgroundReader.tolerance * 0.5)
+        r2.reschedule()
+        check("reader idempotent: reschedule() does not replace an already-matching timer when nextDue is unchanged or within tolerance",
+              r2.timerArmed && r2.scheduledFor == n0.addingTimeInterval(5 * m) && r2.armCount == 1,
+              "for=\(String(describing: r2.scheduledFor)) arms=\(r2.armCount)")
+        r2.willSleep()
+        let callsBeforeSleep = nextDueCalls
+        r2.reschedule()
+        check("reader idempotent: reschedule() while asleep is a no-op",
+              !r2.timerArmed && r2.armCount == 1 && nextDueCalls == callsBeforeSleep)
+        r2.stop()
+        let callsBeforeStop = nextDueCalls
+        r2.reschedule()
+        check("reader idempotent: reschedule() after stop() is a no-op",
+              !r2.timerArmed && r2.armCount == 1 && nextDueCalls == callsBeforeStop)
+    }
+
+    // QCMenuUsageRefresher.nextBackgroundDue picks earliest eligible profile and returns nil when none are eligible
+    do {
+        let probe = QCMenuUsageRefresher()
+        let base = Date(timeIntervalSinceReferenceDate: 810_000_000)
+        let savedLevels = (store.levels[lk("alpha", "ua1")], store.levels[lk("beta", "ub1")])
+        var la = store.levels[lk("alpha", "ua1")] ?? QuickChatLevel()
+        la.fiveHour = 10; la.week = 20; la.at = base.addingTimeInterval(-10 * m)
+        store.record("alpha", account: owner("ua1", "alpha-1@example.com"), la)
+        var lb = store.levels[lk("beta", "ub1")] ?? QuickChatLevel()
+        lb.fiveHour = 10; lb.week = 20; lb.at = base.addingTimeInterval(-4 * m)
+        store.record("beta", account: owner("ub1", "beta-1@example.com"), lb)
+        let earliest = probe.nextBackgroundDue(store: store, now: base)
+        check("nextBackgroundDue: picks earliest due profile (alpha in 3m, beta in 9m -> +3m)",
+              earliest.map { abs($0.timeIntervalSince(base.addingTimeInterval(3 * m))) < 0.01 } == true,
+              "\(String(describing: earliest))")
+        var disabled = store.profiles
+        for i in disabled.indices { disabled[i].enabled = false }
+        let savedProfiles = store.profiles
+        store.save(disabled)
+        check("nextBackgroundDue: returns nil when no profile is enabled", probe.nextBackgroundDue(store: store, now: base) == nil)
+        store.save(savedProfiles)
+        if let a = savedLevels.0 { store.record("alpha", account: owner("ua1", "alpha-1@example.com"), a) }
+        if let b = savedLevels.1 { store.record("beta", account: owner("ub1", "beta-1@example.com"), b) }
+    }
 
     // the timer's cycle, simulated: the oldest the numbers get with the timer's worst lateness (tick + tolerance each time)
     func simulate(profiles n: Int, took: TimeInterval, succeed: Bool, hours: Double = 6) -> (oldest: TimeInterval, starts: [[Date]], ageAtEnd: TimeInterval) {

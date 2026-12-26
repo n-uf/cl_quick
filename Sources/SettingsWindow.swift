@@ -179,9 +179,22 @@ final class SettingsWindow {
     static let shared = SettingsWindow()
     let state = SettingsState()
     private var window: NSWindow?
+    private var lastFrame: NSRect?
+    private var windowObservers: [NSObjectProtocol] = []
 
     /// What `show(profile:)` takes for Add a profile (the chat's profile menu offers it).
     static let addPage = "+add"
+
+    /// Whether the settings window is currently alive.
+    var isOpen: Bool { window != nil }
+    /// How many window notification observers are currently registered (0 while closed, 2 while open).
+    var observerCount: Int { windowObservers.count }
+    /// The last window frame remembered on close so reopening restores its position and size.
+    var rememberedFrame: NSRect? { lastFrame }
+    /// The live window, if open (nil after close).
+    var currentWindow: NSWindow? { window }
+
+    deinit { clearWindowObservers() }
 
     /// Opens the window (and brings cl_quick forward, as a settings window should) on a profile's card, Add a profile
     /// (`addPage`), or General. `addAccount`: the profile's Add an account… sign-in starts at once (the menus' Add an account…).
@@ -191,26 +204,68 @@ final class SettingsWindow {
         ProfileStore.shared.reload()
         let first = ProfileStore.shared.profiles.first?.id
         state.open(profile: profile, addAccount: addAccount, firstProfile: first, firstRun: firstRun)
-        if window == nil {
-            let w = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660), styleMask: [.titled, .closable, .resizable],
-                             backing: .buffered, defer: false)
-            w.editAction = QCEditKeys.action(for:)
-            w.title = "cl_quick Settings"
-            w.isReleasedWhenClosed = false
-            w.appearance = NSAppearance(named: .darkAqua)
-            w.contentView = SettingsRoot(state: state, store: ProfileStore.shared).hosted()
-            w.center()
-            window = w
-            state.window = w
-            // closed or left mid-recording: the old shortcut is back and nothing listens any more
-            for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
-                NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
-                    self?.state.stopRecording()
-                }
-            }
+        let w = ensureWindow(store: ProfileStore.shared)
+        if !QCQuiet.on {
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Returns `frame` only if it intersects at least one display's visible frame; otherwise nil (caller falls back to `center()`).
+    static func restorableFrame(_ frame: NSRect?, screens: [NSRect]) -> NSRect? {
+        guard let frame, !frame.isEmpty else { return nil }
+        return screens.contains { let hit = $0.intersection(frame); return !hit.isNull && !hit.isEmpty } ? frame : nil
+    }
+
+    /// Lazily builds the settings `NSWindow` + hosted SwiftUI root (restoring `lastFrame` if on a visible screen, else centering).
+    @discardableResult
+    func ensureWindow(store: ProfileStore = .shared, screens: [NSRect]? = nil) -> NSWindow {
+        if let w = window { return w }
+        let w = SettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 660), styleMask: [.titled, .closable, .resizable],
+                         backing: .buffered, defer: false)
+        w.editAction = QCEditKeys.action(for:)
+        w.title = "cl_quick Settings"
+        w.isReleasedWhenClosed = false
+        w.appearance = NSAppearance(named: .darkAqua)
+        w.contentView = SettingsRoot(state: state, store: store).hosted()
+        let visibleScreens = screens ?? NSScreen.screens.map(\.visibleFrame)
+        if let frame = Self.restorableFrame(lastFrame, screens: visibleScreens) {
+            w.setFrame(frame, display: false)
+        } else {
+            w.center()
+        }
+        window = w
+        state.window = w
+        // closed: tear down the hosted SwiftUI view tree, store observers and window reference; left mid-recording: end recording
+        let nc = NotificationCenter.default
+        windowObservers = [
+            nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] note in
+                guard let self, let closing = note.object as? NSWindow else { return }
+                self.handleWillClose(closing)
+            },
+            nc.addObserver(forName: NSWindow.didResignKeyNotification, object: w, queue: .main) { [weak self] _ in
+                self?.state.stopRecording()
+            },
+        ]
+        return w
+    }
+
+    private func handleWillClose(_ closing: NSWindow) {
+        state.stopRecording()
+        state.closeDiagnostics()
+        state.diagnosticsGone()
+        state.facts.forget()
+        guard window === closing else { return }
+        lastFrame = closing.frame
+        clearWindowObservers()
+        closing.contentView = nil
+        state.window = nil
+        window = nil
+    }
+
+    private func clearWindowObservers() {
+        for token in windowObservers { NotificationCenter.default.removeObserver(token) }
+        windowObservers = []
     }
 }
 
@@ -678,8 +733,8 @@ final class GeneralFacts: ObservableObject {
     /// The profiles with old chats of earlier versions (how many, how many bytes), and the size of cl_quick's own files.
     @Published fileprivate(set) var chats: [(Profile, Int, Int64)] = []
     @Published fileprivate(set) var own: Int64 = 0
-    /// Remove… was confirmed: it is at work, and once is enough.
-    fileprivate var removing = false
+    /// Remove… was confirmed: it is at work, and once is enough (never reset on close so a second removal cannot start).
+    var removing = false
     /// Which Voice input choices can work here, once looked at (everything can until then, and in pictures and checks).
     @Published fileprivate(set) var voice = QCVoiceInputAvailability()
     /// The voice languages each engine has on this Mac, and the language Dictation itself is set to, looked at the same time.
@@ -697,7 +752,7 @@ final class GeneralFacts: ObservableObject {
     deinit { if let models { NotificationCenter.default.removeObserver(models) } }
 
     fileprivate func forget() {
-        login = nil; chats = []; own = 0; removing = false
+        login = nil; chats = []; own = 0
         voice = QCVoiceInputAvailability(); voiceLists = QCVoiceLanguageLists()
         speech = []
     }
