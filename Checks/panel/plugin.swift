@@ -39,13 +39,16 @@ func previewPluginChecks(_ pv: QCHTMLPreview) {
     fm.createFile(atPath: program.path, contents: Data())
     let elsewhere = work.appendingPathComponent("elsewhere/QuickHTMLPreview.bundle", isDirectory: true)
     let told = ["QC_PREVIEW_BUNDLE": elsewhere.path], beside = work.appendingPathComponent("tool").path
-    func place(_ main: URL, _ plugIns: URL?, _ program: URL, _ environment: [String: String]) -> String? {
-        QCPreviewLoader.place(main: main, plugIns: plugIns, program: program, argument: beside, environment: environment)?.path
+    func place(_ main: URL, _ plugIns: URL?, _ program: URL, _ environment: [String: String], info: [String: Any]? = nil) -> String? {
+        QCPreviewLoader.place(main: main, plugIns: plugIns, program: program, info: info, argument: beside, environment: environment)?.path
     }
     let own = plugIns.appendingPathComponent("QuickHTMLPreview.bundle").path
     check("plug-in: the app takes the one in its own Contents/PlugIns, and QC_PREVIEW_BUNDLE changes nothing",
           place(app, plugIns, program, [:]) == own && place(app, plugIns, program, told) == own, "\(String(describing: place(app, plugIns, program, told)))")
     check("plug-in: …with no PlugIns folder to name it takes none", place(app, nil, program, told) == nil)
+    let applInfo = ["CFBundlePackageType": "APPL"]
+    check("plug-in: …and so does one whose folder isn't called .app but whose Info.plist says it is an app",
+          place(work, plugIns, program, told, info: applInfo) == own && place(work, nil, program, told, info: applInfo) == nil)
     let link = work.appendingPathComponent("linked-sample")
     try? fm.createSymbolicLink(at: link, withDestinationURL: program)
     check("plug-in: the app's program started by a link from outside the app takes none, whatever the environment says", place(work, nil, link, told) == nil)
@@ -55,7 +58,7 @@ func previewPluginChecks(_ pv: QCHTMLPreview) {
 
     // ── what: the real one is let through, each thing wrong with a copy of it is refused ──
     guard let real = QCPreviewLoader.place(), QCPreviewLoader.fault(real) == nil else {
-        return check("plug-in: the suite's own is there and in order", false, "\(QCPreviewLoader.place().flatMap(QCPreviewLoader.fault) ?? "nowhere")")
+        return check("plug-in: the suite's own is there and in order", false, "\(QCPreviewLoader.place().flatMap { QCPreviewLoader.fault($0) } ?? "nowhere")")
     }
     /// A copy of the real one, changed; what is wrong with it.
     func changed(_ name: String, _ change: (URL) -> Void) -> URL {
@@ -90,27 +93,97 @@ func previewPluginChecks(_ pv: QCHTMLPreview) {
     let gone = QCPreviewLoader.fault(changed("gone") { try? fm.removeItem(at: $0.appendingPathComponent(main)) })
     check("plug-in: refused without its program", gone?.contains("isn't there") == true, "\(String(describing: gone))")
 
+    // ── whose: root's, or the owner's of the app it is in, whoever runs it ──
+    func of(_ uid: uid_t, _ mode: mode_t = 0o755) -> String? { QCPreviewLoader.fault(uid: uid, mode: S_IFDIR | mode, kind: S_IFDIR, owner: 501) }
+    check("plug-in: a part that is the app's owner's, or root's, is let through", of(501) == nil && of(0) == nil)
+    check("plug-in: …another user's is refused, also that of the one who runs the app", of(502) == "is another user's" && of(99) == "is another user's")
+    check("plug-in: …and one its group or everyone can write to, whoever's it is",
+          [501, 0].allSatisfy { uid in [0o775, 0o757, 0o777].allSatisfy { of(uid, $0) == "can be written by others" } })
+    /// An app with a copy of the real one in it, both of one build, changed.
+    typealias InApp = (url: URL, app: QCPreviewLoader.App)
+    let plist = NSDictionary(contentsOf: real.appendingPathComponent("Contents/Info.plist")) as? [String: Any] ?? [:]
+    let build = plist.filter { ["CFBundleVersion", "CFBundleShortVersionString"].contains($0.key) }
+    func inApp(_ name: String, program: URL? = nil, info: [String: Any]? = nil, _ change: (URL) -> Void = { _ in }) -> InApp {
+        let app = work.appendingPathComponent(name, isDirectory: true).appendingPathComponent("Sample.app", isDirectory: true)
+        let own = app.appendingPathComponent("Contents/MacOS/sample"), plugIns = app.appendingPathComponent("Contents/PlugIns", isDirectory: true)
+        for folder in [own.deletingLastPathComponent(), plugIns] { try? fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        fm.createFile(atPath: own.path, contents: Data())
+        for part in ["Contents", "Contents/PlugIns"] { mode(part, 0o755)(app) }
+        let url = plugIns.appendingPathComponent("QuickHTMLPreview.bundle", isDirectory: true)
+        try? fm.copyItem(at: real, to: url)
+        change(app)
+        return (url, .init(url: app, program: program ?? own, info: info ?? build))
+    }
+    func wrong(_ it: InApp) -> String? { QCPreviewLoader.fault(it.url, app: it.app) }
+    let whole = inApp("whole")
+    check("plug-in: in an app of its owner's it is in order, and of the app's build",
+          build.count == 2 && wrong(whole) == nil && Bundle(url: whole.url).map { QCPreviewLoader.mismatch($0, app: whole.app) == nil } == true, "\(build) \(String(describing: wrong(whole)))")
+    let theirs = wrong(inApp("theirs", program: URL(fileURLWithPath: "/usr/bin/true")))       // root's: then only root's will do, not this user's
+    check("plug-in: it goes by the owner of the app's program, not by who runs it", theirs?.contains("another user's") == true, "\(String(describing: theirs))")
+    let headless = wrong(inApp("headless", program: work.appendingPathComponent("nowhere")))
+    check("plug-in: refused when the app's program can't be looked at", headless == "the app's own program isn't there", "\(String(describing: headless))")
+
+    // ── in the app: its own folders are looked at like the bundle's, and nothing outside it will do ──
+    for part in ["Contents", "Contents/PlugIns"] {
+        let name = part.replacingOccurrences(of: "/", with: "-")
+        let fault = wrong(inApp("app-link-\(name)", linked(part)))
+        check("plug-in: refused when the app's \(part) is a link", fault?.hasPrefix("the app's \(part) is a link") == true, "\(String(describing: fault))")
+        for bits in [0o775, 0o757] {
+            let open = wrong(inApp("app-open-\(bits)-\(name)", mode(part, bits)))
+            check("plug-in: refused when others can write to the app's \(part) (\(String(bits, radix: 8)))", open == "the app's \(part) can be written by others", "\(String(describing: open))")
+        }
+    }
+    let outside = QCPreviewLoader.fault(changed("outside") { _ in }, app: whole.app)
+    // (a folder beside the app whose name only begins as the app's does)
+    let sibling = whole.app.url.deletingLastPathComponent().appendingPathComponent("Sample.app-2/Contents/PlugIns/QuickHTMLPreview.bundle", isDirectory: true)
+    try? fm.createDirectory(at: sibling.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? fm.copyItem(at: real, to: sibling)
+    let next = QCPreviewLoader.fault(sibling, app: whole.app)
+    check("plug-in: one outside the app is refused, also one beside it under a name that begins as the app's",
+          outside == "QuickHTMLPreview.bundle isn't inside the app" && next == outside, "\(String(describing: outside)) \(String(describing: next))")
+    let borrowed = wrong(inApp("borrowed", program: whole.app.program))
+    check("plug-in: refused when the program is another app's", borrowed == "the app's own program isn't inside it", "\(String(describing: borrowed))")
+
     // ── fails closed: a press on Preview with such a bundle loads nothing and says so ──
-    let find = QCPreviewLoader.find, trace = pv.trace
-    defer { QCPreviewLoader.find = find; pv.trace = trace }
+    let find = QCPreviewLoader.find, host = QCPreviewLoader.app, trace = pv.trace
+    defer { QCPreviewLoader.find = find; QCPreviewLoader.app = host; pv.trace = trace }
+    /// Its Info.plist says something else under `key`.
+    func says(_ key: String, _ value: String) -> (URL) -> Void {
+        { at in
+            let file = at.appendingPathComponent("Contents/Info.plist")
+            guard let plist = NSMutableDictionary(contentsOf: file) else { return }
+            plist[key] = value
+            plist.write(to: file, atomically: true)
+            mode("Contents/Info.plist", 0o644)(at)
+        }
+    }
     let garbage = changed("garbage") { try? Data("no program".utf8).write(to: $0.appendingPathComponent(main)) }
     let other = changed("other") { at in       // its Info.plist names another program than the one that was looked at
-        let plist = at.appendingPathComponent("Contents/Info.plist")
-        let text = (try? String(contentsOf: plist, encoding: .utf8)) ?? ""
-        try? Data(text.replacingOccurrences(of: "<key>CFBundleExecutable</key><string>QuickHTMLPreview<", with: "<key>CFBundleExecutable</key><string>Other<").utf8).write(to: plist)
+        says("CFBundleExecutable", "Other")(at)
         try? fm.copyItem(at: at.appendingPathComponent(main), to: at.appendingPathComponent("Contents/MacOS/Other"))
     }
-    let bad: [(what: String, url: URL?)] = [("no bundle anywhere", nil), ("a missing one", elsewhere), ("a link to the real one", changed("press-link", linked(""))),
-                                            ("one everyone can write to", changed("press-open", mode("", 0o777))), ("one that names another program", other), ("one that is no program", garbage)]
-    for (what, url) in bad {
+    let linkedPlugIns = inApp("press-plugins", linked("Contents/PlugIns"))
+    let version = inApp("press-version", info: build.merging(["CFBundleShortVersionString": "0.0.0"]) { $1 })
+    let number = inApp("press-number", info: build.merging(["CFBundleVersion": "0"]) { $1 }), silent = inApp("press-silent", info: [:])
+    let bad: [(what: String, url: URL?, app: QCPreviewLoader.App?, why: String)] = [
+        ("no bundle anywhere", nil, nil, "no place"), ("a missing one", elsewhere, nil, "isn't there"), ("a link to the real one", changed("press-link", linked("")), nil, "is a link"),
+        ("one everyone can write to", changed("press-open", mode("", 0o777)), nil, "written by others"), ("one that names another program", other, nil, "no bundle of ours"),
+        ("one that is no program", garbage, nil, "doesn't load"),
+        ("one of another identifier", changed("press-identifier", says("CFBundleIdentifier", "sample.other")), nil, "its identifier"),
+        ("one that names another principal class", changed("press-class", says("NSPrincipalClass", "NSObject")), nil, "its principal class"),
+        ("a link in the place of the app's PlugIns", linkedPlugIns.url, linkedPlugIns.app, "Contents/PlugIns is a link"),
+        ("one of another version than the app", version.url, version.app, "its CFBundleShortVersionString"), ("one of another build than the app", number.url, number.app, "its CFBundleVersion"),
+        ("an app that says no version", silent.url, silent.app, "its CFBundleVersion")]
+    for (what, url, app, why) in bad {
         var steps: [String] = []
         pv.trace = { steps.append($0) }
         QCPreviewLoader.find = { url }
+        QCPreviewLoader.app = { app }
         autoreleasepool { pv.show("<p>sample</p>") }
         let words = (pv.window?.contentView as? NSTextField)?.stringValue
         check("plug-in: with \(what) the Preview window says it can't be made safe, and nothing is loaded",
               steps == ["compile", "failed"] && pv.web == nil && words == "The preview can't be made safe, so it isn't shown." && !QCPreviewLoader.isLoaded
-              && QCPreviewLoader.refused != nil && NSClassFromString("QCPreviewWebView") == nil, "\(steps) \(String(describing: words)) \(String(describing: QCPreviewLoader.refused))")
+              && QCPreviewLoader.refused?.contains(why) == true && NSClassFromString("QCPreviewWebView") == nil, "\(steps) \(String(describing: words)) \(String(describing: QCPreviewLoader.refused))")
         pv.close()
     }
 }

@@ -2,14 +2,16 @@
 # The checks of the gate on the shipped program (scripts/check-binary.sh): a small made-up program that is what it should be
 # passes, and one with each thing it must refuse fails for that thing.
 #   stage A   agent-usage's sign-in calls, a call of Security's beyond APIKeyStore.swift's four, a constant of Security's it doesn't use, a
-#             type of cl_quick_render's, WebKit or PDFKit linked, no symbols at all; and in the preview plug-in a call of Security's, a
-#             sign-in call, a picture's type. The same for agent-usage's library: the pinned one passes, wherever it
+#             type of cl_quick_render's, WebKit or PDFKit linked, the name of QC_PREVIEW_BUNDLE, no symbols at all; and in the preview
+#             plug-in a call of Security's, a sign-in call, a picture's type. The same for agent-usage's library: the pinned one passes, wherever it
 #             lies; one with a sign-in call is refused, by whatever of its bytes says so, in AGENT_USAGE_LOCAL's folder, in Vendor/ and also
 #             with a pin that names it
 #   stage B   a byte over the ceiling, a stripped program without the one stage A reads, another link than that one, the same LC_UUID
 #             written into another, one that isn't stripped, one that exports symbols, an app changed after it was signed; an app with no
-#             preview plug-in, with a link in its place, or with one that isn't stage A's, isn't stripped, exports or was changed
-# Nothing is run; clang, ar, strip and codesign only.
+#             preview plug-in, with a link in its place, on the way to it or in it, or with one that isn't stage A's, isn't stripped, exports,
+#             was changed or is of another version
+# Of all that nothing is run; clang, ar, strip and codesign only. Then one program that is (Checks/binarygate/main.swift): the
+# app's plug-in loader as the app is compiled, which takes the app's own plug-in alone, whatever QC_PREVIEW_BUNDLE says.
 #   Checks/binarygate.sh
 set -uo pipefail
 unset AGENT_USAGE_LOCAL                                                # the pinned library, but where a check below names another
@@ -63,6 +65,8 @@ links links-webkit WebKit WKWebView
 refused links-webkit "links WebKit.framework"
 links links-pdfkit PDFKit PDFDocument
 refused links-pdfkit "links PDFKit.framework"
+planted told 'const char *told = "QC_PREVIEW_BUNDLE";'
+refused told "the program knows QC_PREVIEW_BUNDLE"
 stripped() { cp "$work/$1" "$work/$2"; strip -x "$work/$2" 2> /dev/null || fail "$2: not stripped"; }     # name, the stripped copy's
 stripped good good-stripped
 refused good-stripped "nm shows no _au_v2_peek"
@@ -128,11 +132,11 @@ planted_plugin() { # Objective-C lines: the plug-in with its symbols
   clang -w -arch arm64 -mmacosx-version-min=13.0 -bundle -Wl,"${exports:--no_exported_symbols}" -Wl,-dead_strip_dylibs -o "$work/$plugin.unstripped" "$work/$plugin.m" \
     -framework Foundation -framework WebKit -framework Security || fail "no plug-in built"
 }
-signed_app() { # name, the plug-in's program in it: signed inside out
-  local app="$work/$1.app"
+signed_app() { # name, the plug-in's program in it, the plug-in's version and build number (the app's: 1.2 and 3): signed inside out
+  local app="$work/$1.app" version="${3:-1.2}" build="${4:-3}"
   rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/$in_app/Contents/MacOS"
-  printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate</string><key>CFBundleExecutable</key><string>cl_quick</string></dict></plist>\n' > "$app/Contents/Info.plist"
-  printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate.plugin</string><key>CFBundleExecutable</key><string>%s</string><key>CFBundlePackageType</key><string>BNDL</string></dict></plist>\n' "$plugin" > "$app/$in_app/Contents/Info.plist"
+  printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate</string><key>CFBundleExecutable</key><string>cl_quick</string><key>CFBundleShortVersionString</key><string>1.2</string><key>CFBundleVersion</key><string>3</string></dict></plist>\n' > "$app/Contents/Info.plist"
+  printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate.plugin</string><key>CFBundleExecutable</key><string>%s</string><key>CFBundlePackageType</key><string>BNDL</string><key>CFBundleShortVersionString</key><string>%s</string><key>CFBundleVersion</key><string>%s</string></dict></plist>\n' "$plugin" "$version" "$build" > "$app/$in_app/Contents/Info.plist"
   cp "$work/good-stripped" "$app/Contents/MacOS/cl_quick"
   cp "$work/$2" "$app/$in_app/Contents/MacOS/$plugin"
   sign_sample "$app/$in_app" && sign_sample "$app" || fail "the sample app isn't signed"
@@ -154,10 +158,21 @@ signed_app good plugin-stripped
 rm -rf "$work/good.app/Contents/PlugIns"; sign_sample "$work/good.app"
 both good.app good
 refusal "an app without its preview plug-in" "holds no preview plug-in"
-signed_app good plugin-stripped
-mv "$work/good.app/$in_app" "$work/elsewhere.bundle"; ln -s "$work/elsewhere.bundle" "$work/good.app/$in_app"
-out="$("$repo/scripts/check-binary.sh" "$work/good.app" "$work/good" 2>&1)"; rc=$?
-if [ "$rc" = 1 ] && grep -qF "holds no preview plug-in" <<<"$out"; then pass "refused: an app with a link in its preview plug-in's place"; else fail "a linked plug-in: ended $rc: $out"; fi
+# a link in the place of the plug-in, of a folder on the way to it or of a part of it, to the very same thing elsewhere (the signature
+# may not hold either: that is said beside it)
+for part in Contents Contents/PlugIns "$in_app" "$in_app/Contents" "$in_app/Contents/MacOS" "$in_app/Contents/MacOS/$plugin" "$in_app/Contents/Info.plist"; do
+  signed_app good plugin-stripped
+  rm -rf "$work/elsewhere"; mv "$work/good.app/$part" "$work/elsewhere"; ln -s "$work/elsewhere" "$work/good.app/$part"
+  both good.app good
+  if [ "$rc" = 1 ] && grep -qxF "FAIL binary: the app's preview plug-in is reached through a link: $part" <<<"$out"; then pass "refused: an app with a link in the place of $part"
+  else fail "a link in the place of $part: ended $rc: $out"; fi
+done
+signed_app good plugin-stripped 1.1 3
+both good.app good
+refusal "a preview plug-in of another version than the app" "the preview plug-in's CFBundleShortVersionString is '1.1', the app's '1.2'"
+signed_app good plugin-stripped 1.2 4
+both good.app good
+refusal "a preview plug-in of another build than the app" "the preview plug-in's CFBundleVersion is '4', the app's '3'"
 signed_app good "$plugin.unstripped"
 both good.app good
 refusal "a preview plug-in that isn't stripped" "the preview plug-in isn't stripped"
@@ -233,6 +248,44 @@ library "refused: the same with a pin that names it" 1 "$holds" "isn't the libra
 cp "$work/without/libagent_usage.a" "$stand/Vendor/agent-usage-$tag/"
 printf '%s %s %s %s\n' "$tag" "$pinned" "$hsha" "$msha" > "$stand/Vendor/AGENT_USAGE"
 library "refused: one without the calls that isn't the pin's either" 1 "isn't the library Vendor/AGENT_USAGE names" "stage A: ok" "$stand/scripts/check-binary.sh"
+
+# ── the app's plug-in loader, as build.sh compiles it ── (run in a throwaway home, as every check binary that holds code of the app)
+out="$repo/build/checks"
+. "$here/home.sh"
+. "$here/silence/build.sh"
+build_silence "$out"
+link=(); while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
+grep -qE -- ' -DQC_APP_BUILD .*/Sources/' "$repo/build.sh" && pass "build.sh compiles the app with QC_APP_BUILD" || fail "build.sh doesn't compile the app with QC_APP_BUILD"
+# a made-up app with a plug-in the loader has nothing against, which says so (in the environment) as soon as it is loaded. As code of
+# it is loaded, macOS looks at all of it: its program is its own (never a copy of one of Apple's: Gatekeeper takes that for a damaged
+# app and puts it in the Trash) and both are signed, and it isn't called .app, which the loader as the app has it doesn't ask for
+sample="$work/sample-app"
+mkdir -p "$sample/Contents/MacOS" "$sample/$in_app/Contents/MacOS"
+printf 'int main(void) { return 0; }\n' > "$work/sample.c"
+clang -arch arm64 -mmacosx-version-min=13.0 -o "$sample/Contents/MacOS/sample" "$work/sample.c" || fail "no sample program built"
+printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate</string><key>CFBundleExecutable</key><string>sample</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.2</string><key>CFBundleVersion</key><string>3</string></dict></plist>\n' > "$sample/Contents/Info.plist"
+printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>local.n-uf.cl-quick.html-preview</string><key>CFBundleExecutable</key><string>%s</string><key>CFBundlePackageType</key><string>BNDL</string><key>NSPrincipalClass</key><string>QCQuickHTMLPreviewPlugin</string><key>CFBundleShortVersionString</key><string>1.2</string><key>CFBundleVersion</key><string>3</string></dict></plist>\n' "$plugin" > "$sample/$in_app/Contents/Info.plist"
+contract="$(sed -n 's/^let qcPreviewContract = //p' "$repo/Sources/PreviewBridge.swift")"
+cat > "$work/loadable.m" <<OBJC
+#import <Foundation/Foundation.h>
+#include <stdlib.h>
+@protocol QCPreviewPlugin <NSObject>
+@property (readonly) NSInteger contract;
+@end
+@interface QCQuickHTMLPreviewPlugin : NSObject <QCPreviewPlugin>
+@end
+@implementation QCQuickHTMLPreviewPlugin
+- (NSInteger)contract { return $contract; }
+@end
+__attribute__((constructor)) static void loaded(void) { setenv("QC_PLANTED_LOADED", "1", 1); }
+OBJC
+clang -arch arm64 -mmacosx-version-min=13.0 -bundle -o "$sample/$in_app/Contents/MacOS/$plugin" "$work/loadable.m" -framework Foundation || fail "no loadable plug-in built"
+chmod -R go-w "$sample"
+sign_sample "$sample/$in_app" && sign_sample "$sample" && codesign --verify --strict "$sample" || fail "the made-up app isn't signed"
+swiftc -DQC_APP_BUILD -swift-version 5 -target arm64-apple-macos13.0 -o "$out/pluginloader" "$repo/Sources/PreviewLoader.swift" "$repo/Sources/PreviewBridge.swift" "$here/home.swift" "$here/binarygate/main.swift" "${link[@]}" \
+  -framework AppKit || fail "no loader built"
+check_home "$out/pluginloader"
+check_run "$out/pluginloader" QC_PREVIEW_BUNDLE="$sample/$in_app" QC_SAMPLE_APP="$sample" QC_BUILT_APP="$repo/build/cl_quick.app" || fail "the loader as the app has it (the lines above): ended $?"
 rm -rf "$work"
 [ "$fails" = 0 ] && echo "binary gate checks: passed" || echo "binary gate checks: $fails failed"
 [ "$fails" = 0 ]
