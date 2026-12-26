@@ -20,6 +20,6 @@ while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/doctor" "${sources[@]}" "$here/quiet.swift" "$here/home.swift" "$here/homeapp.swift" "$here/doctor/main.swift" "${link[@]}" \
-  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
+  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement
 check_home "$out/doctor"
 check_run "$out/doctor" QC_DOCTOR_SOURCE="$repo/Sources/Doctor.swift"

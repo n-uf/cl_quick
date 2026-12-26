@@ -19,5 +19,9 @@ sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
 echo "compiling ${name}…"
 swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name" "${sources[@]}" "$repo"/Tools/render/*.swift "${link[@]}" \
-  -Xlinker -dead_strip -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
+  -Xlinker -dead_strip -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement
+# the pages in its pictures come from the app's own preview plug-in, which it finds beside itself (Sources/PreviewLoader.swift). The
+# one with its symbols goes elsewhere than build.sh's: that stays the one scripts/check-binary.sh reads for build/cl_quick.app
+. "$repo/scripts/preview-bundle.sh"
+build_preview_bundle "$out" "$out/$preview_name-render.unstripped"
 echo "built build/$name ($(stat -f%z "$out/$name") bytes), a tool of this repo: never shipped"

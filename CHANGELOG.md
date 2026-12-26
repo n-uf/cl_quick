@@ -25,6 +25,9 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   can send: addresses, account ids, keys, your folders, your name and your profiles' names are taken out. It only looks.
 - **Internal: `quick_ui` and `cl_speech` are built in the Swift 6 mode,** and a root `Package.swift` opens them in an editor (`scripts/package.sh`
   builds it). The app itself is built by `build.sh` as before.
+- **Internal: cl_quick starts without WebKit and PDFKit.** What shows an HTML page is a plug-in inside the app now, loaded when a page is first
+  shown; pages look and are sealed off as before. If the plug-in is missing, or others could have written to it, no page is
+  shown.
 - **A long chat streams as quickly as a new one.** The chat draws only the messages in view, and only the end of the answer as it grows. The
   longer the chat was, the longer each new word used to take.
 - **The panel opens where you last put it, on each display.** cl_quick remembers its place and size for every display and resolution, also

@@ -1,37 +1,37 @@
 // A fenced `html` block in an answer can be looked at: once its fence has closed it shows as its page in place, inside the
 // code block (InlinePage.swift: Code | Page, one live web view at most), and its ⤢ opens the block's text as a web page in
 // one reusable window. The answer's own text never draws HTML (it stays Markdown and text); each page is a separate,
-// isolated document, as Claude Code treats HTML, and every web view of both is made by `makeWebView` below. Every setting
-// that isolates it, all in place before the first load (and the loopback probe in Checks/panel sees whether the whole
+// isolated document, as Claude Code treats HTML, and every web view of both is made by `makePage` below. The web view itself is
+// in a plug-in, QuickHTMLPreview.bundle (PlugIns/QuickHTMLPreview/), loaded when a page is first shown (PreviewLoader.swift):
+// nothing in Sources/ imports WebKit. Without the plug-in nothing is loaded and the window says so. Every setting
+// that isolates a page, all in place before the first load (and the loopback probe in Checks/panel sees whether the whole
 // still keeps every vector off the network, in the window and in the chat):
-//   - a non-persistent website data store (nothing is stored on the Mac);
-//   - JavaScript off (`allowsContentJavaScript`, also set again in every navigation's preferences);
-//   - Safe Browsing off (`isFraudulentWebsiteWarningEnabled`): it asks a service about a URL before the delegate is asked;
-//   - link previews off (`allowsLinkPreview`): a force-click would open a Quick Look popover loading the real page;
+//   - in the plug-in: a non-persistent website data store, JavaScript off, Safe Browsing off, link previews off, a right-click
+//     menu with only its Copy items, no Quick Look, nothing to be dropped on the page, one load and no other navigation (a
+//     clicked link, a redirect, a meta refresh, a frame opens nothing), no new windows, no downloads;
 //   - a content rule list that blocks every load (url-filter ".*"), compiled once per run in a temporary folder that is
 //     removed at once (stale ones are swept at launch) and added before the page is loaded; when it can't be compiled
 //     nothing is loaded and the window says so;
 //   - a Content-Security-Policy before anything of the page (PagePolicy.swift): inline styles and data: images, and nothing
-//     else, whatever the page itself says; both views load through `load(_:in:)` below, the one place that does;
-//   - `loadHTMLString(_, baseURL: nil)`; a navigation delegate that allows that one load and cancels every other
-//     navigation (a clicked link, a redirect, a meta refresh, a frame opens nothing), no new windows, and any download
-//     WebKit begins anyway is cancelled at once;
+//     else, whatever the page itself says; both views load through `load(_:in:)` below, the one place that does, so a page is
+//     sealed before the plug-in sees it;
 //   - a user script of ours (in its own world, not switched off with the page's JavaScript) that cancels every click,
 //     auxclick, submit and Enter, with no test of the target: WebKit connects to a link's host, and sends an <a ping>,
 //     before the delegate is asked (HTML, SVG and MathML links and links in shadow roots alike); a page in the chat adds
-//     one more in the same world, which only tells the app which ends its document is scrolled to (InlinePage.swift);
-//   - the right-click menu keeps only its Copy items, without Services (Download Linked File / Image / Media start a
-//     download without asking the delegate or the rules; the Open items navigate); Quick Look is a no-op; nothing can
-//     be dropped on the page (no dragged types).
+//     one more in the same world, which only tells the app which ends its document is scrolled to (InlinePage.swift).
 // The window opens beside the chat panel (floating when there is no room, so the floating panel can't hide it; it then
 // hides when cl_quick isn't the active app). Rule lists compile under `<tmp>/<bundle id>/preview-rules`. The web
 // view exists only from a press on Preview to the window's closing; closing releases the window and the view.
 
 import AppKit
-import WebKit
 import quick_ui
 
-final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
+extension QCPreviewPage {
+    /// The page's web view, as a plain view: how the app asks for it everywhere (`view` itself leaves one more hold on it in the pool).
+    var shown: NSView? { autoreleasepool { view } }
+}
+
+final class QCHTMLPreview: NSObject, QCPreviewOwner, NSWindowDelegate {
     static let shared = QCHTMLPreview()
     /// Checks turn it off: the window is built and loaded but never ordered in, and cl_quick isn't activated.
     static var reveal = true
@@ -39,9 +39,8 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
     var trace: (String) -> Void = { _ in }
 
     private(set) var window: NSWindow?
-    private(set) var page: WKWebView?
-    /// The next main-frame navigation is the initial load of our own HTML; set just before `loadHTMLString`.
-    private(set) var allowInitialLoad = false
+    /// The page on show, with its web view.
+    private(set) var web: QCPreviewPage?
     private var generation = 0
 
     /// Blocks every load: images, styles, scripts, frames, fonts, anything with a URL.
@@ -89,32 +88,29 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         trace("compile")
         Self.withRules { [weak self] list in
             guard let self, self.generation == mine, let w = self.window else { return }     // closed or replaced meanwhile
-            guard let list else { return self.failed(w, "The preview can't be made safe, so it isn't shown.") }
-            let view = Self.makeWebView(rules: list, trace: self.trace)
-            view.navigationDelegate = self
-            view.uiDelegate = self
-            self.page = view
+            guard let list, let page = Self.makePage(rules: list, owner: self), let view = page.shown else {
+                return self.failed(w, "The preview can't be made safe, so it isn't shown.")
+            }
+            self.web = page
             view.frame = NSRect(origin: .zero, size: w.contentLayoutRect.size)
             view.autoresizingMask = [.width, .height]
             w.contentView = view
-            self.allowInitialLoad = true
-            self.trace("load")
-            Self.load(html, in: view)
+            Self.load(html, in: page)
         }
     }
 
     /// The one way a page gets into a web view, the window's and the chat's (InlinePage.swift): under the page policy, with no
     /// address of its own.
-    static func load(_ html: String, in view: WKWebView) {
-        view.loadHTMLString(addPolicy ? QCPagePolicy.sealed(html) : html, baseURL: nil)
+    static func load(_ html: String, in page: QCPreviewPage) {
+        page.load(addPolicy ? QCPagePolicy.sealed(html) : html)
     }
 
     // MARK: the rule list
 
     /// The compiled list, kept for the run: compiled once, for the encoded rules it was made from.
-    private static var compiled: (rules: String, list: WKContentRuleList)?
+    private static var compiled: (rules: String, list: NSObject)?
     private static var compiling = false
-    private static var waiting: [(WKContentRuleList?) -> Void] = []
+    private static var waiting: [(NSObject?) -> Void] = []
     /// Checks: how many lists were compiled, and the folders they were compiled in (each removed as soon as it was done).
     private(set) static var compiles = 0
     private(set) static var compileFolders: [URL] = []
@@ -126,8 +122,10 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
             .appendingPathComponent("preview-rules", isDirectory: true)
     }
 
-    /// The block-all list: the one compiled before, or a new one (main thread; `done` gets nil when it can't be compiled).
-    static func withRules(_ done: @escaping (WKContentRuleList?) -> Void) {
+    /// The block-all list: the one compiled before, or a new one (main thread; `done` gets nil when it can't be compiled, or when
+    /// the plug-in isn't there or isn't to be trusted). Every page asks for it first, so this is where the plug-in is loaded.
+    static func withRules(_ done: @escaping (NSObject?) -> Void) {
+        guard let plugin = QCPreviewLoader.load() else { return done(nil) }
         let encoded = encodedRules
         if let c = compiled, c.rules == encoded { return done(c.list) }
         waiting.append(done)
@@ -137,17 +135,13 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         try? FileManager.default.createDirectory(at: rulesParent, withIntermediateDirectories: true)
         let folder = rulesParent.appendingPathComponent(UUID().uuidString, isDirectory: true)
         compileFolders.append(folder)
-        func finish(_ list: WKContentRuleList?) {
+        plugin.compile(rules: encoded, named: ruleListName, in: folder) { list in
             try? FileManager.default.removeItem(at: folder)          // the compiled list is in memory: nothing stays on disk
             if let list { compiled = (encoded, list) }
             compiling = false
             let all = waiting
             waiting = []
             for d in all { d(list) }
-        }
-        guard let store = WKContentRuleListStore(url: folder) else { return finish(nil) }
-        store.compileContentRuleList(forIdentifier: ruleListName, encodedContentRuleList: encoded) { list, error in
-            DispatchQueue.main.async { finish(error == nil ? list : nil) }
         }
     }
 
@@ -166,29 +160,14 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         }
     }
 
-    /// A web view with the isolation set and the block-all rules added; nothing is loaded yet.
-    static func makeWebView(rules: WKContentRuleList, trace: (String) -> Void = { _ in }) -> QCPreviewWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        // Safe Browsing asks Google/Apple about a navigation's URL before the delegate is asked: no lookups
-        config.preferences.isFraudulentWebsiteWarningEnabled = false
-        if addRules {
-            config.userContentController.add(rules)
-            trace("add rules")
+    /// A page with the isolation set and the block-all rules added; nothing is loaded yet. `edges`: a page in the chat's own
+    /// script. Nil when the plug-in can't make one.
+    /// (In a pool of its own, as `shown` above: what the plug-in hands over is autoreleased, and a page that was let go would else live, web
+    /// process and all, until the app's own pool drains, which with no event coming can be long.)
+    static func makePage(rules: NSObject, edges: String? = nil, owner: QCPreviewOwner) -> QCPreviewPage? {
+        autoreleasepool {
+            QCPreviewLoader.load()?.page(rules: rules, addRules: addRules, clickGuard: addGuard ? guardScript : nil, edges: edges, owner: owner)
         }
-        // a click on a link (or an <area>) is stopped before WebKit acts on it: WebKit opens a connection to the link's host
-        // ahead of asking the delegate, and sends an <a ping> beforehand, whatever the rules and the policy then say. This
-        // runs in a world of our own, which the JavaScript switch above (the page's scripts) doesn't turn off.
-        if addGuard {
-            config.userContentController.addUserScript(WKUserScript(source: guardScript, injectionTime: .atDocumentStart,
-                                                                      forMainFrameOnly: false, in: .defaultClient))
-        }
-        let view = QCPreviewWebView(frame: .zero, configuration: config)
-        // on by default on macOS: a force-click on a link would open a Quick Look popover that loads the real page, outside
-        // every rule above
-        view.allowsLinkPreview = false
-        return view
     }
 
     /// Where a window `size` big goes beside the chat panel on the screen's visible frame: to its right, else to its left,
@@ -234,14 +213,12 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
 
     /// The page and its view let go: no navigation, no delegate, nothing left running.
     private func dropWebView() {
-        allowInitialLoad = false
-        if let v = page {
-            v.stopLoading()
-            v.navigationDelegate = nil
-            v.uiDelegate = nil
-            v.removeFromSuperview()
+        if let page = web {
+            let view = page.shown
+            page.end()
+            view?.removeFromSuperview()
         }
-        page = nil
+        web = nil
         window?.contentView = nil
     }
 
@@ -257,118 +234,14 @@ final class QCHTMLPreview: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindo
         w?.orderOut(nil)
     }
 
-    // MARK: navigation
+    // MARK: what the page says (QCPreviewOwner): the window's page keeps its wheel, its keys and its clicks
 
-    /// Allows the initial load of our HTML once, in the main frame; cancels everything else (a click on a link, a
-    /// redirect, a frame, a form, a script's navigation).
-    /// (Plain values, so a check can ask without WebKit's own action objects.)
-    func decide(isMainFrame: Bool, type: WKNavigationType, download: Bool) -> WKNavigationActionPolicy {
-        Self.policy(allowInitial: &allowInitialLoad, isMainFrame: isMainFrame, type: type, download: download)
-    }
-
-    /// The one rule, for this window's page and for a page shown in the chat (InlinePage.swift): the initial load once
-    /// (main frame, `.other`, no download), which takes the flag down; everything else cancelled.
-    static func policy(allowInitial: inout Bool, isMainFrame: Bool, type: WKNavigationType, download: Bool) -> WKNavigationActionPolicy {
-        guard allowInitial, isMainFrame, type == .other, !download else { return .cancel }
-        allowInitial = false
-        return .allow
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
-                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        preferences.allowsContentJavaScript = false
-        let policy = decide(isMainFrame: navigationAction.targetFrame?.isMainFrame ?? false, type: navigationAction.navigationType,
-                            download: navigationAction.shouldPerformDownload)
-        // the step the checks read: "decide <navigation type> <path> allow|cancel"
-        trace("decide \(navigationAction.navigationType.rawValue) \(navigationAction.request.url?.path ?? "-") \(policy == .allow ? "allow" : "cancel")")
-        decisionHandler(policy, preferences)
-    }
-
-    /// Never a download, and nothing that isn't a page.
-    static func responsePolicy(canShow: Bool) -> WKNavigationResponsePolicy { canShow ? .allow : .cancel }
-
-    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
-                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(Self.responsePolicy(canShow: navigationResponse.canShowMIMEType))
-    }
-
-    /// A download that was begun anyway (never by our policy, which cancels what asks for one): stopped at once.
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = nil
-        download.cancel(nil)
-        trace("download cancelled")
-    }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = nil
-        download.cancel(nil)
-        trace("download cancelled")
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { trace("finished") }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { trace("failed load") }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { trace("failed load") }
-
-    /// No new windows, whatever asks (target=_blank, window.open).
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
-}
-
-/// The web view of the preview. Its right-click menu has "Download Linked File", "Download Image" and "Download Media",
-/// which start a download inside WebKit without asking the navigation delegate or the content rules, and the "Open …"
-/// items, which navigate or open windows: only the Copy items stay.
-final class QCPreviewWebView: WKWebView {
-    /// The identifiers (WebKit's WKMenuItemIdentifier…) of the items that stay.
-    static let keptMenuItems: Set<String> = ["WKMenuItemIdentifierCopy", "WKMenuItemIdentifierCopyImage",
-                                             "WKMenuItemIdentifierCopyLink", "WKMenuItemIdentifierCopyMediaLink"]
-
-    override init(frame: NSRect, configuration: WKWebViewConfiguration) {
-        super.init(frame: frame, configuration: configuration)
-        unregisterDraggedTypes()          // nothing is dropped on the page (a dropped link or file would navigate to it)
-    }
-    required init?(coder: NSCoder) { fatalError("not from a nib") }
-    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
-
-    /// A page in the chat (InlinePage.swift) decides each wheel event: true, it went on to the chat (the page is at its
-    /// end, or has nothing to scroll); false, the page scrolls. Nil (the window's page): always the page.
-    var wheel: ((NSEvent) -> Bool)?
-    override func scrollWheel(with event: NSEvent) {
-        if wheel?(event) == true { return }
-        super.scrollWheel(with: event)
-    }
-
-    /// A page in the chat: a key while the page has the keyboard (true: it went to the chat's field instead).
-    var key: ((NSEvent) -> Bool)?
-    override func keyDown(with event: NSEvent) {
-        if key?(event) == true { return }
-        super.keyDown(with: event)
-    }
-
-    /// A page in the chat: told when a click in the page has ended.
-    var clicked: (() -> Void)?
-    override func mouseUp(with event: NSEvent) {
-        super.mouseUp(with: event)
-        clicked?()
-    }
-
-    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
-        super.willOpenMenu(menu, with: event)
-        Self.filter(menu)
-    }
-
-    /// Quick Look on a force-click (or the three-finger tap) is a link preview by another route: nothing.
-    override func quickLook(with event: NSEvent) {}
-
-    /// Takes every item but the kept ones out, then the separators left first, last or doubled; no Services submenu.
-    static func filter(_ menu: NSMenu) {
-        menu.allowsContextMenuPlugIns = false
-        for item in menu.items where !item.isSeparatorItem {
-            if !(item.identifier.map { keptMenuItems.contains($0.rawValue) } ?? false) { menu.removeItem(item) }
-        }
-        var i = 0
-        while i < menu.items.count {
-            let sep = menu.items[i].isSeparatorItem
-            if sep && (i == 0 || menu.items[i - 1].isSeparatorItem) { menu.removeItem(at: i) } else { i += 1 }
-        }
-        while let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
-    }
+    func pageStep(_ step: String) { trace(step) }
+    func pageFinished() { trace("finished") }
+    func pageFailed() { trace("failed load") }
+    func pageCrashed() {}
+    func pageEdges(_ ends: String) {}
+    func pageWheel(_ event: NSEvent) -> Bool { false }
+    func pageKey(_ event: NSEvent) -> Bool { false }
+    func pageClicked() {}
 }

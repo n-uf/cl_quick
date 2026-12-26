@@ -14,7 +14,7 @@ notary_profile="${CL_NOTARY_PROFILE:-}"
 
 # sign PATH [codesign options...]: ad hoc without CL_SIGN_ID, the very command build.sh always ran (its errors hidden, as
 # before); with it, the Developer ID, the hardened runtime and a secure timestamp, errors shown. Never --deep: build.sh
-# signs inside out, each nested piece before the bundle that seals it (today there is only the app: see sign_plan).
+# signs inside out, each nested piece before the bundle that seals it (see sign_plan).
 sign() {
   local path="$1"; shift
   if [ -z "$sign_id" ]; then
@@ -34,10 +34,11 @@ sign_app() {
 }
 
 # What gets signed, in order (inside out), relative to build/: what --check-signing lists. build.sh follows this order.
-# cl_quick.app holds one program and no helper app, plug-in, framework or dylib (the shared modules are static libraries
-# linked into it), so the app is the one thing to sign. A nested piece added later goes into this list and into build.sh,
-# before the app.
+# cl_quick.app holds one program and one plug-in, the HTML preview's, and no helper app, framework or dylib (the shared modules
+# are static libraries linked into the program). The plug-in has no entitlement of its own: it runs in the app's process. A
+# nested piece added later goes into this list and into build.sh, before the app.
 sign_plan=(
+  "cl_quick.app/Contents/PlugIns/QuickHTMLPreview.bundle|the HTML preview's plug-in (local.n-uf.cl-quick.html-preview), no entitlements"
   "cl_quick.app|the app (local.n-uf.cl-quick), with the audio-input and Apple Events entitlements (Developer ID only)"
 )
 

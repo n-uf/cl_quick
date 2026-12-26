@@ -15,20 +15,22 @@ extension QCInlinePageView {
     var run: QCLivePage { runner as! QCLivePage }
     var html: String { run.html }
     var state: QCLivePage.State { run.state }
-    var page: QCPreviewWebView? { run.page }
+    var page: WKWebView? { run.web?.webView }
     var hasWebView: Bool { run.hasWebView }
     var crashes: Int { run.crashes }
     var atTop: Bool { run.atTop }
     var atBottom: Bool { run.atBottom }
     var scrollable: Bool { run.scrollable }
     func scrollPage(to y: CGFloat) { run.scrollPage(to: y) }
-    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { run.webViewWebContentProcessDidTerminate(v) }
+    /// Told to the web view's own delegate, as WebKit tells it.
+    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { v.navigationDelegate?.webViewWebContentProcessDidTerminate?(v) }
 }
 
 /// Asked of a loaded page (this one's, and the Preview window's in main.swift): the policy its head begins with (Sources/PagePolicy.swift).
 let policyScript = "(function () { var m = document.head && document.head.firstElementChild; return m && m.httpEquiv === 'Content-Security-Policy' ? m.content : 'none'; })()"
 
-func inlinePageChecks() {
+/// `pluginLoaded`: the Preview window's checks came before in this share, and loaded the preview plug-in.
+func inlinePageChecks(pluginLoaded: Bool) {
     guard let p = panel(), let cv = p.contentView else { check("inline: the panel is there", false); return }
     func near(_ a: CGFloat, _ b: CGFloat, _ d: CGFloat = 1) -> Bool { abs(a - b) <= d }
     let m = chat.model
@@ -71,8 +73,11 @@ func inlinePageChecks() {
 
     // ── page by default; ```html code shows the code; other languages have neither ──
     pages.forgetAll()
+    check("inline: the preview plug-in isn't loaded before the first page (the Preview window's checks load it, in a share that has them)",
+          QCPreviewLoader.isLoaded == pluginLoaded, "\(QCPreviewLoader.isLoaded)")
     show(["Here:\n```html\n\(short)\n```"])
     let first = hosts()
+    check("inline: …and is loaded by it", QCPreviewLoader.isLoaded, "\(String(describing: QCPreviewLoader.refused))")
     check("inline: a complete html block shows its page in place, by default", first.count == 1, "\(first.count)")
     check("inline: …live, measured, on show (one web view)", first.first?.state == .live && liveViews() == 1 && first.first?.page?.alphaValue == 1,
           "\(String(describing: first.first?.state)) \(liveViews())")
@@ -83,7 +88,7 @@ func inlinePageChecks() {
     } else { check("inline: the page was measured", false) }
     check("inline: every web view is the Preview's isolated one (QCPreviewWebView, JavaScript off, no link previews, non-persistent, guard in)",
           first.first?.page.map { v in
-            v.configuration.defaultWebpagePreferences.allowsContentJavaScript == false && !v.allowsLinkPreview && !v.configuration.websiteDataStore.isPersistent
+            NSStringFromClass(type(of: v)) == "QCPreviewWebView" && v.configuration.defaultWebpagePreferences.allowsContentJavaScript == false && !v.allowsLinkPreview && !v.configuration.websiteDataStore.isPersistent
             && v.configuration.preferences.isFraudulentWebsiteWarningEnabled == false
             && v.configuration.userContentController.userScripts.contains { $0.source == QCHTMLPreview.guardScript } } == true)
     show(["Paste:\n```html code\n\(short)\n```"])
@@ -162,7 +167,7 @@ func inlinePageChecks() {
                                     context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
         // asked of the page's key hook (what its keyDown asks first): sent to keyDown itself, the ⌘A would go on to WebKit,
         // which hands a ⌘ key it gets as a key-down (not as a key equivalent) back up the chain, and AppKit beeps
-        let tookCmdA = v.key?(cmdA); spin(0.2)
+        let tookCmdA = h.run.pageKey(cmdA); spin(0.2)
         check("inline: a ⌘ key stays the page's (⌘A, ⌘C: select and copy in the page)", tookCmdA == false && p.firstResponder === v && m.field == "a", "\(String(describing: tookCmdA)) \(String(describing: p.firstResponder))")
         func click() {
             let up = NSEvent.mouseEvent(with: .leftMouseUp, location: v.convert(NSPoint(x: 5, y: 5), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -543,6 +548,16 @@ func inlinePageChecks() {
     check("inline: when the rules don't compile, the block shows its code and no web view is made", hosts().isEmpty && pages.alive == 0, "\(hosts().count) \(pages.alive)")
     check("inline: …and its switch marks Code, not Page", QCBlockActions.pageMarked == false, "\(String(describing: QCBlockActions.pageMarked))")
     QCHTMLPreview.encodedRules = goodRules
+
+    // ── a preview plug-in that can't be had: the same; and a page again once it can ──
+    let find = QCPreviewLoader.find
+    QCPreviewLoader.forget(); QCPreviewLoader.find = { nil }
+    show(["Here:\n```html\n<p>sample without a plug-in</p>\n```"])
+    check("inline: without the preview plug-in the block shows its code, marked so, and no web view is made",
+          hosts().isEmpty && pages.alive == 0 && QCBlockActions.pageMarked == false && !QCPreviewLoader.isLoaded, "\(hosts().count) \(pages.alive) \(String(describing: QCBlockActions.pageMarked))")
+    QCPreviewLoader.find = find
+    show(["Here:\n```html\n<p>sample with it again</p>\n```"])
+    check("inline: …and with it there again the next page shows", hosts().count == 1 && liveViews() == 1 && QCPreviewLoader.isLoaded, "\(hosts().count) \(liveViews())")
 
     // ── the pages' memos go with the chat, at once: a new chat, no turns left, another chat's turns in their place ──
     show(["Here:\n```html\n\(short)\n```"])
