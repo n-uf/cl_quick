@@ -21,7 +21,7 @@ while IFS= read -r f; do link+=("$f"); done < <(silence_link "$out")
 sources=()
 for f in "$repo"/Sources/*.swift; do [ "$(basename "$f")" = main.swift ] || sources+=("$f"); done
 swiftc -swift-version 5 -target arm64-apple-macos13.0 -o "$out/homeguard" "${sources[@]}" "$here/home.swift" "$here/homeapp.swift" "$here/homeguard/main.swift" "${link[@]}" \
-  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
+  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement
 # two tools of this check, with no code of the app in them: policy asks the sandbox what it would deny; standin is "another
 # program", and the caller that tries to reach it
 clang -arch arm64 -mmacosx-version-min=13.0 -Wall -Wextra -Werror -o "$out/policy" "$here/homeguard/policy.c" \

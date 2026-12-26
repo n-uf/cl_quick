@@ -2,11 +2,13 @@
 # The checks of the gate on the shipped program (scripts/check-binary.sh): a small made-up program that is what it should be
 # passes, and one with each thing it must refuse fails for that thing.
 #   stage A   agent-usage's sign-in calls, a call of Security's beyond APIKeyStore.swift's four, a constant of Security's it doesn't use, a
-#             type of cl_quick_render's, no symbols at all. The same for agent-usage's library: the pinned one passes, wherever it
+#             type of cl_quick_render's, WebKit or PDFKit linked, no symbols at all; and in the preview plug-in a call of Security's, a
+#             sign-in call, a picture's type. The same for agent-usage's library: the pinned one passes, wherever it
 #             lies; one with a sign-in call is refused, by whatever of its bytes says so, in AGENT_USAGE_LOCAL's folder, in Vendor/ and also
 #             with a pin that names it
 #   stage B   a byte over the ceiling, a stripped program without the one stage A reads, another link than that one, the same LC_UUID
-#             written into another, one that isn't stripped, one that exports symbols, an app changed after it was signed
+#             written into another, one that isn't stripped, one that exports symbols, an app changed after it was signed; an app with no
+#             preview plug-in, with a link in its place, or with one that isn't stage A's, isn't stripped, exports or was changed
 # Nothing is run; clang, ar, strip and codesign only.
 #   Checks/binarygate.sh
 set -uo pipefail
@@ -51,6 +53,16 @@ refused syncs "beyond what APIKeyStore.swift does: kSecAttrSynchronizable"
 # (a great many of them, as the real tool has: the gate still says its word and goes on)
 planted pictures "$(for i in $(seq 3000); do echo "void cl_quick15QuickChatRenderO$i(void) {}"; done)"
 refused pictures "cl_quick_render's pictures"
+# the program links WebKit or PDFKit: it calls something of theirs, as code would
+links() { # name, framework, class
+  printf '#import <%s/%s.h>\nvoid au_v2_peek(void) {}\nint main(void) { return [%s class] == nil; }\n' "$2" "$2" "$3" > "$work/$1.m"
+  clang -w -arch arm64 -mmacosx-version-min=13.0 -Wl,-no_exported_symbols -Wl,-dead_strip_dylibs -o "$work/$1" "$work/$1.m" -framework Foundation -framework "$2" \
+    || fail "$1: no program built"
+}
+links links-webkit WebKit WKWebView
+refused links-webkit "links WebKit.framework"
+links links-pdfkit PDFKit PDFDocument
+refused links-pdfkit "links PDFKit.framework"
 stripped() { cp "$work/$1" "$work/$2"; strip -x "$work/$2" 2> /dev/null || fail "$2: not stripped"; }     # name, the stripped copy's
 stripped good good-stripped
 refused good-stripped "nm shows no _au_v2_peek"
@@ -84,13 +96,17 @@ open(to, "wb").write(data.replace(old, new))
 PY
 [ "$(uuid_of "$work/forged")" = "$(uuid_of "$work/good")" ] || fail "the forged program hasn't the good one's LC_UUID"
 both forged good
-refusal "another program with stage A's LC_UUID written into it" "its sections aren't those"
+refusal "another program with stage A's LC_UUID written into it" "the sections of the program aren't those"
 both good good
-refusal "a program that isn't stripped" "it isn't stripped"
+refusal "a program that isn't stripped" "the program isn't stripped"
 exports=-export_dynamic planted exporting ''
 stripped exporting exporting-stripped
 both exporting-stripped exporting
-refusal "a program that exports symbols" "it exports 3 symbols"
+refusal "a program that exports symbols" "the program exports 3 symbols"
+# (stage A finds WebKit in both, so both say so)
+stripped links-webkit links-webkit-stripped
+both links-webkit-stripped links-webkit
+if [ "$rc" = 1 ] && [ "$(grep -c '^FAIL.*links WebKit.framework' <<<"$out")" = 2 ]; then pass "refused: a stripped program that links WebKit, by both stages"; else fail "links WebKit, both stages: ended $rc: $out"; fi
 # exactly the ceiling passes, one byte more doesn't
 ceiling="$(sed -n 's/^ceiling=//p' "$repo/scripts/check-binary.sh")"
 [ "$ceiling" = 6815744 ] || fail "the ceiling is $ceiling, not 6.5 MB"
@@ -102,16 +118,70 @@ both plus-0 good
 if [ "$rc" = 0 ] && grep -q "^size: $ceiling bytes, .*: 0 bytes left" <<<"$out"; then pass "exactly the ceiling is let through"; else fail "at the ceiling: ended $rc: $out"; fi
 both plus-1 good
 refusal "one byte over the ceiling" "1 bytes over its ceiling"
-# an app: signed after the strip it passes, changed after the signing it doesn't
-mkdir -p "$work/good.app/Contents/MacOS"
-printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate</string><key>CFBundleExecutable</key><string>cl_quick</string></dict></plist>\n' > "$work/good.app/Contents/Info.plist"
-cp "$work/good-stripped" "$work/good.app/Contents/MacOS/cl_quick"
-codesign --force --sign - "$work/good.app" 2> /dev/null || fail "the sample app isn't signed"
+# an app: signed after the strip it passes, changed after the signing it doesn't. The plug-in with its symbols lies beside the
+# program with its symbols, as build.sh leaves the two
+plugin=QuickHTMLPreview
+in_app="Contents/PlugIns/$plugin.bundle"
+planted_plugin() { # Objective-C lines: the plug-in with its symbols
+  { printf '#import <WebKit/WebKit.h>\n#include <Security/Security.h>\n@interface QCQuickHTMLPreviewPlugin : NSObject\n@end\n@implementation QCQuickHTMLPreviewPlugin\n- (id)web { return [WKWebView class]; }\n@end\n'
+    printf '%s\n' "$1"; } > "$work/$plugin.m"
+  clang -w -arch arm64 -mmacosx-version-min=13.0 -bundle -Wl,"${exports:--no_exported_symbols}" -Wl,-dead_strip_dylibs -o "$work/$plugin.unstripped" "$work/$plugin.m" \
+    -framework Foundation -framework WebKit -framework Security || fail "no plug-in built"
+}
+signed_app() { # name, the plug-in's program in it: signed inside out
+  local app="$work/$1.app"
+  rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/$in_app/Contents/MacOS"
+  printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate</string><key>CFBundleExecutable</key><string>cl_quick</string></dict></plist>\n' > "$app/Contents/Info.plist"
+  printf '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sample.binarygate.plugin</string><key>CFBundleExecutable</key><string>%s</string><key>CFBundlePackageType</key><string>BNDL</string></dict></plist>\n' "$plugin" > "$app/$in_app/Contents/Info.plist"
+  cp "$work/good-stripped" "$app/Contents/MacOS/cl_quick"
+  cp "$work/$2" "$app/$in_app/Contents/MacOS/$plugin"
+  sign_sample "$app/$in_app" && sign_sample "$app" || fail "the sample app isn't signed"
+}
+sign_sample() { codesign --force --sign - "$1" 2> /dev/null; }
+planted_plugin ''
+stripped "$plugin.unstripped" plugin-stripped
+signed_app good plugin-stripped
 both good.app good
-if [ "$rc" = 0 ] && grep -q '^binary: ok' <<<"$out"; then pass "an app signed after the strip passes"; else fail "a signed app: ended $rc: $out"; fi
+if [ "$rc" = 0 ] && grep -q '^plug-in: ' <<<"$out" && grep -q '^binary: ok' <<<"$out"; then pass "an app signed after the strip, with its preview plug-in, passes"; else fail "a signed app: ended $rc: $out"; fi
 printf '<!-- changed -->\n' >> "$work/good.app/Contents/Info.plist"
 both good.app good
-refusal "an app changed after it was signed" "signature doesn't hold"
+refusal "an app changed after it was signed" "signature doesn't hold: good.app"
+signed_app good plugin-stripped
+printf '<!-- changed -->\n' >> "$work/good.app/$in_app/Contents/Info.plist"
+both good.app good
+refusal "an app whose preview plug-in was changed after it was signed" "signature doesn't hold: $plugin.bundle"
+signed_app good plugin-stripped
+rm -rf "$work/good.app/Contents/PlugIns"; sign_sample "$work/good.app"
+both good.app good
+refusal "an app without its preview plug-in" "holds no preview plug-in"
+signed_app good plugin-stripped
+mv "$work/good.app/$in_app" "$work/elsewhere.bundle"; ln -s "$work/elsewhere.bundle" "$work/good.app/$in_app"
+out="$("$repo/scripts/check-binary.sh" "$work/good.app" "$work/good" 2>&1)"; rc=$?
+if [ "$rc" = 1 ] && grep -qF "holds no preview plug-in" <<<"$out"; then pass "refused: an app with a link in its preview plug-in's place"; else fail "a linked plug-in: ended $rc: $out"; fi
+signed_app good "$plugin.unstripped"
+both good.app good
+refusal "a preview plug-in that isn't stripped" "the preview plug-in isn't stripped"
+signed_app good plugin-stripped
+mv "$work/$plugin.unstripped" "$work/kept"
+both good.app good
+refusal "a preview plug-in without the one that has its symbols" "no preview plug-in with its symbols"
+planted_plugin 'int more(int n) { return n * 7 + 1; } int (*keep)(int) = more;'
+both good.app good
+if [ "$rc" = 1 ] && grep -qF "the LC_UUID of the preview plug-in" <<<"$out"; then pass "refused: another preview plug-in than the one stage A read"; else fail "another plug-in: ended $rc: $out"; fi
+exports=-export_dynamic planted_plugin ''
+stripped "$plugin.unstripped" plugin-stripped
+signed_app good plugin-stripped
+both good.app good
+refusal "a preview plug-in that exports symbols" "the preview plug-in exports"
+# what stage A looks for in it
+bad_plugin() { planted_plugin "$2"; gate good; refusal "a preview plug-in $1" "$3"; }     # what it does, lines, words
+bad_plugin "that calls the Keychain" 'long reads(void) { return SecItemCopyMatching(0, 0) + (long)kSecClass; } long (*keep)(void) = reads;' "the preview plug-in uses Security: SecItemCopyMatching kSecClass"
+bad_plugin "with a sign-in call" 'char *au_claude_read(void) { return 0; } char *(*keep)(void) = au_claude_read;' "the preview plug-in holds code that takes a sign-in's token"
+bad_plugin "with a picture's type" 'void cl_quick15QuickChatRenderO(void) {} void (*keep)(void) = cl_quick15QuickChatRenderO;' "the preview plug-in holds cl_quick_render's pictures"
+stripped "$plugin.unstripped" plugin-stripped; mv "$work/plugin-stripped" "$work/$plugin.unstripped"
+gate good
+refusal "a stripped preview plug-in in the place of the one with its symbols" "nm shows no QCQuickHTMLPreviewPlugin"
+rm "$work/$plugin.unstripped"
 
 # ── agent-usage's library ── (stage A's too; the program is the good one each time)
 read -r tag pinned hsha msha < "$repo/Vendor/AGENT_USAGE"

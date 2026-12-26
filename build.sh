@@ -8,7 +8,7 @@
 # no network). CL_KIT_LOCAL=<a cl_kit worktree> or CL_UI_LOCAL=<a cl_ui worktree> builds against that checkout instead of the tag
 # (for a try: scripts/modules.sh); such a build is never installed: ./build.sh refuses, only --no-install builds. AGENT_USAGE_LOCAL=<an agent-usage dist folder>
 # does the same for the usage library (scripts/agent-usage.sh), with the same refusal.
-# One small program: a menu bar app (no Dock icon), signed ad hoc, as released too (scripts/release.sh packages the app
+# One small program and its preview plug-in: a menu bar app (no Dock icon), signed ad hoc, as released too (scripts/release.sh packages the app
 # this builds), unless CL_SIGN_ID names a Developer ID identity (scripts/signing.sh, docs/signing.md).
 set -euo pipefail
 
@@ -53,7 +53,7 @@ fi
 "$here/scripts/ui-guard.sh"
 # build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
 [ "$modules_clean" = 1 ] && rm -rf "$out"
-mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app" "$out/$name.unstripped" "$out/$name.linkmap"
+mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app" "$out/$name.unstripped" "$out/$name.linkmap" "$out"/QuickHTMLPreview.{bundle,unstripped}
 # The shared modules (the kit's six layers, AddressPrivacy, MenuRows and AgentUsageExchange; never its AgentUsageDirect) from the
 # vendored cl_kit tag (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh). Then cl_ui, the look (the
 # vendored tag Vendor/CL_UI names, or CL_UI_LOCAL's worktree), and cl_quick's own UI module, quick_ui (Modules/quick_ui/,
@@ -70,12 +70,17 @@ link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modu
 echo "compiling…"
 swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name.unstripped" "$here"/Sources/*.swift "${link[@]}" \
   -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -map -Xlinker "$out/$name.linkmap" \
-  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement -framework WebKit
-# what the program may not hold, read while it still has the symbols that say it (scripts/check-binary.sh, stage A)
+  -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement
+# the preview's plug-in, with all of WebKit in it: the program itself links none (build/QuickHTMLPreview.bundle and .unstripped)
+echo "compiling the preview plug-in…"
+. "$here/scripts/preview-bundle.sh"
+build_preview_bundle "$out"
+# what the program and the plug-in may not hold, read while they still have the symbols that say it (scripts/check-binary.sh, stage A)
 "$here/scripts/check-binary.sh" --stage-a "$out/$name.unstripped"
 
 app="$out/$name.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/PlugIns"
+ditto "$out/$preview_name.bundle" "$app/Contents/PlugIns/$preview_name.bundle"
 cp "$out/$name.unstripped" "$app/Contents/MacOS/$name"
 # before it is signed; -x takes the symbols alone, never a section (SwiftUI reads the types' fields from __swift5_fieldmd and
 # __swift5_reflstr as the app runs)
@@ -118,8 +123,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# The app is the one thing to sign (no helper, plug-in, framework or dylib inside it: the shared modules are static
-# libraries linked into the program), so sign_plan in scripts/signing.sh has one line. Ad hoc: the command this file always ran.
+# Two things to sign, inside out, in sign_plan's order (scripts/signing.sh): the preview's plug-in, then the app that seals it (no
+# helper, framework or dylib beside them: the shared modules are static libraries linked into the program).
+sign "$app/Contents/PlugIns/$preview_name.bundle"
 sign_app "$app"
 # the app holds the program stage A read, stripped, and is within its size (both stages)
 "$here/scripts/check-binary.sh" "$app" "$out/$name.unstripped"

@@ -103,7 +103,7 @@ jobs:
       - name: Build Checks/panel.sh
         run: QC_COMPILE_ONLY=1 Checks/panel.sh || [ $? = 75 ]
       - name: Pack it
-        run: tar -C build/checks -czf panel.tgz panel panel.inputs libqcsilence.dylib
+        run: tar -C build/checks -czf panel.tgz panel panel.inputs libqcsilence.dylib QuickHTMLPreview.bundle
       - uses: actions/upload-artifact@v4
         with:
           name: panel

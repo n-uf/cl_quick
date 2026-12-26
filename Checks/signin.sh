@@ -134,6 +134,11 @@ while IFS= read -r f; do
   case " ${compiled[*]} " in *" $f "*) ;; *) fail "the lint doesn't read $f (it is under Modules/)";; esac
 done < <(find "$repo/Modules" -name '*.swift' -type f | LC_ALL=C sort)
 [ "$modules_seen" -ge 2 ] || fail "Modules/ yields too few Swift files ($modules_seen): the lint would read nothing of them"
+# the preview's plug-in runs in the app's process: the same lint, with no exception
+lintn=$((lintn + 1))
+n=0
+while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(find "$repo/PlugIns" -name '*.swift' -type f | LC_ALL=C sort)
+[ "$n" -gt 0 ] || fail "PlugIns/ yields no Swift files (the lint would read nothing of them)"
 lintn=$((lintn + 1))
 n=0
 while IFS= read -r f; do compiled+=("$f"); n=$((n + 1)); done < <(ui_sources)

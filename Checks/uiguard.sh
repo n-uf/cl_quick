@@ -124,9 +124,9 @@ fresh
 printf 'import %s\nfinal class PlantedPanelToo: QuickChatPanel {}\nfinal class PlantedFieldToo: QCTextView {}\n' "$ui_module_name" > "$work/Sources/PlantedReal.swift"
 planted "…and of the real ones (the chat's panel, the field's text view)" Sources/PlantedReal.swift PlantedPanelToo PlantedFieldToo
 
-# 3b. a framework's own view (WebKit, PDFKit): only the one web view, QCPreviewWebView: WKWebView in Sources/HTMLPreview.swift,
-#     is let through, and nothing made from it
-preview="Sources/HTMLPreview.swift"
+# 3b. a framework's own view (WebKit, PDFKit): none is let through, whatever its name and its file; the page's web view,
+#     QCPreviewWebView, is the preview plug-in's (PlugIns/QuickHTMLPreview/WebView.swift) and fails like any other in Sources/
+preview="Sources/HTMLPreview.swift" plugin_view="PlugIns/QuickHTMLPreview/WebView.swift"
 fresh
 printf 'import WebKit\nfinal class PlantedWeb: WKWebView {}\n' > "$work/Sources/PlantedWebFile.swift"
 planted "a planted WKWebView subclass in another file fails" Sources/PlantedWebFile.swift PlantedWeb
@@ -137,19 +137,23 @@ fresh
 printf 'import WebKit\ntypealias PlantedWebAlias = WKWebView\nfinal class PlantedWebByAlias: PlantedWebAlias {}\n' > "$work/Sources/PlantedWebFile.swift"
 planted "…and by a typealias of WKWebView" Sources/PlantedWebFile.swift PlantedWebByAlias
 fresh
-printf 'class PlantedWebSub: QCPreviewWebView {}\ntypealias PlantedPreviewAlias = QCPreviewWebView\nclass PlantedWebSubAlias: PlantedPreviewAlias {}\n' > "$work/Sources/PlantedWebFile.swift"
-planted "a subclass of the exempt QCPreviewWebView fails, direct and by a typealias" Sources/PlantedWebFile.swift PlantedWebSub PlantedWebSubAlias
+printf 'import WebKit\nfinal class QCPreviewWebView: WKWebView {}\nclass PlantedWebSub: QCPreviewWebView {}\ntypealias PlantedPreviewAlias = QCPreviewWebView\nclass PlantedWebSubAlias: PlantedPreviewAlias {}\n' > "$work/Sources/PlantedWebFile.swift"
+planted "a QCPreviewWebView: WKWebView fails, and so do its subclasses, direct and by a typealias" Sources/PlantedWebFile.swift QCPreviewWebView PlantedWebSub PlantedWebSubAlias
 fresh
-printf 'import WebKit\nfinal class QCPreviewWebView: WKWebView {}\n' > "$work/Sources/PlantedWebFile.swift"
-planted "a QCPreviewWebView: WKWebView in another file is not exempt" Sources/PlantedWebFile.swift QCPreviewWebView
+printf '\nfinal class QCPreviewWebView: WKWebView {}\n' >> "$work/$preview"
+planted "a QCPreviewWebView: WKWebView in $preview, where one was once allowed, fails" "$preview" QCPreviewWebView
 fresh
-sed 's/^final class QCPreviewWebView: WKWebView {/final class QCPreviewWebView: NSView {/' "$repo/$preview" > "$work/$preview"
-if grep -q '^final class QCPreviewWebView: NSView {' "$work/$preview"; then
-  planted "a QCPreviewWebView that inherits from NSView is not exempt" "$preview" QCPreviewWebView
-else fail "no QCPreviewWebView declaration to alter in $preview"; fi
+printf '\nfinal class QCPreviewWebView: WebKit.WKWebView {}\n' >> "$work/$preview"
+planted "…and with its module named in front" "$preview" QCPreviewWebView
+fresh
+printf '\nfinal class QCPreviewWebView: NSView {}\n' >> "$work/$preview"
+planted "…and one that inherits from NSView" "$preview" QCPreviewWebView
 fresh
 printf '\nenum PlantedNest { final class QCPreviewWebView: WKWebView {} }\n' >> "$work/$preview"
-planted "a nested QCPreviewWebView: WKWebView beside the exempt one fails" "$preview" 'QCPreviewWebView#2'
+planted "…and a nested one" "$preview" QCPreviewWebView
+fresh
+cp "$repo/$plugin_view" "$work/Sources/PlantedWebFile.swift"
+planted "the plug-in's own web view, moved back into Sources/, fails" Sources/PlantedWebFile.swift QCPreviewWebView
 fresh
 printf 'import PDFKit\nfinal class PlantedPDF: PDFView {}\nfinal class PlantedPDFThumb: PDFThumbnailView {}\n' > "$work/Sources/PlantedPDFFile.swift"
 planted "planted PDFKit views fail" Sources/PlantedPDFFile.swift PlantedPDF PlantedPDFThumb

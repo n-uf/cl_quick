@@ -3,10 +3,11 @@
 // ```html code the code first; the block's Code | Page switch decides after that, and Copy copies the code either way.
 //
 // The views are quick_ui's (Modules/quick_ui/InlinePage.swift: the host in the chat, its still picture, the switch), which know nothing of
-// WebKit. This is the page itself: QCLivePage runs one host, makes the web view, loads, measures and photographs it, and puts it into
+// WebKit; nor does this file: the web view is the plug-in's (PreviewBridge.swift), asked for by plain values. This is the page
+// itself: QCLivePage runs one host, has the web view made, loads, measures and photographs it, and puts it into
 // the host as a plain view; QCInlinePages keeps them all and says which one is live.
 //
-// The page is the Preview window's isolated document (HTMLPreview.swift: `makeWebView`, the same block-all rule list
+// The page is the Preview window's isolated document (HTMLPreview.swift: `makePage`, the same block-all rule list
 // compiled once per run, the same page policy, the same navigation rule), in a host of its own:
 //   - HEIGHT: the page shows at its content's height, capped at about half the panel's; a taller one scrolls inside the
 //     block. It is measured after the load in our own content world (`.defaultClient`, the click guard's: the page's
@@ -18,7 +19,8 @@
 //     live one if it is still in view, else the one most in view; the pointer resting on a still picture wakes that one
 //     at once. The page that stops being live is photographed (`takeSnapshot`, with its scroll position) and its web
 //     view released; the picture stands in its place (memory only, dropped with the chat) until it is live again, so
-//     nothing animates off screen. A rule list that can't be compiled leaves the block as code, and it says so.
+//     nothing animates off screen. A rule list that can't be compiled, or a plug-in that can't be loaded, leaves the block as
+//     code, and it says so.
 //   - THE WHEEL: a gesture latches where it starts. Over a page it scrolls the page; one that starts with the page at its
 //     end in that direction (or with nothing to scroll), and one begun over the chat, goes to the chat. Our script reports
 //     which ends the page is at; a still picture never takes the wheel.
@@ -30,7 +32,6 @@
 
 import AppKit
 import quick_ui
-import WebKit
 
 extension QCInlinePageLayout {
     /// The chat still for this long after a scroll (or a change) before the page in view goes live.
@@ -57,8 +58,8 @@ extension QCInlinePageLayout {
     """
     /// A number one of our scripts answered: finite and not negative, else nil (a NaN or an infinity never becomes a height
     /// or a scroll position).
-    static func number(_ r: Result<Any, Error>) -> CGFloat? {
-        guard let d = (try? r.get()) as? Double, d.isFinite, d >= 0 else { return nil }
+    static func number(_ answer: Any?) -> CGFloat? {
+        guard let d = answer as? Double, d.isFinite, d >= 0 else { return nil }
         return CGFloat(d)
     }
 
@@ -212,7 +213,7 @@ final class QCInlinePages {
 
 /// One page in the chat: it runs its host (quick_ui's QCInlinePageView, which holds it), whose web view it makes while the page is the live
 /// one and whose still picture it leaves there otherwise.
-final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class QCLivePage: NSObject, QCPageRunner, QCPreviewOwner {
     private(set) var html: String
     private(set) weak var host: QCInlinePageView?
     /// False for a render's page: it is driven by hand, never picked.
@@ -225,8 +226,8 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
     enum State { case idle, starting, live, retiring }
     private(set) var state = State.idle
     private(set) var failed = false
-    private(set) var page: QCPreviewWebView?
-    private var allowInitialLoad = false
+    /// The page with its web view, while it is live.
+    private(set) var web: QCPreviewPage?
     private var ready: (() -> Void)?
     private var generation = 0
     /// Which ends of its document the page is scrolled to (our script says, whenever it changes).
@@ -236,7 +237,7 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
     private var observers: [NSObjectProtocol] = []
     private var remeasure: DispatchWorkItem?
 
-    var hasWebView: Bool { page != nil }
+    var hasWebView: Bool { web != nil }
 
     private init(html: String, host: QCInlinePageView) { self.html = html; self.host = host }
 
@@ -318,31 +319,20 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
         }
         QCHTMLPreview.withRules { [weak self] list in
             guard let self, self.generation == mine, self.state == .starting, self.window != nil else { return }
-            guard let list else { return self.fail() }
-            let view = QCHTMLPreview.makeWebView(rules: list)
-            let content = view.configuration.userContentController
-            content.addUserScript(WKUserScript(source: QCInlinePageLayout.edgeScript, injectionTime: .atDocumentStart,
-                                               forMainFrameOnly: true, in: .defaultClient))
-            content.add(QCWeakScriptHandler(self), contentWorld: .defaultClient, name: "qcPage")
-            view.navigationDelegate = self
-            view.uiDelegate = self
-            view.wheel = { [weak self] e in self?.wheel(e) ?? false }
-            view.key = { [weak self] e in self?.typed(e) ?? false }
-            view.clicked = { [weak self] in self?.clickEnded() }
-            self.page = view
+            guard let list, let page = QCHTMLPreview.makePage(rules: list, edges: QCInlinePageLayout.edgeScript, owner: self),
+                  let view = page.shown else { return self.fail() }
+            self.web = page
             QCInlinePages.shared.madeWebView()
             self.host?.measuring = true
             self.host?.put(view)                     // under the picture, not on show, until it is measured
             self.atTop = true; self.atBottom = true; self.wheelToChat = nil
-            self.allowInitialLoad = true
-            QCInlinePages.shared.trace("load \(self.traceName)")
-            QCHTMLPreview.load(self.html, in: view)
+            QCHTMLPreview.load(self.html, in: page)
         }
     }
 
     /// Measured: the block takes its height, the page its scroll position, and the page shows in place of the picture.
     private func measured(_ content: CGFloat) {
-        guard let p = page, state == .starting else { return }
+        guard let p = web, state == .starting else { return }
         let pages = QCInlinePages.shared
         let before = pages.memo(html)
         let shown = min(max(content, QCInlinePageLayout.least), cap)
@@ -350,7 +340,7 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
         host?.setShown(shown)
         state = .live
         DispatchQueue.main.async { [weak self] in          // after the block has its height: the page, then no picture
-            guard let self, self.page === p else { return }
+            guard let self, self.web === p else { return }
             self.host?.measuring = false
             if let y = before?.scrollY, y > 0 { self.scrollPage(to: y) }
             self.host?.showLive()
@@ -362,7 +352,7 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
 
     /// No longer the page in view: photographed (with its scroll position), then the web view goes; the picture stays.
     func retire(then done: @escaping () -> Void) {
-        guard let p = page, state == .live else { drop(); return done() }
+        guard let p = web, state == .live else { drop(); return done() }
         state = .retiring
         let key = html                     // the page photographed, whatever the block shows by the time the picture comes
         var once = false
@@ -373,35 +363,29 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
                 if let image { m.still = image }
                 if let y { m.scrollY = y }
             }
-            if let self, self.page === p {
+            if let self, self.web === p {
                 self.drop()
                 QCInlinePages.shared.trace("still \(self.traceName)")
             }
             done()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + QCInlinePageLayout.giveUp) { finish(nil, nil) }
-        p.evaluateJavaScript("(document.scrollingElement || document.documentElement).scrollTop", in: nil, in: .defaultClient) { r in
+        p.ask("(document.scrollingElement || document.documentElement).scrollTop") { r in
             let y = QCInlinePageLayout.number(r)
-            let cfg = WKSnapshotConfiguration()
-            cfg.rect = p.bounds
-            p.takeSnapshot(with: cfg) { image, _ in finish(image, y) }
+            p.picture { image in finish(image, y) }
         }
     }
 
     /// The web view goes, at once: no navigation, no delegate, no handler; the picture (or the block's fill) shows.
     func drop() {
         generation += 1
-        allowInitialLoad = false
         remeasure?.cancel(); remeasure = nil
-        if let p = page {
-            p.stopLoading()
-            p.navigationDelegate = nil
-            p.uiDelegate = nil
-            p.wheel = nil; p.key = nil; p.clicked = nil
-            if let w = window as? QuickChatPanel, w.firstResponder === p { w.focusField() }      // the keyboard isn't lost with it
-            p.configuration.userContentController.removeAllScriptMessageHandlers()
+        if let p = web {
+            let view = p.shown
+            p.end()
+            if let w = window as? QuickChatPanel, w.firstResponder === view { w.focusField() }      // the keyboard isn't lost with it
             host?.takeOut()
-            page = nil
+            web = nil
             QCInlinePages.shared.releasedWebView()
             QCInlinePages.shared.trace("dropped \(traceName)")
         }
@@ -425,7 +409,7 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
 
     /// Checks and renders: the page's document scrolled to `y` (our world; the page's JavaScript stays off).
     func scrollPage(to y: CGFloat) {
-        page?.evaluateJavaScript("window.scrollTo(0, \(Double(y))); 1", in: nil, in: .defaultClient) { _ in }
+        web?.ask("window.scrollTo(0, \(Double(y))); 1") { _ in }
     }
 
     /// The panel's height changed (the cap with it) or the column's width: measured again while live; else the memo's height
@@ -445,10 +429,10 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
     }
 
     private func measureAgain() {
-        guard let p = page, state == .live else { return }
+        guard let p = web, state == .live else { return }
         host?.measuring = true
-        p.evaluateJavaScript(QCInlinePageLayout.measureScript, in: nil, in: .defaultClient) { [weak self] r in
-            guard let self, self.page === p else { return }
+        p.ask(QCInlinePageLayout.measureScript) { [weak self] r in
+            guard let self, self.web === p else { return }
             let content = QCInlinePageLayout.number(r) ?? self.height
             let shown = min(max(content, QCInlinePageLayout.least), self.cap)
             QCInlinePages.shared.edit(self.html) { m in m.content = content; m.shown = shown; m.width = self.width }
@@ -505,63 +489,34 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
     /// check has no window, and AppKit's scroll view doesn't act on it).
     static var handOn: (NSScrollView, NSEvent) -> Void = { $0.scrollWheel(with: $1) }
 
-    // MARK: WKScriptMessageHandler (our world only: the page's own scripts are off and can't reach it)
+    // MARK: what the page says (QCPreviewOwner; a page that was let go says nothing more). Its navigation rule is the Preview window's
 
-    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let s = message.body as? String, message.webView === page else { return }
-        atTop = s.contains("t"); atBottom = s.contains("b")
-    }
+    func pageStep(_ step: String) { QCInlinePages.shared.trace(step.hasPrefix("decide ") ? step : "\(step) \(traceName)") }
+    func pageEdges(_ ends: String) { atTop = ends.contains("t"); atBottom = ends.contains("b") }
+    func pageWheel(_ event: NSEvent) -> Bool { wheel(event) }
+    func pageKey(_ event: NSEvent) -> Bool { typed(event) }
+    func pageClicked() { clickEnded() }
 
-    // MARK: navigation: the Preview window's rule (HTMLPreview.swift)
-
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
-                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        preferences.allowsContentJavaScript = false
-        let policy = QCHTMLPreview.policy(allowInitial: &allowInitialLoad, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? false,
-                                          type: navigationAction.navigationType, download: navigationAction.shouldPerformDownload)
-        QCInlinePages.shared.trace("decide \(navigationAction.navigationType.rawValue) \(navigationAction.request.url?.path ?? "-") \(policy == .allow ? "allow" : "cancel")")
-        decisionHandler(policy, preferences)
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
-                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(QCHTMLPreview.responsePolicy(canShow: navigationResponse.canShowMIMEType))
-    }
-
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = nil
-        download.cancel(nil)
-    }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = nil
-        download.cancel(nil)
-    }
-
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === page, state == .starting else { return }
+    func pageFinished() {
+        guard let p = web, state == .starting else { return }
         QCInlinePages.shared.trace("finished \(traceName)")
-        webView.evaluateJavaScript(QCInlinePageLayout.measureScript, in: nil, in: .defaultClient) { [weak self] r in
-            guard let self, self.page === webView else { return }
+        p.ask(QCInlinePageLayout.measureScript) { [weak self] r in
+            guard let self, self.web === p else { return }
             self.measured(QCInlinePageLayout.number(r) ?? QCInlinePageLayout.placeholder)
         }
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView) }
 
     /// The initial load itself failed (a later, cancelled navigation is no failure of the page on show).
-    private func loadFailed(_ webView: WKWebView) {
-        guard webView === page, state == .starting else { return }
+    func pageFailed() {
+        guard web != nil, state == .starting else { return }
         QCInlinePages.shared.trace("failed load \(traceName)")
         drop()
     }
 
     /// The web content process went away: the page is let go and made again while it is in view, once; a page whose
     /// process ends a second time stays its still picture (no crash loop).
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard webView === page else { return }
+    func pageCrashed() {
+        guard web != nil else { return }
         crashes += 1
         QCInlinePages.shared.trace("crashed \(traceName)")
         drop()
@@ -575,26 +530,17 @@ final class QCLivePage: NSObject, QCPageRunner, WKNavigationDelegate, WKUIDelega
     func typed(_ e: NSEvent) -> Bool {
         guard !e.modifierFlags.contains(.command), let w = window as? QuickChatPanel else { return false }
         w.focusField()
-        guard let f = w.firstResponder, f !== page else { return false }
+        guard let f = w.firstResponder, f !== web?.shown else { return false }
         w.sendEvent(e)
         return true
     }
 
     /// A click in the page ended: with nothing selected the keyboard goes back to the field; a selection keeps it (to copy).
     func clickEnded() {
-        guard let p = page else { return }
-        p.evaluateJavaScript("String(window.getSelection() || '')", in: nil, in: .defaultClient) { [weak self] r in
-            guard let self, self.page === p, let w = self.window as? QuickChatPanel, w.firstResponder === p else { return }
-            if ((try? r.get()) as? String ?? "").isEmpty { w.focusField() }
+        guard let p = web else { return }
+        p.ask("String(window.getSelection() || '')") { [weak self] r in
+            guard let self, self.web === p, let w = self.window as? QuickChatPanel, w.firstResponder === p.shown else { return }
+            if (r as? String ?? "").isEmpty { w.focusField() }
         }
-    }
-}
-
-/// Holds the host weakly: the content controller keeps its handlers.
-final class QCWeakScriptHandler: NSObject, WKScriptMessageHandler {
-    weak var target: WKScriptMessageHandler?
-    init(_ t: WKScriptMessageHandler) { target = t }
-    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        target?.userContentController(c, didReceive: message)
     }
 }
