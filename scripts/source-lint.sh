@@ -48,7 +48,7 @@ none 'UserDefaults' "$defaults" "${voice[@]}"
 
 # A sign-in is Claude Code's alone: agent-usage's calls that read usage with one, and the types that hand a token over, are never
 # named (Checks/signin.sh has the whole lint, the Keychain's too; scripts/check-binary.sh looks at the program itself).
-every=("$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/Tools/*/*.swift)
+every=("$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/PlugIns/*/*.swift "$repo"/Tools/*/*.swift)
 none 'au_claude_read|au_credential_provide|AuCredential|AuHost|AuHttp|AgentUsageDirect' "sign-in lint: a call, a type or a module of agent-usage's that takes a sign-in's token is named (the lines above)" "${every[@]}"
 
 [ "$status" = 0 ] && echo "source lint: ok (waiting keys, voice, sign-in; ${#every[@]} files)"

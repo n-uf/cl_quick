@@ -17,7 +17,7 @@
 // followed; a link to /dev/zero or a pipe is refused unread), and never more than its limit plus one byte.
 
 import AppKit
-import PDFKit
+import CoreGraphics
 import UniformTypeIdentifiers
 
 /// One attached file: what is sent, and what its chip says. In memory only.
@@ -167,12 +167,14 @@ enum QCFiles {
     static func pdf(_ data: Data, name: String) -> Result<QCFile, Refusal> {
         guard data.count <= pdfLimit else { return .failure(.tooLarge(name, size: data.count, limit: pdfLimit)) }
         guard data.starts(with: Array("%PDF".utf8)) || data.prefix(1024).range(of: Data("%PDF".utf8)) != nil,
-              let doc = PDFDocument(data: data), doc.pageCount > 0 else { return .failure(.unreadable(name)) }
+              let provider = CGDataProvider(data: data as CFData), let doc = CGPDFDocument(provider) else { return .failure(.unreadable(name)) }
         // locked: it needs a password to open. One that only restricts (an owner password: no printing, copying) opens
-        // for anyone, and the API reads it (tried against Claude Code 2.1.318, 2026-11-13), so it is sent.
-        if doc.isLocked { return .failure(.locked(name)) }
-        guard doc.pageCount <= maxPDFPages else { return .failure(.tooLong(name, pages: doc.pageCount, limit: maxPDFPages)) }
-        let n = doc.pageCount
+        // for anyone, with the empty password, and the API reads it (tried against Claude Code 2.1.318, 2026-11-13), so it is
+        // sent. Asked before the pages are counted: a locked one has none to count, and isn't unreadable for that.
+        if doc.isEncrypted, !doc.isUnlocked, !doc.unlockWithPassword("") { return .failure(.locked(name)) }
+        let n = doc.numberOfPages
+        guard n > 0 else { return .failure(.unreadable(name)) }
+        guard n <= maxPDFPages else { return .failure(.tooLong(name, pages: n, limit: maxPDFPages)) }
         return .success(QCFile(name: name, style: .pdf, payload: QuickChatDocumentData(title: name, source: .pdf(data)), pages: n,
                                size: (data.count + 2) / 3 * 4, detail: n == 1 ? "1 page" : "\(n) pages"))
     }

@@ -3770,7 +3770,26 @@ if part("pictures") {
     check("files: a file that isn't a PDF but says so couldn't be read", why(QCFiles.prepare(fakePDF))?.sentence == "fake.pdf couldn't be read.", "\(String(describing: why(QCFiles.prepare(fakePDF))?.sentence))")
     if FileManager.default.fileExists(atPath: lockedURL.path) {
         check("files: a password-protected PDF is refused", why(QCFiles.prepare(lockedURL))?.sentence == "locked.pdf is password-protected.", "\(String(describing: why(QCFiles.prepare(lockedURL))?.sentence)) \(String(describing: ok(QCFiles.prepare(lockedURL))?.detail))")
+        let doc = (try? Data(contentsOf: lockedURL)).flatMap(opened)
+        check("files: …and it is one that needs its password (encrypted, not opened by an empty one)",
+              doc?.isEncrypted == true && doc?.unlockWithPassword("") == false && doc?.unlockWithPassword("pw") == true)
     } else { print("  files: this Mac wrote no password-protected PDF; skipped") }
+    func opened(_ data: Data) -> CGPDFDocument? { CGDataProvider(data: data as CFData).flatMap { CGPDFDocument($0) } }
+    /// A PDF written by hand: a catalog, its list of pages, and what else is given.
+    func written(_ pages: String, _ more: [String] = []) -> Data {
+        var pdf = Data("%PDF-1.4\n".utf8), at: [Int] = []
+        for (i, body) in (["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages \(pages) >>"] + more).enumerated() {
+            at.append(pdf.count); pdf += Data("\(i + 1) 0 obj\n\(body)\nendobj\n".utf8)
+        }
+        let table = pdf.count
+        pdf += Data(("xref\n0 \(at.count + 1)\n0000000000 65535 f \n" + at.map { String(format: "%010d 00000 n \n", $0) }.joined()
+                     + "trailer\n<< /Size \(at.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n").utf8)
+        return pdf
+    }
+    let onePage = written("/Kids [3 0 R] /Count 1", ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>"]), noPages = written("/Kids [] /Count 0")
+    check("files: a PDF with no pages couldn't be read (the same one with a page is)",
+          why(QCFiles.pdf(noPages, name: "none.pdf")) == .unreadable("none.pdf") && ok(QCFiles.pdf(onePage, name: "one.pdf"))?.pages == 1,
+          "\(String(describing: why(QCFiles.pdf(noPages, name: "none.pdf")))) \(String(describing: why(QCFiles.pdf(onePage, name: "one.pdf"))))")
     check("files: a missing file couldn't be read", why(QCFiles.prepare(fx.appendingPathComponent("gone.txt"))) == .unreadable("gone.txt"))
 
     // the words
@@ -4020,6 +4039,7 @@ if part("pictures") {
     check("files: one byte more doesn't", why(QCFiles.prepare(t400p))?.sentence == "over.txt is too large: 400 KB, up to 400 KB.", "\(String(describing: why(QCFiles.prepare(t400p))?.sentence))")
     // a restriction-only PDF (an owner password: no printing or copying) opens for anyone, and the API reads it
     let ownerOnly = PDFDocument(data: pdfData)?.dataRepresentation(options: [PDFDocumentWriteOption.ownerPasswordOption: "owner"]) ?? Data()
+    check("files: …(it is encrypted, and an empty password opens it)", opened(ownerOnly)?.isEncrypted == true && opened(ownerOnly)?.unlockWithPassword("") == true)
     check("files: a PDF with only an owner password is sent (the API reads it)", ok(QCFiles.pdf(ownerOnly, name: "owner.pdf"))?.payload.source == .pdf(ownerOnly))
 
     // ⌘N while a read is stuck: Send isn't held; a late landing neither drops into the new chat nor leaves the count off
@@ -4567,9 +4587,12 @@ if part("preview") {
         check("preview: no panel showing: centred, not floating", bare.origin == NSPoint(x: 440, y: 220) && !bare.floating)
     }
 
-    // the window and its view: made on a press, with the isolation in place before the first load
     QCHTMLPreview.reveal = false
     let pv = QCHTMLPreview.shared
+    // the plug-in that holds WebKit: loaded by a page and nothing before one, from the right place alone (Checks/panel/plugin.swift)
+    previewPluginChecks(pv)
+
+    // the window and its view: made on a press, with the isolation in place before the first load
     var steps: [String] = []
     var atLoad: [String] = []
     var flagStillUp = false
@@ -4579,7 +4602,7 @@ if part("preview") {
             atLoad = [pv.decide(isMainFrame: true, type: .linkActivated, download: false),
                       pv.decide(isMainFrame: true, type: .formSubmitted, download: false),
                       pv.decide(isMainFrame: false, type: .other, download: false),
-                      pv.decide(isMainFrame: true, type: .other, download: true)].map { "\($0.rawValue)" }
+                      pv.decide(isMainFrame: true, type: .other, download: true)].map { "\($0?.rawValue ?? -1)" }
             flagStillUp = pv.allowInitialLoad
         }
     }
@@ -4588,6 +4611,7 @@ if part("preview") {
     let compiles0 = QCHTMLPreview.compiles
     autoreleasepool { pv.show(sampleHTML) }       // this program's outermost pool never drains: the window is made inside one that does
     spinUntil(15) { pv.page != nil }
+    check("plug-in: loaded by the first page", QCPreviewLoader.isLoaded && QCPreviewLoader.refused == nil, "\(String(describing: QCPreviewLoader.refused))")
     check("preview: compiled, then the rules added, then loaded, in that order", steps.prefix(3).elementsEqual(["compile", "add rules", "load"]), "\(steps)")
     check("preview: before the load, a click, a form, a frame and a download are all cancelled, and the initial load is still allowed after them",
           atLoad == Array(repeating: "\(WKNavigationActionPolicy.cancel.rawValue)", count: 4) && flagStillUp, "\(atLoad) \(flagStillUp)")
@@ -4602,7 +4626,7 @@ if part("preview") {
               w.title == "Preview" && w.styleMask.contains(.titled) && w.styleMask.contains(.resizable) && w.styleMask.contains(.closable)
               && abs(w.contentLayoutRect.width - 720) < 1 && abs(w.contentLayoutRect.height - 560) < 1, "\(w.contentLayoutRect)")
         check("preview: the window is kept after closing by us alone", w.isReleasedWhenClosed == false && w.delegate === pv)
-        check("preview: the page is the window's content and the delegates are set", w.contentView === v && v.navigationDelegate === pv && v.uiDelegate === pv)
+        check("preview: the page is the window's content and the delegates are set", w.contentView === v && pv.web != nil && v.navigationDelegate === pv.web && v.uiDelegate === pv.web)
         check("preview: it was not ordered in (checks show nothing)", !w.isVisible)
     } else { check("preview: the window and web view exist after a press", false) }
     let rules = (try? JSONSerialization.jsonObject(with: Data(QCHTMLPreview.blockAll.utf8))) as? [[String: [String: String]]]
@@ -4614,9 +4638,9 @@ if part("preview") {
     check("preview: …and a link click, a reload, a back-forward", [WKNavigationType.linkActivated, .reload, .backForward, .formResubmitted]
         .allSatisfy { pv.decide(isMainFrame: true, type: $0, download: false) == .cancel })
     check("preview: a response that is no page is cancelled, a page allowed",
-          QCHTMLPreview.responsePolicy(canShow: false) == .cancel && QCHTMLPreview.responsePolicy(canShow: true) == .allow)
+          pv.responsePolicy(canShow: false) == .cancel && pv.responsePolicy(canShow: true) == .allow)
     check("preview: what is compiled is the block-all list", QCHTMLPreview.encodedRules == QCHTMLPreview.blockAll)
-    check("preview: the page is a QCPreviewWebView (its context menu is filtered)", pv.page is QCPreviewWebView)
+    check("preview: the page is a QCPreviewWebView (its context menu is filtered)", pv.page.map { NSStringFromClass(type(of: $0)) } == "QCPreviewWebView")
     do {      // the right-click menu: only the Copy items stay (the downloads and Open… items would skip the rules)
         let drop = ["DownloadLinkedFile", "DownloadImage", "DownloadMedia", "OpenLink", "OpenLinkInNewWindow", "OpenImageInNewWindow",
                     "OpenMediaInNewWindow", "OpenFrameInNewWindow", "Reload", "SearchWeb"]
@@ -4645,8 +4669,8 @@ if part("preview") {
         return pv.page?.registeredDraggedTypes.isEmpty == true
     }())
     check("preview: the delegate takes both didBecome download callbacks",
-          pv.responds(to: #selector(WKNavigationDelegate.webView(_:navigationAction:didBecome:)))
-          && pv.responds(to: #selector(WKNavigationDelegate.webView(_:navigationResponse:didBecome:))))
+          pv.web?.responds(to: #selector(WKNavigationDelegate.webView(_:navigationAction:didBecome:))) == true
+          && pv.web?.responds(to: #selector(WKNavigationDelegate.webView(_:navigationResponse:didBecome:))) == true)
 
     // another press replaces the content in the same window (a new view each time: the old one is released)
     weak let firstView = pv.page
@@ -5878,7 +5902,7 @@ if part("scroll") { transcriptChecks() }
 if part("scroll") { MainActor.assumeIsolated { focusChecks() } }
 
 // ── an html block's page in place (Checks/panel/inline.swift) ───────────────────────────────────────────────────────────
-if part("pages") { inlinePageChecks() }
+if part("pages") { inlinePageChecks(pluginLoaded: shard.runs("preview")) }
 
 // ── the image viewer: zoom, fit, the window's size, the pencil flattened into the picture (Checks/panel/pictureviewer.swift) ─────
 if part("pages") { imageViewerChecks() }
