@@ -67,8 +67,10 @@ repo="$here"
 echo "compiling the shared modules, cl_ui and the UI module…"
 build_modules "$out/modules" -O
 link=(); while IFS= read -r f; do link+=("$f"); done < <(modules_link "$out/modules")
+# (QC_APP_BUILD: the app takes its preview plug-in from its own Contents/PlugIns alone, Sources/PreviewLoader.swift. Nothing but this is
+# built with it)
 echo "compiling…"
-swiftc "${ship_flags[@]}" -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name.unstripped" "$here"/Sources/*.swift "${link[@]}" \
+swiftc "${ship_flags[@]}" -DQC_APP_BUILD -swift-version 5 -target arm64-apple-macos13.0 -o "$out/$name.unstripped" "$here"/Sources/*.swift "${link[@]}" \
   -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -map -Xlinker "$out/$name.linkmap" \
   -framework AppKit -framework SwiftUI -framework Carbon -framework ServiceManagement
 # the preview's plug-in, with all of WebKit in it: the program itself links none (build/QuickHTMLPreview.bundle and .unstripped)
@@ -80,6 +82,8 @@ build_preview_bundle "$out"
 
 app="$out/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/PlugIns"
+# whatever the umask is: the app takes no plug-in from folders others can write to
+chmod 755 "$app/Contents" "$app/Contents/PlugIns"
 ditto "$out/$preview_name.bundle" "$app/Contents/PlugIns/$preview_name.bundle"
 cp "$out/$name.unstripped" "$app/Contents/MacOS/$name"
 # before it is signed; -x takes the symbols alone, never a section (SwiftUI reads the types' fields from __swift5_fieldmd and

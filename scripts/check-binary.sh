@@ -8,6 +8,7 @@
 #              no other source or library that could be making them
 #   pictures   nothing of cl_quick_render's (Tools/render/)
 #   web, PDF   it links neither WebKit nor PDFKit: a page is the preview plug-in's, loaded when one is first shown
+#   override   it doesn't know QC_PREVIEW_BUNDLE, by which the checks' programs are told of another plug-in (Sources/PreviewLoader.swift)
 # the preview plug-in with its symbols beside it, when it is there (build/QuickHTMLPreview.unstripped): nothing of Security, no sign-in
 # code, no picture code;
 # and agent-usage's library itself, the file the build links (AGENT_USAGE_LOCAL's while that is set, scripts/agent-usage.sh): the
@@ -20,10 +21,12 @@
 #   stripped   no symbol of its own left, none exported
 #   Keychain   it imports of Security what stage A's program does, no more and no less
 #   web, PDF   it links neither WebKit nor PDFKit
+#   override   it doesn't know QC_PREVIEW_BUNDLE
 #   size       no more than the ceiling below (6.5 MB)
 # and, of an app:
-#   plug-in    Contents/PlugIns/QuickHTMLPreview.bundle is there; its program is stripped, exports nothing, imports nothing of Security,
-#              and is the same link as the one with its symbols that stage A read
+#   plug-in    Contents/PlugIns/QuickHTMLPreview.bundle is there, with no link on the way to it or in it; its program is stripped, exports
+#              nothing, imports nothing of Security, and is the same link as the one with its symbols that stage A read; its Info.plist
+#              has the app's version and build number (the app loads no other)
 #   signature  the plug-in's and the app's still hold (a strip after the signing breaks them)
 #
 #   scripts/check-binary.sh                          both stages: build/cl_quick.unstripped, then build/cl_quick.app
@@ -74,6 +77,10 @@ no_web() { # NAME, what it is
   web="$(grep -oE '(WebKit|PDFKit)\.framework|libswift(WebKit|PDFKit)\.dylib' "$tmp/$1.links" | LC_ALL=C sort -u | tr '\n' ' ' || true)"
   [ -z "$web" ] || fail "$2 links ${web% }: pages belong in PlugIns/$plugin_name/, PDFs are read with CoreGraphics"
 }
+# (looked for in the file's bytes, as its strings are)
+no_override() { # file, what it is
+  if LC_ALL=C grep -aqF QC_PREVIEW_BUNDLE "$1"; then fail "$2 knows QC_PREVIEW_BUNDLE, so it could be told to load another plug-in (build.sh compiles it with -DQC_APP_BUILD)"; fi
+}
 same_link() { # NAME with its symbols, NAME stripped, what it is
   if [ ! -s "$tmp/$1.uuid" ] || [ ! -s "$tmp/$2.uuid" ]; then fail "no LC_UUID to compare: nothing says that stage A read $3"
   elif ! cmp -s "$tmp/$1.uuid" "$tmp/$2.uuid"; then fail "the LC_UUID of $3, $(cat "$tmp/$2.uuid"), isn't $(cat "$tmp/$1.uuid"), stage A's: it is another link, which stage A never read"
@@ -108,6 +115,9 @@ no "$pictures" "$tmp/linked.nm" "it holds cl_quick_render's pictures (Tools/rend
 
 # ── WebKit and PDFKit ──
 no_web linked "the program"
+
+# ── no other plug-in than the app's own ──
+no_override "$linked" "the program"
 
 # ── the preview plug-in, with its symbols ──
 # (it runs in the app's process, so it may do no more there than the program itself; nothing of Security at all)
@@ -176,10 +186,11 @@ echo "stage B: $size bytes stripped, __TEXT $(cat "$tmp/shipped.text"), LC_UUID 
 echo "size: $size bytes, ceiling $ceiling: $left bytes left ($room% headroom)"
 [ "$left" -ge 0 ] || fail "the program is $((-left)) bytes over its ceiling of $ceiling"
 
-# ── the same link, stripped; no WebKit, no PDFKit ──
+# ── the same link, stripped; no WebKit, no PDFKit, no other plug-in ──
 same_link linked shipped "the program"
 bare "$bin" shipped "the program"
 no_web shipped "the stripped program"
+no_override "$bin" "the stripped program"
 
 # ── the Keychain ──
 more="$(beyond shipped allowed)"
@@ -192,7 +203,13 @@ if [ -n "$app" ]; then
   bundle="$app/Contents/PlugIns/$plugin_name.bundle"
   plugin="$bundle/Contents/MacOS/$plugin_name"
   signed=("$app")
-  if [ ! -f "$plugin" ] || [ -L "$plugin" ] || [ -L "$bundle" ]; then fail "the app holds no preview plug-in at Contents/PlugIns/$plugin_name.bundle: no page could be shown"
+  # (-f below follows links, and the app takes no plug-in through one)
+  through=""
+  for f in "$app/Contents" "$app/Contents/PlugIns" "$bundle" "$bundle/Contents" "$bundle/Contents/MacOS" "$bundle/Contents/Info.plist" "$plugin"; do
+    [ ! -L "$f" ] || through="$through ${f#"$app/"}"
+  done
+  if [ -n "$through" ]; then fail "the app's preview plug-in is reached through a link:$through"
+  elif [ ! -f "$plugin" ]; then fail "the app holds no preview plug-in at Contents/PlugIns/$plugin_name.bundle: no page could be shown"
   elif [ ! -f "$plugin_linked" ]; then fail "no preview plug-in with its symbols at $plugin_linked: without it nothing is known of the app's stripped one"
   else
     signed=("$bundle" "$app")
@@ -201,6 +218,11 @@ if [ -n "$app" ]; then
     same_link plugin-linked plugin "the preview plug-in"
     bare "$plugin" plugin "the preview plug-in"
     [ ! -s "$tmp/plugin.imports" ] || cmp -s "$tmp/plugin-linked.imports" "$tmp/plugin.imports" || fail "stripped, the preview plug-in uses Security: $(tr '\n' ' ' < "$tmp/plugin.imports")"
+    for key in CFBundleShortVersionString CFBundleVersion; do
+      ours="$(plutil -extract "$key" raw -o - "$app/Contents/Info.plist" 2> /dev/null)" || ours=""
+      its="$(plutil -extract "$key" raw -o - "$bundle/Contents/Info.plist" 2> /dev/null)" || its=""
+      if [ -z "$ours" ] || [ "$its" != "$ours" ]; then fail "the preview plug-in's $key is '$its', the app's '$ours': the app would refuse it"; fi
+    done
     also=" and its preview plug-in"
   fi
 
