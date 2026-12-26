@@ -691,18 +691,29 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         // …but a run that is ready while the panel still hasn't the keyboard (the question was answered elsewhere) doesn't listen
         let k = runs.count
         m.dictate(true); spinUntil(5) { runs.count == k + 1 }
-        p.quietKey = false
-        runs[k].running()
-        check("stop: ready with the keyboard elsewhere, it stops instead of listening to another window", m.dictation == .off && runs[k].stopped == 1 && !m.isDictationActive)
+        if runs.count == k + 1 {
+            p.quietKey = false
+            runs[k].running()
+            check("stop: ready with the keyboard elsewhere, it stops instead of listening to another window", m.dictation == .off && runs[k].stopped == 1 && !m.isDictationActive)
+        } else {
+            check("stop: ready with the keyboard elsewhere, it stops instead of listening to another window", false,
+                  "run did not start (\(runs.count) vs \(k + 1), \(voiceWords(m.voiceEngine)))")
+            m.dictate(false)
+        }
         p.makeKey(); p.focusField(); spin(0.1)
         // …except the very first press: macOS's microphone question took the keyboard and the person answered it
         mac.mic = .undetermined
         let j = runs.count
         m.dictate(true); spinUntil(5) { runs.count == j + 1 }
-        p.quietKey = false
-        runs[j].running()
-        check("first press: the microphone question was asked, so the panel takes the keyboard back and listens", m.dictation == .on && p.isKeyWindow && runs[j].stopped == 0,
-              "\(m.dictation) \(p.isKeyWindow)")
+        if runs.count == j + 1 {
+            p.quietKey = false
+            runs[j].running()
+            check("first press: the microphone question was asked, so the panel takes the keyboard back and listens", m.dictation == .on && p.isKeyWindow && runs[j].stopped == 0,
+                  "\(m.dictation) \(p.isKeyWindow)")
+        } else {
+            check("first press: the microphone question was asked, so the panel takes the keyboard back and listens", false,
+                  "run did not start (\(runs.count) vs \(j + 1), \(voiceWords(m.voiceEngine)))")
+        }
         m.dictate(false)
         mac.mic = .granted
         // …and a failure of that first press still falls back to Dictation with the keyboard elsewhere
@@ -710,20 +721,31 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         mac.mic = .undetermined
         let i = runs.count
         m.dictate(true); spinUntil(5) { runs.count == i + 1 }
-        p.quietKey = false
-        runs[i].fail(.microphoneDenied)
-        waitDictationSent()
-        check("first press: refused at macOS's question, Dictation starts even with the keyboard elsewhere", sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine) == "dictation(microphone denied)",
-              "\(sent.count) \(voiceWords(m.voiceEngine))")
+        if runs.count == i + 1 {
+            p.quietKey = false
+            runs[i].fail(.microphoneDenied)
+            waitDictationSent()
+            check("first press: refused at macOS's question, Dictation starts even with the keyboard elsewhere", sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine) == "dictation(microphone denied)",
+                  "\(sent.count) \(voiceWords(m.voiceEngine))")
+        } else {
+            check("first press: refused at macOS's question, Dictation starts even with the keyboard elsewhere", false,
+                  "run did not start (\(runs.count) vs \(i + 1), \(voiceWords(m.voiceEngine)))")
+        }
         m.dictate(false)
         mac.mic = .granted
         p.makeKey(); p.focusField(); spin(0.1)
         // a press after the question was answered is an ordinary one again (no exception)
         let h = runs.count
         m.dictate(true); spinUntil(5) { runs.count == h + 1 }
-        p.quietKey = false
-        runs[h].running()
-        check("first press: the exception is that press's only, the next one ends on a lost keyboard", m.dictation == .off && runs[h].stopped == 1)
+        if runs.count == h + 1 {
+            p.quietKey = false
+            runs[h].running()
+            check("first press: the exception is that press's only, the next one ends on a lost keyboard", m.dictation == .off && runs[h].stopped == 1)
+        } else {
+            check("first press: the exception is that press's only, the next one ends on a lost keyboard", false,
+                  "run did not start (\(runs.count) vs \(h + 1), \(voiceWords(m.voiceEngine)))")
+            m.dictate(false)
+        }
         p.makeKey(); p.focusField(); spin(0.1)
     }
 
@@ -742,21 +764,31 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         m.field = ""
         let n = runs.count
         m.dictate(true); spinUntil(5) { runs.count == n + 1 }
-        runs[n].fail(.microphoneDenied)
-        waitDictationSent()
-        check("fallback: a refused microphone (asked by the run) is Dictation, with that reason", voiceWords(m.voiceEngine) == "dictation(microphone denied)" && sent.count == 1 && sent[0].0 == QCDictation.start)
+        if runs.count == n + 1 {
+            runs[n].fail(.microphoneDenied)
+            waitDictationSent()
+            check("fallback: a refused microphone (asked by the run) is Dictation, with that reason", voiceWords(m.voiceEngine) == "dictation(microphone denied)" && sent.count == 1 && sent[0].0 == QCDictation.start)
+        } else {
+            check("fallback: a refused microphone (asked by the run) is Dictation, with that reason", false,
+                  "run did not start (\(runs.count) vs \(n + 1), \(voiceWords(m.voiceEngine)))")
+        }
         m.dictate(false)
     }
     sent = []
     do {
         let was = QuickChat.voiceStartTimeout
-        QuickChat.voiceStartTimeout = 0.2
+        QuickChat.voiceStartTimeout = 1.0
         defer { QuickChat.voiceStartTimeout = was }
         let n = runs.count
         m.dictate(true); spinUntil(5) { runs.count == n + 1 }
-        spinUntil(5) { !sent.isEmpty }
-        check("fallback: a run that never listens gives way to Dictation", runs[n].stopped == 1 && sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine).hasPrefix("dictation(failed"),
-              voiceWords(m.voiceEngine))
+        if runs.count == n + 1 {
+            spinUntil(5) { !sent.isEmpty }
+            check("fallback: a run that never listens gives way to Dictation", runs[n].stopped == 1 && sent.first?.0 == QCDictation.start && voiceWords(m.voiceEngine).hasPrefix("dictation(failed"),
+                  voiceWords(m.voiceEngine))
+        } else {
+            check("fallback: a run that never listens gives way to Dictation", false,
+                  "run did not start (\(runs.count) vs \(n + 1), \(voiceWords(m.voiceEngine)), sent \(sent.count))")
+        }
         m.dictate(false)
     }
     // the whole start is timed, the engine choice included (a Mac that is slow to answer)
@@ -784,12 +816,17 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         mac.mic = .undetermined
         let n = runs.count
         m.dictate(true); spinUntil(5) { runs.count == n + 1 }
-        spin(0.8)
-        check("fallback: while the microphone question is undecided there is no fallback (a few rounds of the watch pass)", m.dictation == .starting && runs[n].stopped == 0 && sent.isEmpty,
-              "\(m.dictation) \(runs[n].stopped) \(sent.count)")
-        mac.mic = .denied
-        spinUntil(5) { !sent.isEmpty }
-        check("fallback: …and once it is decided with no listening run it gives way to Dictation", runs[n].stopped == 1 && sent.first?.0 == QCDictation.start, "\(runs[n].stopped) \(sent.count)")
+        if runs.count == n + 1 {
+            spin(0.8)
+            check("fallback: while the microphone question is undecided there is no fallback (a few rounds of the watch pass)", m.dictation == .starting && runs[n].stopped == 0 && sent.isEmpty,
+                  "\(m.dictation) \(runs[n].stopped) \(sent.count)")
+            mac.mic = .denied
+            spinUntil(5) { !sent.isEmpty }
+            check("fallback: …and once it is decided with no listening run it gives way to Dictation", runs[n].stopped == 1 && sent.first?.0 == QCDictation.start, "\(runs[n].stopped) \(sent.count)")
+        } else {
+            check("fallback: while the microphone question is undecided there is no fallback (a few rounds of the watch pass)", false,
+                  "run did not start (\(runs.count) vs \(n + 1), \(voiceWords(m.voiceEngine)))")
+        }
         m.dictate(false)
     }
     // no audio input: a tap on 0 Hz / 0 channels would raise an exception nothing catches, so it is refused before any tap
@@ -828,8 +865,12 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         let n = runs.count
         m.dictate(true); spinUntil(5) { runs.count == n + 1 }
         check("start: an input method's composition in the field is committed first", !marked() && m.field == "ime", m.field.debugDescription)
-        runs[n].running(); runs[n].heard("words")
-        check("start: …and the words follow it", marked() && m.field == "ime words", m.field.debugDescription)
+        if runs.count == n + 1 {
+            runs[n].running(); runs[n].heard("words")
+            check("start: …and the words follow it", marked() && m.field == "ime words", m.field.debugDescription)
+        } else {
+            check("start: …and the words follow it", false, "run did not start (\(runs.count) vs \(n + 1), \(voiceWords(m.voiceEngine)))")
+        }
         m.dictate(false)
     }
     // On this Mac: no timeout (the language may be installing), and the run is told to install it first
@@ -837,7 +878,12 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
         mode = .transcriber; mac.installedIDs = []
         let n = runs.count
         m.dictate(true); spinUntil(5) { runs.count == n + 1 }
-        check("setting: On this Mac with no language set up runs SpeechTranscriber, told to install it first", runs[n].installFirst && voiceWords(m.voiceEngine) == "transcriber(en-US)")
+        if runs.count == n + 1 {
+            check("setting: On this Mac with no language set up runs SpeechTranscriber, told to install it first", runs[n].installFirst && voiceWords(m.voiceEngine) == "transcriber(en-US)")
+        } else {
+            check("setting: On this Mac with no language set up runs SpeechTranscriber, told to install it first", false,
+                  "run did not start (\(runs.count) vs \(n + 1), \(voiceWords(m.voiceEngine)))")
+        }
         m.dictate(false)
         mode = .auto; mac.installedIDs = ["en-US", "en-GB", "de-DE"]
     }
@@ -886,7 +932,7 @@ func voiceWords(_ e: QCVoiceEngine?) -> String {
             if !expectRun {
                 // the line is said once; a send takes it away and the next press says it again (it stayed silent before)
                 m.dictationNote = nil
-                m.dictate(true); spinUntil(5) { !chat.voiceBusy && m.dictation == .off }
+                m.dictate(true); spinFor("the second press to settle", 5) { !chat.voiceBusy && m.dictation == .off }
                 let silent = m.dictationNote == nil
                 m.clearDictationNote()
                 m.dictate(true); spinUntil(5) { !chat.voiceBusy && m.dictation == .off }
