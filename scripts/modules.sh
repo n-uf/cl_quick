@@ -111,7 +111,8 @@ build_address_privacy() { kit_build_privacy "$@"; }
 #
 # ship_flags: how the program that ships compiles the app and its UI module (build.sh, scripts/build-render.sh, Checks/markdown.sh):
 # optimised for size and each as a whole, which keeps it well under its ceiling (scripts/check-binary.sh); Checks/markdown.sh's
-# times are the same as with -O. The other modules stay -O and file by file: a library in one piece is linked in whole.
+# times are the same as with -O. The other modules compile with -Osize file by file (no -wmo): a library in one piece is linked
+# in whole, whereas file-by-file lets -dead_strip drop unused object files.
 ship_flags=(-Osize -wmo)
 speech_module_name="cl_speech"
 speech_module_dir="Modules/$speech_module_name"
@@ -180,27 +181,36 @@ _usage_header() {
 }
 
 build_modules() {
-  local out="$1" d; shift
+  local out="$1" d mod_flags=() ui_flags=(); shift
   usage_ready || return 1
   _usage_header || return 1
   [ ! -e "$out/libAgentUsageDirect.a" ] || { echo "$out holds AgentUsageDirect, which reads with a token: never in cl_quick" >&2; return 1; }
+  # an optimised build (-O) compiles the shared modules with -Osize file by file (no -wmo, preserving -dead_strip) and the UI
+  # module as the app itself is compiled (ship_flags: -Osize -wmo); the suites' -Onone builds pass through unchanged
+  for d; do
+    if [ "$d" = -O ]; then
+      mod_flags+=(-Osize)
+      ui_flags+=("${ship_flags[@]}")
+    else
+      mod_flags+=("$d")
+      ui_flags+=("$d")
+    fi
+  done
   _stamped kit "$out" "" "$(_built ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks AppLifecycle)" \
-    "$(for d in "${kit_layers[@]}"; do kit_sources "$d"; done)" kit_build "$@" || return 1
-  _stamped AddressPrivacy "$out" "" "$(_built AddressPrivacy)" "$(kit_sources Privacy)" kit_build_privacy "$@" || return 1
-  _stamped MenuRows "$out" "AddressPrivacy" "$(_built MenuRows)" "$(kit_sources MenuRows)" kit_build_menurows "$@" || return 1
+    "$(for d in "${kit_layers[@]}"; do kit_sources "$d"; done)" kit_build ${mod_flags[@]+"${mod_flags[@]}"} || return 1
+  _stamped AddressPrivacy "$out" "" "$(_built AddressPrivacy)" "$(kit_sources Privacy)" kit_build_privacy ${mod_flags[@]+"${mod_flags[@]}"} || return 1
+  _stamped MenuRows "$out" "AddressPrivacy" "$(_built MenuRows)" "$(kit_sources MenuRows)" kit_build_menurows ${mod_flags[@]+"${mod_flags[@]}"} || return 1
   _stamped AgentUsageExchange "$out" "kit" "$(_built AgentUsageExchange) CAgentUsageV2/module.modulemap" \
-    "$(kit_sources Exchange; ls "$modules_kit"/CAgentUsageV2/*)" kit_build_exchange "$@" || return 1
+    "$(kit_sources Exchange; ls "$modules_kit"/CAgentUsageV2/*)" kit_build_exchange ${mod_flags[@]+"${mod_flags[@]}"} || return 1
   # cl_ui, the look (CLUITokens and CLUI): its own recipe, ui_build, which lints first. It imports
   # SwiftUI and AppKit only, so it depends on no other stamp; the UI module and the app import it
-  _stamped cl_ui "$out" "" "$(_built CLUITokens cl_ui)" "$(ui_sources)" ui_build "$@" || return 1
+  _stamped cl_ui "$out" "" "$(_built CLUITokens cl_ui)" "$(ui_sources)" ui_build ${mod_flags[@]+"${mod_flags[@]}"} || return 1
   # cl_speech, the voice engines: Apple's frameworks only (its own import lint), so no other stamp; before the UI module, which
   # imports its plain value types
-  MODULE_LINT=speech MODULE_DEPS="" build_module "$speech_module_name" "$speech_module_dir" "$out" "$@" || return 1
-  # an optimised build (-O) compiles the UI module as the app itself is compiled (ship_flags); the suites' -Onone builds stay so
-  local ship=()
-  for d in "$@"; do [ "$d" != -O ] || ship=("${ship_flags[@]}"); done
+  MODULE_LINT=speech MODULE_DEPS="" build_module "$speech_module_name" "$speech_module_dir" "$out" ${mod_flags[@]+"${mod_flags[@]}"} || return 1
+  # the UI module uses ui_flags (ship_flags: -Osize -wmo when called with -O; unchanged for -Onone)
   MODULE_DEPS="kit AddressPrivacy MenuRows cl_ui $speech_module_name" \
-    build_module "$ui_module_name" "$ui_module_dir" "$out" "$@" ${ship[@]+"${ship[@]}"}
+    build_module "$ui_module_name" "$ui_module_dir" "$out" ${ui_flags[@]+"${ui_flags[@]}"}
 }
 
 ui_module_link() { printf '%s\n' -I "$1" -L "$1" "-l$ui_module_name" -framework AppKit -framework SwiftUI; }
