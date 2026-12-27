@@ -771,6 +771,29 @@ check("models: a tie goes to the plain one, not a variant", tie[.opus]?.value ==
 check("thinking: clamped to the nearest, lighter first", QuickChatModels.clamp("max", to: ["off", "low", "medium", "high"]) == "high"
       && QuickChatModels.clamp("medium", to: ["off", "low", "high"]) == "low" && QuickChatModels.clamp("high", to: ["off"]) == "off"
       && QuickChatModels.clamp("xhigh", to: ["off", "low", "medium", "high", "xhigh"]) == "xhigh")
+// a model whose thinking can't be turned off (`supportsThinkingOff` false, as Claude Code 2.1.352 says it): no Off
+let noOffLine = #"{"type":"control_response","response":{"subtype":"success","request_id":"qc-10","response":{"models":[{"value":"opus","displayName":"Opus 5.5","supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsAdaptiveThinking":true,"supportsThinkingOff":false},{"value":"sonnet","displayName":"Sonnet 5.5","supportedEffortLevels":["low","medium","high"],"supportsThinkingOff":true},{"value":"haiku","displayName":"Haiku 5.5","supportedEffortLevels":["low"]}]}}}"#
+let noOffList: [QuickChatModelEntry] = { if case .models(let l, _) = QuickChatParse.event(line(noOffLine)) { return l }; return [] }()
+check("thinking off: read as false, true, and nil when not said", noOffList.map(\.supportsThinkingOff) == [false, true, nil], noOffList)
+check("thinking off: modelEntry reads the field itself", QuickChatParse.modelEntry(["value": "a", "displayName": "A", "supportsThinkingOff": false])?.supportsThinkingOff == false
+      && QuickChatParse.modelEntry(["value": "a", "displayName": "A", "supportsThinkingOff": true])?.supportsThinkingOff == true
+      && QuickChatParse.modelEntry(["value": "a", "displayName": "A"]).map { $0.supportsThinkingOff == nil } == true)
+check("thinking off: kept in models.json, false, true and nil", (try? JSONDecoder().decode([QuickChatModelEntry].self, from: JSONEncoder().encode(noOffList))) == noOffList
+      && noOffList.count == 3)
+check("thinking off: a models.json from before the field still reads, as nil",
+      (try? JSONDecoder().decode(QuickChatModelEntry.self, from: Data(#"{"value":"opus","displayName":"Opus 5.5","efforts":["low","high"]}"#.utf8)))
+      == QuickChatModelEntry(value: "opus", displayName: "Opus 5.5", efforts: ["low", "high"], supportsThinkingOff: nil))
+func offSteps(_ efforts: [String]?, _ off: Bool?, listKnown: Bool = true) -> [String] {
+    QuickChatModels.steps(QuickChatModelEntry(value: "x", displayName: "Opus 9", efforts: efforts, supportsThinkingOff: off), listKnown: listKnown)
+}
+check("thinking off: false leaves Off out, with efforts said or not", offSteps(["low", "medium", "high", "xhigh", "max"], false) == ["low", "medium", "high", "xhigh", "max"]
+      && offSteps(nil, false) == ["low", "medium", "high"])
+check("thinking off: false with no efforts at all keeps Off, never an empty list", offSteps([], false) == ["off"])
+check("thinking off: true or not said has Off", offSteps(["low", "high"], true) == ["off", "low", "high"] && offSteps(["low", "high"], nil) == ["off", "low", "high"])
+check("thinking off: with no list known, Off to High whatever the entry says", offSteps(["low"], false, listKnown: false) == ["off", "low", "medium", "high"])
+check("thinking off: clamped to Low where there is no Off, an unknown step too", QuickChatModels.clamp("off", to: ["low", "medium", "high"]) == "low"
+      && QuickChatModels.clamp("unknown", to: ["low", "medium", "high"]) == "low")
+check("thinking off: clamping with no step to go to is still Off", QuickChatModels.clamp("high", to: []) == "off" && QuickChatModels.clamp("unknown", to: []) == "off")
 // a list as Claude Code gives it on some accounts: each family by name alone, the version in its description
 let bare: [QuickChatModelEntry] = [
     .init(value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks"),

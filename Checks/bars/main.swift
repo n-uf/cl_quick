@@ -8,6 +8,7 @@
 //   - a click on each bar's centre (the action of the bar found at that point) picks that bar's value; a level the
 //     model doesn't take does nothing;
 //   - a click on a label's right half goes round forward over what the model takes, on its left half back;
+//   - on a model whose thinking can't be turned off, Off keeps its place but nothing reaches it, and a saved Off is Low;
 //   - the scroll wheel over a control steps it (a notch a step, a trackpad's deltas add up, momentum not), and
 //     scrolling elsewhere is left alone;
 //   - the keys button opens its list above the row and closes it again, as do a press elsewhere and Esc;
@@ -490,6 +491,73 @@ for fams in sets {
         scenario("\(fams.count) families, window at \(Int(w))", families: fams)
     }
 }
+
+// models whose thinking can't be turned off (`supportsThinkingOff` false): Off keeps its place, faint and inert, a saved Off is
+// Low, and no click, key or scroll reaches Off; nothing moves, also against the same list with Off
+let noOffList = fullList.map { e -> QuickChatModelEntry in var e = e; e.supportsThinkingOff = false; return e }
+let noOffTakes: [QuickChatModelChoice: [QuickChatThinking]] = [.haiku: [.low, .medium, .high], .sonnet: [.low, .medium, .high, .xhigh],
+                                                               .opus: [.low, .medium, .high, .xhigh, .max], .fable: [.low, .medium, .high, .xhigh, .max]]
+do {
+    let without = ModelCatalog.thinking(.off, family: .haiku, list: noOffList), with = ModelCatalog.thinking(.off, family: .haiku, list: fullList)
+    check("no Off: the catalog leaves Off out and a saved Off is Low", without.steps == [.low, .medium, .high] && without.now == .low, "\(without)")
+    check("no Off: a list that doesn't say, and no list, keep Off", with.steps.first == .off && with.now == .off
+          && ModelCatalog.thinking(.off, family: .haiku, list: nil).now == .off, "\(with)")
+    check("no Off: another saved step stays as it is", ModelCatalog.thinking(.high, family: .haiku, list: noOffList).now == .high)
+}
+func noOff(_ name: String) {
+    let account = AccountBook.processAccount(t.account)
+    ModelCatalog.shared.set(fullList, profile: t.profileID, account: account)
+    m.choose(QuickChatModelChoice.opus); m.choose(QuickChatThinking.off); m.objectWillChange.send(); spin(0.5)
+    let base = frames()
+    check("\(name): the thinking control is laid out", base["t0"] != nil && base["t5"] != nil && base["t>"] != nil, "\(base.keys.sorted())")
+    ModelCatalog.shared.set(noOffList, profile: t.profileID, account: account)
+    m.objectWillChange.send(); spin(0.5)
+    check("\(name): Off going away moves nothing", same(frames(), base), moved(base, frames()))
+    for f in [QuickChatModelChoice.haiku, .sonnet, .opus, .fable] {
+        let steps = noOffTakes[f]!, raw = steps.map(\.rawValue)
+        m.choose(f); m.choose(QuickChatThinking.off); spin()
+        check("\(name): \(f.rawValue) takes no Off", m.thinkingSteps == steps, "\(m.thinkingSteps)")
+        check("\(name): \(f.rawValue), a chosen Off is Low", m.effectiveThinking == .low, "\(m.effectiveThinking)")
+        let shown = m.controlsValue.thinking
+        check("\(name): \(f.rawValue), the control shows Low, with Off's place not taken", shown.index == 1 && shown.steps.count == levels.count
+              && shown.steps.map(\.takes) == levels.map { steps.contains($0) }, "\(shown)")
+        check("\(name): the bar at t0's centre is t0 on \(f.rawValue)", click("t0"))
+        check("\(name): \(f.rawValue), clicking Off at Low does nothing", m.effectiveThinking == .low, "\(m.effectiveThinking)")
+        m.choose(QuickChatThinking.high); spin()
+        check("\(name): \(f.rawValue), clicking Off at High does nothing", click("t0") && m.effectiveThinking == .high && m.thinking == .high,
+              "\(m.effectiveThinking) / saved \(m.thinking)")
+        m.choose(QuickChatThinking.off); spin()
+        for (half, want) in [("t>", raw + ["low"]), ("t<", ["low"] + raw.reversed())] {
+            var seen = [m.effectiveThinking.rawValue]
+            for i in steps.indices {
+                check("\(name): the half at \(half)'s centre is \(half) on \(f.rawValue) (click \(i + 1))", press(half))
+                seen.append(m.effectiveThinking.rawValue)
+                check("\(name): \(f.rawValue), \(half) click \(i + 1) moves nothing", same(frames(), base), moved(base, frames()))
+            }
+            check("\(name): \(f.rawValue), \(half) goes round without Off", seen == want, "\(seen) vs \(want)")
+        }
+        // fn↓ and a notch down at Low, the first step there is
+        m.choose(QuickChatThinking.low); spin()
+        let ch = String(UnicodeScalar(UInt16(NSPageDownFunctionKey))!)
+        if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0, windowNumber: p.windowNumber,
+                                    context: nil, characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: 121) {
+            m.choose(QuickChatThinking.medium); spin()
+            p.sendEvent(e)
+            check("\(name): \(f.rawValue), fn↓ steps Medium down to Low", m.effectiveThinking == .low, "\(m.effectiveThinking)")
+            p.sendEvent(e)
+            check("\(name): \(f.rawValue), fn↓ at Low stays at Low", m.effectiveThinking == .low && m.thinking == .low, "\(m.effectiveThinking) / saved \(m.thinking)")
+        } else { check("\(name): a fn↓ event can be made", false) }
+        targets.scroll(at: centre("t"), by: -1, precise: false, began: true); spin()
+        check("\(name): \(f.rawValue), a notch down at Low stays at Low", m.effectiveThinking == .low, "\(m.effectiveThinking)")
+        check("\(name): \(f.rawValue) without Off moves nothing", same(frames(), base), moved(base, frames()))
+    }
+}
+m.turns = []
+spin(0.6)
+for w in [CGFloat(320), 640] { width(w); noOff("no Off, bar at \(Int(w))") }
+do { var turn = QuickChatTurn(question: "q", answer: "a", model: "Opus 5.5"); turn.phase = .done; m.turns = [turn] }
+spin(0.6)
+width(440); noOff("no Off, window at 440")
 
 // the bar's usage indicator: the limit closest to full, its label and share on that window's row, one width whatever
 // it says; the profile's dot in the same colour. With all four families, the widest row.

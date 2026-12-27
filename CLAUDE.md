@@ -26,9 +26,10 @@ All UI is built "the UI library way": first as an internal module inside this re
   view type in `Sources/` (a SwiftUI view, style, shape or layout; a subclass of an AppKit view, window, menu or layer or of one of the
   module's own; by an alias or in an extension too) and any file there that imports SwiftUI. There is no list of exceptions: a
   `scripts/ui-legacy.txt` that comes back fails too. `Checks/uiguard.sh` proves the guard.
-- WebKit stays in `Sources/`, for the module may not import it: `Sources/InlinePage.swift` and `HTMLPreview.swift` make the web view
-  (`QCPreviewWebView`, the one view class of the app's own, a `WKWebView` that drops the menu's downloads) and put it into the module's
-  host (`QCInlinePageView`) as a plain `NSView`.
+- WebKit is in the plug-in alone, `PlugIns/QuickHTMLPreview/` (`QuickHTMLPreview.bundle`): it makes the web view (`QCPreviewWebView`, a
+  `WKWebView` that drops the menu's downloads). `Sources/PreviewLoader.swift` loads it when a page is first shown, for
+  `Sources/InlinePage.swift` (which puts the view into the module's host, `QCInlinePageView`, as a plain `NSView`) and
+  `HTMLPreview.swift`. The `cl_quick` program links neither WebKit nor PDFKit, and nothing in `Sources/` or the module imports them.
 - The shared look is [cl_ui](https://github.com/n-uf/cl_ui) (`CLUITokens` for SwiftUI-free tokens/painters and `CLUI`, re-exported as `cl_ui`), vendored by tag like cl_kit (`scripts/vendor.sh ui <tag>`;
   `Vendor/CL_UI` is its pin) and built as its own module, `import cl_ui`: the faces and tokens, shapes, lights, keys, wells,
   displays, `PillPicker`, `KeySegments`, `SegTabs`, `SCard`, `SRow`, `SSwitch` and the other settings parts, and the level colours

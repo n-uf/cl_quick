@@ -108,12 +108,14 @@ enum QuickChatHistory {
 }
 
 /// One model Claude Code offers: what `--model` and `set_model` take ("claude-fable-5-2", "opus"), its name ("Fable 5.2")
-/// and the thinking efforts it takes ("low" … "max"; nil when Claude Code doesn't say).
+/// the thinking efforts it takes ("low" … "max"; nil when Claude Code doesn't say) and whether its thinking can be turned
+/// off (nil when Claude Code doesn't say: an older one, or a models.json written before this was kept).
 struct QuickChatModelEntry: Codable, Equatable {
     var value: String
     var displayName: String
     var description: String? = nil
     var efforts: [String]? = nil
+    var supportsThinkingOff: Bool? = nil
 }
 
 /// The model a chat answers with: one of four families, from the lightest on; each is the newest of its family the
@@ -203,10 +205,13 @@ enum QuickChatModels {
     }
 
     /// The thinking steps a model takes: Off, then its efforts in order. With no list known, or a model that doesn't
-    /// say, Low to High; a model that says it takes no effort, Off only.
+    /// say, Low to High; a model that says it takes no effort, Off only. A model that says its thinking can't be turned
+    /// off has no Off, only its efforts (Off stays when it names none, so there is always a step).
     static func steps(_ entry: QuickChatModelEntry?, listKnown: Bool) -> [String] {
         let efforts = listKnown ? (entry?.efforts ?? fallbackEfforts) : fallbackEfforts
-        return ["off"] + effortOrder.dropFirst().filter { efforts.contains($0) }
+        let levels = effortOrder.dropFirst().filter { efforts.contains($0) }
+        if listKnown, entry?.supportsThinkingOff == false, !levels.isEmpty { return levels }
+        return ["off"] + levels
     }
 
     /// The step `by` steps from `now` in a control's list (model families, or thinking steps); nil past either end. A
@@ -228,14 +233,15 @@ enum QuickChatModels {
     /// control is costly too (Fable with Extra or Max).
     static func tint(own: Bool, other: Bool) -> Int { own ? (other ? 2 : 1) : 0 }
 
-    /// The step asked for when the model takes it, else the nearest it takes (the lighter one first).
+    /// The step asked for when the model takes it, else the nearest it takes (the lighter one first); one that isn't
+    /// known, the model's first.
     static func clamp(_ effort: String, to steps: [String]) -> String {
         if steps.contains(effort) { return effort }
-        guard let i = effortOrder.firstIndex(of: effort) else { return "off" }
+        guard let i = effortOrder.firstIndex(of: effort) else { return steps.first ?? "off" }
         for d in 1..<effortOrder.count {
             for j in [i - d, i + d] where effortOrder.indices.contains(j) && steps.contains(effortOrder[j]) { return effortOrder[j] }
         }
-        return "off"
+        return steps.first ?? "off"
     }
 }
 
@@ -334,11 +340,13 @@ enum QuickChatParse {
     }
 
     /// One entry of `initialize`'s models: its value and name, and the efforts it takes (none, when Claude Code says it
-    /// takes no effort; nil when it doesn't say).
+    /// takes no effort; nil when it doesn't say), and whether its thinking can be turned off (nil when it doesn't say).
     static func modelEntry(_ m: [String: Any]) -> QuickChatModelEntry? {
         guard let value = m["value"] as? String, let name = m["displayName"] as? String else { return nil }
         let efforts = (m["supportedEffortLevels"] as? [String]) ?? ((m["supportsEffort"] as? Bool) == false ? [] : nil)
-        return QuickChatModelEntry(value: value, displayName: name, description: m["description"] as? String, efforts: efforts)
+        let supportsThinkingOff = m["supportsThinkingOff"] as? Bool
+        return QuickChatModelEntry(value: value, displayName: name, description: m["description"] as? String, efforts: efforts,
+                                   supportsThinkingOff: supportsThinkingOff)
     }
 
     /// One message for Claude Code's input (stream-json), ending in a newline. Plain text goes as a string; with images

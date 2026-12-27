@@ -41,12 +41,13 @@ final class ModelCatalog {
         return found.isEmpty ? all : found
     }
 
-    /// The thinking steps for a family on a list (Off, then what its model takes), and the step a saved one becomes.
+    /// The thinking steps for a family on a list (Off, unless its model's thinking can't be turned off, then what the model
+    /// takes), and the step a saved one becomes: itself, else the nearest (a saved Off is Low where there is no Off).
     static func thinking(_ saved: QuickChatThinking, family: QuickChatModelChoice, list: [QuickChatModelEntry]?) -> (steps: [QuickChatThinking], now: QuickChatThinking) {
         let entry = QuickChatModels.resolve(family, in: list).entry
-        let steps = QuickChatModels.steps(entry, listKnown: list != nil)
-        return (steps.compactMap(QuickChatThinking.init(rawValue:)),
-                QuickChatThinking(rawValue: QuickChatModels.clamp(saved.rawValue, to: steps)) ?? .off)
+        let raw = QuickChatModels.steps(entry, listKnown: list != nil)
+        let mapped = raw.compactMap(QuickChatThinking.init(rawValue:))
+        return (mapped, QuickChatThinking(rawValue: QuickChatModels.clamp(saved.rawValue, to: raw)) ?? mapped.first ?? .off)
     }
 }
 
