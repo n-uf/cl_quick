@@ -191,7 +191,7 @@ func exchangeChecks(_ store: ProfileStore, identity: String) {
 // ── the library's calls ────────────────────────────────────────────────────────────────────────────────
 private func facade() {
     let provider = wait { try await library.providers() }
-    check("library: its version is the pinned one, and it knows Claude alone", UsageExchange.libraryVersion == "0.3.0" && provider?.map { $0.vendor + "/" + $0.product.rawValue } == ["anthropic/claude"],
+    check("library: its version is the pinned one, and it knows Claude alone", UsageExchange.libraryVersion == "0.4.0" && provider?.map { $0.vendor + "/" + $0.product.rawValue } == ["anthropic/claude"],
           "\(UsageExchange.libraryVersion) \(String(describing: provider))")
     check("library: the contract's own sample ids give the contract's key", seatKey("acct-example", "org-personal")?.rawValue == "anthropic/s-9de432187002a1d3")
     check("library: no key without an organisation", seatKey("acct-example", "") == nil)

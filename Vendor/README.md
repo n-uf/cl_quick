@@ -15,7 +15,8 @@ pin file: `<tag> <commit> <hash>` (the hash is of every file in the copy, which 
 | `Run/` | Runs | Foundation only; the one runner, the cleaned environment, the process table |
 | `Auth/` | ClaudeAuth | imports ProfileCore and Runs: one folder's Claude Code sign-in, ClaudeSignIn, and WeekReset (the week reset's gate, threshold, command and script; since 26.11.11) |
 | `Hooks/` | ClaudeHooks | imports ClaudeAuth, Runs and SafeFS: Claude Code's settings file, Waiting on you and its ask |
-| `Lifecycle/` | AppLifecycle | imports SafeFS: the update check is cl_quick's use of it |
+| `Net/` | SafeNet | Foundation, os and Darwin; imports nothing of ours: HTTPS requests that keep nothing, capped, with no redirect elsewhere; the update check goes through it |
+| `Lifecycle/` | AppLifecycle | imports SafeFS and SafeNet: the update check and Diagnostics' doctor and redactor |
 | `Privacy/` | AddressPrivacy | apart from the layers (Apple's UI frameworks, nothing of ours): an address hidden on screen |
 | `MenuRows/` | MenuRows | on top of AddressPrivacy (Foundation, AppKit): one account row of a menu; cl_quick's standby rows |
 | `Exchange/` | AgentUsageExchange | on top of the layers, over agent-usage's library (below): the usage readings this user's programs share |
@@ -66,7 +67,7 @@ Nothing that gets committed changes, so a path can't be committed by accident.
 ## What cl_quick builds
 
 `scripts/modules.sh` sources the kit copy's own `scripts/modules.sh` (cl_kit's build recipe: static libraries in their layers,
-the six layers, then AddressPrivacy, MenuRows and AgentUsageExchange) and cl_ui's (`ui_build`, `ui_link`, `ui_sources`). There is no build mode to pick: since
+the seven layers, then AddressPrivacy, MenuRows and AgentUsageExchange) and cl_ui's (`ui_build`, `ui_link`, `ui_sources`). There is no build mode to pick: since
 cl_kit 26.11.10 the kit has no
 `Auth/Keychain.swift` and no `Auth/DiscoveryApp.swift` (they went to cl_audit), and ClaudeAuth reaches a stored sign-in
 only through `StoredSignInReader`, which cl_quick never passes (cl_quick never reads the Keychain: a standing rule).

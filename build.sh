@@ -54,7 +54,7 @@ fi
 # build/modules keeps its libraries between builds: a module whose content stamp holds is not compiled again
 [ "$modules_clean" = 1 ] && rm -rf "$out"
 mkdir -p "$out"; rm -rf "$out/$name" "$out/$name.app" "$out/$name.unstripped" "$out/$name.linkmap" "$out"/QuickHTMLPreview.{bundle,unstripped}
-# The shared modules (the kit's six layers, AddressPrivacy, MenuRows and AgentUsageExchange; never its AgentUsageDirect) from the
+# The shared modules (the kit's seven layers, AddressPrivacy, MenuRows and AgentUsageExchange; never its AgentUsageDirect) from the
 # vendored cl_kit tag (Vendor/CL_KIT), built first as static libraries (scripts/modules.sh). Then cl_ui, the look (the
 # vendored tag Vendor/CL_UI names, or CL_UI_LOCAL's worktree), and cl_quick's own UI module, quick_ui (Modules/quick_ui/,
 # scripts/modules.sh), the same way, before Sources/ and linked with it. agent-usage's library comes built (modules_link adds it);

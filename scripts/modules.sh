@@ -4,7 +4,8 @@
 #
 # From n-uf/cl_kit (its scripts/modules.sh):
 #
-#   ProfileCore, SafeFS, Runs, ClaudeAuth (with ClaudeSignIn), ClaudeHooks, AppLifecycle   the six layers (kit_build): one stamp, `kit`
+#   ProfileCore, SafeFS, Runs, ClaudeAuth (with ClaudeSignIn), ClaudeHooks, SafeNet, AppLifecycle
+#                        the seven layers (kit_build): one stamp, `kit`
 #   AddressPrivacy       on its own (Apple's UI frameworks, no other module of ours): an address hidden on screen
 #   MenuRows             on top of AddressPrivacy: the menu bar menu's account rows
 #   AgentUsageExchange   on top of the layers: the usage readings this user's programs share, over agent-usage's minimal library
@@ -61,7 +62,7 @@ fi
 kit_root="$modules_kit"
 . "$modules_kit/scripts/modules.sh"
 # the kit's folders that are built here (never Direct)
-kit_layers=(Core SafeFS Run Auth Hooks Lifecycle)
+kit_layers=(Core SafeFS Run Auth Hooks Net Lifecycle)
 kit_folders=("${kit_layers[@]}" Privacy MenuRows Exchange)
 
 # cl_ui: the same, from the vendored copy or from CL_UI_LOCAL's worktree
@@ -94,7 +95,7 @@ build_address_privacy() { kit_build_privacy "$@"; }
 # Content stamps: a module is compiled only when its stamp, $OUT/<name>.stamp, no longer matches. The stamp is a hash of the
 # module's sorted sources (names and contents), the swiftc flags, `swiftc --version`, the SDK version and the stamps of the
 # modules it imports; it is written after a good build and deleted before a compile. The kit's build functions are
-# wrapped the same way from here (its six layers are one stamp, as its recipe builds them together); Vendor/ is
+# wrapped the same way from here (its seven layers are one stamp, as its recipe builds them together); Vendor/ is
 # never edited. modules_clean=1 (build.sh --clean) ignores the stamps.
 #
 #   build_module NAME SOURCE_DIR OUT [swiftc flags...]   lints (scripts/module-lint.sh), then compiles <SOURCE_DIR>/*.swift into
@@ -196,7 +197,7 @@ build_modules() {
       ui_flags+=("$d")
     fi
   done
-  _stamped kit "$out" "" "$(_built ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks AppLifecycle)" \
+  _stamped kit "$out" "" "$(_built ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks SafeNet AppLifecycle)" \
     "$(for d in "${kit_layers[@]}"; do kit_sources "$d"; done)" kit_build ${mod_flags[@]+"${mod_flags[@]}"} || return 1
   _stamped AddressPrivacy "$out" "" "$(_built AddressPrivacy)" "$(kit_sources Privacy)" kit_build_privacy ${mod_flags[@]+"${mod_flags[@]}"} || return 1
   _stamped MenuRows "$out" "AddressPrivacy" "$(_built MenuRows)" "$(kit_sources MenuRows)" kit_build_menurows ${mod_flags[@]+"${mod_flags[@]}"} || return 1

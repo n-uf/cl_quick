@@ -325,6 +325,8 @@ with how old they are beside it ("43m", "3h", "2d"; VoiceOver says "43 min old")
     reach the field (the caret jumps to the line's or the text's start and end) and a selected answer's view; ⇧⌘ arrows
     still select, and ⌃⌘ arrows aren't cl_quick's.
   - A warm tint marks the costly steps: Fable, and thinking at Extra or Max.
+  - A model whose thinking can't be turned off (Claude Code says which) has no **Off** step: its bar keeps its place in
+    the row, faint and inert, and a saved Off runs as the lowest effort the model takes.
   - The model bars are the newest Haiku, Sonnet, Opus and Fable the account has, as Claude Code itself lists them.
   - **Digit keys** work while the panel has the keyboard, in the bar and in the chat window:
     - **⌘1 to ⌘5 size the panel,** as if you had sized it by hand: Small 420 × 440, Standard 520 × 580 (the first
@@ -519,7 +521,9 @@ tile): **APP** (first; the last one shown is remembered), **CHAT** and **SPEECH*
   newest the account has, by Claude Code's own list (asked when a chat's `claude` starts, with `initialize`, which sends
   nothing to a model; kept per profile and account in models.json). A family the account lacks isn't offered. Thinking
   is Off or the efforts the chosen model takes (Low, Medium, High, Extra, Max); a step it doesn't take moves to the
-  nearest. Before any list is known: the four aliases, and Low to High. The setting keeps the family, not a version.
+  nearest. For a model whose thinking can't be turned off, Settings lists only the efforts it takes; a saved Off stays
+  saved, for the models that take it. Before any list is known: the four aliases, and Low to High. The setting
+  keeps the family, not a version.
 - **Links and search**: off by default (a settings file that already says `"webLinks": true` stays on until you turn it off).
   "Claude can open links and search the web. Pages count toward your usage." Off: Claude runs with no tools, and a link in a
   message is only text. A change applies from the next message, in a new chat. On, a chat still loses the tools for good once
