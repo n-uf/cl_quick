@@ -11,6 +11,7 @@ struct QCControls: View {
     let value: QCControlsValue
     var inBar: Bool
     let parts: QCChatParts
+    @Environment(\.qc) private var qc
 
     /// The row on one line, whatever the width (ViewThatFits, richest first). The profile's name stays from the bar's
     /// first width (440) up: short of room there, the usage indicator gives up its share first ("5h ▬"). Narrower, the
@@ -34,7 +35,7 @@ struct QCControls: View {
         return HStack(spacing: 2) {
             if let p = value.profile {
                 // the dot takes the colour of the limit closest to full, as the usage indicator and the header do
-                QCChip(title: profileWords ? p.name : "", dot: QCShareLook.color(p.share),
+                QCChip(title: profileWords ? p.name : "", dot: qc.share(p.share),
                        waiting: p.waiting, help: "Profile: \(p.name). For this chat; a new chat starts on the default.") { act(.pickProfile) }
                     .qcMark("profile", targets)
             }
@@ -42,13 +43,13 @@ struct QCControls: View {
             // control's label has its own small padding)
             HStack(spacing: 3) {
                 steps(.model, letters)
-                Rectangle().fill(QCColor.line).frame(width: 1, height: 18)
+                Rectangle().fill(qc.line).frame(width: 1, height: 18)
                 steps(.thinking, letters)
                 QCKeysButton(keys: parts.keys, targets: targets).padding(.leading, -2)
             }
             .padding(.leading, 2).padding(.trailing, 1)
-            .background(RoundedRectangle(cornerRadius: QCSpace.keyCorner + 2, style: .continuous).fill(QCColor.hex(0x2B2B29)))
-            .overlay(RoundedRectangle(cornerRadius: QCSpace.keyCorner + 2, style: .continuous).strokeBorder(QCColor.line))
+            .background(RoundedRectangle(cornerRadius: QCSpace.keyCorner + 2, style: .continuous).fill(qc.raised))
+            .overlay(RoundedRectangle(cornerRadius: QCSpace.keyCorner + 2, style: .continuous).strokeBorder(qc.line))
             .padding(.leading, 2)
             Spacer(minLength: 0)
             // the usage indicator, the camera, the mic and Send sit 2 pt apart (the row's spacing): their 28 pt keys have air
@@ -76,8 +77,8 @@ struct QCControls: View {
             if value.busy {
                 Button { act(.stop) } label: {
                     Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
-                        .frame(width: QCSpace.row, height: QCSpace.row).foregroundColor(QCColor.bubble)
-                        .background(Circle().fill(QCColor.text))
+                        .frame(width: QCSpace.row, height: QCSpace.row).foregroundColor(qc.bubble)
+                        .background(Circle().fill(qc.text))
                         .qcControl()
                 }
                 .buttonStyle(.plain).help("Stop")
@@ -141,6 +142,7 @@ struct QCStepControl: View {
     @State private var token = UUID()
     @Environment(\.qcStepHover) private var pictureHover
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
 
     /// A bar's target (the columns touch, so the targets tile) and the bar drawn in it.
     static let column: CGFloat = 8
@@ -187,20 +189,20 @@ struct QCStepControl: View {
     var body: some View {
         let inUse = index.flatMap { steps.indices.contains($0) ? steps[$0] : nil }
         // what is in use: bright, or ember when it costs more; only the bars up to it take this colour
-        let lit = inUse?.costly == true ? QCColor.ember : QCColor.text
-        let fg = tint == 2 ? QCColor.hex(0xFFDCCB) : tint == 1 ? QCColor.hex(0xF1C3AE) : QCColor.soft
+        let lit = inUse?.costly == true ? qc.ember : qc.text
+        let fg = tint == 2 ? qc.warmer : tint == 1 ? qc.warm : qc.soft
         HStack(spacing: 0) {
             let h = hovered.flatMap { steps.indices.contains($0) ? steps[$0] : nil }
             Text((h ?? inUse).map(label) ?? "")
                 .font(.system(size: 13, weight: .medium)).lineLimit(1)
-                .foregroundColor(h == nil ? fg : !h!.takes ? QCColor.muted : QCColor.text)
+                .foregroundColor(h == nil ? fg : !h!.takes ? qc.muted : qc.text)
                 .frame(width: labelWidth, alignment: .leading)
                 .padding(.leading, 6).padding(.trailing, 2)
                 .frame(height: QCSpace.row)
                 // the pointer on a half lights that half; the label itself never changes for it
                 .background(HStack(spacing: 0) {
                     ForEach([-1, 1], id: \.self) { side in
-                        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(hoveredHalf == side ? QCColor.hover : .clear)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(hoveredHalf == side ? qc.hover : .clear)
                             .padding(.vertical, 2)
                     }
                 })
@@ -209,7 +211,7 @@ struct QCStepControl: View {
         }
         .frame(height: QCSpace.row)
         .background(RoundedRectangle(cornerRadius: QCSpace.keyCorner, style: .continuous).fill(fill))
-        .overlay(RoundedRectangle(cornerRadius: QCSpace.keyCorner, style: .continuous).strokeBorder(tint == 2 ? QCColor.ember.opacity(0.4) : .clear))
+        .overlay(RoundedRectangle(cornerRadius: QCSpace.keyCorner, style: .continuous).strokeBorder(tint == 2 ? qc.ember.opacity(0.4) : .clear))
         .qcControl()      // the label too: a press anywhere on the control never moves the window
         .background(rendering ? nil : GeometryReader { g in
             Color.clear
@@ -236,11 +238,11 @@ struct QCStepControl: View {
         // filled: Off when it is in use; a bar when it is at or below the one in use (and the one in use isn't Off)
         let on = index.map { isOff ? $0 == 0 : (j <= $0 && !(offSlot && $0 == 0)) } ?? false
         let pointed = hovered == j && s.takes
-        let color: Color = !s.takes ? QCColor.text.opacity(0.06)
+        let color: Color = !s.takes ? qc.text.opacity(0.06)
             : on ? litColour
-            : QCColor.text.opacity(pointed ? 0.45 : 0.16)
+            : qc.text.opacity(pointed ? 0.45 : 0.16)
         ZStack(alignment: .bottom) {
-            if pointed { RoundedRectangle(cornerRadius: 3, style: .continuous).fill(QCColor.hover).frame(width: Self.column, height: 24).padding(.bottom, 2) }
+            if pointed { RoundedRectangle(cornerRadius: 3, style: .continuous).fill(qc.hover).frame(width: Self.column, height: 24).padding(.bottom, 2) }
             RoundedRectangle(cornerRadius: 1).fill(color)
                 .frame(width: isOff ? 6 : Self.bar, height: height)
                 .padding(.bottom, (QCSpace.row - 15) / 2)
@@ -261,7 +263,7 @@ struct QCStepControl: View {
 
     private var fill: Color {
         let warm = tint == 2 ? 0.27 : tint == 1 ? 0.13 : 0
-        return warm > 0 ? QCColor.accent.opacity(warm) : .clear
+        return warm > 0 ? qc.accent.opacity(warm) : .clear
     }
 }
 
@@ -311,6 +313,7 @@ struct QCChip: View {
     var help = ""
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.qc) private var qc
 
     var body: some View {
         Button(action: action) {
@@ -323,9 +326,9 @@ struct QCChip: View {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).opacity(0.7)
                 }
             }
-            .foregroundColor(hover ? QCColor.text : QCColor.soft)
+            .foregroundColor(hover ? qc.text : qc.soft)
             .padding(.horizontal, QCSpace.keyPadding).frame(height: QCSpace.row)
-            .background(RoundedRectangle(cornerRadius: QCSpace.keyCorner, style: .continuous).fill(hover ? QCColor.hover : .clear))
+            .background(RoundedRectangle(cornerRadius: QCSpace.keyCorner, style: .continuous).fill(hover ? qc.hover : .clear))
             .qcControl()     // its gaps and padding too, never a move
         }
         .buttonStyle(.plain).help(help).onHover { hover = $0 }
@@ -357,14 +360,15 @@ struct QCIconButton: View {
     let action: () -> Void
     @State private var hover = false
     @FocusState private var focused: Bool
+    @Environment(\.qc) private var qc
     var body: some View {
         let side = size ?? (small ? QCSpace.small : QCSpace.row)
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: strong ? 14 : small ? 12 : 13.5, weight: strong ? .semibold : .medium))
                 .frame(width: side, height: side)
-                .foregroundColor(!enabled ? QCColor.muted.opacity(0.35) : on ? QCColor.accent : hover || strong ? QCColor.text : QCColor.muted)
+                .foregroundColor(!enabled ? qc.muted.opacity(0.35) : on ? qc.accent : hover || strong ? qc.text : qc.muted)
                 .background(RoundedRectangle(cornerRadius: small ? 6 : QCSpace.keyCorner, style: .continuous)
-                    .fill(on ? QCColor.accent.opacity(0.18) : hover && enabled ? QCColor.hover : .clear))
+                    .fill(on ? qc.accent.opacity(0.18) : hover && enabled ? qc.hover : .clear))
                 .qcControl()     // the whole target
         }
         .buttonStyle(.plain).help(help).onHover { hover = $0 }

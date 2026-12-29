@@ -12,6 +12,7 @@
 
 import AppKit
 import SwiftUI
+import cl_ui
 
 /// What the lightbox shows now.
 public struct QCViewerValue {
@@ -33,6 +34,8 @@ public struct QCViewerValue {
     public var copied: Bool
     /// Screen pixels to a point on the panel's screen.
     public var backing: CGFloat
+    /// The chat's face: the dark stage is its own (QCPalette.stage).
+    public var face = Face.std
 
     public init(percent: Double, fitting: Bool, editable: Bool, pencil: Bool, pen: QCPen, settingsOpen: Bool, marks: Bool, canUndo: Bool, canReset: Bool,
                 canCopy: Bool, copied: Bool, backing: CGFloat) {
@@ -544,6 +547,9 @@ public final class QCViewerOverlay: NSView {
         if canvas.frame != p.surface { canvas.frame = p.surface }
         canvas.clampCentre()
         canvas.needsDisplay = true
+        let stage = QCPalette.stage(viewer.face).ink          // Black's stage on Black
+        canvas.layer?.backgroundColor = stage.code.cgColor
+        cornerCap.layer?.backgroundColor = stage.capsule.cgColor
         cornerCap.frame = p.corner
         closeKey.frame = p.close
         closeKey.isHidden = !p.cancel.isEmpty          // (Apply takes its place while there are marks not yet saved)
@@ -674,8 +680,8 @@ public final class QCCanvasView: NSView {
         layer?.cornerRadius = QCViewerLayout.corner
         layer?.masksToBounds = true
         if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
-        // the ground round a small picture and behind a transparent one: a dark one
-        layer?.backgroundColor = NSColor(QCColor.code).cgColor
+        // the ground round a small picture and behind a transparent one: a dark one (relayout: the face's stage)
+        layer?.backgroundColor = QCPalette.std.ink.code.cgColor
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
@@ -909,7 +915,8 @@ struct QCViewerCapsule: View {
         }
         .padding(QCViewerBar.pad)
         .frame(width: QCViewerBar.length(items), height: QCViewerBar.thickness)
-        .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
+        .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCPalette.stage(viewer.face).capsule))
+        .environment(\.face, FaceTheme.of(QCPalette.stage(viewer.face).face))
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
@@ -921,7 +928,7 @@ struct QCViewerCapsule: View {
             QCViewerKey(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", label: "Zoom out", enabled: on, key: "zoom-out", action: actions.zoomOut)
         case .percent:
             Text(QCZoom.label(viewer.percent))
-                .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCColor.soft)
+                .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCPalette.stage(viewer.face).soft)
                 .lineLimit(1)
                 .frame(width: QCViewerBar.percentWidth, height: QCViewerBar.key)
                 .accessibilityLabel("Zoom \(QCZoom.label(viewer.percent))")
@@ -966,10 +973,11 @@ struct QCPenDot: View {
     let toggle: () -> Void
     @State private var hover = false
     @Environment(\.qcCornerHover) private var picture
+    @Environment(\.qc) private var qc
     var body: some View {
         Button(action: toggle) {
             Circle().fill(ink.color).frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(open ? QCColor.accent : Color.white.opacity(0.85), lineWidth: 1.5).padding(-1.5))
+                .overlay(Circle().strokeBorder(open ? qc.accent : Color.white.opacity(0.85), lineWidth: 1.5).padding(-1.5))
                 .frame(width: QCViewerBar.key, height: QCViewerBar.key)
         }
         .buttonStyle(QCCornerKeyStyle(hover: hover || picture == "hover-colour", pressed: picture == "press-colour"))
@@ -1017,13 +1025,14 @@ struct QCPenCard: View {
 
     var body: some View {
         let pen = live.value.pen
+        let qc = QCPalette.stage(live.value.face)
         VStack(alignment: .leading, spacing: 6) {
             label("Thickness")
             HStack(spacing: 4) {
                 ForEach(QCThickness.allCases, id: \.self) { t in
                     let on = pen.thickness == t
                     Button { change { $0.thickness = t } } label: {
-                        Capsule().fill(on ? QCColor.accent : Color.white.opacity(0.85))
+                        Capsule().fill(on ? qc.accent : Color.white.opacity(0.85))
                             .frame(width: 26, height: max(t.pixels * 0.9, 2))
                             .frame(width: 52, height: 26)
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? QCViewerLook.lit : Color.white.opacity(0.10)))
@@ -1039,9 +1048,9 @@ struct QCPenCard: View {
                     let on = pen.ink == ink
                     Button { change { $0.ink = ink } } label: {
                         Circle().fill(ink.color).frame(width: 16, height: 16)
-                            .overlay(Circle().strokeBorder(QCColor.line))
+                            .overlay(Circle().strokeBorder(qc.line))
                             .padding(2)
-                            .overlay(Circle().strokeBorder(on ? QCColor.text : .clear, lineWidth: 1.5))
+                            .overlay(Circle().strokeBorder(on ? qc.text : .clear, lineWidth: 1.5))
                             .frame(width: 22, height: 22)
                             .qcControl()
                     }

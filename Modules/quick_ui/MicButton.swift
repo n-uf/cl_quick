@@ -27,6 +27,7 @@ struct QCMicButton: View {
     let holdToTalk: Bool
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.qc) private var qc
 
     /// `language`: the language fixed in Settings ▸ General ▸ Speech (its two-letter code at the lower right, the tooltip in full); nil with
     /// Follow keyboard, when the mic is as it always was. `holdToTalk`: the switch in Settings ▸ General ▸ Speech is on, the resting tooltip says so.
@@ -65,19 +66,19 @@ struct QCMicButton: View {
         Button(action: action) {
             Image(systemName: on ? "mic.fill" : "mic").font(.system(size: 13, weight: .medium))
                 .frame(width: QCSpace.row, height: QCSpace.row)
-                .foregroundColor(on ? QCColor.accent : starting ? QCColor.accent.opacity(0.55) : hover ? QCColor.text : QCColor.muted)
+                .foregroundColor(on ? qc.accent : starting ? qc.accent.opacity(0.55) : hover ? qc.text : qc.muted)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(on ? QCColor.accent.opacity(0.18) : starting ? QCColor.accent.opacity(0.08) : hover ? QCColor.hover : .clear))
+                    .fill(on ? qc.accent.opacity(0.18) : starting ? qc.accent.opacity(0.08) : hover ? qc.hover : .clear))
                 .overlay(alignment: .bottomTrailing) {
                     if let language {
                         // a fixed language: its code, and after it the dot when that language goes to Dictation
                         HStack(spacing: 1.5) {
-                            Text(language.code).font(.system(size: 6.5, weight: .bold)).foregroundColor(on ? QCColor.accent : QCColor.muted)
-                            if engine == .dictation { Circle().fill(QCColor.muted).frame(width: Self.markSize - 1, height: Self.markSize - 1) }
+                            Text(language.code).font(.system(size: 6.5, weight: .bold)).foregroundColor(on ? qc.accentText : qc.muted)
+                            if engine == .dictation { Circle().fill(qc.muted).frame(width: Self.markSize - 1, height: Self.markSize - 1) }
                         }
                         .padding(.trailing, 4).padding(.bottom, 3)
                     } else if engine == .dictation {
-                        Circle().fill(QCColor.muted).frame(width: Self.markSize, height: Self.markSize)
+                        Circle().fill(qc.muted).frame(width: Self.markSize, height: Self.markSize)
                             .padding(.trailing, Self.markInset.width).padding(.bottom, Self.markInset.height)
                     }
                 }

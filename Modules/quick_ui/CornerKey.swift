@@ -25,8 +25,9 @@ struct QCCornerButton: View {
     }
 
     static let radius = QCSpace.corner - QCSpace.cornerInset
+    /// The fills on Std (each face has its own: QCPalette.keyHover, keyPress).
     static let hoverFill = QCColor.hex(0x4A4944), pressFill = QCColor.hex(0x3A3935)
-    /// The darker capsule the corner buttons sit in (the chat's header, and the picture viewer's ✕ in its strip): its corner is
+    /// The darker capsule the corner buttons sit in (the chat's header, and the picture viewer's ✕ in its strip), on Std: its corner is
     /// `radius`, the window's own less the inset.
     static let capsuleFill = QCColor.hex(0x1C1C1A)
 
@@ -63,14 +64,16 @@ struct QCCornerKeyStyle: ButtonStyle {
         self.hover = hover; self.pressed = pressed; self.lit = lit; self.accent = accent
     }
 
-    /// The chosen tool's highlight: neutral white at 14 %.
+    @Environment(\.qc) private var qc
+
+    /// The chosen tool's highlight: neutral white at 14 % (the picture viewer's dark stage).
     nonisolated static let litFill = Color.white.opacity(0.14)
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed || pressed
         configuration.label
-            .foregroundColor(accent ? QCColor.accent : lit ? Color.white : down || hover ? QCColor.text : QCColor.soft)
+            .foregroundColor(accent ? qc.accent : lit ? Color.white : down || hover ? qc.text : qc.soft)
             .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous)
-                .fill(lit ? Self.litFill : down ? QCCornerButton.pressFill : hover ? QCCornerButton.hoverFill : .clear))
+                .fill(lit ? Self.litFill : down ? qc.keyPress : hover ? qc.keyHover : .clear))
             .scaleEffect(down ? 0.92 : 1)          // the glyph and its fill together, pressed in
             .contentShape(Rectangle())
             .qcControl()

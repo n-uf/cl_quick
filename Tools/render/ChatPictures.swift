@@ -29,6 +29,17 @@ private struct QCBusyBackdrop: View {
 
 enum QuickChatRender {
     @MainActor static func write(to path: String, state: String) {
+        // "<state>-black", "<state>-silver": the chat in that face; "-contrast" after it: as with Increase contrast on (the
+        // menus are the system's, and have no face)
+        var state = state
+        func took(_ suffix: String) -> Bool {
+            guard state.hasSuffix(suffix) else { return false }
+            state = String(state.dropLast(suffix.count))
+            return true
+        }
+        let contrast = took("-contrast")
+        let face: Face = took("-silver") ? .silver : took("-black") ? .black : .std
+        let palette = QCPalette.of(face, highContrast: contrast)
         // the profile menu can't be drawn to a picture: menu-one and menu-several write what it holds, as text
         if state.hasPrefix("menu") {
             var main = QuickChatLevel(); main.week = 67; main.weekResets = Date().addingTimeInterval(4 * 86400)
@@ -134,7 +145,7 @@ enum QuickChatRender {
         // the keys list alone, on each of its pages: keys-model (the first page, as it first opens), keys-move, keys-write
         if state.hasPrefix("keys-") {
             QCKeys.shared.page = state == "keys-move" ? .move : state == "keys-write" ? .write : .modelWindow
-            let v = QCKeysView(opener: "⌃⇧Space", keys: .shared).fixedSize().padding(20).background(Color(white: 0.1)).environment(\.colorScheme, .dark)
+            let v = QCKeysView(opener: "⌃⇧Space", keys: .shared).fixedSize().qcFace(face, highContrast: contrast).padding(20).background(Color(white: 0.1))
                 .environment(\.qcRendering, true)          // a picture has no pointer (and draws no AppKit marker)
             let r = ImageRenderer(content: v)
             r.scale = 3
@@ -153,8 +164,8 @@ enum QuickChatRender {
             case "indicator-full": l.fiveHour = 100; l.fiveHourResets = Date().addingTimeInterval(7200); l.week = 64
             default: break
             }
-            let v = QCUsageView(display: { l.current() }, card: .shared, targets: .shared).padding(.horizontal, 12).padding(.vertical, 4).background(QCBar.fill)
-                .environment(\.qcRendering, true).environment(\.colorScheme, .dark)
+            let v = QCUsageView(display: { l.current() }, card: .shared, targets: .shared).padding(.horizontal, 12).padding(.vertical, 4).background(palette.surface)
+                .environment(\.qcRendering, true).qcFace(face, highContrast: contrast)
             let r = ImageRenderer(content: v)
             r.scale = 4
             if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
@@ -420,8 +431,8 @@ enum QuickChatRender {
             let width = ProcessInfo.processInfo.environment["QC_RENDER_WIDTH"].flatMap { Double($0) }.map { CGFloat($0) } ?? QuickChatRoot.width
             let header = QCHeader(value: m.headerValue, act: m.actions, targets: .shared).environment(\.qcRendering, true).environment(\.qcHover, state.contains("hover-meter"))
                 .environment(\.qcCornerHover, ["hover-new", "hover-close", "press-new", "press-close"].first { state.contains($0) })
-                .frame(width: width).background(QCColor.window).padding(.bottom, 80)       // room for the meters' card under it
-                .environment(\.colorScheme, .dark).padding(20).background(Color(white: 0.1))
+                .frame(width: width).background(palette.window).padding(.bottom, 80)       // room for the meters' card under it
+                .qcFace(face, highContrast: contrast).padding(20).background(Color(white: 0.1))
             let r = ImageRenderer(content: header)
             r.scale = 2
             if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
@@ -443,7 +454,8 @@ enum QuickChatRender {
         let stepHover: String? = state.hasPrefix("keys") ? "keys" : state.hasPrefix("hover-") ? String(state.dropFirst("hover-".count)) : nil
         // QC_RENDER_BUSY=1: over a busy page of text instead of a plain grey, to show nothing of it comes through the card
         let busy = env["QC_RENDER_BUSY"] == "1"
-        let view = QuickChatRoot(model: m).environment(\.qcRendering, true).environment(\.qcStepHover, stepHover)
+        let shown = QCLive<QCChatValue> { var v = m.shown; v.face = face; v.highContrast = contrast; return v }
+        let view = QuickChatRoot(live: shown, parts: m.parts).environment(\.qcRendering, true).environment(\.qcStepHover, stepHover)
             .environment(\.qcFooterBelow, state.hasPrefix("nav-"))
             .frame(width: width, height: m.isWindow ? height : state == "bar-tall" ? 170 : nil)
             .padding(30).background(busy ? AnyView(QCBusyBackdrop()) : AnyView(Color(white: 0.1)))

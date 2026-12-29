@@ -190,7 +190,7 @@ enum SettingsRender {
             let looking = page == "diagnostics-looking", end = page == "diagnostics-end"
             let sheet = DiagnosticsSheet(value: DiagnosticsValue(sections: looking ? [] : end ? Array(all.suffix(3)) : all, checked: looking ? nil : "14:02", running: looking,
                                                                  problem: end ? "The report couldn't be saved: cl_quick may not write there." : nil), actions: DiagnosticsActions())
-            let r = ImageRenderer(content: sheet.environment(\.qcRendering, true).face(face, highContrast: contrast ? true : nil))
+            let r = ImageRenderer(content: sheet.environment(\.qcRendering, true).face(face, highContrast: contrast))
             r.scale = 2
             if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
@@ -294,7 +294,7 @@ enum SettingsRender {
             SettingsTiles(profiles: tiles, page: at, tab: .constant(st.generalTab))
             view
         }
-        let r = ImageRenderer(content: whole.padding(18).frame(width: narrow ? 585 : 640).face(face, highContrast: contrast ? true : nil)
+        let r = ImageRenderer(content: whole.padding(18).frame(width: narrow ? 585 : 640).face(face, highContrast: contrast)
             .background(RaisedShape(finish: theme.chassis, radius: 0)))
         r.scale = 2
         if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {

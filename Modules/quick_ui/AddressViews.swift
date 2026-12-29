@@ -109,13 +109,16 @@ struct QCSentence: View {
     let words: QCWords
     var size: CGFloat = 12.5
     var color: Color
-    var strongColor: Color = QCColor.text
+    /// The strong words' colour; nil: the face's text.
+    var strong: Color? = nil
     var lineLimit: Int? = nil
     @ObservedObject private var privacy: AddressPrivacy
+    @Environment(\.qc) private var qc
+    private var strongColor: Color { strong ?? qc.text }
 
     /// `privacy`: the app's blur setting (the module names no singleton).
-    init(words: QCWords, size: CGFloat = 12.5, color: Color, strongColor: Color = QCColor.text, lineLimit: Int? = nil, privacy: AddressPrivacy) {
-        self.words = words; self.size = size; self.color = color; self.strongColor = strongColor; self.lineLimit = lineLimit; self.privacy = privacy
+    init(words: QCWords, size: CGFloat = 12.5, color: Color, strongColor: Color? = nil, lineLimit: Int? = nil, privacy: AddressPrivacy) {
+        self.words = words; self.size = size; self.color = color; strong = strongColor; self.lineLimit = lineLimit; self.privacy = privacy
     }
 
     static let bleed: CGFloat = 10

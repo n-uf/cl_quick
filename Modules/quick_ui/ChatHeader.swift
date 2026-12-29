@@ -14,6 +14,7 @@ public struct QCHeader: View {
     @State private var meterHover = false
     @State private var line = QCLineState()
     @Environment(\.qcHover) private var pictureHover
+    @Environment(\.qc) private var qc
 
     public init(value: QCHeaderValue, act: QCChatActions, targets: QCStepTargets) { self.value = value; self.act = act; self.targets = targets }
 
@@ -30,7 +31,7 @@ public struct QCHeader: View {
                 QCCornerButton(symbol: "plus", help: "New chat (⌘N)", key: "new") { act(.newChat) }
                 QCCornerButton(symbol: "xmark", help: "Hide (Esc)", key: "close") { act(.hide) }
             }
-            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCCornerButton.capsuleFill))
+            .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(qc.capsule))
             .qcControl()          // the gap between the two as well: a press anywhere on the capsule never moves the window
             .qcMark("header-buttons", targets)
         }
@@ -56,11 +57,13 @@ struct QCHeaderCard: View {
     struct Row: Identifiable {
         let id: String
         let label: String
-        var share: (text: String, color: Color)?
+        /// The share's words, and the number that colours them.
+        var share: (text: String, of: Double?)?
         var resets: String?
     }
 
     let rows: [Row]
+    @Environment(\.qc) private var qc
 
     /// The rows for the dropped parts of the meters the line shows (`shown`); none when the line has them all.
     static func rows(_ level: ProfileDisplay?, shown: QCHeaderDetail) -> [Row] {
@@ -70,7 +73,7 @@ struct QCHeaderCard: View {
             guard f != nil || d.number(id) != nil else { return nil }
             let share = d.share(id)
             var r = Row(id: id, label: id)
-            if f == nil, !shown.pct { r.share = (QCShareLook.pct(share), QCShareLook.color(share)) }
+            if f == nil, !shown.pct { r.share = (QCShareLook.pct(share), share) }
             if shown.resets == .none, let when = d.resets(id) { r.resets = "resets \(TimeWords.when(when))" }
             // a label that is gone is a loss: the row says which window it is
             return r.share == nil && r.resets == nil && shown.labels ? nil : r
@@ -83,18 +86,18 @@ struct QCHeaderCard: View {
         Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
             ForEach(rows) { r in
                 GridRow {
-                    Text(r.label).foregroundColor(QCColor.muted)
-                    if let share = r.share { Text(share.text).fontWeight(.semibold).foregroundColor(share.color) }
-                    if let when = r.resets { Text(when).foregroundColor(QCColor.muted) }
+                    Text(r.label).foregroundColor(qc.muted)
+                    if let share = r.share { Text(share.text).fontWeight(.semibold).foregroundColor(qc.share(share.of)) }
+                    if let when = r.resets { Text(when).foregroundColor(qc.muted) }
                 }
                 .font(.system(size: 12).monospacedDigit()).lineLimit(1)
             }
         }
         .fixedSize()
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.surface))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.line))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(qc.surface))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(qc.line))
+        .shadow(color: .black.opacity(qc.light ? 0.18 : 0.35), radius: 8, y: 3)
     }
 }
 
@@ -209,6 +212,7 @@ struct QCLevelGroup: View {
     let full: HeldBack?
     let resets: Date?
     let detail: QCHeaderDetail
+    @Environment(\.qc) private var qc
 
     var body: some View {
         if full != nil || p != nil {
@@ -218,15 +222,15 @@ struct QCLevelGroup: View {
 
     @ViewBuilder private var parts: some View {
         let share = full != nil ? 100 : p
-        let color = QCShareLook.color(share)
+        let color = qc.share(share)
         let when = (full?.resets ?? resets)
         let size: CGFloat = 11.5
         let bar: CGFloat = 24
         if detail.labels {
-            Text(label).font(.system(size: size)).foregroundColor(QCColor.muted).lineLimit(1)
+            Text(label).font(.system(size: size)).foregroundColor(qc.muted).lineLimit(1)
         }
         ZStack(alignment: .leading) {
-            Capsule().fill(QCColor.text.opacity(0.13))
+            Capsule().fill(qc.text.opacity(0.13))
             Capsule().fill(color).frame(width: bar * CGFloat(min(100, share ?? 0)) / 100)
         }
         .frame(width: bar, height: 4)
@@ -236,7 +240,7 @@ struct QCLevelGroup: View {
         }
         if let when, detail.resets != .none {
             Text("· resets \(TimeWords.when(when))")
-                .font(.system(size: size)).foregroundColor(QCColor.muted).lineLimit(1)
+                .font(.system(size: size)).foregroundColor(qc.muted).lineLimit(1)
         }
     }
 }

@@ -770,6 +770,7 @@ struct QCEdgeHandle<Box: View>: View {
     @ViewBuilder let box: () -> Box
     /// Keyboard focus (Full Keyboard Access) on the handle: it opens the stack and keeps it open (the stack's buttons say so too).
     @FocusState private var stripFocus: Bool
+    @Environment(\.qc) private var qc
 
     var body: some View {
         let left = side == .left
@@ -778,7 +779,7 @@ struct QCEdgeHandle<Box: View>: View {
             Button(action: click) {
                 ZStack(alignment: left ? .leading : .trailing) {
                     Color.clear
-                    Capsule().fill(accent ? QCColor.accent : state.lit ? QCColor.text : QCColor.muted)
+                    Capsule().fill(accent ? qc.accent : state.lit ? qc.text : qc.muted)
                         .frame(width: QCEdgeLayout.pillWidth, height: QCEdgeLayout.pillHeight)
                 }
                 .frame(width: QCEdgeLayout.stripWidth, height: QCEdgeLayout.stripHeight)
@@ -801,9 +802,9 @@ struct QCEdgeHandle<Box: View>: View {
             if state.expanded {
                 VStack(spacing: 0) { box() }
                     .padding(QCEdgeLayout.boxPadding)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(QCColor.window))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(QCColor.line))
-                    .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(qc.window))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(qc.line))
+                    .shadow(color: .black.opacity(qc.light ? 0.16 : 0.3), radius: 4, y: 1)
                     .qcControl()          // the rim as well: a press there never moves the window
                     .onHover { state.box($0) }
                     .report(scroll, "\(name).box")

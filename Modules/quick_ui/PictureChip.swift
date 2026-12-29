@@ -65,21 +65,23 @@ struct QCChipLook: Sendable {
     }
 
     /// Draws the pill into `frame` (the cell's frame, margin included) in the current graphics context, whose y runs
-    /// down when `flipped`.
-    func draw(in frame: NSRect, words w: Words, image: NSImage?, lit: Bool, flipped: Bool) {
+    /// down when `flipped`, in the face's colours.
+    func draw(in frame: NSRect, words w: Words, image: NSImage?, lit: Bool, flipped: Bool, palette: QCPalette = .std) {
+        let ink = palette.ink
         let pill = frame.insetBy(dx: Self.margin, dy: Self.vMargin)
         let shape = NSBezierPath(roundedRect: pill, xRadius: Self.corner, yRadius: Self.corner)
-        NSColor(lit ? QCCornerKeyStyle.litFill : QCColor.hover).setFill()
+        // lit: white at 14 % on the dark faces (the viewer's chosen tool), black at 12 % on Silver
+        (lit ? ink.shineInk.opacity(palette.light ? 0.12 : 0.14) : ink.hover).nsColor.setFill()
         shape.fill()
         // the hairline, and while lit the 1.5 pt ring, both inside the pill's edge
         let line = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.corner - 0.5, yRadius: Self.corner - 0.5)
         line.lineWidth = 1
-        NSColor(QCColor.line).setStroke()
+        ink.line.nsColor.setStroke()
         line.stroke()
         if lit {
             let ring = NSBezierPath(roundedRect: pill.insetBy(dx: 0.75, dy: 0.75), xRadius: Self.corner - 0.75, yRadius: Self.corner - 0.75)
             ring.lineWidth = 1.5
-            NSColor(QCColor.soft).setStroke()
+            ink.soft.nsColor.setStroke()
             ring.stroke()
         }
         let ty = pill.minY + (pill.height - thumb) / 2
@@ -93,28 +95,28 @@ struct QCChipLook: Sendable {
             let from = NSRect(x: (image.size.width - src.width) / 2, y: (image.size.height - src.height) / 2, width: src.width, height: src.height)
             image.draw(in: t, from: from, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {
-            NSColor(QCColor.line).setFill(); t.fill()
+            ink.line.nsColor.setFill(); t.fill()
         }
         NSGraphicsContext.restoreGraphicsState()
         let edge = NSBezierPath(roundedRect: t.insetBy(dx: 0.25, dy: 0.25), xRadius: thumbCorner, yRadius: thumbCorner)
         edge.lineWidth = 0.5
-        NSColor.white.withAlphaComponent(0.24).setStroke()
+        ink.shineInk.opacity(0.24).nsColor.setStroke()
         edge.stroke()
-        let nameAttrs: [NSAttributedString.Key: Any] = [.font: Self.nameFont, .foregroundColor: NSColor(QCColor.text)]
-        let sizeAttrs: [NSAttributedString.Key: Any] = [.font: Self.sizeFont, .foregroundColor: NSColor(QCColor.muted)]
+        let nameAttrs: [NSAttributedString.Key: Any] = [.font: Self.nameFont, .foregroundColor: ink.text.nsColor]
+        let sizeAttrs: [NSAttributedString.Key: Any] = [.font: Self.sizeFont, .foregroundColor: ink.muted.nsColor]
         let nameX = t.maxX + Self.gap
         func y(_ f: NSFont) -> CGFloat { pill.minY + (pill.height - f.boundingRectForFont.height) / 2 }
         (w.name as NSString).draw(at: NSPoint(x: nameX, y: y(Self.nameFont)), withAttributes: nameAttrs)
         (w.size as NSString).draw(at: NSPoint(x: nameX + w.nameWidth + Self.gap, y: y(Self.sizeFont)), withAttributes: sizeAttrs)
     }
 
-    /// The chip as a picture, for a sent message's text (SwiftUI's Text takes an image in the line), drawn in the dark look.
-    func image(title: String, size: String, thumbnail: NSImage?) -> NSImage {
+    /// The chip as a picture, for a sent message's text (SwiftUI's Text takes an image in the line), drawn in the face's look.
+    func image(title: String, size: String, thumbnail: NSImage?, palette: QCPalette = .std) -> NSImage {
         let w = words(title: title, size: size)
         let frame = NSRect(x: 0, y: 0, width: width(w), height: cellHeight)
         let img = NSImage(size: frame.size, flipped: true) { r in
-            NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-                self.draw(in: r, words: w, image: thumbnail, lit: false, flipped: true)
+            palette.face.appearance?.performAsCurrentDrawingAppearance {
+                self.draw(in: r, words: w, image: thumbnail, lit: false, flipped: true, palette: palette)
             }
             return true
         }
@@ -169,7 +171,9 @@ final class QCChipCell: NSTextAttachmentCell {
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
         lastFrame = cellFrame
         let v = value
-        look.draw(in: cellFrame, words: words(v), image: v?.thumbnail, lit: v?.lit ?? false, flipped: controlView?.isFlipped ?? true)
+        // (the field draws its chips in its own face)
+        let palette = MainActor.assumeIsolated { (controlView as? QCTextView)?.palette ?? .std }
+        look.draw(in: cellFrame, words: words(v), image: v?.thumbnail, lit: v?.lit ?? false, flipped: controlView?.isFlipped ?? true, palette: palette)
     }
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
         draw(withFrame: cellFrame, in: controlView)
@@ -187,25 +191,25 @@ public enum QCSentLine {
         /// Words with what find painted into them.
         case marked(AttributedString)
         case plain(String)
-        /// A chip's picture (`chip(title:size:thumbnail:)`).
-        case chip(NSImage)
+        /// A chip's picture in a face's colours (`chip(title:size:thumbnail:palette:)`), asked for as the bubble is drawn.
+        case chip((QCPalette) -> NSImage)
     }
 
     /// Words and chips, in one line of text (words alone: just their text).
-    static func text(_ pieces: [Piece]) -> Text {
+    static func text(_ pieces: [Piece], palette: QCPalette = .std) -> Text {
         func one(_ p: Piece) -> Text {
             switch p {
             case .marked(let words): return Text(words)
             case .plain(let words): return Text(words)
-            case .chip(let image): return Text(Image(nsImage: image)).baselineOffset(-QCChipLook.sent.drop(fontSize: 14))
+            case .chip(let image): return Text(Image(nsImage: image(palette))).baselineOffset(-QCChipLook.sent.drop(fontSize: 14))
             }
         }
         return pieces.dropFirst().reduce(pieces.first.map(one) ?? Text("")) { $0 + one($1) }
     }
 
     /// A picture's chip, drawn for a message's line.
-    public static func chip(title: String, size: String, thumbnail: NSImage?) -> NSImage {
-        QCChipLook.sent.image(title: title, size: size, thumbnail: thumbnail)
+    public static func chip(title: String, size: String, thumbnail: NSImage?, palette: QCPalette = .std) -> NSImage {
+        QCChipLook.sent.image(title: title, size: size, thumbnail: thumbnail, palette: palette)
     }
 }
 

@@ -13,13 +13,16 @@
 //     scrolling elsewhere is left alone;
 //   - the keys button opens its list above the row and closes it again, as do a press elsewhere and Esc;
 //   - the bar's usage indicator shows the limit closest to full, its label on that window's row (or, in a row too
-//     narrow, the bars alone), never moving sideways or changing width, and ending before Send; ⌘W hides.
+//     narrow, the bars alone), never moving sideways or changing width, and ending before Send; ⌘W hides;
+//   - the chat's palette on every face, with and without Increase contrast, holds words to 4.5 : 1, and another face in the open
+//     panel changes the panel's appearance without moving a control.
 //   Checks/bars.sh
 
 import AppKit
 import ProfileCore
 import SwiftUI
 @testable import quick_ui
+import cl_ui
 
 CheckHome.require(app: CheckHomeApp.folders)          // the throwaway home (Checks/bars.sh), before anything of the app
 Files.readOnly = true
@@ -673,6 +676,92 @@ do {
     width(440); width(320)
     check("after the narrow row, the panel's row is back", targets.controls["m"] != nil && targets.controls["t"] != nil
           && targets.marks["send"] != nil && targets.marks["keys"] != nil && targets.halves["m>"] != nil)
+}
+
+// ── the chat's colours on each face (Settings ▸ General ▸ Face), with and without Increase contrast ──────────────────
+// Words are held to 4.5 : 1 (WCAG AA) on every ground they are printed on; marks that are no words (dots, bars, the arrow on Send) to 3 : 1.
+do {
+    var words = 0, marks = 0, short: [String] = []
+    var lowest = (words: 21.0, marks: 21.0), lowestAt = (words: "", marks: "")
+    func need(_ least: Double, _ what: String, _ ink: TokenColor, _ ground: TokenColor) {
+        let c = ink.contrast(on: ground)
+        if least >= 4.5 { words += 1; if c < lowest.words { lowest.words = c; lowestAt.words = what } }
+        else { marks += 1; if c < lowest.marks { lowest.marks = c; lowestAt.marks = what } }
+        if c < least { short.append("\(what) \(String(format: "%.2f", c))") }
+    }
+    for face in Face.allCases {
+        for contrast in [false, true] {
+            let p = QCPalette.of(face, highContrast: contrast), i = p.ink, theme = FaceTheme.of(face, highContrast: contrast)
+            let name = "\(face.rawValue)\(contrast ? " high contrast" : "")"
+            let grounds: [(String, TokenColor)] = [("window", i.window), ("surface", i.surface), ("raised", i.raised), ("code", i.code),
+                                                   ("tinted window", i.tint.over(i.window))]
+            for (g, ground) in grounds {
+                for (w, ink) in [("text", i.text), ("soft", i.soft), ("muted", i.muted), ("accent words", i.accentText),
+                                 ("amber", i.amber), ("attention", i.attention), ("green", i.green)] {
+                    need(4.5, "\(name): \(w) on \(g)", ink, ground)
+                }
+                need(3, "\(name): accent mark on \(g)", i.accent, ground)
+                need(3, "\(name): danger mark on \(g)", i.danger, ground)
+            }
+            for (g, ground) in [("bubble", i.bubble), ("lit", i.lit), ("capsule", i.capsule), ("key under the pointer", i.keyHover), ("key pressed", i.keyPress)] {
+                need(4.5, "\(name): text on \(g)", i.text, ground)
+            }
+            for (g, ground) in [("bubble", i.bubble), ("capsule", i.capsule)] {
+                need(4.5, "\(name): soft on \(g)", i.soft, ground)
+                need(4.5, "\(name): muted on \(g)", i.muted, ground)
+                need(4.5, "\(name): accent words on \(g)", i.accentText, ground)
+            }
+            need(3, "\(name): accent mark on capsule", i.accent, i.capsule)
+            need(3, "\(name): Send's arrow", .white, i.send)
+            need(3, "\(name): the mark on an accent fill", i.onAccent, i.accent)
+            need(4.5, "\(name): a light key's words", i.bubble, i.text)
+            need(4.5, "\(name): code on the code block", i.codeText, i.code)
+            for (g, ground) in [("window", i.window), ("code", i.code)] { need(4.5, "\(name): inline code on \(g)", i.inlineCode, ground) }
+            need(4.5, "\(name): warm on raised", i.warm, i.raised)
+            need(4.5, "\(name): warmer on raised", i.warmer, i.raised)
+            for k in QCCodeInk.allCases { need(4.5, "\(name): code \(k) on the code block", .hex(p.light ? k.lightHex : k.hex), i.code) }
+            if p.light || contrast {          // (the dark faces show the level colours as they are)
+                for tone in LevelTone.allCases {
+                    for (g, ground) in [("window", i.window), ("surface", i.surface), ("raised", i.raised)] {
+                        need(4.5, "\(name): level \(tone) on \(g)", theme.ink.level(tone), ground)
+                    }
+                }
+            }
+            check("palette \(name): every ground is opaque",
+                  [i.window, i.surface, i.raised, i.bubble, i.lit, i.code, i.capsule, i.keyHover, i.keyPress].allSatisfy { $0.alpha == 1 })
+        }
+        let p = QCPalette.of(face), strong = QCPalette.of(face, highContrast: true)
+        check("palette \(face.rawValue): Increase contrast makes the outlines stronger and the muted print stand out more",
+              strong.ink.line.alpha > p.ink.line.alpha && strong.ink.muted.contrast(on: strong.ink.window) > p.ink.muted.contrast(on: p.ink.window))
+    }
+    check("palette: words are 4.5 : 1 or more and marks 3 : 1 or more on every face, in both contrasts", short.isEmpty, short.joined(separator: "; "))
+    let std = QCPalette.std.ink, black = QCPalette.of(.black).ink, silver = QCPalette.of(.silver).ink
+    check("palette: Std keeps Claude's warm dark numbers", std.window == .hex(0x262624) && std.surface == .hex(0x30302E) && std.bubble == .hex(0x141413)
+          && std.text == .hex(0xFAF9F5) && std.muted == .hex(0x9C9A92) && std.accent == .hex(0xD97757) && std.code == .hex(0x1F1E1D))
+    check("palette: Black is deeper than Std, Silver is light",
+          black.window.luminance < std.window.luminance / 4 && black.surface.luminance < std.surface.luminance / 2 && silver.window.luminance > 0.5
+          && QCPalette.of(.silver).light && !QCPalette.of(.black).light)
+    print(String(format: "palette contrast: %d word pairs (lowest %.2f, %@), %d mark pairs (lowest %.2f, %@), %d under",
+                 words, lowest.words, lowestAt.words, marks, lowest.marks, lowestAt.marks, short.count))
+}
+
+// ── another face in the open panel: its chrome, the chat's value, and not one control moved ──
+do {
+    var s = chat.settings
+    let first = s.face
+    s.checkForUpdates = false          // nothing here asks GitHub
+    func wear(_ f: Face) { s.face = f; chat.settingsChanged(s); spin(0.5); spinQuiet(p) }          // (Files.readOnly: nothing is saved)
+    wear(.std)
+    let before = frames(), size = p.frame
+    check("face std: the panel is a dark window", p.appearance?.name == .darkAqua && m.shown.face == .std)
+    for f in [Face.silver, .black, .std] {
+        wear(f)
+        check("face \(f.rawValue): the panel's appearance follows, and the chat is told", p.appearance?.name == f.appearance?.name && m.shown.face == f,
+              "\(String(describing: p.appearance?.name))")
+        check("face \(f.rawValue): no control, no bar and no Send moved, and the panel kept its frame", same(before, frames()) && p.frame == size,
+              moved(before, frames()) + " \(size) → \(p.frame)")
+    }
+    wear(first)
 }
 
 // ⌘W hides at once

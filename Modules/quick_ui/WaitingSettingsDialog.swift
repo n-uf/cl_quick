@@ -27,7 +27,7 @@ struct WaitingSettingsInk: Equatable {
     var muted: Color
     var line: Color
     var caution: Color
-    init(text: Color = QCColor.text, muted: Color = QCColor.muted, line: Color = QCColor.line, caution: Color = QCColor.accent) {
+    init(text: Color = QCPalette.std.text, muted: Color = QCPalette.std.muted, line: Color = QCPalette.std.line, caution: Color = QCPalette.std.accent) {
         self.text = text; self.muted = muted; self.line = line; self.caution = caution
     }
 }

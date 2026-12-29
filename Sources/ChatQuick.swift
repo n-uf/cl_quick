@@ -251,7 +251,7 @@ final class QCQuick: ObservableObject {
         } else {
             return hideBar()
         }
-        if Self.float.show(bar: QCQuickBar { [weak self] in self?.run($0) }, above: frame) { shown = true }
+        if Self.float.show(bar: QCQuickBar(face: QuickChat.shared.settings.face) { [weak self] in self?.run($0) }, above: frame) { shown = true }
     }
 
     // MARK: Acting

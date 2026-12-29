@@ -32,6 +32,8 @@
 //                                       -accounts-waiting (a switch waited for, the hidden note's Show row); the waiting
 //                                       note: switching, switching-hidden (its × pressed: the picker's lamp waits),
 //                                       switching-stale; the mic button: dictating, dictation-starting, dictation-off;
+//                                       any state but the menus also in a face, STATE-black or STATE-silver, then -contrast
+//                                       (as with Increase contrast on);
 //                                       the camera key without Screen Recording permission: noscreenaccess (in the bar),
 //                                       noscreenaccess-chat (over a chat window's field), noscreenaccess-profile (beside
 //                                       the no-profile notice), noscreenaccess-stillrefused (Verify found it refused:

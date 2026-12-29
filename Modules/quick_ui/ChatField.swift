@@ -20,11 +20,12 @@ struct QCField: View {
     @State private var height: CGFloat = 24
     @State private var caps = false
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
 
     var body: some View {
         if rendering {
             Text(value.text.isEmpty ? placeholder : value.plain())
-                .font(.system(size: size)).foregroundColor(value.text.isEmpty ? QCColor.muted : QCColor.text)
+                .font(.system(size: size)).foregroundColor(value.text.isEmpty ? qc.muted : qc.text)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         } else {
             QCTextField(text: Binding(get: { value.now() }, set: { [act = parts.act] in act(.typed($0)) }), height: $height, placeholder: placeholder, size: size,
@@ -35,7 +36,7 @@ struct QCField: View {
                 .overlay(alignment: .topTrailing) {
                     // macOS's own Caps Lock badge would land on the keys below (QuickChatPanel.addChildWindow): this says it
                     if caps {
-                        Image(systemName: "capslock.fill").font(.system(size: size * 0.7, weight: .medium)).foregroundColor(QCColor.muted)
+                        Image(systemName: "capslock.fill").font(.system(size: size * 0.7, weight: .medium)).foregroundColor(qc.muted)
                             .help("Caps Lock is on").allowsHitTesting(false)
                     }
                 }
@@ -95,7 +96,7 @@ struct QCTextField: NSViewRepresentable {
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
-        tv.insertionPointColor = NSColor(QCColor.accent)
+        tv.palette = context.environment.qc
         scroll.documentView = tv
         context.coordinator.textView = tv
         tv.onWidth = { [weak c = context.coordinator] in c?.measure() }     // the panel was resized: the lines wrap anew
@@ -115,6 +116,7 @@ struct QCTextField: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = context.coordinator.textView else { return }
         tv.anchors = anchors
+        tv.palette = context.environment.qc          // another face, or Increase contrast: the text takes its colours (apply, below)
         if let st = tv.textStorage, QCAnchorText.serialize(st) != text { context.coordinator.show(text, in: tv) }
         apply(tv)
         context.coordinator.refreshChips(tv)
@@ -131,10 +133,12 @@ struct QCTextField: NSViewRepresentable {
 
     private func apply(_ tv: QCTextView) {
         let font = NSFont.systemFont(ofSize: size)
+        let ink = tv.palette.ink
         tv.font = font
-        tv.textColor = NSColor(QCColor.text)
-        tv.typingAttributes = [.font: font, .foregroundColor: NSColor(QCColor.text)]
-        tv.placeholder = NSAttributedString(string: placeholder, attributes: [.font: font, .foregroundColor: NSColor(QCColor.muted)])
+        tv.textColor = ink.text.nsColor
+        tv.insertionPointColor = ink.accent.nsColor
+        tv.typingAttributes = [.font: font, .foregroundColor: ink.text.nsColor]
+        tv.placeholder = NSAttributedString(string: placeholder, attributes: [.font: font, .foregroundColor: ink.muted.nsColor])
     }
 
     @preconcurrency @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -160,7 +164,7 @@ struct QCTextField: NSViewRepresentable {
 
         /// The attributes plain text in the field has.
         private var base: [NSAttributedString.Key: Any] {
-            [.font: NSFont.systemFont(ofSize: parent.size), .foregroundColor: NSColor(QCColor.text)]
+            [.font: NSFont.systemFont(ofSize: parent.size), .foregroundColor: (textView?.palette ?? .std).ink.text.nsColor]
         }
 
         /// The model's text is not what the field shows (a send cleared it, a chip was put in or taken out, a message was

@@ -10,14 +10,16 @@ struct QCKeyTag: View {
 
     init(text: String = "API key") { self.text = text }
 
+    @Environment(\.qc) private var qc
+
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(QCColor.inlineCode)
+            .foregroundColor(qc.inlineCode)
             .lineLimit(1).fixedSize()
             .padding(.horizontal, 8).frame(height: 18)
-            .background(Capsule().fill(QCColor.accent.opacity(0.2)))
-            .overlay(Capsule().strokeBorder(QCColor.accent.opacity(0.35)))
+            .background(Capsule().fill(qc.accent.opacity(qc.light ? 0.12 : 0.2)))
+            .overlay(Capsule().strokeBorder(qc.accent.opacity(0.35)))
             .accessibilityLabel(text)
     }
 }
@@ -29,14 +31,16 @@ struct QCKeyNote: View {
 
     init(text: String) { self.text = text }
 
+    @Environment(\.qc) private var qc
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Circle().fill(QCColor.accent).frame(width: 7, height: 7).padding(.top, 5)
-            Text(text).font(.system(size: 12.5)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
+            Circle().fill(qc.accent).frame(width: 7, height: 7).padding(.top, 5)
+            Text(text).font(.system(size: 12.5)).foregroundColor(qc.muted).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.hex(0xFAF9F5, 0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.hex(0xFAF9F5, 0.06)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(qc.wash(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(qc.wash(0.06)))
         .frame(maxWidth: .infinity)
     }
 }

@@ -350,7 +350,10 @@ enum QCSentText {
             // a chip is the first unit of its character; a combining mark after it joins it into one character, whose rest is words
             if let u = ch.utf16.first, let i = QCAnchorText.tag(of: u) {
                 piece(start, n); start = n + 1
-                if images.indices.contains(i), placed.insert(i).inserted { out.append(.chip(chipImage(images[i]))) }
+                if images.indices.contains(i), placed.insert(i).inserted {
+                    let img = images[i]
+                    out.append(.chip { chipImage(img, palette: $0) })
+                }
                 if ch.utf16.count > 1 { out.append(.plain(String(ch.unicodeScalars.dropFirst()))) }
             }
             n += 1
@@ -359,18 +362,18 @@ enum QCSentText {
         return out
     }
 
-    /// The chip pictures made, by picture, name and size (drawn on the main thread; a few dozen at most are kept, then it starts
-    /// over: a chip is a few KB).
+    /// The chip pictures made, by picture, name, size and face (drawn on the main thread; a few dozen at most are kept, then it
+    /// starts over: a chip is a few KB).
     private static var chips: [String: NSImage] = [:]
     /// Lets go of every chip picture (their drawing handlers hold the pictures' thumbnails): a new chat, a chat left.
     static func forgetChips() { chips = [:] }
     /// How many chip pictures are held (a check).
     static var cachedChips: Int { chips.count }
-    /// A picture's chip for a message's line, made once per picture and size.
-    static func chipImage(_ img: QCImage) -> NSImage {
-        let key = "\(img.id.uuidString)|\(img.title)|\(img.sizeText)"
+    /// A picture's chip for a message's line, made once per picture, size and face.
+    static func chipImage(_ img: QCImage, palette: QCPalette = .std) -> NSImage {
+        let key = "\(img.id.uuidString)|\(img.title)|\(img.sizeText)|\(palette.face.rawValue)|\(palette.highContrast)"
         if let c = chips[key] { return c }
-        let c = QCSentLine.chip(title: img.title, size: img.sizeText, thumbnail: img.thumbnail)
+        let c = QCSentLine.chip(title: img.title, size: img.sizeText, thumbnail: img.thumbnail, palette: palette)
         if chips.count >= 64 { chips = [:] }
         chips[key] = c
         return c

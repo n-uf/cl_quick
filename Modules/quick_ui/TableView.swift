@@ -126,6 +126,7 @@ struct QCTableView: View, Equatable {
     /// A cell's inline Markdown, as every text of an answer is read.
     let inline: (String) -> AttributedString
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.header == b.header && a.align == b.align && a.rows == b.rows && a.block == b.block && a.marks == b.marks && a.selectable == b.selectable
@@ -148,7 +149,7 @@ struct QCTableView: View, Equatable {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(QCColor.line))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(qc.line))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -178,23 +179,24 @@ private struct QCTableCell: View, Equatable {
     let marks: QCFindMarks
     let selectable: Bool
     let inline: (String) -> AttributedString
+    @Environment(\.qc) private var qc
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.text == b.text && a.align == b.align && a.head == b.head && a.block == b.block && a.sub == b.sub && a.marks == b.marks && a.selectable == b.selectable
     }
 
     var body: some View {
-        let shown = text.isEmpty ? AttributedString(" ") : marks.highlighted(inline(text), block, sub)
+        let shown = text.isEmpty ? AttributedString(" ") : marks.highlighted(QCAnswer.styled(inline(text), qc), block, sub)
         Text(shown)
             .font(.system(size: 13, weight: head ? .semibold : .regular))
-            .foregroundColor(QCColor.text)
+            .foregroundColor(qc.text)
             .lineSpacing(3)
             .multilineTextAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
             .qcSelectable(selectable)
             .qcFindAnchor(marks.reveal(block, sub), length: marks.length(shown, block, sub))
             .padding(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align == .right ? .topTrailing : align == .center ? .top : .topLeading)
-            .background(head ? QCColor.code : Color.clear)
-            .overlay(alignment: .top) { if !head { Rectangle().fill(QCColor.line).frame(height: 1) } }
+            .background(head ? qc.code : Color.clear)
+            .overlay(alignment: .top) { if !head { Rectangle().fill(qc.line).frame(height: 1) } }
     }
 }

@@ -49,6 +49,7 @@ struct WaitingSectionView: View {
     /// The held Allow's clock (the fill runs by it).
     @State private var now = Date()
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
 
     /// `state` is the list's starting state (closed, nothing chosen); a picture starts from any.
     init(strip: WaitingStripValue, rows: [WaitingRowValue], state: WaitingListState = WaitingListState(),
@@ -80,7 +81,7 @@ struct WaitingSectionView: View {
                     if state.open { list }
                 }
                 .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(WaitingStyle.tint))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(qc.tint))
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .background(Group {
                     if !rendering {
@@ -93,7 +94,7 @@ struct WaitingSectionView: View {
                 .accessibilityElement(children: .contain)
             }
             if let notice, !notice.isEmpty {
-                Text(notice).font(.system(size: 11.5)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
+                Text(notice).font(.system(size: 11.5)).foregroundColor(qc.muted).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(notice)
             }
@@ -120,7 +121,7 @@ struct WaitingSectionView: View {
             Button(action: toggle) {
                 HStack(spacing: 7) {
                     // amber when something needs the person (an OK or a question), grey when sessions only wait
-                    Circle().fill(strip.needYou > 0 ? WaitingStyle.attention : QCColor.muted).frame(width: 7, height: 7)
+                    Circle().fill(strip.needYou > 0 ? qc.attention : qc.muted).frame(width: 7, height: 7)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 10).frame(height: 30).frame(width: 25)
@@ -153,7 +154,7 @@ struct WaitingSectionView: View {
                     .accessibilityHint("Hides the finished, paused and failed sessions listed. Asks and questions stay.")
             }
             Button(action: toggle) {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(QCColor.muted)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(qc.muted)
                     .rotationEffect(.degrees(state.open ? 180 : 0)).frame(width: 14, height: 14)
                     .padding(.horizontal, 10).frame(height: 30)
                     .contentShape(Rectangle())
@@ -197,8 +198,8 @@ struct WaitingSectionView: View {
     /// One quiet line of the list ("Nothing needs you", "Nothing in this view"), under a rule.
     private func quietLine(_ words: String) -> some View {
         VStack(spacing: 0) {
-            Rectangle().fill(WaitingStyle.rule).frame(height: 1)
-            Text(words).font(.system(size: 12)).foregroundColor(QCColor.muted)
+            Rectangle().fill(qc.rule).frame(height: 1)
+            Text(words).font(.system(size: 12)).foregroundColor(qc.muted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, WaitingMetrics.rowInset).frame(height: 34)
         }
     }
@@ -206,7 +207,7 @@ struct WaitingSectionView: View {
     private func rowStack(_ shown: [WaitingRowValue]) -> some View {
         VStack(spacing: 0) {
             ForEach(shown) { row in
-                Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+                Rectangle().fill(qc.rule).frame(height: 1)
                 WaitingRowView(
                     row: row, expanded: state.expanded == row.id, selected: state.selected == row.id,
                     actions: state.effectiveActions(row), allowEnabled: state.allowEnabled(row), fullShown: state.fullShown.contains(row.id),
@@ -232,9 +233,9 @@ struct WaitingSectionView: View {
         let pages = WaitingListState.pageCount(state.filtered(rows).count)
         let page = min(max(state.page, 0), pages - 1)
         return VStack(spacing: 0) {
-            Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+            Rectangle().fill(qc.rule).frame(height: 1)
             HStack(spacing: 8) {
-                Text(state.range(rows)).font(.system(size: 11.5)).foregroundColor(QCColor.muted).monospacedDigit()
+                Text(state.range(rows)).font(.system(size: 11.5)).foregroundColor(qc.muted).monospacedDigit()
                 Spacer(minLength: 0)
                 if !state.showAll {
                     pageKey("chevron.up", "Previous rows", enabled: page > 0) { state.showPage(-1, rows) }

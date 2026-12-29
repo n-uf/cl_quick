@@ -40,11 +40,13 @@ public struct QCVoiceNote: View {
         QCVoiceNote(tone: .listening, pieces: [.text("Listening"), .bars, .text("· let go to send ·"), .key(esc), .text("cancels")])
     }
 
+    @Environment(\.qc) private var qc
+
     private var dot: Color {
         switch tone {
-        case .listening, .notice: return QCColor.accent
-        case .sent: return Color(nsColor: LevelInk.green)          // cl_ui's green, as every other note's dot
-        case .quiet: return QCColor.muted
+        case .listening, .notice: return qc.accent
+        case .sent: return qc.level(.green)          // cl_ui's green, as every other note's dot
+        case .quiet: return qc.muted
         }
     }
 
@@ -65,15 +67,15 @@ public struct QCVoiceNote: View {
             ForEach(Array(pieces.enumerated()), id: \.offset) { _, p in
                 switch p {
                 case .text(let s):
-                    Text(s).font(.system(size: 11.5)).foregroundColor(QCColor.muted).lineLimit(1)
+                    Text(s).font(.system(size: 11.5)).foregroundColor(qc.muted).lineLimit(1)
                 case .key(let k):
-                    Text(k).font(.system(size: 9.5, weight: .semibold)).foregroundColor(QCColor.soft)
+                    Text(k).font(.system(size: 9.5, weight: .semibold)).foregroundColor(qc.soft)
                         .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(QCColor.hover))
+                        .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(qc.hover))
                 case .bars:
                     HStack(alignment: .bottom, spacing: 1.5) {
                         ForEach([4.0, 8.0, 6.0], id: \.self) { h in
-                            RoundedRectangle(cornerRadius: 0.8).fill(QCColor.accent).frame(width: 2, height: h)
+                            RoundedRectangle(cornerRadius: 0.8).fill(qc.accent).frame(width: 2, height: h)
                         }
                     }
                     .frame(height: 9)

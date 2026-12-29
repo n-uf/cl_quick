@@ -58,15 +58,17 @@ public struct QCFindMarks: Equatable, Sendable {
             let s = a.characters.index(a.characters.startIndex, offsetBy: r.start)
             let e = a.characters.index(s, offsetBy: r.length)
             a[s..<e].backgroundColor = r.current ? QCFindColor.current : QCFindColor.match
-            if r.current { a[s..<e].foregroundColor = QCColor.bubble }
+            if r.current { a[s..<e].foregroundColor = QCFindColor.ink }
         }
         return a
     }
 }
 
+/// The painted matches read the same on every face: a clay wash, and dark words on the current one's salmon.
 enum QCFindColor {
     static let match = QCColor.accent.opacity(0.30)
     static let current = QCColor.hex(0xE8A27F)
+    static let ink = QCColor.bubble
 }
 
 // MARK: - The bar
@@ -92,23 +94,24 @@ public struct QCFindBar: View {
     let find: QCFindValue
     let act: QCChatActions
     public static let height: CGFloat = 32
+    @Environment(\.qc) private var qc
 
     public var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundColor(QCColor.muted)
+            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundColor(qc.muted)
             // (the text is read as it is, not as it was when the bar was drawn: a key typed and deleted at once is both)
             QCFindField(text: Binding(get: { find.now() }, set: { [act] in act(.findType($0)) }), focus: find.focus,
                         onNext: { act(.findStep(1)) }, onPrevious: { act(.findStep(-1)) }, onClose: { act(.findEscape) })
                 .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
-            Text(find.count).font(.system(size: 11.5).monospacedDigit()).foregroundColor(QCColor.muted).lineLimit(1).fixedSize()
+            Text(find.count).font(.system(size: 11.5).monospacedDigit()).foregroundColor(qc.muted).lineLimit(1).fixedSize()
             QCIconButton(symbol: "chevron.up", help: "Previous match ⇧⌘G", small: true, label: "Previous match", enabled: find.steps) { act(.findStep(-1)) }
             QCIconButton(symbol: "chevron.down", help: "Next match ⌘G", small: true, label: "Next match", enabled: find.steps) { act(.findStep(1)) }
             QCIconButton(symbol: "xmark", help: "Close Esc", small: true, label: "Close find") { act(.findClose) }
         }
         .padding(.leading, 10).padding(.trailing, 4)
         .frame(height: Self.height)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.hex(0x2B2B29)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.line))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(qc.raised))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(qc.line))
         .qcControl()
         .padding(.top, 6).padding(.horizontal, QCSpace.gap)
     }
@@ -128,8 +131,8 @@ struct QCFindField: NSViewRepresentable {
         let f = NSTextField()
         let font = NSFont.systemFont(ofSize: 13)
         f.isBordered = false; f.drawsBackground = false; f.focusRingType = .none
-        f.font = font; f.textColor = NSColor(QCColor.text)
-        f.placeholderAttributedString = NSAttributedString(string: "Find in chat", attributes: [.font: font, .foregroundColor: NSColor(QCColor.muted)])
+        f.font = font
+        tint(f, context.environment.qc)
         f.usesSingleLineMode = true
         f.lineBreakMode = .byClipping
         f.cell?.isScrollable = true
@@ -138,8 +141,19 @@ struct QCFindField: NSViewRepresentable {
         return f
     }
 
+    /// The field's words, placeholder and caret in the face's colours.
+    private func tint(_ f: NSTextField, _ palette: QCPalette) {
+        let ink = palette.ink
+        f.textColor = ink.text.nsColor
+        let font = f.font ?? .systemFont(ofSize: 13)
+        f.placeholderAttributedString = NSAttributedString(string: "Find in chat", attributes: [.font: font, .foregroundColor: ink.muted.nsColor])
+        (f.currentEditor() as? NSTextView)?.insertionPointColor = ink.accent.nsColor
+    }
+
     func updateNSView(_ f: NSTextField, context: Context) {
         context.coordinator.parent = self
+        let palette = context.environment.qc
+        if context.coordinator.palette != palette { context.coordinator.palette = palette; tint(f, palette) }
         if f.stringValue != text { f.stringValue = text }
         if context.coordinator.served != focus {
             context.coordinator.served = focus
@@ -147,7 +161,7 @@ struct QCFindField: NSViewRepresentable {
                 guard let w = f.window else { return }
                 w.makeFirstResponder(f)
                 f.currentEditor()?.selectAll(nil)
-                (f.currentEditor() as? NSTextView)?.insertionPointColor = NSColor(QCColor.accent)
+                (f.currentEditor() as? NSTextView)?.insertionPointColor = palette.ink.accent.nsColor
             }
         }
     }
@@ -155,6 +169,8 @@ struct QCFindField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: QCFindField
         var served: ChatFocusRequest?
+        /// The colours the field has now.
+        var palette: QCPalette?
         init(_ p: QCFindField) { parent = p }
 
         func controlTextDidChange(_ n: Notification) {

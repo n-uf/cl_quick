@@ -25,21 +25,22 @@ struct WaitingKeyStyle: ButtonStyle {
         let label: L
         let pressed: Bool
         @State private var hover = false
+        @Environment(\.qc) private var qc
 
         private var fill: Color {
-            if pressed { return QCCornerButton.pressFill }
-            if hover && enabled { return QCCornerButton.hoverFill }
+            if pressed { return qc.keyPress }
+            if hover && enabled { return qc.keyHover }
             switch role {
-            case .open: return Color.white.opacity(0.12)
-            case .allow: return QCColor.accent.opacity(0.30)             // the primary key: the accent's tint, the same as the mic's lit fill
-            case .deny, .allowQuiet, .review: return Color.white.opacity(0.07)
+            case .open: return qc.shine(0.12)
+            case .allow: return qc.accent.opacity(qc.light ? 0.22 : 0.30)             // the primary key: the accent's tint, the same as the mic's lit fill
+            case .deny, .allowQuiet, .review: return qc.shine(0.07)
             case .text: return .clear
             }
         }
         private var ink: Color {
             switch role {
-            case .allow, .open: return QCColor.text
-            case .deny, .allowQuiet, .review, .text: return QCColor.soft
+            case .allow, .open: return qc.text
+            case .deny, .allowQuiet, .review, .text: return qc.soft
             }
         }
         var body: some View {
@@ -246,18 +247,19 @@ struct WaitingKeyLabel: View {
 /// The hint line under the list: only the keys that work now ("⌘↩ Allow  ⌘⌫ Deny  ↩ Open session  Space close request  Esc close list").
 struct WaitingHintLine: View {
     let items: [WaitingHintItem]
+    @Environment(\.qc) private var qc
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(WaitingStyle.rule).frame(height: 1)
+            Rectangle().fill(qc.rule).frame(height: 1)
             // (in an overlay: the line never asks for more width than the list has; what doesn't fit is cut at the edge)
             Color.clear.frame(maxWidth: .infinity).frame(height: 30)
                 .overlay(alignment: .leading) {
                     HStack(spacing: 11) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(spacing: 5) {
-                                Text(item.key).font(.system(size: 11, design: .monospaced)).foregroundColor(QCColor.soft)
-                                    .padding(.horizontal, 4).background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.10)))
-                                Text(item.words).font(.system(size: 11.5)).foregroundColor(QCColor.muted)
+                                Text(item.key).font(.system(size: 11, design: .monospaced)).foregroundColor(qc.soft)
+                                    .padding(.horizontal, 4).background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(qc.shine(0.10)))
+                                Text(item.words).font(.system(size: 11.5)).foregroundColor(qc.muted)
                             }
                             .lineLimit(1).fixedSize()
                         }
@@ -274,9 +276,10 @@ struct WaitingHintLine: View {
 /// The fill that runs across a held Allow, left to right, in the key's own shape.
 struct WaitingHoldFill: View {
     let fraction: Double
+    @Environment(\.qc) private var qc
     var body: some View {
         GeometryReader { g in
-            Rectangle().fill(Color.white.opacity(0.22)).frame(width: g.size.width * CGFloat(min(1, max(0, fraction))))
+            Rectangle().fill(qc.shine(0.22)).frame(width: g.size.width * CGFloat(min(1, max(0, fraction))))
         }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .allowsHitTesting(false)

@@ -4,6 +4,7 @@
 import AppKit
 import ProfileCore
 import SwiftUI
+import cl_ui
 
 /// The account's limits in the bar's row, small: two thin bars, the 5-hour window over the week, each in its level's
 /// colour, and on the row of the higher one its label before the bars and its share after them, both in that level's
@@ -22,6 +23,7 @@ public struct QCUsageView: View {
     @State private var frame: CGRect = .zero
     @State private var hovering = false
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.face) private var face
 
     public init(display: @escaping () -> ProfileDisplay, says: Says = .all, card: QCFloat, targets: QCStepTargets) {
         self.display = display; self.says = says; self.card = card; self.targets = targets
@@ -83,7 +85,10 @@ public struct QCUsageView: View {
         .accessibilityLabel(QCHeaderLine.spoken(d))
     }
 
-    private func showCard(_ d: ProfileDisplay) { card.show(QCUsageCard(display: d, rowShowsShare: says == .all), above: frame, align: .trailing) }
+    private func showCard(_ d: ProfileDisplay) {
+        let over = QCUsageCard(display: d, rowShowsShare: says == .all).qcFace(face.face, highContrast: face.highContrast)
+        card.show(over, above: frame, align: .trailing)          // (in a window of its own: it is told the face)
+    }
 
     /// A column's two cells, the 5-hour window's over the week's, each a track tall; the week's alone, centred, for an
     /// account with no 5-hour window (ProfileDisplay.hasFiveHour, the week-only rule).
@@ -98,10 +103,11 @@ public struct QCUsageView: View {
     /// the same place.
     /// (One view whatever is known, only its colours change: the track never goes and comes back.)
     private func track(_ id: String, _ p: Double?) -> some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(QCColor.text.opacity(p == nil ? 0 : 0.13))
-            Capsule().fill(QCShareLook.color(p)).frame(width: Self.bar * CGFloat(min(100, p ?? 0)) / 100)
-            Capsule().strokeBorder(QCColor.text.opacity(p == nil ? 0.16 : 0), lineWidth: 0.75)
+        let qc = QCPalette.of(face)
+        return ZStack(alignment: .leading) {
+            Capsule().fill(qc.text.opacity(p == nil ? 0 : 0.13))
+            Capsule().fill(qc.share(p)).frame(width: Self.bar * CGFloat(min(100, p ?? 0)) / 100)
+            Capsule().strokeBorder(qc.text.opacity(p == nil ? 0.16 : 0), lineWidth: 0.75)
         }
         .frame(width: Self.bar, height: Self.track)
         .qcMark("usage-\(id)", targets)
@@ -112,7 +118,7 @@ public struct QCUsageView: View {
     @ViewBuilder private func slot(_ words: String?, width: CGFloat, align: Alignment, colour p: Double?, mark: String) -> some View {
         Group {
             if let words {
-                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QCShareLook.color(p)).qcMark(mark, targets)
+                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QCPalette.of(face).share(p)).qcMark(mark, targets)
             } else {
                 Color.clear
             }
@@ -128,6 +134,7 @@ struct QCUsageCard: View {
     var rowShowsShare = true
     /// The window whose share the row already shows, left out of the card: none when the row has the bars alone.
     static func leftOut(_ d: ProfileDisplay, rowShowsShare: Bool) -> String? { rowShowsShare ? d.binding?.id : nil }
+    @Environment(\.qc) private var qc
     var body: some View {
         let d = display
         let b = Self.leftOut(d, rowShowsShare: rowShowsShare)
@@ -137,22 +144,22 @@ struct QCUsageCard: View {
             }
             line("wk", d.share("wk"), d.resets("wk"), shown: b == "wk")
         }
-        .font(.system(size: 12)).foregroundColor(QCColor.muted)
+        .font(.system(size: 12)).foregroundColor(qc.muted)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.hex(0x2B2B29)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.line))
-        .environment(\.colorScheme, .dark)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(qc.raised))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(qc.line))
+        .environment(\.colorScheme, qc.light ? .light : .dark)
     }
 
     @ViewBuilder private func line(_ id: String, _ p: Double?, _ resets: Date?, shown: Bool) -> some View {
         GridRow {
             Text(id)
             ZStack(alignment: .leading) {
-                Capsule().fill(QCColor.text.opacity(0.13))
-                Capsule().fill(QCShareLook.color(p)).frame(width: 40 * CGFloat(min(100, p ?? 0)) / 100)
+                Capsule().fill(qc.text.opacity(0.13))
+                Capsule().fill(qc.share(p)).frame(width: 40 * CGFloat(min(100, p ?? 0)) / 100)
             }
             .frame(width: 40, height: 4)
-            Text(shown || p == nil ? "" : QCShareLook.pct(p)).fontWeight(.semibold).monospacedDigit().foregroundColor(QCShareLook.color(p))
+            Text(shown || p == nil ? "" : QCShareLook.pct(p)).fontWeight(.semibold).monospacedDigit().foregroundColor(qc.share(p))
             Text(p == nil ? "no numbers yet" : resets.map { "resets \(TimeWords.when($0))" } ?? "")
         }
     }

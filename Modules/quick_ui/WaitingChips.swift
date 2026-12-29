@@ -11,6 +11,7 @@ struct WaitingChipsView: View {
     let chips: [WaitingChip]
     let isOn: (WaitingGroup) -> Bool
     let onTap: (WaitingGroup) -> Void
+    @Environment(\.qc) private var qc
 
     var body: some View {
         ViewThatFits(in: .horizontal) { row(short: false); row(short: true) }
@@ -27,11 +28,11 @@ struct WaitingChipsView: View {
                 Text(short ? c.group.shortLabel : c.group.label).font(.system(size: 11.5, weight: on ? .semibold : .regular))
                 Text("\(c.count)").font(.system(size: 11.5)).monospacedDigit()
             }
-            .foregroundColor(on ? QCColor.text : QCColor.muted)
+            .foregroundColor(on ? qc.text : qc.muted)
             .lineLimit(1).fixedSize()
             .padding(.horizontal, 7).frame(height: 20)
-            .background(Capsule().fill(on ? Color.white.opacity(0.12) : Color.clear))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.22), lineWidth: 1))
+            .background(Capsule().fill(on ? qc.shine(0.12) : Color.clear))
+            .overlay(Capsule().strokeBorder(qc.shine(on ? 0 : 0.22), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

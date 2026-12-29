@@ -141,6 +141,7 @@ extension QuickChatModel {
     var shown: QCChatValue {
         let waiting = WaitingModel.shared
         var v = QCChatValue()
+        v.face = defaults().face
         v.isWindow = isWindow
         v.waitingStrip = waiting.strip; v.waitingRows = waiting.rows; v.waitingNotice = waiting.notice; v.waitingCap = waitingListCap
         v.accountNote = accountNote; v.dictationNote = dictationNote; v.imageNote = imageNote; v.voiceNote = voiceNote

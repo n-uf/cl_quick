@@ -1,31 +1,28 @@
 // The UI module (Modules/quick_ui): the quick chat's colour and size tokens. Claude's own dark colours, and the spacing the bar and the chat
 // window keep (diagrams/cl-quick-chat-design.html in the design notes). Values only: no state, no app types.
+// What a view draws with is the face's palette (Palette.swift); this file needs no other module (Checks/codehighlight.sh reads it alone).
 
 import SwiftUI
 
-/// Claude's dark colours.
+/// Claude's warm dark numbers, as 0xRRGGBB: the Std face's palette, and `QCColor`.
+enum QCHex {
+    static let window: UInt32 = 0x262624, surface: UInt32 = 0x30302E, bubble: UInt32 = 0x141413, code: UInt32 = 0x1F1E1D
+    static let text: UInt32 = 0xFAF9F5, muted: UInt32 = 0x9C9A92, accent: UInt32 = 0xD97757, codeText: UInt32 = 0xE8E6DC
+}
+
+/// The Std face's colours by name, where no face is at hand (the checks).
 public enum QCColor {
     public static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
         Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
     }
-    public static let window = hex(0x262624)
-    public static let surface = hex(0x30302E)
-    public static let bubble = hex(0x141413)
-    /// A message's bubble while it is lit (scrolled to with ▲ ▼): lighter than the window behind it.
-    public static let lit = hex(0x4A4945)
-    public static let code = hex(0x1F1E1D)
-    public static let line = hex(0xDEDCD1, 0.16)
-    public static let text = hex(0xFAF9F5)
-    public static let soft = hex(0xC2C0B6)
-    public static let muted = hex(0x9C9A92)
-    public static let accent = hex(0xD97757)
-    /// The steps that use the limits faster (Fable, Extra, Max): their bars, and the warm control's edge.
-    public static let ember = hex(0xE8875F)
-    public static let send = hex(0xC6613F)
-    public static let hover = hex(0xFAF9F5, 0.07)
-    public static let inlineCode = hex(0xF0B39A)
-    public static let codeText = hex(0xE8E6DC)
-    public static let crimson = hex(0xEB445B)
+    public static let window = hex(QCHex.window)
+    public static let surface = hex(QCHex.surface)
+    public static let bubble = hex(QCHex.bubble)
+    public static let code = hex(QCHex.code)
+    public static let text = hex(QCHex.text)
+    public static let muted = hex(QCHex.muted)
+    public static let accent = hex(QCHex.accent)
+    public static let codeText = hex(QCHex.codeText)
 }
 
 /// The quick chat's spacing (diagrams/cl-quick-chat-design.html in the design notes): one outer gap that the header's
