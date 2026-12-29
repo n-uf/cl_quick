@@ -18,28 +18,40 @@ struct QCSendKey: View {
         self.releasing = releasing
     }
 
+    @Environment(\.qc) private var qc
+
     var body: some View {
         if releasing {
             Text(QCSendKeyWords.releasing).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                .foregroundColor(QCColor.bubble)
+                .foregroundColor(qc.bubble)
                 .padding(.horizontal, 10)
                 .frame(height: QCSpace.row)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(QCColor.text))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(qc.text))
                 .qcControl()
         } else {
             Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
                 .frame(width: QCSpace.row, height: QCSpace.row)
-                .foregroundColor(empty ? QCColor.text.opacity(0.38) : .white)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(empty ? QCColor.text.opacity(0.1) : QCColor.send))
+                .foregroundColor(empty ? qc.text.opacity(0.38) : .white)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(empty ? qc.text.opacity(0.1) : qc.send))
                 .qcControl()
         }
+    }
+}
+
+/// An accent outline round a card, `opacity` strong (0: none); it takes no press.
+struct QCAccentOutline: View {
+    let corner: CGFloat
+    let width: CGFloat
+    let opacity: Double
+    @Environment(\.qc) private var qc
+    var body: some View {
+        RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(qc.accent.opacity(opacity), lineWidth: width).allowsHitTesting(false)
     }
 }
 
 extension View {
     /// A lit hairline round the field box while a key is held to talk (it takes no press).
     func qcHoldLit(_ on: Bool, corner: CGFloat) -> some View {
-        overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(QCColor.accent.opacity(on ? 0.75 : 0), lineWidth: 1)
-            .allowsHitTesting(false))
+        overlay(QCAccentOutline(corner: corner, width: 1, opacity: on ? 0.75 : 0))
     }
 }

@@ -17,6 +17,7 @@
 
 import AppKit
 import SwiftUI
+import cl_ui
 
 /// The chat's text in the window.
 struct QCTranscript: NSViewRepresentable {
@@ -28,7 +29,10 @@ struct QCTranscript: NSViewRepresentable {
     let above: Set<UUID>
 
     func makeNSView(context: Context) -> QCTranscriptView { QCTranscriptView(parts: parts) }
-    func updateNSView(_ view: QCTranscriptView, context: Context) { view.show(self) }
+    func updateNSView(_ view: QCTranscriptView, context: Context) {
+        view.wear(context.environment.face, still: context.environment.accessibilityReduceMotion)
+        view.show(self)
+    }
     /// As much room as there is. (Said here, so that AppKit doesn't look for constraints in every row to work out a size.)
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: QCTranscriptView, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
 }
@@ -110,7 +114,27 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
     /// window, doesn't ask each view of each row.)
     override var isOpaque: Bool { true }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = NSColor(QCWindow.fill).cgColor }
+    override func updateLayer() { layer?.backgroundColor = palette.ink.window.cgColor }
+
+    /// The chat's face, as the window around says it: the fill behind the text, and each row's own (QCRowLook).
+    private(set) var palette = QCPalette.std
+    /// Takes the face: the fill fades into the new one as the rest of the window does (at once with Reduce motion, `still`), and the
+    /// rows are drawn in it at the next layout.
+    func wear(_ face: FaceTheme, still: Bool) {
+        let new = QCPalette.of(face)
+        guard new != palette else { return }
+        if new.face != palette.face, !still, window != nil, let layer, let curve = MotionScale.animation(.standard, reduceMotion: still) {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.fromValue = palette.ink.window.cgColor
+            fade.toValue = new.ink.window.cgColor
+            fade.duration = curve.duration
+            fade.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.c1.x), Float(curve.c1.y), Float(curve.c2.x), Float(curve.c2.y))
+            layer.add(fade, forKey: "face")
+        }
+        palette = new
+        needsDisplay = true
+        needsLayout = true
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -347,7 +371,7 @@ final class QCTranscriptView: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard clip > 0 else { return look }
         return QCRowLook(width: clip, leading: QCEdgeLayout.leftGutter,
                          trailing: QCEdgeLayout.rightGutter(scrollView.scrollerStyle, inset: scrollView.scrollerStyle == .legacy ? all - clip : 0),
-                         scale: window?.backingScaleFactor ?? 2)
+                         scale: window?.backingScaleFactor ?? 2, face: palette.face, highContrast: palette.highContrast)
     }
 
     // MARK: Where things are

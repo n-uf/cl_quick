@@ -8,6 +8,7 @@
 // sight takes a new colour or a tick only once it is seen again.
 
 import SwiftUI
+import cl_ui
 
 /// Which part of a turn a row shows.
 enum QCTurnPiece: Equatable {
@@ -229,12 +230,15 @@ struct QCRowFrame: Layout {
     }
 }
 
-/// What all rows share: the text's column (the same in every one), and how fine the screen is.
+/// What all rows share: the text's column (the same in every one), how fine the screen is, and the chat's face (each row is a hosting
+/// view of its own, which the window root's face doesn't reach).
 struct QCRowLook: Equatable {
     var width: CGFloat = 0
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
     var scale: CGFloat = 2
+    var face = Face.std
+    var highContrast = false
 }
 
 /// A row's view.
@@ -255,7 +259,7 @@ struct QCRowView: View {
         .qcDraggable()
         .environment(\.qcChatScroll, parts.scroll)          // a page that changes height tells it first
         .environment(\.displayScale, look.scale)            // (a row is measured before it is in the window)
-        .environment(\.colorScheme, .dark)
+        .qcFace(look.face, highContrast: look.highContrast)
         .ignoresSafeArea()
     }
 

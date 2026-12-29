@@ -71,8 +71,7 @@ struct WaitingAnswerField: NSViewRepresentable {
         tv.importsGraphics = false
         tv.allowsUndo = true
         tv.font = Self.font
-        tv.textColor = NSColor(QCColor.text)
-        tv.insertionPointColor = NSColor(QCColor.text)
+        tint(tv, context.environment.qc)
         tv.drawsBackground = false
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
@@ -96,10 +95,19 @@ struct WaitingAnswerField: NSViewRepresentable {
         guard let tv = scroll.documentView as? WaitingAnswerTextView else { return }
         tv.onChange = onChange; tv.onFocus = onFocus; tv.onSend = onSend; tv.onLeave = onLeave; tv.onTab = onTab
         if tv.string != text { tv.string = text }
+        tint(tv, context.environment.qc)          // another face, or Increase contrast
         if wantsFocus, context.coordinator.served != focus {
             context.coordinator.served = focus
             DispatchQueue.main.async { [weak tv] in if let tv, let w = tv.window, w.firstResponder !== tv { w.makeFirstResponder(tv) } }
         }
+    }
+
+    /// The words and the caret in the face's text colour.
+    private func tint(_ tv: NSTextView, _ palette: QCPalette) {
+        let ink = palette.ink.text.nsColor
+        guard tv.textColor != ink || tv.insertionPointColor != ink else { return }
+        tv.textColor = ink
+        tv.insertionPointColor = ink
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {

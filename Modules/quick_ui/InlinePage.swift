@@ -237,6 +237,7 @@ struct QCCodePageSwitch: View {
     /// What the block's Copy does: for the checks' hook below.
     let copy: () -> Void
     let targets: QCStepTargets
+    @Environment(\.qc) private var qc
 
     var body: some View {
         HStack(spacing: 0) {
@@ -244,7 +245,7 @@ struct QCCodePageSwitch: View {
             side("Page", on: page) { page = true }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(QCColor.hover))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(qc.hover))
         .qcMark("page-switch", targets)
         .onAppear {
             // checks only (no pointer can press a SwiftUI button there): this block's Code, Page and Copy
@@ -266,13 +267,14 @@ private struct QCSwitchSide: View {
     let on: Bool
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.qc) private var qc
     var body: some View {
         Button(action: action) {
             Text(title).font(.system(size: 11, weight: on ? .semibold : .medium))
                 .padding(.horizontal, 7)
                 .frame(height: QCSpace.small - 4)
-                .foregroundColor(on || hover ? QCColor.text : QCColor.muted)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? QCColor.line : .clear))
+                .foregroundColor(on || hover ? qc.text : qc.muted)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? qc.line : .clear))
                 .qcControl()
         }
         .buttonStyle(.plain)

@@ -27,11 +27,12 @@ struct QCImageTile: View {
     let picture: QCPictureValue
     var side: CGFloat = QCSentAttachments.side
     var corner: CGFloat = 8
+    @Environment(\.qc) private var qc
     var body: some View {
         let tile = Image(nsImage: picture.image()).interpolation(.high).resizable().scaledToFill()
             .frame(width: side, height: side).clipped()
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(QCColor.line))
+            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(qc.line))
         Button(action: picture.open) { tile.qcControl() }
             .buttonStyle(.plain)
             .qcPointingHand()
@@ -62,6 +63,7 @@ struct QCAttachRow: View {
     /// attachment to take away.
     let act: QCChatActions
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
     /// The card the pointer is over, or its ✕ is.
     @State private var hovered: UUID?
     /// How many cards the scrolling row has seen (a card added is scrolled into view).
@@ -189,7 +191,7 @@ struct QCAttachRow: View {
                 }
             }
             ForEach(0..<value.preparing, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: Self.corner, style: .continuous).fill(QCColor.hover)
+                RoundedRectangle(cornerRadius: Self.corner, style: .continuous).fill(qc.hover)
                     .frame(width: Self.tile, height: Self.tile)
                     .overlay(Group { if #available(macOS 13, *) { ProgressView().controlSize(.small) } })
                     .padding(.top, Self.overhang).padding(.trailing, Self.overhang)
@@ -261,6 +263,7 @@ struct QCAttachCard<Content: View>: View {
     @FocusState private var focus: Focus?
 
     private var shown: Bool { QCAttachHover.forced ?? (hovered || focus != nil) }
+    @Environment(\.qc) private var qc
 
     var body: some View {
         content
@@ -268,7 +271,7 @@ struct QCAttachCard<Content: View>: View {
             .overlay {
                 if lit {
                     RoundedRectangle(cornerRadius: QCAttachRow.corner + 0.75, style: .continuous)
-                        .stroke(QCColor.soft, lineWidth: 1.5).padding(-0.75).allowsHitTesting(false)
+                        .stroke(qc.soft, lineWidth: 1.5).padding(-0.75).allowsHitTesting(false)
                 }
             }
             .focused($focus, equals: .card)
@@ -305,12 +308,13 @@ struct QCRemoveImageButton: View {
     var label = "Remove image"
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.qc) private var qc
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(QCColor.text)
+            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(qc.text)
                 .frame(width: Self.side, height: Self.side)
-                .background(Circle().fill(hover ? QCColor.bubble : QCColor.lit))
-                .overlay(Circle().strokeBorder(QCColor.soft.opacity(0.7), lineWidth: 1))
+                .background(Circle().fill(hover ? qc.bubble : qc.lit))
+                .overlay(Circle().strokeBorder(qc.soft.opacity(0.7), lineWidth: 1))
                 .qcControl()
         }
         .buttonStyle(.plain)
@@ -341,7 +345,6 @@ struct QCSentAttachments: View {
 extension View {
     /// The card outlined in Claude's clay while a drag with images is over the panel (it takes no press).
     func qcDropOutline(_ on: Bool, corner: CGFloat) -> some View {
-        overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(QCColor.accent, lineWidth: 2)
-            .opacity(on ? 1 : 0).allowsHitTesting(false))
+        overlay(QCAccentOutline(corner: corner, width: 2, opacity: on ? 1 : 0))
     }
 }

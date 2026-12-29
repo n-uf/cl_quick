@@ -53,8 +53,10 @@ final class QCImageViewer: NSObject, ObservableObject {
 
     /// What the lightbox shows now.
     private var shown: QCViewerValue {
-        QCViewerValue(percent: percent, fitting: fitting, editable: editable, pencil: pencil, pen: pen, settingsOpen: settingsOpen, marks: hasUnsavedMarks,
-                      canUndo: canUndo, canReset: canReset, canCopy: current != nil, copied: copied, backing: backing)
+        var v = QCViewerValue(percent: percent, fitting: fitting, editable: editable, pencil: pencil, pen: pen, settingsOpen: settingsOpen,
+                              marks: hasUnsavedMarks, canUndo: canUndo, canReset: canReset, canCopy: current != nil, copied: copied, backing: backing)
+        v.face = QuickChat.shared.settings.face
+        return v
     }
     /// What its keys and gestures do here.
     private var actions: QCViewerActions {
@@ -65,6 +67,13 @@ final class QCImageViewer: NSObject, ObservableObject {
                         setPen: { [unowned self] in pen = $0 }, undo: { [unowned self] in undo() }, reset: { [unowned self] in resetAll() },
                         pinch: { [unowned self] in pinch($0) }, moved: { QuickChat.shared.lightboxMoved() },
                         screen: { QuickChat.shared.lightboxVisible }, backingChanged: { [unowned self] in backingChanged() })
+    }
+
+    /// Another face was chosen: a lightbox that is up takes its stage.
+    func faceChanged() {
+        guard overlay != nil else { return }
+        objectWillChange.send()
+        DispatchQueue.main.async { [weak self] in self?.overlay?.relayout() }
     }
 
     /// Whether a key of the capsule can be pressed now.

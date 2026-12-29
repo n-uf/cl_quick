@@ -47,6 +47,10 @@ public struct QCChatValue {
     /// The chat's text changed; a message was sent.
     public var scrollTick = 0
     public var followTick = 0
+    /// The face the chat is drawn in (Settings ▸ General ▸ Face).
+    public var face = Face.std
+    /// Drawn for Increase contrast; nil: as the person's setting says (a picture or a check says it).
+    public var highContrast: Bool?
     public init() {}
 }
 

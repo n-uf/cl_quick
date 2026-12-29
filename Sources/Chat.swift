@@ -2547,15 +2547,28 @@ final class QuickChat {
         let onlyInstructions = s.instructions != settings.instructions && rest == settings
         let voiceChanged = s.voiceInput != settings.voiceInput || s.voiceLanguage != settings.voiceLanguage
             || s.holdToTalk != settings.holdToTalk
+        let faceChanged = s.face != settings.face
         settings = s
         s.save()
         AppUpdates.shared.isOn = s.checkForUpdates
+        if faceChanged { wearFace() }
         if voiceChanged { refreshVoiceEngine() }          // the mic shows what its next start would use
         model.webSettingChanged(s.webLinks)
         model.instructionsSettingChanged(s.instructions)
         if onlyInstructions { return }
         AddressPrivacy.shared.apply(s)
         applyShortcut()
+    }
+
+    /// The face (Settings ▸ General ▸ Face) on the panel's own chrome, and the chat drawn again in it. What floats over the panel
+    /// closes, to open anew in the new face.
+    private func wearFace() {
+        panel?.appearance = settings.face.appearance
+        model.quick.hideBar()
+        QCFloat.shared.hide()
+        QCKeys.shared.close()
+        model.objectWillChange.send()
+        QCImageViewer.shared.faceChanged()
     }
 
     /// Remove cl_quick data… clears the custom instructions with the rest of cl_quick's own data: settings.json goes to the
@@ -3121,6 +3134,7 @@ final class QuickChat {
 
     private func makePanel() -> QuickChatPanel {
         let p = QuickChatPanel()
+        p.appearance = settings.face.appearance          // Silver is a light window, the others dark (wearFace: a change)
         p.onEscape = { [weak self] in self?.escape() }
         p.onClose = { [weak self] in self?.hide() }
         p.onNewChat = { [weak self] in self?.model.newChat() }

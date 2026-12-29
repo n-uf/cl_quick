@@ -34,6 +34,7 @@ struct QCTurnView: View {
     /// Deferred selection during active streaming: equals `settleKey` once streaming pauses.
     @State private var settledKey: StreamSettleKey?
     @Environment(\.qcFooterBelow) private var footerBelow
+    @Environment(\.qc) private var qc
 
     /// Pause duration after the last arriving token before enabling text selection on an active streaming turn.
     static let selectionSettleNanoseconds: UInt64 = 300_000_000
@@ -100,7 +101,7 @@ struct QCTurnView: View {
     /// The light behind an answer just scrolled to or copied, a few points wider than its text. An answer in several rows is lit as one: its
     /// first row has the round top, the row under the answer the round end (`litEnd`), and those between fill the gap to the one before.
     @ViewBuilder private var lit: some View {
-        let light = answerFlashing ? QCColor.lit : .clear
+        let light = answerFlashing ? qc.lit : .clear
         switch piece {
         case .whole, .foot: RoundedRectangle(cornerRadius: 8, style: .continuous).fill(light).padding(-6)
         case .head: QCBottomRounded(radius: 8).rotation(.degrees(180)).fill(light).padding([.horizontal, .top], -6)
@@ -108,7 +109,7 @@ struct QCTurnView: View {
         }
     }
     @ViewBuilder private var litEnd: some View {
-        if piece == .foot, answerFlashing { QCBottomRounded(radius: 8).fill(QCColor.lit).frame(height: 6).padding(.horizontal, -6) }
+        if piece == .foot, answerFlashing { QCBottomRounded(radius: 8).fill(qc.lit).frame(height: 6).padding(.horizontal, -6) }
     }
 
     /// The question, and what Claude thought before the answer.
@@ -121,17 +122,19 @@ struct QCTurnView: View {
                 if !turn.attachments.isEmpty { QCSentAttachments(items: turn.attachments) }
                 if !turn.question.isEmpty {       // pictures or files alone have no bubble
                     // (a picture's chip stands in the words where it was written: QCSentLine)
-                    QCSentLine.text(turn.words)
+                    QCSentLine.text(turn.words, palette: qc)
                         .font(.system(size: 14))
                         .lineSpacing(3)
-                        .foregroundColor(QCColor.text)
+                        .foregroundColor(qc.text)
                         .qcSelectable(turn.selectable)
                         .fixedSize(horizontal: false, vertical: true)
                         .qcFindAnchor(turn.marks.reveal(-1, 0), length: (turn.question as NSString).length)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         // a message scrolled to: the whole bubble's background is lighter for about a second, then plain again
                         // (no fade, no animation)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(flashing ? QCColor.lit : QCColor.bubble))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(flashing ? qc.lit : qc.bubble))
+                        // (Silver's white bubble is parted from its light window by the line)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(qc.light || qc.highContrast ? qc.line : .clear))
                 }
             }
         }
@@ -149,7 +152,7 @@ struct QCTurnView: View {
             HStack(spacing: 8) {
                 QCPulse()
                 if let line = turn.activity {
-                    Text(line).font(.system(size: 12.5)).foregroundColor(QCColor.muted).lineLimit(1).truncationMode(.tail)
+                    Text(line).font(.system(size: 12.5)).foregroundColor(qc.muted).lineLimit(1).truncationMode(.tail)
                 }
             }
             .padding(.top, 10)
@@ -195,7 +198,7 @@ struct QCTurnView: View {
                                  label: turn.reading ? "Stop reading" : "Read this answer aloud") { parts.act(.speak(turn.id)) }
                 }
             }
-            Text(copied ? "Copied" : turn.footer).font(.system(size: 12)).foregroundColor(QCColor.muted).lineLimit(1).padding(.leading, 4)
+            Text(copied ? "Copied" : turn.footer).font(.system(size: 12)).foregroundColor(qc.muted).lineLimit(1).padding(.leading, 4)
         }
         .frame(height: QCSpace.small)
         .padding(.leading, -5)
@@ -206,6 +209,7 @@ struct QCTurnView: View {
 struct QCThought: View {
     let thought: QCTurnValue.Thought
     @State private var open = false
+    @Environment(\.qc) private var qc
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -214,16 +218,16 @@ struct QCThought: View {
                     Text(thought.underWay ? "Thinking…" : thought.seconds.map { "Thought for " + QCFormat.seconds($0) } ?? "Thought")
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
                 }
-                .font(.system(size: 12.5)).foregroundColor(QCColor.muted).frame(height: 20)
+                .font(.system(size: 12.5)).foregroundColor(qc.muted).frame(height: 20)
                 .qcControl()
             }
             .buttonStyle(.plain)
             .disabled(thought.text.isEmpty)
             if open, !thought.text.isEmpty {
-                Text(thought.text).font(.system(size: 12.5)).foregroundColor(QCColor.muted).lineSpacing(3)
+                Text(thought.text).font(.system(size: 12.5)).foregroundColor(qc.muted).lineSpacing(3)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 12)
-                    .overlay(Rectangle().fill(QCColor.line).frame(width: 2), alignment: .leading)
+                    .overlay(Rectangle().fill(qc.line).frame(width: 2), alignment: .leading)
             }
         }
     }
@@ -255,6 +259,7 @@ public struct QCAnswer: View, Equatable {
     /// Deferred while streaming is active; enabled once streaming pauses or completes.
     public let selectable: Bool
     let source: QCAnswerSource
+    @Environment(\.qc) private var qc
 
     /// Between two blocks.
     static let spacing: CGFloat = 10
@@ -296,34 +301,34 @@ public struct QCAnswer: View, Equatable {
         case .paragraph(let s):
             prose(s, i)
         case .heading(let level, let s):
-            let a = marks.highlighted(Self.styled(source.inline(s)), i, 0)
+            let a = marks.highlighted(Self.styled(source.inline(s), qc), i, 0)
             Text(a).font(.system(size: level <= 2 ? 17 : 15, weight: .semibold))
-                .foregroundColor(QCColor.text).fixedSize(horizontal: false, vertical: true).qcSelectable(selectable)
+                .foregroundColor(qc.text).fixedSize(horizontal: false, vertical: true).qcSelectable(selectable)
                 .qcFindAnchor(marks.reveal(i, 0), length: marks.length(a, i, 0))
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { j, it in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•").foregroundColor(QCColor.muted); prose(it, i, j) }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•").foregroundColor(qc.muted); prose(it, i, j) }
                 }
             }
         case .numbered(let start, let items):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { j, it in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(start + j).").font(.system(size: 14).monospacedDigit()).foregroundColor(QCColor.muted)
+                        Text("\(start + j).").font(.system(size: 14).monospacedDigit()).foregroundColor(qc.muted)
                         prose(it, i, j)
                     }
                 }
             }
         case .quote(let s):
             prose(s, i).padding(.leading, 12)
-                .overlay(Rectangle().fill(QCColor.line).frame(width: 2), alignment: .leading)
+                .overlay(Rectangle().fill(qc.line).frame(width: 2), alignment: .leading)
         case .code(let lang, let code, let meta, let closed):
             QCCodeBlock(language: lang, code: code, meta: meta, closed: closed, block: i, marks: marks, selectable: selectable, source: source)
         case .rule:
-            Rectangle().fill(QCColor.line).frame(height: 1)
+            Rectangle().fill(qc.line).frame(height: 1)
         case .table(let header, let align, let rows):
-            QCTableView(header: header, align: align, rows: rows, block: i, marks: marks, selectable: selectable) { Self.styled(source.inline($0)) }
+            QCTableView(header: header, align: align, rows: rows, block: i, marks: marks, selectable: selectable) { source.inline($0) }
         }
     }
 
@@ -333,11 +338,11 @@ public struct QCAnswer: View, Equatable {
     }
 
     /// Inline Markdown as it is read, with `code` in the mono font and a warm colour.
-    public static func styled(_ inline: AttributedString) -> AttributedString {
+    public static func styled(_ inline: AttributedString, _ palette: QCPalette = .std) -> AttributedString {
         var a = inline
         for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
             a[run.range].font = .system(size: 12.5, design: .monospaced)
-            a[run.range].foregroundColor = QCColor.inlineCode
+            a[run.range].foregroundColor = palette.inlineCode
         }
         return a
     }
@@ -352,16 +357,17 @@ private struct QCProse: View, Equatable {
     let marks: QCFindMarks
     let selectable: Bool
     let inline: (String) -> AttributedString
+    @Environment(\.qc) private var qc
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.text == b.text && a.block == b.block && a.sub == b.sub && a.marks == b.marks && a.selectable == b.selectable
     }
 
     var body: some View {
-        let a = marks.highlighted(QCAnswer.styled(inline(text)), block, sub)
+        let a = marks.highlighted(QCAnswer.styled(inline(text), qc), block, sub)
         return Text(a)
             .font(.system(size: 14))
-            .foregroundColor(QCColor.text)
+            .foregroundColor(qc.text)
             .lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)
             .qcSelectable(selectable)
@@ -393,6 +399,7 @@ public struct QCCodeBlock: View {
     /// Single-pass overflow flag: flips only when `contentWidth` crosses `availableWidth`, avoiding `ViewThatFits` 2x evaluation.
     @State private var scrolls = false
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
 
     public init(language: String, code: String, meta: String = "", closed: Bool = true, block: Int = 0, marks: QCFindMarks = QCFindMarks(),
                 selectable: Bool = true, source: QCAnswerSource, tint: QCCodeTint? = nil) {
@@ -414,7 +421,7 @@ public struct QCCodeBlock: View {
             // a 28 pt top row: the language (and an html block's Code | Page), then ⤢ and Copy as icons; it stays above
             // the page, which is drawn only inside the block below it
             HStack(spacing: 0) {
-                Text(language.isEmpty ? "code" : language).font(.system(size: 11.5)).foregroundColor(QCColor.muted)
+                Text(language.isEmpty ? "code" : language).font(.system(size: 11.5)).foregroundColor(qc.muted)
                 if html {
                     QCCodePageSwitch(page: Binding(get: { pageShown }, set: { picked = $0 }), copy: copy, targets: source.targets).padding(.leading, 8)
                 }
@@ -424,12 +431,12 @@ public struct QCCodeBlock: View {
             }
             .padding(.leading, 12).padding(.trailing, 2)
             .frame(height: QCSpace.row)
-            Rectangle().fill(QCColor.line).frame(height: 1)
+            Rectangle().fill(qc.line).frame(height: 1)
             if pageShown {
                 QCInlinePageBlock(html: code, pages: source.pages, targets: source.targets, failed: $unsafe)
             } else {
                 if html && pageSide {
-                    Text("The page can't be made safe here, so its code shows.").font(.system(size: 11.5)).foregroundColor(QCColor.muted)
+                    Text("The page can't be made safe here, so its code shows.").font(.system(size: 11.5)).foregroundColor(qc.muted)
                         .padding(EdgeInsets(top: 6, leading: 12, bottom: 0, trailing: 12))
                 }
                 if rendering {        // a picture can't draw a scroll view
@@ -453,8 +460,8 @@ public struct QCCodeBlock: View {
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(QCColor.code))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(QCColor.line))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(qc.code))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(qc.line))
         // another block in this place (Ask again wrote a new answer): the last one's click and its failure don't carry over
         .onChange(of: code) { _ in picked = nil; unsafe = false }
         .onChange(of: meta) { _ in picked = nil }
@@ -492,7 +499,7 @@ public struct QCCodeBlock: View {
             // still coming, or long: immutable 32-line frozen-prefix chunks behind monotonic IDs, so only the trailing active chunk
             // is cut, lexed and laid out again as tokens arrive. A short block that is done is one text again, selectable across all lines.
             if !rendering, !closed || isLong, !hasMarks {
-                let chunks = tint.chunks(code, language: lang, closed: closed)
+                let chunks = tint.chunks(code, language: lang, closed: closed, light: qc.light)
                 let frozenPrefix = chunks.dropLast()
                 let trailing = chunks.last
                 VStack(alignment: .leading, spacing: QCCodePiece.lineSpacing) {
@@ -510,7 +517,7 @@ public struct QCCodeBlock: View {
                     }
                 }
             } else {
-                let a = marks.highlighted(lang.map { tint.whole(code, $0) } ?? AttributedString(code), block, 0)
+                let a = marks.highlighted(lang.map { tint.whole(code, $0, light: qc.light) } ?? AttributedString(code), block, 0)
                 QCCodePiece.styled(Text(a), selectable: tailSelectable)
                     .qcFindAnchor(marks.reveal(block, 0), length: marks.length(a, block, 0))
             }
@@ -570,6 +577,7 @@ struct QCCodePiece: View, Equatable {
     var language: QCCodeLanguage?
     var place = QCCodePlace.start
     var selectable = true
+    @Environment(\.qc) private var qc
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.text == b.text && a.language === b.language && a.place == b.place && a.selectable == b.selectable
@@ -577,15 +585,11 @@ struct QCCodePiece: View, Equatable {
 
     static let lineSpacing: CGFloat = 3
 
-    var body: some View { Self.styled(language.map { Text(QCCodeReader.tinted(text, $0, from: place)) } ?? Text(text), selectable: selectable) }
-
-    static func styled(_ text: Text, selectable: Bool = true) -> some View {
-        text.font(.system(size: 12.5, design: .monospaced))
-            .lineSpacing(lineSpacing)
-            .foregroundColor(QCColor.codeText)
-            .qcSelectable(selectable)
-            .fixedSize()
+    var body: some View {
+        Self.styled(language.map { Text(QCCodeReader.tinted(text, $0, from: place, light: qc.light)) } ?? Text(text), selectable: selectable)
     }
+
+    static func styled(_ text: Text, selectable: Bool = true) -> some View { QCCodeText(text: text, selectable: selectable) }
 
     /// The code cut after every `lines` lines (the line break between two pieces belongs to neither).
     static func cut(_ code: String, every lines: Int = 40) -> [String] {
@@ -599,6 +603,20 @@ struct QCCodePiece: View, Equatable {
         }
         out.append(String(code[from...]))
         return out
+    }
+}
+
+/// Some code as it is set: mono, in the face's code ink where no colour of its own says otherwise.
+private struct QCCodeText: View {
+    let text: Text
+    let selectable: Bool
+    @Environment(\.qc) private var qc
+    var body: some View {
+        text.font(.system(size: 12.5, design: .monospaced))
+            .lineSpacing(QCCodePiece.lineSpacing)
+            .foregroundColor(qc.codeText)
+            .qcSelectable(selectable)
+            .fixedSize()
     }
 }
 
@@ -618,10 +636,12 @@ struct QCCopyIcon: View {
 struct QCPulse: View {
     var size: CGFloat = 9
     @State private var on = false
+    @Environment(\.qc) private var qc
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        Circle().fill(QCColor.accent).frame(width: size, height: size)
-            .opacity(on ? 1 : 0.3)
-            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on)
+        Circle().fill(qc.accent).frame(width: size, height: size)
+            .opacity(on || still ? 1 : 0.3)          // with Reduce motion: lit, and still
+            .animation(still ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on)
             .onAppear { on = true }
     }
 }

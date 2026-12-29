@@ -15,8 +15,8 @@ import SwiftUI
 
 // MARK: - The colours
 
-/// What a part of some code is. The colours are for the dark of a code block (QCColor.code), each at least 4.5 : 1 on it.
-enum QCCodeInk: Sendable {
+/// What a part of some code is. Its colour is for a code block's ground, dark (Std, Black) or light (Silver), each at least 4.5 : 1 on it.
+enum QCCodeInk: CaseIterable, Sendable {
     case comment, keyword, type, call, string, number
     /// A key, an attribute, a variable of the shell's, a flag.
     case name
@@ -25,9 +25,10 @@ enum QCCodeInk: Sendable {
     // a diff's
     case added, removed, hunk, file
 
+    /// On a dark ground.
     var hex: UInt32 {
         switch self {
-        case .comment: return 0x9C9A92          // QCColor.muted
+        case .comment: return 0x9C9A92          // the chat's muted
         case .keyword: return 0xE99A7C          // the accent, lighter
         case .type, .hunk: return 0x8FBAD4
         case .call: return 0xDCC79A
@@ -37,10 +38,27 @@ enum QCCodeInk: Sendable {
         case .mark: return 0xD9A0B4
         case .added: return 0x9CCB8B
         case .removed: return 0xF0939B
-        case .file: return 0xC2C0B6             // QCColor.soft
+        case .file: return 0xC2C0B6             // the chat's soft
+        }
+    }
+    /// On a light ground.
+    var lightHex: UInt32 {
+        switch self {
+        case .comment: return 0x5F5D55
+        case .keyword: return 0xA23E1A
+        case .type, .hunk: return 0x1F5F8B
+        case .call: return 0x6F5410
+        case .string: return 0x35661F
+        case .number: return 0x8A4B00
+        case .name: return 0x5B3F9E
+        case .mark: return 0x8E2F5E
+        case .added: return 0x1F6B2A
+        case .removed: return 0xA61B29
+        case .file: return 0x4A4A45
         }
     }
     var color: Color { QCColor.hex(hex) }
+    func color(light: Bool) -> Color { light ? QCColor.hex(lightHex) : color }
 }
 
 /// Some bytes of a text, and what they are.
@@ -482,17 +500,18 @@ public struct QCCodeReader {
 
 extension QCCodeReader {
     /// The text with its colours and where the line after it begins, in a single pass.
-    public static func readAndTint(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start) -> (text: AttributedString, end: QCCodePlace) {
+    public static func readAndTint(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start,
+                                   light: Bool = false) -> (text: AttributedString, end: QCCodePlace) {
         let result = read(text, language, from: place)
-        return (attribute(text, spans: result.spans), result.end)
+        return (attribute(text, spans: result.spans, light: light), result.end)
     }
 
-    /// The text with its colours, for SwiftUI's Text; the same characters.
-    public static func tinted(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start) -> AttributedString {
-        readAndTint(text, language, from: place).text
+    /// The text with its colours, for SwiftUI's Text; the same characters. `light`: for a light ground.
+    public static func tinted(_ text: String, _ language: QCCodeLanguage, from place: QCCodePlace = .start, light: Bool = false) -> AttributedString {
+        readAndTint(text, language, from: place, light: light).text
     }
 
-    private static func attribute(_ text: String, spans: [QCCodeSpan]) -> AttributedString {
+    private static func attribute(_ text: String, spans: [QCCodeSpan], light: Bool) -> AttributedString {
         guard !spans.isEmpty else { return AttributedString(text) }
         let u = text.utf8
         var out = AttributedString(), at = u.startIndex, passed = 0
@@ -500,7 +519,7 @@ extension QCCodeReader {
             guard offset > passed else { return }
             let next = u.index(at, offsetBy: offset - passed)
             var a = AttributeContainer()
-            if let ink { a.foregroundColor = ink.color }
+            if let ink { a.foregroundColor = ink.color(light: light) }
             out.append(AttributedString(String(text[at..<next]), attributes: a))
             at = next; passed = offset
         }
@@ -630,11 +649,12 @@ public final class QCCodeTint {
 
     private var language: QCCodeLanguage?
     private var read: [(text: String, end: QCCodePlace)] = []
-    private var last: (code: String, text: AttributedString)?
+    private var last: (code: String, light: Bool, text: AttributedString)?
     private var grew = false
 
     // Incremental 32-line frozen-prefix chunk state with O(Δ) per-line active-chunk lexing
     private var chunkLanguage: QCCodeLanguage?
+    private var chunkLight = false
     private var chunkSize: Int = streamingChunkLines
     private var nextID: UInt64 = 1
     private var nextRevision: UInt64 = 1
@@ -690,11 +710,11 @@ public final class QCCodeTint {
     }
 
     /// The whole block, in one piece.
-    func whole(_ code: String, _ language: QCCodeLanguage) -> AttributedString {
+    func whole(_ code: String, _ language: QCCodeLanguage, light: Bool = false) -> AttributedString {
         turn(to: language)
-        if let last, last.code == code { return last.text }
-        let text = QCCodeReader.tinted(code, language)
-        last = (code, text)
+        if let last, last.code == code, last.light == light { return last.text }
+        let text = QCCodeReader.tinted(code, language, light: light)
+        last = (code, light, text)
         return text
     }
 
@@ -711,11 +731,12 @@ public final class QCCodeTint {
     /// Splits `code` into immutable `every`-line frozen-prefix chunks plus one trailing active chunk behind monotonic IDs,
     /// checkpointing `QCCodePlace` lexer state at every line and chunk boundary so appending a token only lexes the newly arrived
     /// line(s) (`O(Δ)`) and never rebuilds completed 32-line chunks.
-    public func chunks(_ code: String, language: QCCodeLanguage?, closed: Bool = false, every lines: Int = QCCodeTint.streamingChunkLines) -> [QCCodeChunk] {
+    public func chunks(_ code: String, language: QCCodeLanguage?, closed: Bool = false, every lines: Int = QCCodeTint.streamingChunkLines,
+                       light: Bool = false) -> [QCCodeChunk] {
         if !closed { grew = true }
         let chunkLines = max(1, lines)
         let subLines = min(Self.activeSubChunkLines, chunkLines)
-        if let prev = lastChunkCode, prev == code, chunkLanguage === language, chunkSize == chunkLines {
+        if let prev = lastChunkCode, prev == code, chunkLanguage === language, chunkSize == chunkLines, chunkLight == light {
             stats.lastRecuts = 0
             stats.lastLexed = 0
             return cachedChunks
@@ -731,7 +752,7 @@ public final class QCCodeTint {
             var hadActive = false
             var activeModified = false
 
-            if let prev = lastChunkCode, chunkLanguage === language, chunkSize == chunkLines {
+            if let prev = lastChunkCode, chunkLanguage === language, chunkSize == chunkLines, chunkLight == light {
                 var prevCopy = prev
                 let isAppend = prevCopy.withUTF8 { prevBytes -> Bool in
                     oldByteCount = prevBytes.count
@@ -779,10 +800,11 @@ public final class QCCodeTint {
                     scanFrom = frozenBytes
                 }
             } else {
-                // Initial build or language/chunkSize change.
+                // Initial build or language/chunkSize/ground change.
                 if lastChunkCode != nil, !frozen.isEmpty { stats.frozenRebuilds += frozen.count }
                 chunkLanguage = language
                 chunkSize = chunkLines
+                chunkLight = light
                 frozen.removeAll(keepingCapacity: true)
                 frozenRanges.removeAll(keepingCapacity: true)
                 frozenBytes = 0
@@ -801,7 +823,7 @@ public final class QCCodeTint {
 
             func lexLine(_ text: String, from start: QCCodePlace) -> ActiveLine {
                 if let language, !text.isEmpty || language === QCCodeLanguage.diff {
-                    let r = QCCodeReader.readAndTint(text, language, from: start)
+                    let r = QCCodeReader.readAndTint(text, language, from: start, light: light)
                     lexed += 1
                     lexedBytes += text.utf8.count
                     return ActiveLine(text: text, tinted: r.text, endPlace: r.end)

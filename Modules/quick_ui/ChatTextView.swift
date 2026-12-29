@@ -6,6 +6,8 @@ import AppKit
 
 public final class QCTextView: NSTextView {
     var placeholder: NSAttributedString? { didSet { needsDisplay = true } }
+    /// The face's colours, as the field around it says: its text and its chips are drawn in them.
+    var palette = QCPalette.std { didSet { if palette != oldValue { needsDisplay = true } } }
     // The I-beam while the panel isn't the key window too (the text view's own cursor rects work only in the key window).
     private var beam: NSTrackingArea?
     public override func updateTrackingAreas() {
@@ -164,7 +166,7 @@ public final class QCTextView: NSTextView {
             if known, !used.contains(t), droppingText || !elsewhere.contains(t) { kept.append(u); used.insert(t) }
         }
         let text = String(utf16CodeUnits: kept, count: kept.count)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor(QCColor.text)]
+        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 15), .foregroundColor: palette.ink.text.nsColor]
         guard shouldChangeText(in: sel, replacementString: text) else { return false }
         st.replaceCharacters(in: sel, with: QCAnchorText.attributed(text, attrs: attrs, anchors: a))
         didChangeText()

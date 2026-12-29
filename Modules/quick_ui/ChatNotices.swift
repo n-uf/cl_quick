@@ -9,23 +9,24 @@ import cl_ui
 struct QCProblemView: View {
     let problem: QCProblemValue
     let privacy: AddressPrivacy
+    @Environment(\.qc) private var qc
 
     var body: some View {
-        let tint = problem.calm ? QCColor.muted : QCColor.crimson
+        let tint = problem.calm ? qc.muted : qc.danger
         HStack(alignment: .top, spacing: 10) {
             Circle().fill(tint).frame(width: 8, height: 8).padding(.top, 5)
             VStack(alignment: .leading, spacing: 7) {
-                QCSentence(words: problem.words, size: 13, color: QCColor.soft, privacy: privacy)
+                QCSentence(words: problem.words, size: 13, color: qc.soft, privacy: privacy)
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                 if let d = problem.detail {
-                    Text(d).font(.system(size: 11.5, design: .monospaced)).foregroundColor(QCColor.muted)
+                    Text(d).font(.system(size: 11.5, design: .monospaced)).foregroundColor(qc.muted)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 QCNoticeKeys(keys: problem.keys, privacy: privacy)
                 // what Verify (or Reopen) found
                 if let line = problem.found {
                     Text(line)
-                        .font(.system(size: 12)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 12)).foregroundColor(qc.muted).fixedSize(horizontal: false, vertical: true)
                     // a chat under way closes with the old copy: the key says so
                     if let key = problem.reopen { QCNoticeKeys.button(key, privacy) }
                 }
@@ -65,13 +66,14 @@ struct QCNoteClose: View {
     let help: String
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.qc) private var qc
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                 .frame(width: 20, height: 20)
-                .foregroundColor(hover ? QCColor.text : QCColor.muted)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover ? QCColor.hover : .clear))
+                .foregroundColor(hover ? qc.text : qc.muted)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover ? qc.hover : .clear))
                 .contentShape(Rectangle())
                 .qcControl()
         }
@@ -88,23 +90,24 @@ struct QCSwitchView: View {
     /// nil: a waiting note hidden by its × draws nothing (the sign-in goes on; the picker's lamp and menu say so).
     let notice: QCSwitchValue?
     let privacy: AddressPrivacy
+    @Environment(\.qc) private var qc
 
     var body: some View {
         if let n = notice {
             // amber while it waits, and for an add that came back on the account in use (nothing went wrong); red otherwise
-            let tint = n.waiting || n.caution ? QCColor.accent : QCColor.crimson
+            let tint = n.waiting || n.caution ? qc.accent : qc.danger
             HStack(alignment: .top, spacing: 10) {
                 if n.waiting { QCPulse().padding(.top, 3) } else { Circle().fill(tint).frame(width: 8, height: 8).padding(.top, 5) }
                 VStack(alignment: .leading, spacing: 7) {
-                    QCSentence(words: n.words, size: 13, color: QCColor.soft, privacy: privacy)
+                    QCSentence(words: n.words, size: 13, color: qc.soft, privacy: privacy)
                         .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                     // while it waits: what to do in the browser, in order (the address blurred)
                     if n.waiting {
                         VStack(alignment: .leading, spacing: 3) {
                             ForEach(Array(n.steps.enumerated()), id: \.offset) { i, step in
                                 HStack(alignment: .top, spacing: 6) {
-                                    Text("\(i + 1).").foregroundColor(QCColor.muted).frame(width: 14, alignment: .trailing)
-                                    QCSentence(words: step, size: 13, color: QCColor.soft, privacy: privacy).fixedSize(horizontal: false, vertical: true)
+                                    Text("\(i + 1).").foregroundColor(qc.muted).frame(width: 14, alignment: .trailing)
+                                    QCSentence(words: step, size: 13, color: qc.soft, privacy: privacy).fixedSize(horizontal: false, vertical: true)
                                 }
                                 .font(.system(size: 13))
                             }
@@ -130,10 +133,11 @@ struct QCNote: View {
     let privacy: AddressPrivacy
     init(text: String, privacy: AddressPrivacy) { self.init(words: QCWords(text), privacy: privacy) }
     init(words: QCWords, privacy: AddressPrivacy) { self.words = words; self.privacy = privacy }
+    @Environment(\.qc) private var qc
     var body: some View {
         HStack(spacing: 7) {
-            Circle().fill(Color(nsColor: LevelInk.green)).frame(width: 7, height: 7)
-            QCSentence(words: words, size: 12.5, color: QCColor.muted, lineLimit: 2, privacy: privacy).font(.system(size: 12.5))
+            Circle().fill(qc.level(.green)).frame(width: 7, height: 7)
+            QCSentence(words: words, size: 12.5, color: qc.muted, lineLimit: 2, privacy: privacy).font(.system(size: 12.5))
             Spacer(minLength: 0)
         }
     }
@@ -143,10 +147,11 @@ struct QCNote: View {
 /// stay to read, and the next message starts a new chat.
 struct QCEndNote: View {
     let text: String
+    @Environment(\.qc) private var qc
     var body: some View {
         HStack(alignment: .top, spacing: 7) {
-            Circle().fill(QCColor.muted).frame(width: 7, height: 7).padding(.top, 5)
-            Text(text).font(.system(size: 12.5)).foregroundColor(QCColor.muted).fixedSize(horizontal: false, vertical: true)
+            Circle().fill(qc.muted).frame(width: 7, height: 7).padding(.top, 5)
+            Text(text).font(.system(size: 12.5)).foregroundColor(qc.muted).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
     }
@@ -163,6 +168,7 @@ struct QCButton: View {
     var shortcut: String? = nil
     @ObservedObject var privacy: AddressPrivacy
     let action: () -> Void
+    @Environment(\.qc) private var qc
     var body: some View {
         Button(action: action) {
             HStack(spacing: 0) {
@@ -175,9 +181,9 @@ struct QCButton: View {
                 if let shortcut { Text(shortcut).font(.system(size: 11, weight: .medium)).opacity(0.66).fixedSize().padding(.leading, 7) }
             }
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundColor(ghost ? QCColor.text : QCColor.bubble)
+            .foregroundColor(ghost ? qc.text : qc.bubble)
             .padding(.horizontal, 12).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ghost ? QCColor.hover : QCColor.text))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ghost ? qc.hover : qc.text))
             .qcControl()
         }
         .buttonStyle(.plain)

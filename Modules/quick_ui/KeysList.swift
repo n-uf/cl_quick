@@ -22,11 +22,13 @@ import cl_ui
         self.float = float; self.targets = targets; self.opener = opener
     }
 
-    func toggle() { shown ? close() : open() }
+    /// `face`: the chat's, as the keys button that opens the list is drawn (the list floats in a window of its own).
+    func toggle(_ face: FaceTheme = .std) { shown ? close() : open(face) }
 
     /// Opens the list above the keys button; nothing (still closed) when there's no panel on screen to show it above.
-    func open() {
-        guard let f = targets.marks["keys"], float.show(QCKeysView(opener: opener(), keys: self), above: f, interactive: true) else { return }
+    func open(_ face: FaceTheme = .std) {
+        let list = QCKeysView(opener: opener(), keys: self).qcFace(face.face, highContrast: face.highContrast)
+        guard let f = targets.marks["keys"], float.show(list, above: f, interactive: true) else { return }
         shown = true
         guard monitors.isEmpty else { return }
         if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
@@ -71,19 +73,21 @@ struct QCKeysButton: View {
     @State private var hover = false
     @Environment(\.qcRendering) private var rendering
     @Environment(\.qcStepHover) private var pictureHover
+    @Environment(\.face) private var face
     static let width: CGFloat = 20
 
     var body: some View {
         let open = keys.shown || pictureHover == "keys"
+        let qc = QCPalette.of(face)
         Image(systemName: "keyboard")
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundColor(open || hover ? QCColor.text : QCColor.muted)
+            .foregroundColor(open || hover ? qc.text : qc.muted)
             .frame(width: Self.width, height: QCSpace.row)
-            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(open || hover ? QCColor.hover : .clear).padding(.vertical, 3))
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(open || hover ? qc.hover : .clear).padding(.vertical, 3))
             .contentShape(Rectangle())
             .qcControl()
             .qcPointingHand()
-            .onTapGesture { keys.toggle() }
+            .onTapGesture { keys.toggle(face) }
             .onHover { hover = $0 }
             .qcMark("keys", targets)
             // a picture can't show the list's own window: it draws the list where the window would be
@@ -96,7 +100,7 @@ struct QCKeysButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Keys")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { keys.toggle() }
+            .accessibilityAction { keys.toggle(face) }
     }
 }
 
@@ -118,6 +122,7 @@ public enum QCKeysPage: String, CaseIterable, Hashable {
 public struct QCKeysView: View {
     let opener: String
     @ObservedObject private var keys: QCKeys
+    @Environment(\.qc) private var qc
 
     public init(opener: String, keys: QCKeys) { self.opener = opener; self.keys = keys }
 
@@ -159,8 +164,8 @@ public struct QCKeysView: View {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
                         ForEach(p.rows.indices, id: \.self) { i in
                             GridRow {
-                                Text(p.rows[i].0).fontWeight(.semibold).foregroundColor(QCColor.text)
-                                Text(p.rows[i].1).foregroundColor(QCColor.muted)
+                                Text(p.rows[i].0).fontWeight(.semibold).foregroundColor(qc.text)
+                                Text(p.rows[i].1).foregroundColor(qc.muted)
                             }
                         }
                     }
@@ -172,8 +177,8 @@ public struct QCKeysView: View {
         }
         .lineLimit(1).fixedSize()
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(QCColor.hex(0x2B2B29)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(QCColor.line))
-        .environment(\.colorScheme, .dark)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(qc.raised))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(qc.line))
+        .environment(\.colorScheme, qc.light ? .light : .dark)          // (dark too where no face is around it: a check's)
     }
 }

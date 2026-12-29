@@ -1,10 +1,11 @@
-// The UI module (Modules/quick_ui): the quick chat's bar and chat window, in Claude's own dark colours rather than cl_audit's front
-// panel: it should feel like Claude. The bar is a field over one row of controls; the first message turns it into a chat window: the
+// The UI module (Modules/quick_ui): the quick chat's bar and chat window, in Claude's own colours (Palette.swift, by the face) rather than
+// cl_audit's front panel: it should feel like Claude. The bar is a field over one row of controls; the first message turns it into a chat window: the
 // account line on top, the chat, and the field box at the bottom, all on one 10 pt outer gap (QCSpace). Answers are Markdown in the
 // system font, code blocks have Copy, and the last answer says which model gave it. The profile is a picker that opens a menu; the model
 // and thinking are bars picked directly (QCStepControl). The root reads the app's value once each time it is drawn (ChatValue.swift).
 
 import SwiftUI
+import cl_ui
 
 /// Whether the picture viewer's lightbox is up: the chat's own content (the bar's card, the chat) is then hidden under it, so the strip
 /// and the surface's rounded corners are clear (QuickChatRoot). Its own object, so the root is not redrawn for every zoom step.
@@ -49,7 +50,7 @@ public struct QuickChatRoot: View {
         // the picture viewer's lightbox lies in this, over everything (ImageOverlay.swift; a picture draws none)
         .overlay { if !rendering { QCLightboxSlot() } }
         .ignoresSafeArea()
-        .environment(\.colorScheme, .dark)
+        .qcFace(chat.face, highContrast: chat.highContrast)          // the face's palette, and its light or dark scheme
     }
 }
 
@@ -70,6 +71,7 @@ extension WaitingSectionView {
 public struct QCBar: View {
     let chat: QCChatValue
     let parts: QCChatParts
+    @Environment(\.qc) private var qc
 
     /// The open Waiting list's height on the bar: the chat's first height less its header, the strip and the field box.
     public static let waitingListHeight: CGFloat = QuickChatRoot.windowHeight - QCSpace.header - 190
@@ -116,13 +118,13 @@ public struct QCBar: View {
         .padding(QCSpace.barPadding)
         .frame(maxHeight: .infinity, alignment: .top)       // a bar dragged taller gives the height to the field
         .qcDraggable()
-        .background(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).fill(Self.fill))
-        .overlay(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).strokeBorder(QCColor.line))
+        .background(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).fill(qc.surface))
+        .overlay(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).strokeBorder(qc.line))
         .qcHoldLit(chat.holding, corner: QCSpace.corner)          // a key held to talk: the field's lit hairline
         .qcDropOutline(chat.dropTarget, corner: QCSpace.corner)
     }
 
-    /// The card's fill: opaque (alpha 1), so nothing of the windows behind ever shows through.
+    /// The card's fill on Std: opaque (alpha 1, as on every face), so nothing of the windows behind ever shows through.
     public static let fill = QCColor.surface
 }
 
@@ -136,6 +138,7 @@ struct QCWindow: View {
     /// The waiting list is open (it takes the answers' zone).
     @State private var waitingOpen = false
     @Environment(\.qcRendering) private var rendering
+    @Environment(\.qc) private var qc
 
     init(chat: QCChatValue, parts: QCChatParts) {
         self.chat = chat; self.parts = parts; scroll = parts.scroll
@@ -193,20 +196,20 @@ struct QCWindow: View {
             }
             .padding(QCSpace.boxPadding)
             .qcDraggable()
-            .background(RoundedRectangle(cornerRadius: QCSpace.boxCorner, style: .continuous).fill(QCColor.surface))
-            .overlay(RoundedRectangle(cornerRadius: QCSpace.boxCorner, style: .continuous).strokeBorder(QCColor.line)
+            .background(RoundedRectangle(cornerRadius: QCSpace.boxCorner, style: .continuous).fill(qc.surface))
+            .overlay(RoundedRectangle(cornerRadius: QCSpace.boxCorner, style: .continuous).strokeBorder(qc.line)
                 .allowsHitTesting(false))          // the outline takes no press: its edge is the field's too
             .qcHoldLit(chat.holding, corner: QCSpace.boxCorner)          // a key held to talk: the field's lit hairline
             .padding([.horizontal, .bottom], QCSpace.gap)
         }
         .frame(maxHeight: .infinity)
         .qcDraggable()
-        .background(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).fill(Self.fill))
-        .overlay(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).strokeBorder(QCColor.line))
+        .background(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).fill(qc.window))
+        .overlay(RoundedRectangle(cornerRadius: QCSpace.corner, style: .continuous).strokeBorder(qc.line))
         .qcDropOutline(chat.dropTarget, corner: QCSpace.corner)
     }
 
-    /// The window's fill: opaque (alpha 1), so nothing of the windows behind ever shows through.
+    /// The window's fill on Std: opaque (alpha 1, as on every face), so nothing of the windows behind ever shows through.
     static let fill = QCColor.window
 
     /// The answers' text column in a picture: it starts and ends inside the gutters the edge handles stand in (QCEdgeLayout), clear of
@@ -217,7 +220,7 @@ struct QCWindow: View {
 
     /// The answers scroll under the header through a short fade, not a hard edge.
     private var fade: some View {
-        LinearGradient(colors: [QCColor.window, QCColor.window.opacity(0)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [qc.window, qc.window.opacity(0)], startPoint: .top, endPoint: .bottom)
             .frame(height: 10).allowsHitTesting(false)
     }
 
