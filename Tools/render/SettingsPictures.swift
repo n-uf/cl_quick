@@ -13,9 +13,19 @@ import quick_ui
 enum SettingsRender {
     @MainActor static func write(to path: String, page: String) {
         // "<page>-narrow": the window at its least width, 600 pt less a scroll bar's 15 (SettingsRoot's minWidth)
-        let narrow = page.hasSuffix("-narrow")
-        let page = narrow ? String(page.dropLast("-narrow".count)) : page
+        // "<page>-black", "<page>-silver": in that face; "-contrast" after it: as with Increase contrast on; "-narrow" comes last
+        var page = page
+        func took(_ suffix: String) -> Bool {
+            guard page.hasSuffix(suffix) else { return false }
+            page = String(page.dropLast(suffix.count))
+            return true
+        }
+        let narrow = took("-narrow")
+        let contrast = took("-contrast")
+        let face: Face = took("-silver") ? .silver : took("-black") ? .black : .std
+        let theme = FaceTheme.of(face, highContrast: contrast)
         let st = SettingsState()
+        st.settings.face = face
         SWellField.drawing = true
         let view: AnyView
         let now = Date()
@@ -38,7 +48,7 @@ enum SettingsRender {
         func profile(_ m: ProfileModel) -> AnyView {
             AnyView(ProfileContent(model: m) {
                 Text(m.name).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 7).frame(width: 240, height: 29, alignment: .leading)
-                    .background(WellShape(well: FaceTheme.std.win, radius: 4))
+                    .background(WellShape(well: theme.win, radius: 4))
             })
         }
         // an add: no account wanted (no address), the folder on alex as it began
@@ -161,7 +171,7 @@ enum SettingsRender {
                     }.buttonStyle(.sentenceKey())
                 }
                 .padding(16).frame(width: 340)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.2)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: face.isLight ? 0.9 : 0.2)))
                 .frame(maxWidth: .infinity)
             })
         case "diagnostics", "diagnostics-looking", "diagnostics-end":
@@ -180,7 +190,7 @@ enum SettingsRender {
             let looking = page == "diagnostics-looking", end = page == "diagnostics-end"
             let sheet = DiagnosticsSheet(value: DiagnosticsValue(sections: looking ? [] : end ? Array(all.suffix(3)) : all, checked: looking ? nil : "14:02", running: looking,
                                                                  problem: end ? "The report couldn't be saved: cl_quick may not write there." : nil), actions: DiagnosticsActions())
-            let r = ImageRenderer(content: sheet.environment(\.qcRendering, true).face(.std))
+            let r = ImageRenderer(content: sheet.environment(\.qcRendering, true).face(face, highContrast: contrast ? true : nil))
             r.scale = 2
             if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
@@ -284,8 +294,8 @@ enum SettingsRender {
             SettingsTiles(profiles: tiles, page: at, tab: .constant(st.generalTab))
             view
         }
-        let r = ImageRenderer(content: whole.padding(18).frame(width: narrow ? 585 : 640).face(.std)
-            .background(RaisedShape(finish: FaceTheme.std.chassis, radius: 0)))
+        let r = ImageRenderer(content: whole.padding(18).frame(width: narrow ? 585 : 640).face(face, highContrast: contrast ? true : nil)
+            .background(RaisedShape(finish: theme.chassis, radius: 0)))
         r.scale = 2
         if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))

@@ -58,7 +58,8 @@
 //                                       General ▸ SPEECH (speech; speech-voice-off, speech-voice-ru, speech-voice-mic,
 //                                       speech-voice-none, speech-voice-uk, speech-voice-gb, and speech-voice-uk-narrow /
 //                                       speech-voice-gb-narrow); the Diagnostics sheet (diagnostics, diagnostics-looking,
-//                                       diagnostics-end)
+//                                       diagnostics-end); any page also in a face, PAGE-black or PAGE-silver, then -contrast (as
+//                                       with Increase contrast on), then -narrow
 //   --render-menu OUT.png STATE [dark]  the menu bar menu's profile blocks in a drawn menu, light or dark (STATE: menu,
 //                                       address (a click on the first profile's address), full, one, signedout,
 //                                       reading, lastknown (3 h old numbers, hatched, while read again / after), recent

@@ -51,6 +51,21 @@ check("stored: webLinks defaults to off; missing or malformed decodes off; expli
 check("stored: an old settings file keeps its other settings and reads no instructions",
       decode(#"{"webLinks":false,"blurAddresses":false}"#).map { !$0.webLinks && !$0.blurAddresses && $0.instructions.isEmpty } == true
       && decode(#"{"webLinks":true,"blurAddresses":false}"#).map { $0.webLinks && !$0.blurAddresses && $0.instructions.isEmpty } == true)
+check("stored: the face is Std by default, and a file without the key, or with something that isn't a face, reads as Std",
+      QuickChatSettings().face == .std
+      && decode("{}")?.face == .std
+      && decode(#"{"blurAddresses":false}"#).map { $0.face == .std && !$0.blurAddresses } == true
+      && decode(#"{"face":"gold"}"#)?.face == .std
+      && decode(#"{"face":5}"#)?.face == .std
+      && decode(#"{"face":null}"#)?.face == .std)
+for face in ["std", "black", "silver"] {
+    var chosen = QuickChatSettings(); chosen.face = decode(json(["face": face]))?.face ?? .std
+    let written = (try? JSONEncoder().encode(chosen)) ?? Data()
+    check("stored: the face \(face) is written under its name and read back",
+          chosen.face.rawValue == face
+          && ((try? JSONSerialization.jsonObject(with: written)) as? [String: Any])?["face"] as? String == face
+          && (try? JSONDecoder().decode(QuickChatSettings.self, from: written)) == chosen)
+}
 check("stored: the text is read as written, lines and all", decode(json(["instructions": own]))?.instructions == own)
 check("stored: a wrong type is none", decode(#"{"instructions":5}"#)?.instructions == "" && decode(#"{"instructions":null}"#)?.instructions == "")
 check("stored: a file edited by hand past the cap is cut to 1,000",
@@ -569,6 +584,19 @@ if #available(macOS 14, *) {
     print("NOTE heights (pt): \(heights.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
     check("height: what is typed never changes it: CHAT is as tall with no text, with some and at the limit, and with the other built-in text",
           Set(["chat-custom", "chat-builtin", "chat-limit", "chat-noweb"].compactMap { heights[$0] }).count == 1, "\(heights)")
+    // a face changes colours only: each page is as tall in Black and Silver, and with Increase contrast, as in Std
+    var faced: [String: CGFloat] = [:]
+    let facedPages = ["general", "chat-custom", "speech", "profile-nocard"]
+    let faces = ["-black", "-silver", "-contrast", "-silver-contrast"]
+    for page in facedPages {
+        for face in faces {
+            let path = dir.appendingPathComponent(page + face + ".png").path
+            MainActor.assumeIsolated { SettingsRender.write(to: path, page: page + face) }
+            if let rep = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) { faced[page + face] = CGFloat(rep.pixelsHigh) / 2 }
+        }
+    }
+    check("height: a face moves nothing: each page is as tall in Black, Silver and with Increase contrast as in Std",
+          facedPages.allSatisfy { page in heights[page] != nil && faces.allSatisfy { faced[page + $0] == heights[page] } }, "\(faced) \(heights)")
     // a profile's page with the API key card (none yet, a paste that wasn't a key, a key that works, one not yet used, one that
     // didn't work; the last two at the window's least width): each draws, and the card makes the page taller than the page
     // without it (the window scrolls, as General's long pages do; the 666 pt rule above is for the page without a key's card)

@@ -3,6 +3,7 @@
 #   waiting keys   nothing in Sources/ binds the Return or Delete key
 #   voice          the voice code touches no file, and its engine is never picked by a defaults key
 #   sign-in        nothing names agent-usage's calls that take a sign-in's token
+#   network        nothing uses Foundation's shared or default URL session, or the shared URL cache
 # Run by Checks/panel.sh before it compiles and by scripts/static-checks.sh.
 #   scripts/source-lint.sh [ROOT]        (ROOT: another tree than this repo, for a planted copy)
 set -euo pipefail
@@ -51,5 +52,10 @@ none 'UserDefaults' "$defaults" "${voice[@]}"
 every=("$repo"/Sources/*.swift "$repo"/Modules/*/*.swift "$repo"/PlugIns/*/*.swift "$repo"/Tools/*/*.swift)
 none 'au_claude_read|au_credential_provide|AuCredential|AuHost|AuHttp|AgentUsageDirect' "sign-in lint: a call, a type or a module of agent-usage's that takes a sign-in's token is named (the lines above)" "${every[@]}"
 
-[ "$status" = 0 ] && echo "source lint: ok (waiting keys, voice, sign-in; ${#every[@]} files)"
+# The network goes through cl_kit's SafeNet, whose sessions are ephemeral and keep nothing: Foundation's shared and default
+# sessions and its shared cache write requests, with their headers, to the disk. (The one place that turns that cache off is
+# SafeNet's own, in Vendor/.)
+none 'URLSession\.shared|URLSessionConfiguration\.default|URLCache\.shared' "network lint: the shared or default URL session or the shared URL cache is used (the lines above): go through SafeNet" "${every[@]}"
+
+[ "$status" = 0 ] && echo "source lint: ok (waiting keys, voice, sign-in, network; ${#every[@]} files)"
 exit "$status"

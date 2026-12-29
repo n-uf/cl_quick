@@ -17,6 +17,7 @@ import ProfileCore
 import Runs
 import ServiceManagement
 import cl_speech
+import cl_ui
 import quick_ui
 
 final class SettingsState: ObservableObject {
@@ -181,6 +182,8 @@ final class SettingsWindow {
     private var window: NSWindow?
     private var lastFrame: NSRect?
     private var windowObservers: [NSObjectProtocol] = []
+    /// While a window is open: its chrome follows the face.
+    private var faceWatch: AnyCancellable?
 
     /// What `show(profile:)` takes for Add a profile (the chat's profile menu offers it).
     static let addPage = "+add"
@@ -226,7 +229,8 @@ final class SettingsWindow {
         w.editAction = QCEditKeys.action(for:)
         w.title = "cl_quick Settings"
         w.isReleasedWhenClosed = false
-        w.appearance = NSAppearance(named: .darkAqua)
+        // Silver is a light window, the others dark: now, and whenever the face changes
+        faceWatch = state.$settings.map(\.face).removeDuplicates().sink { [weak w] face in w?.appearance = face.appearance }
         w.contentView = SettingsRoot(state: state, store: store).hosted()
         let visibleScreens = screens ?? NSScreen.screens.map(\.visibleFrame)
         if let frame = Self.restorableFrame(lastFrame, screens: visibleScreens) {
@@ -258,6 +262,7 @@ final class SettingsWindow {
         guard window === closing else { return }
         lastFrame = closing.frame
         clearWindowObservers()
+        faceWatch = nil
         closing.contentView = nil
         state.window = nil
         window = nil
@@ -288,7 +293,7 @@ extension SettingsRoot {
                 else { content = .general(general.value) }
             }
             return SettingsValue(tiles: store.profiles.map { Self.tile(for: $0, state, store) }, page: state.page, content: content,
-                                 diagnostics: state.diagnostics?.value, showsDiagnostics: state.showsDiagnostics)
+                                 diagnostics: state.diagnostics?.value, showsDiagnostics: state.showsDiagnostics, face: state.settings.face)
         }
         live.follow(state).follow(store).follow(state.facts).follow(WaitingModel.shared).follow(APIKeys.shared)
         self.init(live: live, tab: { state.generalTab }, setTab: { state.generalTab = $0 },
@@ -786,6 +791,7 @@ struct GeneralWiring {
         a.setBlur = { state.settings.blurAddresses = $0; state.save() }
         a.setLogin = setLogin
         a.setUpdates = { state.settings.checkForUpdates = $0; state.save() }
+        a.setFace = { state.settings.face = $0; state.save() }
         a.openDiagnostics = { state.openDiagnostics() }
         a.pickModel = { if let m = QuickChatModelChoice(rawValue: $0) { state.settings.model = m; state.save() } }
         a.pickThinking = { if let t = QuickChatThinking(rawValue: $0) { state.settings.thinking = t; state.save() } }
@@ -809,7 +815,7 @@ struct GeneralWiring {
         return GeneralAppValue(shortcuts: GeneralPage.shortcutChoices(for: s.shortcut), shortcut: shortcutSelected,
                                recorder: state.recording.map { r in .init(keys: r?.title, refused: r?.refused, clash: r?.refused == nil ? r?.clash() : nil) },
                                note: state.recording == nil ? shortcutNote : nil,
-                               blurAddresses: s.blurAddresses, openAtLogin: login, checkForUpdates: s.checkForUpdates)
+                               blurAddresses: s.blurAddresses, openAtLogin: login, checkForUpdates: s.checkForUpdates, face: s.face)
     }
 
     private var shortcutSelected: String {

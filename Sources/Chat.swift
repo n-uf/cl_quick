@@ -16,9 +16,13 @@ import Combine
 import ProfileCore
 import Runs
 import cl_speech
+import cl_ui
 import quick_ui
 
 // MARK: - Settings
+
+/// cl_ui's face as settings.json keeps it, by its name ("std", "black", "silver").
+extension Face: @retroactive Codable {}
 
 // The model a chat answers with (QuickChatModelChoice) is in Engine.swift, with Claude Code's list (Models.swift).
 
@@ -80,6 +84,9 @@ struct QuickChatSettings: Codable, Equatable {
     /// QuickChatInstructions). At most 1,000 characters; empty adds nothing. Saved as it is typed, for the app (not per
     /// profile, like the rest of these); it applies to the next new chat, an open one keeps the text it started with.
     var instructions = ""
+    /// The settings window's face (Settings ▸ General ▸ Face): Std by default (a key missing from the file, or one that isn't a
+    /// face, is Std).
+    var face: Face = .std
 
     init() {}
     init(from decoder: Decoder) throws {
@@ -98,6 +105,7 @@ struct QuickChatSettings: Codable, Equatable {
         webLinks = (try? c.decodeIfPresent(Bool.self, forKey: .webLinks)) ?? false
         blurAddresses = (try? c.decodeIfPresent(Bool.self, forKey: .blurAddresses)) ?? true
         instructions = QuickChatInstructions.clamp((try? c.decodeIfPresent(String.self, forKey: .instructions)) ?? "")
+        face = (try? c.decodeIfPresent(Face.self, forKey: .face)) ?? .std
     }
 
     static func load() -> QuickChatSettings { Files.read(QuickChatSettings.self, Files.settings) ?? .init() }

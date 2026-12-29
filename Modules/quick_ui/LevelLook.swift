@@ -17,6 +17,8 @@ extension LevelTone {
         case .crimson: self = .crimson
         }
     }
+    /// The tone of one of twelve segments (0 = first): six green, three amber, two red, the last crimson.
+    static func segment(_ i: Int) -> LevelTone { i < 6 ? .green : i < 9 ? .amber : i < 11 ? .red : .crimson }
 }
 
 /// The level colours are cl_ui's `LevelInk`; which one a share takes is ProfileCore's one level rule (Level.of).
@@ -25,7 +27,7 @@ extension LevelInk {
     public static func color(_ level: Level) -> NSColor { color(LevelTone(level)) }
     public static func color(_ p: Double?, stale: Bool) -> NSColor { color(Level.of(p, stale: stale)) }
     /// One of twelve segments (0 = first): six green, three amber, two red, the last crimson.
-    public static func segment(_ i: Int) -> NSColor { i < 6 ? green : i < 9 ? amber : i < 11 ? red : crimson }
+    public static func segment(_ i: Int) -> NSColor { color(LevelTone.segment(i)) }
 }
 
 /// A share as it is drawn and said.

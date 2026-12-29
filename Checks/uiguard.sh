@@ -4,7 +4,8 @@
 # UI module's own classes, alias in between and SwiftUI import fails with the plain message, whichever file it lands in; what is no
 # view passes; a list of allowed views can't come back; and the UI module's import lint refuses a planted UserDefaults, FileManager,
 # `.shared`, `import Runs` and an unlisted import, and accepts the real module; the speech module's lint (cl_speech: Apple's audio and
-# speech frameworks only, no UI, no UserDefaults, no file) does the same. No compile, no app, nothing outside build/.
+# speech frameworks only, no UI, no UserDefaults, no file) does the same; and the sources' lint (scripts/source-lint.sh) refuses a
+# planted shared or default URL session and shared URL cache. No compile, no app, nothing outside build/.
 #   Checks/uiguard.sh
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -408,6 +409,28 @@ if [ -z "$hits" ]; then pass "no type in Sources/ or Modules/ takes a cl_ui publ
 rm -rf "$work/shadow"; mkdir -p "$work/shadow"
 printf 'import SwiftUI\nstruct LED: View { var body: some View { EmptyView() } }\n' > "$work/shadow/Planted.swift"
 if [ -n "$(shadow "$work/shadow")" ]; then pass "a planted struct LED is seen as a cl_ui name"; else fail "a planted struct named like a cl_ui type was not seen"; fi
+
+# 10. the sources' network rule (scripts/source-lint.sh ROOT): a copy of what it reads passes; Foundation's shared or default URL
+# session and its shared URL cache are refused in the app, a module, the plug-in and a tool; words in a comment are fine
+lint_tree() {
+  rm -rf "$work"; mkdir -p "$work"
+  cp -R "$repo/Sources" "$repo/Modules" "$repo/PlugIns" "$repo/Tools" "$work/"
+}
+network="network lint: the shared or default URL session or the shared URL cache is used"
+lint_tree
+if out="$("$repo/scripts/source-lint.sh" "$work" 2>&1)"; then pass "a copy of the sources passes the source lint"; else fail "a copy of the sources fails the source lint: $out"; fi
+for planted_file in Sources/Planted.swift "$ui_module_dir/Planted.swift" PlugIns/QuickHTMLPreview/Planted.swift Tools/render/Planted.swift; do
+  for use in 'let s = URLSession.shared' 'let c = URLSessionConfiguration.default' 'URLCache.shared.removeAllCachedResponses()'; do
+    lint_tree
+    printf 'import Foundation\n%s\n' "$use" > "$work/$planted_file"
+    out="$("$repo/scripts/source-lint.sh" "$work" 2>&1)"; rc=$?
+    if [ "$rc" != 0 ] && grep -qF "$network" <<< "$out" && grep -qF "Planted.swift:2:$use" <<< "$out"; then pass "the source lint refuses in $planted_file: $use"
+    else fail "the source lint accepted in $planted_file: $use (rc=$rc out=$out)"; fi
+  done
+done
+lint_tree
+printf 'import Foundation\n// URLSession.shared, URLSessionConfiguration.default and URLCache.shared in a comment are fine\nlet c = URLSessionConfiguration.ephemeral\n' > "$work/Sources/Planted.swift"
+if out="$("$repo/scripts/source-lint.sh" "$work" 2>&1)"; then pass "the source lint accepts an ephemeral session, and the names in a comment"; else fail "the source lint refused allowed code: $out"; fi
 
 rm -rf "$work" "$repo/build/checks/uiguard-stamp"
 [ "$fails" = 0 ] && echo "uiguard: all passed" || echo "uiguard: $fails FAILED"
