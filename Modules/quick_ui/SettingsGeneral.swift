@@ -38,9 +38,13 @@ public struct GeneralAppValue {
     public var blurAddresses: Bool
     public var openAtLogin: Bool
     public var checkForUpdates: Bool
-    public init(shortcuts: [KeySegments.Choice], shortcut: String, recorder: Recorder?, note: Note?, blurAddresses: Bool, openAtLogin: Bool, checkForUpdates: Bool) {
+    /// The settings window's face.
+    public var face: Face = .std
+    public init(shortcuts: [KeySegments.Choice], shortcut: String, recorder: Recorder?, note: Note?, blurAddresses: Bool, openAtLogin: Bool, checkForUpdates: Bool,
+                face: Face = .std) {
         self.shortcuts = shortcuts; self.shortcut = shortcut; self.recorder = recorder; self.note = note
         self.blurAddresses = blurAddresses; self.openAtLogin = openAtLogin; self.checkForUpdates = checkForUpdates
+        self.face = face
     }
 }
 
@@ -106,6 +110,7 @@ public struct GeneralActions {
     public var setBlur: (Bool) -> Void = { _ in }
     public var setLogin: (Bool) -> Void = { _ in }
     public var setUpdates: (Bool) -> Void = { _ in }
+    public var setFace: (Face) -> Void = { _ in }
     public var openDiagnostics: () -> Void = {}
     public var pickModel: (String) -> Void = { _ in }
     public var pickThinking: (String) -> Void = { _ in }
@@ -166,8 +171,9 @@ private struct DataStrip: View {
         }
         .buttonStyle(.sentenceKey())
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.14)))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.05), lineWidth: 1))
+        // (a light plate takes a fainter tint: the muted words still reach 4.5:1 on it)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(face.light ? 0.04 : 0.14)))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(face.light ? face.rule : Color.white.opacity(0.05), lineWidth: 1))
     }
 }
 
@@ -225,6 +231,10 @@ private struct AppCard: View {
                             : "No check: cl_quick makes no request to GitHub.")
                 }
             }
+            GridLine(label: "Face") {
+                // (a width of its own: the pictures over the keys would else share the row with the space beside them)
+                FacePicker(chosen: Binding(get: { value.face }, set: { actions.setFace($0) })).frame(width: 300)
+            }
             GridLine(label: "Diagnostics") {
                 VStack(alignment: .leading, spacing: 7) {
                     Button("Diagnostics…", action: actions.openDiagnostics).buttonStyle(.sentenceKey())
@@ -259,7 +269,7 @@ private struct AppCard: View {
             RowNote(text: n.words, color: n.refused ? face.danger : face.caution, lamp: true)
             if let free = n.instead {
                 Button("Pick \(free.title) instead") { actions.pickShortcut(free.id) }
-                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.hex(0x9cc7ff))
+                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(face.light ? face.link : Color.hex(0x9cc7ff))
                     .padding(.leading, 12)
             }
         }
@@ -350,8 +360,8 @@ private struct ChatCard: View {
         let n = value.instructions().count
         let counter: Color = { switch QuickChatInstructions.level(n) {
             case .plain: return face.muted
-            case .near: return Color.hex(0xffb24a)
-            case .full: return Color.hex(0xff7b7b) } }()
+            case .near: return face.light ? face.caution : Color.hex(0xffb24a)
+            case .full: return face.light ? face.danger : Color.hex(0xff7b7b) } }()
         // a picture draws the box scrolled to the part its page names (chat-custom: Custom; chat-builtin: Built in)
         let shownPart = value.part ?? active
         return VStack(alignment: .leading, spacing: 7) {

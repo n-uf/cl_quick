@@ -8,6 +8,7 @@
 
 import AppKit
 import Combine
+import SafeNet
 
 let args = CommandLine.arguments
 
@@ -20,6 +21,10 @@ if args.count >= 2, args[1].hasPrefix("--render-") {
     FileHandle.standardError.write(Data("cl_quick draws no pictures: build cl_quick_render (scripts/build-render.sh) and ask that.\n".utf8))
     exit(64)
 }
+
+// Before AppKit starts: the system's shared URL cache keeps nothing, and the request database an earlier version may have left
+// under either bundle id goes.
+SafeNet.hardenProcessCaches(bundleIDs: Array(Set([Bundle.main.bundleIdentifier, "local.n-uf.cl-quick"].compactMap { $0 })))
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem?

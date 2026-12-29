@@ -249,6 +249,7 @@ struct SInstructionsTextView: NSViewRepresentable {
         private weak var scroll: NSScrollView?
         private weak var tv: SProtectedTextView?
         private var shown: String?              // the built-in text in the box now; nil before it is filled
+        private var inks: [NSColor] = []        // the face's two inks the text is printed in now
         private var edited = false              // the user has typed: the box is no longer put back on Custom
         private var settled = false             // a jump has been asked for: nor is it after that
         private var lastJump = 0
@@ -285,6 +286,9 @@ struct SInstructionsTextView: NSViewRepresentable {
             tv.insertionPointColor = parent.ink
             tv.hairline = parent.dim.withAlphaComponent(0.4)
             tv.placeholder = NSAttributedString(string: parent.placeholder, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: parent.dim])
+            let now = [parent.ink, parent.dim]
+            let reprint = shown != nil && inks != now          // another face, or Increase contrast: the text takes its inks
+            inks = now
             if shown == nil {
                 let all = NSMutableAttributedString(attributedString: pre)
                 all.append(NSAttributedString(string: QuickChatInstructions.clamp(parent.text), attributes: attrs))
@@ -295,9 +299,10 @@ struct SInstructionsTextView: NSViewRepresentable {
                 shown = parent.builtIn
                 fitSpace(); placeIfReady()
                 DispatchQueue.main.async { [weak self] in self?.fitSpace(); self?.placeIfReady() }       // after SwiftUI has sized the box
-            } else if shown != parent.builtIn {
+            } else if shown != parent.builtIn || reprint {
                 let old = tv.protectedLength, sel = tv.selectedRange()
                 st.replaceCharacters(in: NSRange(location: 0, length: old), with: pre)
+                if reprint, !tv.hasMarkedText() { st.setAttributes(attrs, range: NSRange(location: pre.length, length: st.length - pre.length)) }
                 tv.protectedLength = pre.length; tv.dividerLocation = div
                 let moved = NSRange(location: sel.location >= old ? sel.location + pre.length - old : sel.location, length: sel.length)
                 tv.setSelectedRange(QuickChatInstructions.caret(moved, protected: pre.length))

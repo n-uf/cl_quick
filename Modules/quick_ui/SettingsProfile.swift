@@ -236,7 +236,7 @@ public struct ProfileContent<Name: View>: View {
                         SSwitch(isOn: Binding(get: { w.lit }, set: { actions.setWaiting($0) }), on: "", off: "").disabled(w.busy)
                     }
                     if let dialog = w.asking {
-                        WaitingAllowDialog(value: dialog, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: Color.white.opacity(0.08), caution: face.caution)) {
+                        WaitingAllowDialog(value: dialog, ink: WaitingSettingsInk(text: face.text, muted: face.muted, line: face.light ? face.rule : Color.white.opacity(0.08), caution: face.caution)) {
                             Button("Cancel", action: actions.cancelWaiting).buttonStyle(.sentenceKey())
                             Button("Allow", action: actions.allowWaiting).buttonStyle(.sentenceKey(next: true))
                         }
@@ -268,6 +268,8 @@ public struct LimitBars: View {
     let display: ProfileDisplay
     var now = Date()
     @Environment(\.face) private var face
+    /// The level colours as they are would be faint here (a light plate, or Increase contrast): the face's own inks then.
+    private var faint: Bool { face.light || face.highContrast }
 
     /// Drawn without its colours: the numbers are old, more than 15 minutes (the menu's rule, the app's ages' greyAfter).
     /// Up to then they show as they were read, in colour; the caption says when.
@@ -297,13 +299,13 @@ public struct LimitBars: View {
                 if let resets, resets > now { Text("· resets \(TimeWords.when(resets, now: now))").font(.system(size: 11)).foregroundStyle(face.muted) }
                 Spacer()
                 Text(full ? "full" : QCShareLook.pct(p)).font(.system(size: 12, weight: .bold).monospacedDigit())
-                    .foregroundStyle(p == nil ? face.muted : QCShareLook.color(p))
+                    .foregroundStyle(p == nil ? face.muted : faint ? face.levelColor(LevelTone(Level.of(p, stale: false))) : QCShareLook.color(p))
             }
             HStack(spacing: 2) {
                 let lit = (p ?? 0) > 0 ? max(1, Int(((p ?? 0) / 100 * 12).rounded())) : 0
                 ForEach(0..<12, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(i < lit ? Color(nsColor: LevelInk.segment(i)) : face.segOff)
+                        .fill(i < lit ? (faint ? face.levelColor(.segment(i)) : Color(nsColor: LevelInk.segment(i))) : face.segOff)
                         .frame(height: 7)
                 }
             }

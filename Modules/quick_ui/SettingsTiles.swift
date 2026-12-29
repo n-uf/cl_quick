@@ -47,8 +47,12 @@ public struct SettingsValue {
     /// What the Diagnostics sheet shows, until it has gone from the screen; and whether it is up.
     public var diagnostics: DiagnosticsValue?
     public var showsDiagnostics: Bool
-    public init(tiles: [SettingsTiles.Item], page: SettingsPage, content: Content, diagnostics: DiagnosticsValue? = nil, showsDiagnostics: Bool = false) {
+    /// The window's face, the sheet's too.
+    public var face: Face = .std
+    public init(tiles: [SettingsTiles.Item], page: SettingsPage, content: Content, diagnostics: DiagnosticsValue? = nil, showsDiagnostics: Bool = false,
+                face: Face = .std) {
         self.tiles = tiles; self.page = page; self.content = content; self.diagnostics = diagnostics; self.showsDiagnostics = showsDiagnostics
+        self.face = face
     }
 }
 
@@ -70,7 +74,6 @@ public struct SettingsRoot: View {
     private let tab: Binding<GeneralTab>
     private let actions: SettingsActions
     private let privacy: AddressPrivacy
-    @Environment(\.face) private var face
 
     /// `tab` and `setTab`: General's sub-page.
     public init(live: QCLive<SettingsValue>, tab: @escaping () -> GeneralTab, setTab: @escaping (GeneralTab) -> Void, actions: SettingsActions, privacy: AddressPrivacy) {
@@ -79,6 +82,25 @@ public struct SettingsRoot: View {
 
     public var body: some View {
         let now = live.value
+        // (the face is put round the pages, not in them: they read it from the environment, the plate under them too)
+        SettingsPages(now: now, tab: tab, actions: actions, privacy: privacy)
+            .face(now.face)
+    }
+
+    /// The pages as a window's content.
+    public func hosted() -> NSView { NSHostingView(rootView: self) }
+}
+
+/// The strip and the page under it, on the face's plate.
+private struct SettingsPages: View {
+    let now: SettingsValue
+    let tab: Binding<GeneralTab>
+    let actions: SettingsActions
+    let privacy: AddressPrivacy
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsTiles(profiles: now.tiles, page: now.page, tab: tab, pick: actions.open)
@@ -92,13 +114,12 @@ public struct SettingsRoot: View {
         }
         .frame(minWidth: 600, minHeight: 460)          // the shortcut's seven choices in one row
         .background(RaisedShape(finish: face.chassis, radius: 0))
+        // one face fades into the next (at once with Reduce motion)
+        .animation(face.animation(.standard, reduceMotion: still), value: face.face)
         .sheet(isPresented: Binding(get: { now.showsDiagnostics }, set: { if !$0 { actions.diagnostics.close() } }), onDismiss: actions.diagnostics.gone) {
-            if let d = now.diagnostics { DiagnosticsSheet(value: d, actions: actions.diagnostics).face(.std) }
+            if let d = now.diagnostics { DiagnosticsSheet(value: d, actions: actions.diagnostics).face(now.face) }
         }
     }
-
-    /// The pages as a window's content.
-    public func hosted() -> NSView { NSHostingView(rootView: face(.std)) }
 }
 
 // MARK: - The strip
