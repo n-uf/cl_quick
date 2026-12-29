@@ -259,7 +259,7 @@ struct WaitingHintLine: View {
                             HStack(spacing: 5) {
                                 Text(item.key).font(.system(size: 11, design: .monospaced)).foregroundColor(qc.soft)
                                     .padding(.horizontal, 4).background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(qc.shine(0.10)))
-                                Text(item.words).font(.system(size: 11.5)).foregroundColor(qc.muted)
+                                Text(item.words).font(.system(size: 11.5)).foregroundColor(qc.quiet)
                             }
                             .lineLimit(1).fixedSize()
                         }

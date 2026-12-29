@@ -87,7 +87,7 @@ struct QCHeaderCard: View {
             ForEach(rows) { r in
                 GridRow {
                     Text(r.label).foregroundColor(qc.muted)
-                    if let share = r.share { Text(share.text).fontWeight(.semibold).foregroundColor(qc.share(share.of)) }
+                    if let share = r.share { Text(share.text).fontWeight(.semibold).foregroundColor(qc.shareText(share.of)) }
                     if let when = r.resets { Text(when).foregroundColor(qc.muted) }
                 }
                 .font(.system(size: 12).monospacedDigit()).lineLimit(1)
@@ -236,7 +236,7 @@ struct QCLevelGroup: View {
         .frame(width: bar, height: 4)
         if full != nil || detail.pct {
             Text(full != nil ? "full" : QCShareLook.pct(share))
-                .font(.system(size: size, weight: .semibold).monospacedDigit()).foregroundColor(color).lineLimit(1)
+                .font(.system(size: size, weight: .semibold).monospacedDigit()).foregroundColor(qc.shareText(share)).lineLimit(1)
         }
         if let when, detail.resets != .none {
             Text("· resets \(TimeWords.when(when))")

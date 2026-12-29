@@ -34,6 +34,13 @@ struct QCViewerAsk: Equatable {
 final class QCImageViewer: NSObject, ObservableObject {
     static let shared = QCImageViewer()
 
+    override init() {
+        super.init()
+        // Increase contrast turned on or off: the lightbox's AppKit layers are drawn again with the rest of its stage
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(faceChanged),
+                                                          name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+
     /// What the toolbar shows.
     @Published private(set) var percent: Double = 100
     @Published private(set) var fitting = true
@@ -56,6 +63,7 @@ final class QCImageViewer: NSObject, ObservableObject {
         var v = QCViewerValue(percent: percent, fitting: fitting, editable: editable, pencil: pencil, pen: pen, settingsOpen: settingsOpen,
                               marks: hasUnsavedMarks, canUndo: canUndo, canReset: canReset, canCopy: current != nil, copied: copied, backing: backing)
         v.face = QuickChat.shared.settings.face
+        v.highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         return v
     }
     /// What its keys and gestures do here.
@@ -69,8 +77,8 @@ final class QCImageViewer: NSObject, ObservableObject {
                         screen: { QuickChat.shared.lightboxVisible }, backingChanged: { [unowned self] in backingChanged() })
     }
 
-    /// Another face was chosen: a lightbox that is up takes its stage.
-    func faceChanged() {
+    /// Another face was chosen, or Increase contrast switched: a lightbox that is up takes its stage.
+    @objc func faceChanged() {
         guard overlay != nil else { return }
         objectWillChange.send()
         DispatchQueue.main.async { [weak self] in self?.overlay?.relayout() }
