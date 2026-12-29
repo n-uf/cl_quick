@@ -28,7 +28,7 @@ struct WaitingChipsView: View {
                 Text(short ? c.group.shortLabel : c.group.label).font(.system(size: 11.5, weight: on ? .semibold : .regular))
                 Text("\(c.count)").font(.system(size: 11.5)).monospacedDigit()
             }
-            .foregroundColor(on ? qc.text : qc.muted)
+            .foregroundColor(on ? qc.text : qc.quiet)
             .lineLimit(1).fixedSize()
             .padding(.horizontal, 7).frame(height: 20)
             .background(Capsule().fill(on ? qc.shine(0.12) : Color.clear))

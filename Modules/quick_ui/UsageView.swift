@@ -86,8 +86,8 @@ public struct QCUsageView: View {
     }
 
     private func showCard(_ d: ProfileDisplay) {
-        let over = QCUsageCard(display: d, rowShowsShare: says == .all).qcFace(face.face, highContrast: face.highContrast)
-        card.show(over, above: frame, align: .trailing)          // (in a window of its own: it is told the face)
+        let over = QCUsageCard(display: d, rowShowsShare: says == .all).qcFace(face.face)
+        card.show(over, above: frame, align: .trailing)          // (in a window of its own: told the face; Increase contrast it reads live)
     }
 
     /// A column's two cells, the 5-hour window's over the week's, each a track tall; the week's alone, centred, for an
@@ -118,7 +118,7 @@ public struct QCUsageView: View {
     @ViewBuilder private func slot(_ words: String?, width: CGFloat, align: Alignment, colour p: Double?, mark: String) -> some View {
         Group {
             if let words {
-                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QCPalette.of(face).share(p)).qcMark(mark, targets)
+                Text(words).font(Font(Self.font)).lineLimit(1).fixedSize().foregroundColor(QCPalette.of(face).shareText(p)).qcMark(mark, targets)
             } else {
                 Color.clear
             }
@@ -159,7 +159,7 @@ struct QCUsageCard: View {
                 Capsule().fill(qc.share(p)).frame(width: 40 * CGFloat(min(100, p ?? 0)) / 100)
             }
             .frame(width: 40, height: 4)
-            Text(shown || p == nil ? "" : QCShareLook.pct(p)).fontWeight(.semibold).monospacedDigit().foregroundColor(qc.share(p))
+            Text(shown || p == nil ? "" : QCShareLook.pct(p)).fontWeight(.semibold).monospacedDigit().foregroundColor(qc.shareText(p))
             Text(p == nil ? "no numbers yet" : resets.map { "resets \(TimeWords.when($0))" } ?? "")
         }
     }

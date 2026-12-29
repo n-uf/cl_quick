@@ -112,7 +112,7 @@ struct WaitingRowView: View {
             }
         }
         .padding(.horizontal, WaitingMetrics.rowInset).padding(.top, 6).padding(.bottom, 7)
-        .background(Rectangle().fill(lit || expanded ? qc.wash(0.06) : .clear))
+        .background(Rectangle().fill(lit || expanded ? qc.wash(QCPalette.rowWash) : .clear))
         .overlay(Group { if selected { Rectangle().strokeBorder(qc.shine(0.24), lineWidth: 1) } })
         .contentShape(Rectangle())
         .onTapGesture { if expandable { onToggle(row.id) } }
@@ -129,7 +129,7 @@ struct WaitingRowView: View {
         let note = WaitingStyle.nameNote(row)
         return HStack(spacing: 8) {
             Text(row.name).font(.system(size: 13, weight: .medium)).foregroundColor(qc.text).lineLimit(1).truncationMode(.middle).layoutPriority(2)
-            if !note.isEmpty { Text(note).font(.system(size: 11.5)).foregroundColor(qc.muted).lineLimit(1).truncationMode(.middle) }
+            if !note.isEmpty { Text(note).font(.system(size: 11.5)).foregroundColor(qc.quiet).lineLimit(1).truncationMode(.middle) }
             if let w = row.warning {
                 Text(w).font(.system(size: 11.5)).foregroundColor(qc.amber).lineLimit(1).fixedSize()
                     .padding(.horizontal, 6).frame(height: 17)
@@ -152,7 +152,7 @@ struct WaitingRowView: View {
                 .accessibilityHidden(!shown)
             }
             if expandable {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(qc.muted)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(qc.quiet)
                     .rotationEffect(.degrees(expanded ? 180 : 0)).frame(width: 14, height: 14)
                     .accessibilityHidden(true)
             }
@@ -169,7 +169,7 @@ struct WaitingRowView: View {
     /// Review (it opens the row, where Deny and Allow are); what became of a click ("Sending…", "Sent") shows here too.
     private var facts: some View {
         HStack(spacing: 10) {
-            Text(WaitingStyle.meta(row)).font(.system(size: 11.5)).foregroundColor(qc.muted).lineLimit(1).truncationMode(.tail)
+            Text(WaitingStyle.meta(row)).font(.system(size: 11.5)).foregroundColor(qc.quiet).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if row.kind == .question {
                 questionKey
@@ -218,11 +218,11 @@ struct WaitingRowView: View {
     @ViewBuilder private var preview: some View {
         Group {
             if WaitingStyle.answeredThere(row) {
-                Text("Answered there. cl_quick can't see this request.").font(.system(size: 12)).foregroundColor(qc.muted)
+                Text("Answered there. cl_quick can't see this request.").font(.system(size: 12)).foregroundColor(qc.quiet)
             } else {
                 Text(row.summary)
                     .font(row.kind == .permission ? .system(size: 12, design: .monospaced) : .system(size: 12))
-                    .foregroundColor(row.kind == .permission ? qc.soft : qc.muted)
+                    .foregroundColor(row.kind == .permission ? qc.soft : qc.quiet)
             }
         }
         .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).frame(height: WaitingMetrics.line3)
@@ -238,13 +238,13 @@ struct WaitingAnswerNote: View {
     @Environment(\.qc) private var qc
     var body: some View {
         if actions == .sending || (question && actions == .sent) {
-            Text("Sending…").font(.system(size: 12)).foregroundColor(qc.muted).accessibilityLabel("Sending the answer")
+            Text("Sending…").font(.system(size: 12)).foregroundColor(qc.quiet).accessibilityLabel("Sending the answer")
         } else if actions == .sent {
             Text("Sent").font(.system(size: 12)).foregroundColor(qc.soft).accessibilityLabel("Answer sent")
         } else if actions == .answered {
             tag("Answered", qc.green).accessibilityLabel("Answered. Claude continues with your answer.")
         } else if actions == .answeredInSession {
-            tag("Answered in the session", qc.muted).accessibilityLabel("Answered in the session")
+            tag("Answered in the session", qc.quiet).accessibilityLabel("Answered in the session")
         }
     }
     private func tag(_ s: String, _ c: Color) -> some View {
@@ -293,7 +293,7 @@ struct WaitingDetailView: View {
                 label("Claude said, just before this")
                 Text(said).font(.system(size: 12.5)).foregroundColor(qc.soft).lineLimit(5)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(qc.tint))
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(qc.code))          // no third wash on the lit row
             }
             if let questions {
                 WaitingFormView(row: row, questions: questions, form: form, live: actions == .ready, frozen: actions == .sending || actions == .sent,
@@ -309,7 +309,7 @@ struct WaitingDetailView: View {
                     .font(.system(size: 11.5)).foregroundColor(qc.attention).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
             }
             if let does = detail.claudeSaysItDoes, !does.isEmpty {
-                (Text("Claude says it does: ").foregroundColor(qc.muted) + Text(does).foregroundColor(qc.soft))
+                (Text("Claude says it does: ").foregroundColor(qc.quiet) + Text(does).foregroundColor(qc.soft))
                     .font(.system(size: 11.5)).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
             }
             if questions != nil, actions == .ready, let formLine { formNote(formLine) } else { facts }
@@ -381,7 +381,7 @@ struct WaitingDetailView: View {
     }
 
     private func label(_ s: String) -> some View {
-        Text(s).font(.system(size: 11, weight: .semibold)).foregroundColor(qc.muted).padding(.top, 8).padding(.bottom, 3)
+        Text(s).font(.system(size: 11, weight: .semibold)).foregroundColor(qc.quiet).padding(.top, 8).padding(.bottom, 3)
     }
 
     private var box: some View {
@@ -406,7 +406,7 @@ struct WaitingDetailView: View {
         let waits = questions != nil && actions == .ready ? "Claude is waiting for this answer in the session" : nil
         let parts = [detail.folderPath.map { "Folder \(waitingShortPath($0))" }, detail.mode.map { "Mode: \($0)" }, waits].compactMap { $0 }
         if !parts.isEmpty {
-            Text(parts.joined(separator: " · ")).font(.system(size: 11.5)).foregroundColor(qc.muted).lineLimit(waits == nil ? 1 : 2)
+            Text(parts.joined(separator: " · ")).font(.system(size: 11.5)).foregroundColor(qc.quiet).lineLimit(waits == nil ? 1 : 2)
                 .truncationMode(.middle).padding(.top, 8)
         }
     }
@@ -420,7 +420,7 @@ struct WaitingDetailView: View {
                 .accessibilityLabel("Ask Claude about this request")
                 .accessibilityHint("Sends this request to Claude through your chat")
             Text("Asks “What does this do? Is it safe?” and sends this text to Claude through your chat" + (row.profile.map { " (\($0))." } ?? "."))
-                .font(.system(size: 11.5)).foregroundColor(qc.muted).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: 11.5)).foregroundColor(qc.quiet).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 8)
     }

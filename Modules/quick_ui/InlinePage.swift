@@ -274,7 +274,7 @@ private struct QCSwitchSide: View {
                 .padding(.horizontal, 7)
                 .frame(height: QCSpace.small - 4)
                 .foregroundColor(on || hover ? qc.text : qc.muted)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? qc.line : .clear))
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? qc.selected : .clear))
                 .qcControl()
         }
         .buttonStyle(.plain)

@@ -154,7 +154,7 @@ struct WaitingSectionView: View {
                     .accessibilityHint("Hides the finished, paused and failed sessions listed. Asks and questions stay.")
             }
             Button(action: toggle) {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(qc.muted)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(qc.quiet)
                     .rotationEffect(.degrees(state.open ? 180 : 0)).frame(width: 14, height: 14)
                     .padding(.horizontal, 10).frame(height: 30)
                     .contentShape(Rectangle())
@@ -199,7 +199,7 @@ struct WaitingSectionView: View {
     private func quietLine(_ words: String) -> some View {
         VStack(spacing: 0) {
             Rectangle().fill(qc.rule).frame(height: 1)
-            Text(words).font(.system(size: 12)).foregroundColor(qc.muted)
+            Text(words).font(.system(size: 12)).foregroundColor(qc.quiet)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, WaitingMetrics.rowInset).frame(height: 34)
         }
     }
@@ -235,7 +235,7 @@ struct WaitingSectionView: View {
         return VStack(spacing: 0) {
             Rectangle().fill(qc.rule).frame(height: 1)
             HStack(spacing: 8) {
-                Text(state.range(rows)).font(.system(size: 11.5)).foregroundColor(qc.muted).monospacedDigit()
+                Text(state.range(rows)).font(.system(size: 11.5)).foregroundColor(qc.quiet).monospacedDigit()
                 Spacer(minLength: 0)
                 if !state.showAll {
                     pageKey("chevron.up", "Previous rows", enabled: page > 0) { state.showPage(-1, rows) }

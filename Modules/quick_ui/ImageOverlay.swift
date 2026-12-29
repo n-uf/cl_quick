@@ -36,6 +36,8 @@ public struct QCViewerValue {
     public var backing: CGFloat
     /// The chat's face: the dark stage is its own (QCPalette.stage).
     public var face = Face.std
+    /// The person's Increase contrast setting, as it is now.
+    public var highContrast = false
 
     public init(percent: Double, fitting: Bool, editable: Bool, pencil: Bool, pen: QCPen, settingsOpen: Bool, marks: Bool, canUndo: Bool, canReset: Bool,
                 canCopy: Bool, copied: Bool, backing: CGFloat) {
@@ -153,9 +155,9 @@ public final class QCViewerOverlay: NSView {
 
     public init(live: QCLive<QCViewerValue>, actions: QCViewerActions, frame: NSRect) {
         self.live = live; self.actions = actions
-        closeKey = QCViewerHost(rootView: QCViewerClose(close: actions.close))
-        cancelKey = QCViewerHost(rootView: QCViewerCancel(cancel: actions.cancel))
-        applyKey = QCViewerHost(rootView: QCViewerApply(press: actions.close))
+        closeKey = QCViewerHost(rootView: QCViewerClose(live: live, close: actions.close))
+        cancelKey = QCViewerHost(rootView: QCViewerCancel(live: live, cancel: actions.cancel))
+        applyKey = QCViewerHost(rootView: QCViewerApply(live: live, press: actions.close))
         capsule = QCViewerHost(rootView: QCViewerCapsule(live: live, actions: actions))
         card = QCViewerHost(rootView: QCPenCard(live: live, setPen: actions.setPen))
         super.init(frame: frame)
@@ -547,7 +549,7 @@ public final class QCViewerOverlay: NSView {
         if canvas.frame != p.surface { canvas.frame = p.surface }
         canvas.clampCentre()
         canvas.needsDisplay = true
-        let stage = QCPalette.stage(viewer.face).ink          // Black's stage on Black
+        let stage = QCPalette.stage(viewer.face, highContrast: viewer.highContrast).ink          // Black's stage on Black
         canvas.layer?.backgroundColor = stage.code.cgColor
         cornerCap.layer?.backgroundColor = stage.capsule.cgColor
         cornerCap.frame = p.corner
@@ -863,12 +865,20 @@ struct QCViewerKey: View {
 /// carries the keyboard's focus ring: it is the button Return presses. Help "Close (Esc)", VoiceOver "Close". (The pointer over
 /// it is the lightbox's: cursor(at:).)
 struct QCViewerClose: View {
+    @ObservedObject var live: QCLive<QCViewerValue>
     let close: () -> Void
     var body: some View {
         QCCornerButton(symbol: "xmark", help: "Close (Esc)", key: "close", action: close)
             .frame(width: QCViewerLayout.closeSide, height: QCViewerLayout.closeSide)
-            .environment(\.colorScheme, .dark)
+            .qcStage(live.value)
             .ignoresSafeArea()
+    }
+}
+
+extension View {
+    /// The dark stage's face for a key hosted on its own, which has no face around it: hover and press fills follow it.
+    func qcStage(_ viewer: QCViewerValue) -> some View {
+        qcFace(QCPalette.stage(viewer.face).face, highContrast: viewer.highContrast)
     }
 }
 
@@ -877,11 +887,12 @@ struct QCViewerClose: View {
 /// viewer without keeping the marks drawn since they were last saved (the app's QCImageViewer.cancel). Help "Close without saving the
 /// marks".
 struct QCViewerCancel: View {
+    @ObservedObject var live: QCLive<QCViewerValue>
     let cancel: () -> Void
     var body: some View {
         QCCornerButton(symbol: "", help: "Close without saving the marks", key: "cancel", title: "Cancel", width: QCViewerLayout.cancelWidth, action: cancel)
             .frame(width: QCViewerLayout.cancelWidth, height: QCViewerLayout.closeSide)
-            .environment(\.colorScheme, .dark)
+            .qcStage(live.value)
             .ignoresSafeArea()
     }
 }
@@ -890,12 +901,13 @@ struct QCViewerCancel: View {
 /// right edge stays put): the same style as Cancel, the word at 12.5 pt semibold. It does what the ✕ does: closes the viewer
 /// and keeps the marks (drawn into the picture, which takes the attachment's place). Help "Close and keep the marks".
 struct QCViewerApply: View {
+    @ObservedObject var live: QCLive<QCViewerValue>
     /// What a press on it does: what the ✕ does (a check runs it: no pointer can press the hosted key there).
     let press: () -> Void
     var body: some View {
         QCCornerButton(symbol: "", help: "Close and keep the marks", key: "apply", title: "Apply", width: QCViewerLayout.applyWidth, action: press)
             .frame(width: QCViewerLayout.applyWidth, height: QCViewerLayout.closeSide)
-            .environment(\.colorScheme, .dark)
+            .qcStage(live.value)
             .ignoresSafeArea()
     }
 }
@@ -915,9 +927,9 @@ struct QCViewerCapsule: View {
         }
         .padding(QCViewerBar.pad)
         .frame(width: QCViewerBar.length(items), height: QCViewerBar.thickness)
-        .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous).fill(QCPalette.stage(viewer.face).capsule))
-        .environment(\.face, FaceTheme.of(QCPalette.stage(viewer.face).face))
-        .environment(\.colorScheme, .dark)
+        .background(RoundedRectangle(cornerRadius: QCCornerButton.radius, style: .continuous)
+            .fill(QCPalette.stage(viewer.face, highContrast: viewer.highContrast).capsule))
+        .qcStage(viewer)
         .ignoresSafeArea()
     }
 
@@ -928,7 +940,7 @@ struct QCViewerCapsule: View {
             QCViewerKey(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)", label: "Zoom out", enabled: on, key: "zoom-out", action: actions.zoomOut)
         case .percent:
             Text(QCZoom.label(viewer.percent))
-                .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCPalette.stage(viewer.face).soft)
+                .font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundColor(QCPalette.stage(viewer.face, highContrast: viewer.highContrast).soft)
                 .lineLimit(1)
                 .frame(width: QCViewerBar.percentWidth, height: QCViewerBar.key)
                 .accessibilityLabel("Zoom \(QCZoom.label(viewer.percent))")
@@ -1025,7 +1037,7 @@ struct QCPenCard: View {
 
     var body: some View {
         let pen = live.value.pen
-        let qc = QCPalette.stage(live.value.face)
+        let qc = QCPalette.stage(live.value.face, highContrast: live.value.highContrast)
         VStack(alignment: .leading, spacing: 6) {
             label("Thickness")
             HStack(spacing: 4) {

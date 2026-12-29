@@ -36,7 +36,16 @@ public final class QCPalette: Equatable, Sendable {
         public var tint, rule: TokenColor
         /// What a see-through wash is made of, and what an outline that is white on the dark faces is made of.
         public var washInk, shineInk: TokenColor
+        /// The fill behind the chosen side of a two-way switch: its words stay clear on it, with Increase contrast too.
+        public var selected: TokenColor
+        /// Quiet print on the Waiting list, whose rows lie under two washes (the list's tint and a lit row's).
+        public var quiet: TokenColor
+        /// The outline of an unchosen radio or checkbox mark.
+        public var markLine: TokenColor
     }
+
+    /// How strong a lit or opened row of the Waiting list is washed.
+    public static let rowWash = 0.06
 
     public let ink: Ink
     private let theme: FaceTheme
@@ -49,6 +58,7 @@ public final class QCPalette: Equatable, Sendable {
     let raised, bubble, lit, code, capsule, keyHover, keyPress: Color
     let text, soft, muted, codeText, inlineCode, accentText, warm, warmer: Color
     let line, accent, ember, send, hover, danger, amber, attention, green, onAccent, tint, rule: Color
+    let selected, quiet, markLine: Color
 
     public static func == (a: QCPalette, b: QCPalette) -> Bool { a.face == b.face && a.highContrast == b.highContrast }
 
@@ -64,6 +74,19 @@ public final class QCPalette: Equatable, Sendable {
     /// A share's colour (ProfileCore's level rule), for numbers that are the account's now.
     public func share(_ p: Double?) -> Color { level(LevelTone(Level.of(p, stale: false))) }
 
+    /// A level as words print it: on the dark faces the grey and the reds are lightened, as the bars' own are faint as print.
+    public func levelText(_ tone: LevelTone) -> TokenColor {
+        if light || highContrast { return theme.ink.level(tone) }
+        switch tone {
+        case .grey: return .hex(0x9CA3AF)
+        case .red: return .hex(0xF87171)
+        case .crimson: return .hex(0xF77186)
+        case .green, .amber: return LevelPalette.color(tone)
+        }
+    }
+    /// A share's colour where it is words.
+    public func shareText(_ p: Double?) -> Color { levelText(LevelTone(Level.of(p, stale: false))).color }
+
     // MARK: the faces
 
     private static let all: [QCPalette] = Face.allCases.flatMap { f in [false, true].map { QCPalette(FaceTheme.of(f, highContrast: $0)) } }
@@ -73,7 +96,7 @@ public final class QCPalette: Equatable, Sendable {
     public static func of(_ theme: FaceTheme) -> QCPalette { of(theme.face, highContrast: theme.highContrast) }
     public static let std = of(.std)
     /// The picture viewer's lightbox is a dark stage on every face (a picture is judged against dark): Black's on Black, else Std's.
-    public static func stage(_ face: Face) -> QCPalette { of(face == .black ? .black : .std) }
+    public static func stage(_ face: Face, highContrast: Bool = false) -> QCPalette { of(face == .black ? .black : .std, highContrast: highContrast) }
 
     public init(_ theme: FaceTheme) {
         self.theme = theme
@@ -90,6 +113,7 @@ public final class QCPalette: Equatable, Sendable {
         line = i.line.color; accent = i.accent.color; ember = i.ember.color; send = i.send.color; hover = i.hover.color
         danger = i.danger.color; amber = i.amber.color; attention = i.attention.color; green = i.green.color
         onAccent = i.onAccent.color; tint = i.tint.color; rule = i.rule.color
+        selected = i.selected.color; quiet = i.quiet.color; markLine = i.markLine.color
     }
 
     private static func dark(_ theme: FaceTheme) -> Ink {
@@ -102,10 +126,12 @@ public final class QCPalette: Equatable, Sendable {
             accentText: h(0xE08464), warm: h(0xF1C3AE), warmer: h(0xFFDCCB),
             line: h(0xDEDCD1, 0.16), accent: h(QCHex.accent), ember: h(0xE8875F), send: h(0xC6613F), hover: h(0xFAF9F5, 0.07),
             danger: h(0xEB445B), amber: h(0xFFB84D), attention: h(0xFF9F0A), green: h(0x30D158), onAccent: .white,
-            tint: h(0xFAF9F5, 0.06), rule: h(0xDEDCD1, 0.10), washInk: h(0xFAF9F5), shineInk: .white)
+            tint: h(0xFAF9F5, 0.06), rule: h(0xDEDCD1, 0.10), washInk: h(0xFAF9F5), shineInk: .white,
+            selected: h(0xDEDCD1, 0.16), quiet: h(0xB8B6AD), markLine: .white(theme.highContrast ? 0.70 : 0.35))
         if black {
             i.window = h(0x09090A); i.surface = h(0x141415); i.raised = h(0x19191B); i.bubble = h(0x1E1E20); i.lit = h(0x3A3936)
             i.code = h(0x0F0F10); i.capsule = h(0x000000); i.keyHover = h(0x343437); i.keyPress = h(0x27272A); i.line = h(0xDEDCD1, 0.18)
+            i.selected = i.line; i.quiet = i.muted
         }
         guard theme.highContrast else { return i }
         i.window = h(black ? 0x000000 : 0x1B1B1A); i.surface = h(black ? 0x0C0C0D : 0x242423); i.raised = h(black ? 0x0C0C0D : 0x1E1E1D)
@@ -114,6 +140,7 @@ public final class QCPalette: Equatable, Sendable {
         i.warm = h(0xFFD0BC); i.warmer = h(0xFFE6DB); i.line = f.hairline; i.accent = h(0xE8875F); i.ember = h(0xFFA274)
         i.send = h(0xB4532F); i.hover = h(0xFAF9F5, 0.14); i.danger = f.danger; i.amber = f.caution; i.attention = h(0xFFB340)
         i.green = f.ok; i.onAccent = .black; i.rule = .white(0.35)
+        i.selected = h(black ? 0x4A4944 : 0x55544F); i.quiet = f.muted
         return i
     }
 
@@ -128,8 +155,9 @@ public final class QCPalette: Equatable, Sendable {
             accentText: h(strong ? 0x6E2A0A : 0x8F3714), warm: h(strong ? 0x6E2A0A : 0x7C3210), warmer: h(strong ? 0x4A1A00 : 0x5E2208),
             line: strong ? f.hairline : .black(0.17), accent: h(strong ? 0x8A3416 : 0xB0542F), ember: h(strong ? 0x8A3416 : 0xA4441F),
             send: h(strong ? 0x8F3A1A : 0xB0542F), hover: .black(strong ? 0.10 : 0.06), danger: f.danger, amber: f.caution,
-            attention: h(strong ? 0x7A4000 : 0x8F4A00), green: f.ok, onAccent: .white,
-            tint: .black(0.04), rule: .black(strong ? 0.45 : 0.12), washInk: .black, shineInk: .black)
+            attention: h(strong ? 0x7A4000 : 0x864600), green: f.ok, onAccent: .white,
+            tint: .black(0.04), rule: .black(strong ? 0.45 : 0.12), washInk: .black, shineInk: .black,
+            selected: .black(strong ? 0.22 : 0.17), quiet: f.muted, markLine: .black(strong ? 0.84 : 0.42))
     }
 }
 

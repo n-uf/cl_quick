@@ -691,7 +691,7 @@ do {
     }
     for face in Face.allCases {
         for contrast in [false, true] {
-            let p = QCPalette.of(face, highContrast: contrast), i = p.ink, theme = FaceTheme.of(face, highContrast: contrast)
+            let p = QCPalette.of(face, highContrast: contrast), i = p.ink
             let name = "\(face.rawValue)\(contrast ? " high contrast" : "")"
             let grounds: [(String, TokenColor)] = [("window", i.window), ("surface", i.surface), ("raised", i.raised), ("code", i.code),
                                                    ("tinted window", i.tint.over(i.window))]
@@ -720,13 +720,24 @@ do {
             need(4.5, "\(name): warm on raised", i.warm, i.raised)
             need(4.5, "\(name): warmer on raised", i.warmer, i.raised)
             for k in QCCodeInk.allCases { need(4.5, "\(name): code \(k) on the code block", .hex(p.light ? k.lightHex : k.hex), i.code) }
-            if p.light || contrast {          // (the dark faces show the level colours as they are)
-                for tone in LevelTone.allCases {
-                    for (g, ground) in [("window", i.window), ("surface", i.surface), ("raised", i.raised)] {
-                        need(4.5, "\(name): level \(tone) on \(g)", theme.ink.level(tone), ground)
-                    }
+            for tone in LevelTone.allCases {          // the levels as words print them
+                for (g, ground) in [("window", i.window), ("surface", i.surface), ("raised", i.raised), ("code", i.code)] {
+                    need(4.5, "\(name): level \(tone) on \(g)", p.levelText(tone), ground)
                 }
             }
+            // the chosen side of the Code | Page switch: its words on the fill, over the track, over the code block
+            need(4.5, "\(name): text on the chosen switch side", i.text, i.selected.over(i.hover.over(i.code)))
+            // the Waiting list: its tinted box, a lit row's wash over it, in the window and on the bar
+            for (g, ground) in [("window", i.window), ("bar", i.surface)] {
+                let row = i.washInk.opacity(QCPalette.rowWash).over(i.tint.over(ground))
+                for (w, ink) in [("text", i.text), ("soft", i.soft), ("quiet", i.quiet), ("amber", i.amber), ("attention", i.attention), ("green", i.green)] {
+                    need(4.5, "\(name): \(w) on a lit Waiting row, \(g)", ink, row)
+                }
+            }
+            // the outline of an unchosen radio or checkbox on the form
+            need(3, "\(name): unchosen mark's outline on the form", i.markLine.over(i.code), i.code)
+            check("palette \(name): the picture stage is Black's on Black, else Std's, in the same contrast",
+                  QCPalette.stage(face, highContrast: contrast) == QCPalette.of(face == .black ? .black : .std, highContrast: contrast))
             check("palette \(name): every ground is opaque",
                   [i.window, i.surface, i.raised, i.bubble, i.lit, i.code, i.capsule, i.keyHover, i.keyPress].allSatisfy { $0.alpha == 1 })
         }

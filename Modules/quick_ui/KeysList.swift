@@ -27,7 +27,7 @@ import cl_ui
 
     /// Opens the list above the keys button; nothing (still closed) when there's no panel on screen to show it above.
     func open(_ face: FaceTheme = .std) {
-        let list = QCKeysView(opener: opener(), keys: self).qcFace(face.face, highContrast: face.highContrast)
+        let list = QCKeysView(opener: opener(), keys: self).qcFace(face.face)          // Increase contrast it reads live
         guard let f = targets.marks["keys"], float.show(list, above: f, interactive: true) else { return }
         shown = true
         guard monitors.isEmpty else { return }
