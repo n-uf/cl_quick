@@ -4,6 +4,14 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
 
 ## Unreleased
 
+- **Thinking offers no Off on a model that can't turn it off.** Claude Code says for each model whether its thinking can be turned off.
+  Where it can't, Off's bar in the chat keeps its place, faint and inert, so nothing in the row moves, and Settings doesn't list it.
+  A saved Off runs as the lowest effort the model takes, and stays saved for the models that take Off.
+- **Internal: the shared parts come from cl_kit 26.12.7, cl_ui 26.12.3 and agent-usage 0.4.0.** The update check keeps nothing on disk
+  and takes a capped answer from GitHub alone (cl_kit's SafeNet); Diagnostics' reports are cleaned by a new redactor without regular
+  expressions; words reach 4.5:1 contrast on every face without Increase contrast; and switches and keys stay put when pressed. The
+  usage library cl_quick builds in still holds none of the calls that would take a sign-in's token. In the menus, an account's address
+  you clicked to read is hidden again as soon as the highlight leaves its row.
 - **Links and search is off by default, and turns off for the rest of a chat once local context enters it.** Fresh installs, and settings
   files without `webLinks`, start with it off. **If you have cl_quick already and your settings file says `"webLinks": true`, it stays on
   until you turn it off** in Settings ▸ General ▸ Chat ▸ Links and search. Even when it is on, a chat loses `WebFetch` and `WebSearch` once a
@@ -62,9 +70,6 @@ All notable changes to cl_quick are listed here, newest first. Calendar versions
   chat still leaves room for your keys between two drawings.
 - **Settings is easier to use from the keyboard and with Increase contrast.** Every control shows a ring while it has the keyboard, and
   the panels get stronger outlines and words when macOS asks for more contrast. (cl_ui 26.12.2.)
-- **Internal: the shared parts come from cl_kit 26.12.6 and agent-usage 0.3.0.** The usage library cl_quick builds in no longer holds the
-  calls that would take a sign-in's token at all. In the menus, an account's address you clicked to read is hidden again as soon as the
-  highlight leaves its row.
 
 - **The numbers refresh in the background, about every 13 minutes, so the icon stays out of amber.** Until now a read started
   only when you opened the menu (or a chat answered), so after half an hour without either the icon turned amber with old
